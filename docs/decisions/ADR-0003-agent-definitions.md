@@ -1,0 +1,76 @@
+# ADR-0003: Agent definitions and slash commands
+
+## Context
+
+AGENT.md section 4 defines ten roles. Nine of them are Claude Code subagents and one, the
+`orchestrator`, is the main session. Phase 0 Task 7 turns the roles into `.claude/agents/*.md` files
+and adds two slash commands. The Claude Code facts below were obtained via the claude-code-guide
+agent during Phase 0 (2026-10-18); not re-verified by the implementer. They come from the official
+docs at code.claude.com (sub-agents, tools-reference, hooks, permissions and skills pages).
+
+Subagent files live in `.claude/agents/<name>.md` and have YAML frontmatter:
+
+- Required: `name` and `description`.
+- Optional: `tools`, `disallowedTools`, `model`, `permissionMode`, `maxTurns`, `skills`,
+  `mcpServers`, `hooks`, `memory`, `background`, `effort`, `isolation`, `color` and a few more.
+  Unknown fields are ignored without an error, so a typo in a field name fails silently.
+- `tools` is "a comma-separated string such as `Read, Grep, Bash` or a YAML list". Omitting it
+  means the subagent inherits all available tools. The docs show only the comma form; the layout of
+  the YAML-list form is not confirmed.
+- Tool names are exact: `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`, `NotebookEdit`, `WebFetch`,
+  `WebSearch` and others. The tool that spawns subagents is `Agent`, not `Task`. `MultiEdit` is a
+  legacy tool.
+
+Path restriction: no frontmatter field restricts the paths an agent may write. `tools` and
+`disallowedTools` allow or deny whole tools only. Two mechanisms can restrict paths:
+
+- Session-wide `permissions.deny` rules such as `Edit(/secrets/**)`. Subagents inherit them and
+  they cover Edit, Write and NotebookEdit.
+- A `PreToolUse` hook, which may also be declared in a subagent's frontmatter and then runs only
+  while that subagent runs. The hook input carries `agent_type` (the subagent's `name`) and
+  `agent_id`, plus `tool_name` and `tool_input` (`tool_input.file_path` for Write and Edit). Exit
+  code 2 blocks the call. Gaps: a Bash write is visible to the hook only as a command string, and
+  project subagent hooks are skipped until the folder is trusted.
+
+Slash commands: skills at `.claude/skills/<name>/SKILL.md` are the preferred, newer mechanism. The
+legacy `.claude/commands/<name>.md` still works and also creates `/<name>`. Both accept the same
+frontmatter (`description`, `argument-hint`, `allowed-tools` and others) and `$ARGUMENTS`. If a skill
+and a command share a name, the skill runs.
+
+## Decision
+
+- Nine agent files, one per role in AGENT.md section 4 except `orchestrator`. The frontmatter holds
+  exactly `name` (equal to the file stem), `description` (one sentence beginning "Use when") and
+  `tools` (a comma-separated list). There is no `model` field, so agents inherit the main model.
+  `tests/tools/test_agents.py` pins this key set because a typo would otherwise be ignored.
+- Tools are minimal per role. `reviewer` gets `Read, Grep, Glob, Bash`. `ux-architect`,
+  `docs-writer` and `parity-scout` get `Read, Grep, Glob, Write, Edit, Bash`. `core-dev`, `web-dev`,
+  `viz-dev`, `desktop-dev` and `qa` get the same plus `WebFetch`.
+- The `Owns` and `Must not` sections of each agent reproduce the AGENT.md section 4 columns verbatim.
+  A test compares them with the real table, so the two cannot drift apart.
+- Path enforcement stays CI-only in Phase 0: `tools/check_ownership.py` checks the diff of an
+  `agent/<role>/<topic>` branch against `.github/agent-ownership.yml`. A `PreToolUse` hook that
+  enforces the same rules at edit time, using `agent_type` and `tool_input.file_path`, is a
+  follow-up.
+- `reviewer` has Bash, so it is read-only by convention and by the absence of Write, Edit and
+  NotebookEdit, not by hard enforcement: a shell command can still write a file. Its ownership list
+  is empty, so the CI check fails any change on an `agent/reviewer/<topic>` branch.
+- The two slash commands, `/parity-scan` and `/new-feature <module>`, are kept as
+  `.claude/commands/*.md`. Converting them to skills is a follow-up.
+
+## Consequences
+
+- Roles are defined in two places, AGENT.md and the agent files. The test suite keeps them equal, so
+  a change to a role is a change to both and needs the orchestrator, who owns `.claude/**`.
+- Until the edit-time hook exists, an agent can write outside its paths in a session. The mistake
+  is caught when its branch reaches CI, not before.
+- A hook added later must handle Bash writes and harden path checks (for example with `realpath`),
+  and it only takes effect once the project folder is trusted.
+- The facts in this ADR were not re-checked against the docs by the implementer. If a field or tool
+  name turns out wrong, the agent files and `test_agents.py` are the only places to correct.
+- Commands that become skills later need a `SKILL.md` per command and the legacy files removed,
+  since a skill wins over a command of the same name.
+
+## Status
+
+Accepted, 2026-10-18.
