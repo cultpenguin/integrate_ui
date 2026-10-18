@@ -1,0 +1,1622 @@
+{
+  "cli": [
+    "hdf5_info",
+    "integrate",
+    "integrate_rejection",
+    "integrate_timing"
+  ],
+  "exports": {
+    "Pobs_discrete_compute": "integrate.integrate_borehole.compute_P_obs_discrete",
+    "Pobs_rescale_temperature": "integrate.integrate_borehole.rescale_P_obs_temperature",
+    "Pobs_to_datagrid": "integrate.integrate_borehole.Pobs_to_datagrid",
+    "cells_to_polygon": "integrate.integrate_query.cells_to_polygon",
+    "check_data": "integrate.integrate_io.check_data",
+    "class_id_to_idx": "integrate.integrate.class_id_to_idx",
+    "cleanup_shared_memory": "integrate.integrate_rejection.cleanup_shared_memory",
+    "compute_P_obs_discrete": "integrate.integrate_borehole.compute_P_obs_discrete",
+    "compute_hypothesis_probability": "integrate.integrate_rejection.compute_hypothesis_probability",
+    "copy_hdf5_file": "integrate.integrate_io.copy_hdf5_file",
+    "copy_prior": "integrate.integrate_io.copy_prior",
+    "create_shared_memory": "integrate.integrate_rejection.create_shared_memory",
+    "data_set": "integrate.integrate.data_set",
+    "describe_gex2": "integrate.gex.describe_gex",
+    "discrete_data_entropy": "integrate.integrate.discrete_data_entropy",
+    "entropy": "integrate.integrate.entropy",
+    "extract_feature_at_elevation": "integrate.integrate_io.extract_feature_at_elevation",
+    "filter_prior": "integrate.integrate_io.filter_prior",
+    "find_coherent_area": "integrate.integrate_query.find_coherent_area",
+    "find_points_along_line_segments": "integrate.integrate_plot.find_points_along_line_segments",
+    "flag_edge_cells": "integrate.integrate_query.flag_edge_cells",
+    "forward_anemone": "integrate.anemone_forward.forward_anemone",
+    "forward_em": "integrate.integrate.forward_em",
+    "forward_gaaem": "integrate.gaaem_forward.forward_gaaem",
+    "forward_simpeg": "integrate.simpeg_forward.forward_simpeg",
+    "get_case_data": "integrate.integrate_io.get_case_data",
+    "get_colormap_and_limits": "integrate.integrate_plot.get_colormap_and_limits",
+    "get_discrete_classes": "integrate.integrate_io.get_discrete_classes",
+    "get_geometry": "integrate.integrate_io.get_geometry",
+    "get_gex_file_from_data": "integrate.integrate_io.get_gex_file_from_data",
+    "get_hypothesis_probability": "integrate.integrate.get_hypothesis_probability",
+    "get_number_of_data": "integrate.integrate_io.get_number_of_data",
+    "get_number_of_datasets": "integrate.integrate_io.get_number_of_datasets",
+    "get_prior_model_info": "integrate.integrate_query.get_prior_model_info",
+    "get_weight_from_position": "integrate.integrate_borehole.get_weight_from_position",
+    "gex_apply_sr2": "integrate.sr2_gex.gex_apply_sr2",
+    "gex_to_anemone_system": "integrate.anemone_forward.gex_to_anemone_system",
+    "gex_to_em_system": "integrate.em_system.gex_to_em_system",
+    "gex_to_stm": "integrate.integrate_io.gex_to_stm",
+    "grow_connected_region": "integrate.integrate_query.grow_connected_region",
+    "h5_get_clim_cmap": "integrate.integrate_plot.h5_get_clim_cmap",
+    "hdf5_info": "integrate.integrate_io.hdf5_info",
+    "hdf5_scan": "integrate.integrate_io.hdf5_scan",
+    "integrate_posterior_chunk": "integrate.integrate_rejection.integrate_posterior_chunk",
+    "integrate_posterior_main": "integrate.integrate_rejection.integrate_posterior_main",
+    "integrate_posterior_stats": "integrate.integrate.integrate_posterior_stats",
+    "integrate_rejection": "integrate.integrate_rejection.integrate_rejection",
+    "integrate_rejection_range": "integrate.integrate_rejection.integrate_rejection_range",
+    "integrate_update_prior_attributes": "integrate.integrate.integrate_update_prior_attributes",
+    "is_notebook": "integrate.integrate.is_notebook",
+    "kl_divergence": "integrate.integrate.kl_divergence",
+    "likelihood_gaussian_diagonal": "integrate.integrate_rejection.likelihood_gaussian_diagonal",
+    "likelihood_gaussian_diagonal_old": "integrate.integrate_rejection.likelihood_gaussian_diagonal_old",
+    "likelihood_gaussian_full": "integrate.integrate_rejection.likelihood_gaussian_full",
+    "likelihood_multinomial": "integrate.integrate_rejection.likelihood_multinomial",
+    "likelihood_multinomial_old": "integrate.integrate_rejection.likelihood_multinomial_old",
+    "load_data": "integrate.integrate_io.load_data",
+    "load_prior": "integrate.integrate_io.load_prior",
+    "load_prior_data": "integrate.integrate_io.load_prior_data",
+    "load_prior_model": "integrate.integrate_io.load_prior_model",
+    "load_query": "integrate.integrate_query.load_query",
+    "logl_T_est": "integrate.integrate.logl_T_est",
+    "lu_post_sample_logl": "integrate.integrate.lu_post_sample_logl",
+    "merge_data": "integrate.integrate_io.merge_data",
+    "merge_posterior": "integrate.integrate_io.merge_posterior",
+    "merge_prior": "integrate.integrate_io.merge_prior",
+    "plot_T_EV": "integrate.integrate_plot.plot_T_EV",
+    "plot_boreholes": "integrate.integrate_plot.plot_boreholes",
+    "plot_cumulative_probability_profile": "integrate.integrate_plot.plot_cumulative_probability_profile",
+    "plot_data": "integrate.integrate_plot.plot_data",
+    "plot_data_prior": "integrate.integrate_plot.plot_data_prior",
+    "plot_data_prior_post": "integrate.integrate_plot.plot_data_prior_post",
+    "plot_data_xy": "integrate.integrate_plot.plot_data_xy",
+    "plot_discrete_data_entropy": "integrate.integrate_plot.plot_discrete_data_entropy",
+    "plot_feature_2d": "integrate.integrate_plot.plot_feature_2d",
+    "plot_geometry": "integrate.integrate_plot.plot_geometry",
+    "plot_post_stats": "integrate.integrate_plot.plot_post_stats",
+    "plot_posterior_cumulative_thickness": "integrate.integrate_plot.plot_posterior_cumulative_thickness",
+    "plot_prior_stats": "integrate.integrate_plot.plot_prior_stats",
+    "plot_profile": "integrate.integrate_plot.plot_profile",
+    "plot_profile_continuous": "integrate.integrate_plot.plot_profile_continuous",
+    "plot_profile_discrete": "integrate.integrate_plot.plot_profile_discrete",
+    "plot_voronoi_cells": "integrate.integrate_plot.plot_voronoi_cells",
+    "plot_xy": "integrate.integrate_plot.plot_xy",
+    "post_to_csv": "integrate.integrate_io.post_to_csv",
+    "posterior_cumulative_thickness": "integrate.integrate.posterior_cumulative_thickness",
+    "prior_data": "integrate.integrate.prior_data",
+    "prior_data_anemone": "integrate.anemone_forward.prior_data_anemone",
+    "prior_data_borehole": "integrate.integrate_borehole.prior_data_borehole",
+    "prior_data_borehole_class_layer": "integrate.integrate_borehole.prior_data_borehole_class_layer",
+    "prior_data_borehole_class_mode": "integrate.integrate_borehole.prior_data_borehole_class_mode",
+    "prior_data_em": "integrate.integrate.prior_data_em",
+    "prior_data_gaaem": "integrate.gaaem_forward.prior_data_gaaem",
+    "prior_data_identity": "integrate.integrate.prior_data_identity",
+    "prior_data_simpeg": "integrate.simpeg_forward.prior_data_simpeg",
+    "prior_describe": "integrate.integrate_query.prior_describe",
+    "prior_model_blocky": "integrate.integrate.prior_model_blocky",
+    "prior_model_layered": "integrate.integrate.prior_model_layered",
+    "prior_model_sharp": "integrate.integrate.prior_model_sharp",
+    "prior_model_smooth": "integrate.integrate.prior_model_smooth",
+    "prior_model_workbench": "integrate.integrate.prior_model_workbench",
+    "prior_model_workbench_direct": "integrate.integrate.prior_model_workbench_direct",
+    "prior_set": "integrate.integrate.prior_set",
+    "query": "integrate.integrate_query.query",
+    "query_from_text": "integrate.integrate_query.query_from_text",
+    "query_percentile": "integrate.integrate_query.query_percentile",
+    "query_percentile_plot": "integrate.integrate_query.query_percentile_plot",
+    "query_plot": "integrate.integrate_query.query_plot",
+    "query_probability": "integrate.integrate_query.query_probability",
+    "query_test_llm": "integrate.integrate_query.query_test_llm",
+    "read_borehole": "integrate.integrate_io.read_borehole",
+    "read_gex": "integrate.integrate_io.read_gex",
+    "read_gex2": "integrate.gex.read_gex",
+    "read_gex_workbench": "integrate.integrate_io.read_gex_workbench",
+    "read_usf": "integrate.integrate_io.read_usf",
+    "read_usf_mul": "integrate.integrate_io.read_usf_mul",
+    "reconstruct_shared_arrays": "integrate.integrate_rejection.reconstruct_shared_arrays",
+    "region_volumes": "integrate.integrate_query.region_volumes",
+    "rescale_P_obs_temperature": "integrate.integrate_borehole.rescale_P_obs_temperature",
+    "sample_posterior_multiple_hypotheses": "integrate.integrate.sample_posterior_multiple_hypotheses",
+    "save_borehole_data": "integrate.integrate_borehole.save_borehole_data",
+    "save_data_gaussian": "integrate.integrate_io.save_data_gaussian",
+    "save_data_multinomial": "integrate.integrate_io.save_data_multinomial",
+    "save_prior_data": "integrate.integrate_io.save_prior_data",
+    "save_prior_model": "integrate.integrate_io.save_prior_model",
+    "save_query": "integrate.integrate_query.save_query",
+    "select_subset_for_inversion": "integrate.integrate_rejection.select_subset_for_inversion",
+    "setup_matplotlib_backend": "integrate.integrate_plot.setup_matplotlib_backend",
+    "sr2_effective_current": "integrate.sr2_gex.sr2_effective_current",
+    "synthetic_case": "integrate.integrate.synthetic_case",
+    "test_read_usf": "integrate.integrate_io.test_read_usf",
+    "timing_compute": "integrate.integrate.timing_compute",
+    "timing_plot": "integrate.integrate.timing_plot",
+    "title_from_json": "integrate.integrate_query.title_from_json",
+    "use_parallel": "integrate.integrate.use_parallel",
+    "voronoi_cells_ordered": "integrate.integrate_query.voronoi_cells_ordered",
+    "voronoi_graph": "integrate.integrate_query.voronoi_graph",
+    "welllog_compute_P_obs_class_mode": "integrate.integrate_borehole.welllog_compute_P_obs_class_mode",
+    "write_borehole": "integrate.integrate_io.write_borehole",
+    "write_data_gaussian": "integrate.integrate_io.write_data_gaussian",
+    "write_data_multinomial": "integrate.integrate_io.write_data_multinomial",
+    "write_stm_files": "integrate.integrate_io.write_stm_files",
+    "xyz_to_h5": "integrate.integrate_io.xyz_to_h5"
+  },
+  "gallery": [
+    "10_getting_started/integrate_getting_started.py",
+    "10_getting_started/integrate_getting_started_no_forward.py",
+    "10_getting_started/integrate_getting_started_posterior_only.py",
+    "20_workflow/integrate_workflow.py",
+    "30_data/integrate_boreholes.py",
+    "30_data/integrate_dual_data.py",
+    "40_noise/ex_gaussian_modeling_error.py",
+    "40_noise/integrate_gaussian_noise.py",
+    "45_forward/integrate_forward_accuracy_workbench.py",
+    "45_forward/integrate_forward_backends_runtime.py",
+    "45_forward/integrate_forward_effect_on_posterior.py",
+    "50_hypothesis/integrate_daugaard_multi_prior.py",
+    "50_hypothesis/integrate_daugaard_multi_prior_multi_data.py",
+    "60_query/integrate_query.py",
+    "70_synthetic/integrate_synthetic_case.py",
+    "80_plotting/integrate_profiles.py",
+    "85_rawmaterial/integrate_rawmaterial_daugaard.py",
+    "85_rawmaterial/integrate_rawmaterial_sdrfelding.py",
+    "85_rawmaterial/integrate_rawmaterial_utils.py",
+    "90_other/integrate_esbjerg.py",
+    "90_other/integrate_linear_logspace.py",
+    "90_other/integrate_merge_data.py",
+    "90_other/integrate_merge_prior.py",
+    "90_other/integrate_priors.py",
+    "90_other/integrate_timing_example.py"
+  ],
+  "library": {
+    "git_sha": "0b5e6bffa73bc6198938852d5c6cbf816fcc2a28",
+    "status": "ok",
+    "version": "1.0.0"
+  },
+  "symbols": {
+    "integrate.anemone_forward.forward_anemone": {
+      "aliases": [],
+      "doc_first_line": "Forward TDEM data for one or more resistivity models with anemone.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(M=array([], dtype=float64), thickness=array([], dtype=float64), file_gex=None, GEX=None, tx_height=array([], dtype=float64), altitude_bin_width=1.0, is_log=False, device='cpu', calibration='auto', calibration_reference=None, calibration_factor=None, calibration_tol=0.05, doCompress=True, showtime=False, showInfo=0, progress_callback=None, batch_size=1000, file_sr2=None, sr_filters=False, n_previous_pulses=0, rx_coil_filter='two_pole', gate_integration='centre', tolerance=1e-06, rescale_height=False, **kwargs)",
+      "source_available": true
+    },
+    "integrate.anemone_forward.gex_to_anemone_system": {
+      "aliases": [],
+      "doc_first_line": "Build the anemone system description from a GEX (+ optional SR2).",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(gex, showInfo=0, file_sr2=None, sr_filters=False, n_previous_pulses=0, rx_coil_filter='two_pole', gate_integration='centre', tolerance=1e-06)",
+      "source_available": true
+    },
+    "integrate.anemone_forward.prior_data_anemone": {
+      "aliases": [],
+      "doc_first_line": "Generate prior data ``/D{id}`` for the anemone TDEM forward backend.",
+      "kind": "function",
+      "kwargs_keys": [
+        "progress_callback",
+        "showInfo"
+      ],
+      "signature": "(f_prior_h5, file_gex=None, N=0, doMakePriorCopy=True, im=1, id=1, im_height=0, is_log=False, altitude_bin_width=1.0, device='cpu', calibration='auto', calibration_reference=None, calibration_factor=None, calibration_tol=0.05, doCompress=True, force_replace=False, f_prior_data_h5='', batch_size=1000, randomize=True, file_sr2=None, sr_filters=False, n_previous_pulses=0, rx_coil_filter='two_pole', gate_integration='centre', tolerance=1e-06, rescale_height=False, **kwargs)",
+      "source_available": true
+    },
+    "integrate.em_system.gex_to_em_system": {
+      "aliases": [],
+      "doc_first_line": "Parse a GEX into a backend-neutral system description.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(gex, showInfo=0)",
+      "source_available": true
+    },
+    "integrate.gaaem_forward.forward_gaaem": {
+      "aliases": [],
+      "doc_first_line": "Perform forward modeling using the GA-AEM method.",
+      "kind": "function",
+      "kwargs_keys": [
+        "doCompress",
+        "progress_callback",
+        "showInfo"
+      ],
+      "signature": "(C=array([], dtype=float64), thickness=array([], dtype=float64), stmfiles=None, tx_height=array([], dtype=float64), txrx_dx=-13, txrx_dy=0, txrx_dz=0.1, GEX={}, file_gex=None, showtime=False, **kwargs)",
+      "source_available": true
+    },
+    "integrate.gaaem_forward.prior_data_gaaem": {
+      "aliases": [],
+      "doc_first_line": "Generate prior data for the GA-AEM method.",
+      "kind": "function",
+      "kwargs_keys": [
+        "Ncpu",
+        "Nproc",
+        "progress_callback",
+        "showInfo"
+      ],
+      "signature": "(f_prior_h5, file_gex=None, stmfiles=None, N=0, doMakePriorCopy=True, im=1, id=1, im_height=0, Nhank=280, Nfreq=12, is_log=False, parallel=True, force_replace=False, f_prior_data_h5='', randomize=True, **kwargs)",
+      "source_available": true
+    },
+    "integrate.gex.describe_gex": {
+      "aliases": [
+        "describe_gex2"
+      ],
+      "doc_first_line": "Describe a GEX system configuration in a human-readable format.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(input_data, channels_data=None)",
+      "source_available": true
+    },
+    "integrate.gex.read_gex": {
+      "aliases": [
+        "read_gex2"
+      ],
+      "doc_first_line": "Read GEX file and return GENERAL section and CHANNELS list.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(file_gex: str) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]",
+      "source_available": true
+    },
+    "integrate.integrate.class_id_to_idx": {
+      "aliases": [],
+      "doc_first_line": "Convert class identifiers to indices.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(D, class_id=None)",
+      "source_available": true
+    },
+    "integrate.integrate.data_set": {
+      "aliases": [],
+      "doc_first_line": "Set, update or remove the optional ``name``, ``label`` and ``unit`` of a data set.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_h5, id=1, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate.discrete_data_entropy": {
+      "aliases": [],
+      "doc_first_line": "Compute the pointwise (per survey location) entropy of one or more",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_data_h5, id_list=None, depth_reduce='min', showInfo=1)",
+      "source_available": true
+    },
+    "integrate.integrate.entropy": {
+      "aliases": [],
+      "doc_first_line": "Calculate the entropy of a discrete probability distribution.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(P, base=None)",
+      "source_available": true
+    },
+    "integrate.integrate.forward_em": {
+      "aliases": [],
+      "doc_first_line": "Forward EM response, dispatching to anemone, GA-AEM or SimPEG.",
+      "kind": "function",
+      "kwargs_keys": [
+        "device"
+      ],
+      "signature": "(M, thickness, file_gex=None, method=None, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate.get_hypothesis_probability": {
+      "aliases": [],
+      "doc_first_line": "Calculate hypothesis probabilities and related statistics from posterior files.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_post_h5_arr, T=1)",
+      "source_available": true
+    },
+    "integrate.integrate.integrate_posterior_stats": {
+      "aliases": [],
+      "doc_first_line": "Compute posterior statistics for all model parameters in a POST HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [
+        "computeKL",
+        "computeKL_continuous",
+        "computeKL_discrete",
+        "showInfo",
+        "updateGeometryFromData",
+        "usePrior"
+      ],
+      "signature": "(f_post_h5='POST.h5', ip_range=None, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate.integrate_update_prior_attributes": {
+      "aliases": [],
+      "doc_first_line": "Update the 'is_discrete' attribute of datasets in an HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [
+        "showInfo"
+      ],
+      "signature": "(f_prior_h5, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate.is_notebook": {
+      "aliases": [],
+      "doc_first_line": "Check if the code is running in a Jupyter notebook or IPython shell.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "()",
+      "source_available": true
+    },
+    "integrate.integrate.kl_divergence": {
+      "aliases": [],
+      "doc_first_line": "Compute KL divergence D_KL(posterior || prior) for one or multiple parameters.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(prior_sample, posterior_sample, is_discrete=False, log_base=None)",
+      "source_available": true
+    },
+    "integrate.integrate.logl_T_est": {
+      "aliases": [],
+      "doc_first_line": "Estimate a temperature (T_est) based on a given logarithmic likelihood (logL),",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(logL, N_above=10, P_acc_lev=0.2)",
+      "source_available": true
+    },
+    "integrate.integrate.lu_post_sample_logl": {
+      "aliases": [],
+      "doc_first_line": "Perform LU post-sampling log-likelihood calculation.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(logL, ns=1, T=1)",
+      "source_available": true
+    },
+    "integrate.integrate.posterior_cumulative_thickness": {
+      "aliases": [],
+      "doc_first_line": "Calculate the posterior cumulative thickness based on the given inputs.",
+      "kind": "function",
+      "kwargs_keys": [
+        "clim"
+      ],
+      "signature": "(f_post_h5, im=2, icat=[0], usePrior=False, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate.prior_data": {
+      "aliases": [],
+      "doc_first_line": "Removed. Use the forward-specific functions instead.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_prior_in_h5, f_forward_h5, id=1, im=1, doMakePriorCopy=0, parallel=True)",
+      "source_available": true
+    },
+    "integrate.integrate.prior_data_em": {
+      "aliases": [],
+      "doc_first_line": "Generate prior data, dispatching to anemone, GA-AEM or SimPEG.",
+      "kind": "function",
+      "kwargs_keys": [
+        "file_sr2",
+        "showInfo"
+      ],
+      "signature": "(f_prior_h5, file_gex=None, method=None, device=None, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate.prior_data_identity": {
+      "aliases": [],
+      "doc_first_line": "Generate data D{id} from model M{im} in the prior file f_prior_h5 as an identity of M{im}.",
+      "kind": "function",
+      "kwargs_keys": [
+        "forceDeleteExisting",
+        "showInfo"
+      ],
+      "signature": "(f_prior_h5, id=0, im=1, N=0, doMakePriorCopy=False, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate.prior_model_blocky": {
+      "aliases": [],
+      "doc_first_line": "Blocky (L1 vertical constraint) prior. See prior_model_smooth.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(**kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate.prior_model_layered": {
+      "aliases": [],
+      "doc_first_line": "Generate a prior model with layered structure.",
+      "kind": "function",
+      "kwargs_keys": [
+        "compression",
+        "compression_opts",
+        "f_prior_h5",
+        "progress_callback",
+        "showInfo"
+      ],
+      "signature": "(lay_dist='uniform', dz=1, z_max=90, NLAY_min=3, NLAY_max=6, NLAY_deg=6, RHO_dist='log-uniform', RHO_min=0.1, RHO_max=5000, RHO_mean=100, RHO_std=80, N=100000, save_sparse=True, RHO_threshold=0.001, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate.prior_model_sharp": {
+      "aliases": [],
+      "doc_first_line": "Sharp / MGS (sparse vertical jumps) prior. See prior_model_smooth.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(**kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate.prior_model_smooth": {
+      "aliases": [],
+      "doc_first_line": "Generate a prior model with a vertical regularization prior, reproducing the",
+      "kind": "function",
+      "kwargs_keys": [
+        "compression",
+        "compression_opts",
+        "f_prior_h5",
+        "progress_callback",
+        "showInfo"
+      ],
+      "signature": "(N=100000, regularization='L2', z1=0, z_max=100, dz=1, nlayers=0, p=2, corr_length=15.0, sigma_logrho=0.25, blocky_scale=0.25, n_jumps_mean=3.0, RHO_dist=None, RHO_ref=100.0, RHO_min=1, RHO_max=300, RHO_mean=180, RHO_std=80, RHO_threshold=0.001, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate.prior_model_workbench": {
+      "aliases": [],
+      "doc_first_line": "Generate a prior model with increasingly thick layers.",
+      "kind": "function",
+      "kwargs_keys": [
+        "f_prior_h5",
+        "progress_callback",
+        "showInfo"
+      ],
+      "signature": "(N=100000, p=2, z1=0, z_max=100, dz=1, lay_dist='uniform', nlayers=0, NLAY_min=3, NLAY_max=6, NLAY_deg=5, RHO_dist='log-uniform', RHO_min=1, RHO_max=300, RHO_mean=180, RHO_std=80, chi2_deg=100, RHO_threshold=0.001, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate.prior_model_workbench_direct": {
+      "aliases": [],
+      "doc_first_line": "Generate a prior model with increasingly thick layers.",
+      "kind": "function",
+      "kwargs_keys": [
+        "f_prior_h5",
+        "progress_callback",
+        "showInfo"
+      ],
+      "signature": "(N=100000, RHO_dist='log-uniform', z1=0, z_max=100, nlayers=0, p=2, NLAY_min=3, NLAY_max=6, RHO_min=1, RHO_max=300, RHO_mean=180, RHO_std=80, chi2_deg=100, RHO_threshold=0.001, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate.prior_set": {
+      "aliases": [],
+      "doc_first_line": "Update attributes of a model parameter in a prior HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [
+        "class_id",
+        "class_name",
+        "clim",
+        "cmap",
+        "color",
+        "is_discrete"
+      ],
+      "signature": "(f_prior_h5, im=1, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate.sample_posterior_multiple_hypotheses": {
+      "aliases": [],
+      "doc_first_line": "Sample posterior models from multiple hypotheses.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_post_h5_arr, P_hypothesis=None)",
+      "source_available": true
+    },
+    "integrate.integrate.synthetic_case": {
+      "aliases": [],
+      "doc_first_line": "Generate synthetic geological models for different cases.",
+      "kind": "function",
+      "kwargs_keys": [
+        "dx",
+        "dz",
+        "rho",
+        "rho1_1",
+        "rho1_2",
+        "rho2_1",
+        "rho2_2",
+        "rho3",
+        "rho_1",
+        "rho_2",
+        "rho_3",
+        "showInfo",
+        "wedge_angle",
+        "x_max",
+        "x_range",
+        "z1",
+        "z_max",
+        "z_thick"
+      ],
+      "signature": "(case='Wedge', **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate.timing_compute": {
+      "aliases": [],
+      "doc_first_line": "Execute timing benchmark for INTEGRATE workflow components.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(N_arr=[], Nproc_arr=[], backend='numpy', NcpuForward=0, forward='ga-aem', device=None)",
+      "source_available": true
+    },
+    "integrate.integrate.timing_plot": {
+      "aliases": [],
+      "doc_first_line": "Generate comprehensive timing analysis plots from benchmark results.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_timing='', fontsize=16)",
+      "source_available": true
+    },
+    "integrate.integrate.use_parallel": {
+      "aliases": [],
+      "doc_first_line": "Determine if parallel processing can be used based on the environment.",
+      "kind": "function",
+      "kwargs_keys": [
+        "showInfo"
+      ],
+      "signature": "(**kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_borehole.Pobs_to_datagrid": {
+      "aliases": [],
+      "doc_first_line": "Convert point-based discrete probability observations to gridded data with distance-based weighting.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(P_obs, X, Y, f_data_h5, range_data=10, range_xyz=100, doPlot=False, range_data_nan_freq=0.8, range_data_i_use=None)",
+      "source_available": true
+    },
+    "integrate.integrate_borehole.compute_P_obs_discrete": {
+      "aliases": [
+        "Pobs_discrete_compute"
+      ],
+      "doc_first_line": "Compute discrete observation probability matrix from depth intervals and lithology observations.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(depth_top=None, depth_bottom=None, lithology_obs=None, z=None, class_id=None, lithology_prob=0.8, P_prior=None, W=None)",
+      "source_available": true
+    },
+    "integrate.integrate_borehole.get_weight_from_position": {
+      "aliases": [],
+      "doc_first_line": "Calculate weights based on distance and data similarity to a reference point.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_data_h5, x_well=0, y_well=0, i_ref=-1, range_xyz=400, range_data=2, useLog=True, doPlot=False, plFile=None, showInfo=0, range_data_nan_freq=0.8, range_data_i_use=None)",
+      "source_available": true
+    },
+    "integrate.integrate_borehole.prior_data_borehole": {
+      "aliases": [],
+      "doc_first_line": "Compute prior data for a single borehole and save to the prior HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [
+        "showInfo"
+      ],
+      "signature": "(f_prior_h5, im_prior, BH, parallel=False, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_borehole.prior_data_borehole_class_layer": {
+      "aliases": [],
+      "doc_first_line": "Compute layer-probability prior data for a borehole using identity mapping.",
+      "kind": "function",
+      "kwargs_keys": [
+        "showInfo"
+      ],
+      "signature": "(f_prior_h5, im_prior, BH, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_borehole.prior_data_borehole_class_mode": {
+      "aliases": [],
+      "doc_first_line": "Compute mode-class prior data for a borehole and save to prior HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [
+        "showInfo"
+      ],
+      "signature": "(f_prior_h5, im_prior, BH, parallel=False, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_borehole.rescale_P_obs_temperature": {
+      "aliases": [
+        "Pobs_rescale_temperature"
+      ],
+      "doc_first_line": "Rescale discrete observation probabilities by temperature and renormalize.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(P_obs, T=1.0)",
+      "source_available": true
+    },
+    "integrate.integrate_borehole.save_borehole_data": {
+      "aliases": [],
+      "doc_first_line": "Compute and save prior and observed data for a single borehole in one call.",
+      "kind": "function",
+      "kwargs_keys": [
+        "doPlot",
+        "im_prior",
+        "parallel",
+        "range_data_i_use",
+        "range_data_nan_freq",
+        "showInfo"
+      ],
+      "signature": "(f_prior_h5, f_data_h5, BH, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_borehole.welllog_compute_P_obs_class_mode": {
+      "aliases": [],
+      "doc_first_line": "Compute observation probability matrix from well log class observations by extracting mode class from prior models.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(M_lithology=None, depth_top=None, depth_bottom=None, lithology_obs=None, z=None, class_id=None, lithology_prob=0.8, W=None, parallel=False, Ncpu=-1, showInfo=1)",
+      "source_available": true
+    },
+    "integrate.integrate_io.check_data": {
+      "aliases": [],
+      "doc_first_line": "Validate and complete INTEGRATE data file structure.",
+      "kind": "function",
+      "kwargs_keys": [
+        "showInfo"
+      ],
+      "signature": "(f_data_h5='data.h5', **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_io.copy_hdf5_file": {
+      "aliases": [],
+      "doc_first_line": "Copy the contents of an HDF5 file to another HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [
+        "delay_after_close",
+        "showInfo"
+      ],
+      "signature": "(input_filename, output_filename, N=None, loadToMemory=True, compress=True, randomize=True, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_io.copy_prior": {
+      "aliases": [],
+      "doc_first_line": "Copy a PRIOR file, optionally subsetting the data.",
+      "kind": "function",
+      "kwargs_keys": [
+        "compress",
+        "delay_after_close",
+        "showInfo"
+      ],
+      "signature": "(input_filename, output_filename, idx=None, N_use=None, loadtomem=False, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_io.extract_feature_at_elevation": {
+      "aliases": [],
+      "doc_first_line": "Extract model parameter feature values at a specific elevation for all data points.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_post_h5, elevation, im=1, key='', iz=None, ic=None, iclass=None)",
+      "source_available": true
+    },
+    "integrate.integrate_io.filter_prior": {
+      "aliases": [],
+      "doc_first_line": "Filter prior realizations and write the result to a new HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [
+        "showInfo"
+      ],
+      "signature": "(f_prior_h5, index_use=None, *, type=None, id=1, f_prior_filtered_h5='', makeCopy=True, f_prior_out_h5=None, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_io.get_case_data": {
+      "aliases": [],
+      "doc_first_line": "Get case data for a specific case.",
+      "kind": "function",
+      "kwargs_keys": [
+        "showInfo"
+      ],
+      "signature": "(case='DAUGAARD', loadAll=False, loadType='', filelist=None, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_io.get_discrete_classes": {
+      "aliases": [],
+      "doc_first_line": "Get class IDs and class names for a discrete model parameter.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_h5, im=1)",
+      "source_available": true
+    },
+    "integrate.integrate_io.get_geometry": {
+      "aliases": [],
+      "doc_first_line": "Extract survey geometry data from HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_data_h5)",
+      "source_available": true
+    },
+    "integrate.integrate_io.get_gex_file_from_data": {
+      "aliases": [],
+      "doc_first_line": "Retrieves the 'gex' attribute from the specified HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_data_h5, id=1)",
+      "source_available": true
+    },
+    "integrate.integrate_io.get_number_of_data": {
+      "aliases": [],
+      "doc_first_line": "Get the number of data per location for datasets in an INTEGRATE data HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_data_h5, id=None, count_nan=False)",
+      "source_available": true
+    },
+    "integrate.integrate_io.get_number_of_datasets": {
+      "aliases": [],
+      "doc_first_line": "Get the number of datasets (D1, D2, D3, etc.) in an INTEGRATE data HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_data_h5, return_ids=False)",
+      "source_available": true
+    },
+    "integrate.integrate_io.gex_to_stm": {
+      "aliases": [],
+      "doc_first_line": "Convert GEX system configuration to STM files for electromagnetic modeling.",
+      "kind": "function",
+      "kwargs_keys": [
+        "showInfo"
+      ],
+      "signature": "(file_gex, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_io.hdf5_info": {
+      "aliases": [],
+      "doc_first_line": "Get and print comprehensive information about an HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_h5, verbose=True, load_data=False)",
+      "source_available": true
+    },
+    "integrate.integrate_io.hdf5_scan": {
+      "aliases": [],
+      "doc_first_line": "Scans an HDF5 file and prints information about datasets (including their size) and attributes.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(file_path)",
+      "source_available": true
+    },
+    "integrate.integrate_io.load_data": {
+      "aliases": [],
+      "doc_first_line": "Load observational electromagnetic data from HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [
+        "showInfo"
+      ],
+      "signature": "(f_data_h5, id_arr=[], ii=None, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_io.load_prior": {
+      "aliases": [],
+      "doc_first_line": "Load prior model parameters and data from HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_prior_h5, N_use=0, idx=[], Randomize=False, ii=None)",
+      "source_available": true
+    },
+    "integrate.integrate_io.load_prior_data": {
+      "aliases": [],
+      "doc_first_line": "Load forward-modeled data arrays from prior HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [
+        "showInfo"
+      ],
+      "signature": "(f_prior_h5, id_use=[], idx=[], N_use=0, Randomize=False, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_io.load_prior_model": {
+      "aliases": [],
+      "doc_first_line": "Load model parameter arrays from prior HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_prior_h5, im_use=[], idx=[], N_use=0, Randomize=False)",
+      "source_available": true
+    },
+    "integrate.integrate_io.merge_data": {
+      "aliases": [],
+      "doc_first_line": "Merge multiple data files into a single HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [
+        "showInfo"
+      ],
+      "signature": "(f_data, f_gex='', delta_line=0, f_data_merged_h5='', **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_io.merge_posterior": {
+      "aliases": [],
+      "doc_first_line": "Merge multiple posterior sampling results into unified datasets.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_post_h5_files, f_data_h5_files, f_post_merged_h5='', showInfo=0, ip_range_list=None, f_prior_merged_h5='')",
+      "source_available": true
+    },
+    "integrate.integrate_io.merge_prior": {
+      "aliases": [],
+      "doc_first_line": "Merge multiple prior model files into a single combined HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_prior_h5_files, f_prior_merged_h5='', shuffle=True, showInfo=0)",
+      "source_available": true
+    },
+    "integrate.integrate_io.post_to_csv": {
+      "aliases": [],
+      "doc_first_line": "Export posterior results to CSV format for GIS integration.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_post_h5='', Mstr='/M1')",
+      "source_available": true
+    },
+    "integrate.integrate_io.read_borehole": {
+      "aliases": [],
+      "doc_first_line": "Read one or more borehole dictionaries from a JSON file.",
+      "kind": "function",
+      "kwargs_keys": [
+        "showInfo"
+      ],
+      "signature": "(filename, **kwargs) -> Any",
+      "source_available": true
+    },
+    "integrate.integrate_io.read_gex": {
+      "aliases": [],
+      "doc_first_line": "Parse GEX (Geometry Exchange) file into structured dictionary.",
+      "kind": "function",
+      "kwargs_keys": [
+        "showInfo"
+      ],
+      "signature": "(file_gex, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_io.read_gex_workbench": {
+      "aliases": [],
+      "doc_first_line": "Parse Seequent Workbench GEX file into structured dictionary.",
+      "kind": "function",
+      "kwargs_keys": [
+        "showInfo"
+      ],
+      "signature": "(file_gex, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_io.read_usf": {
+      "aliases": [],
+      "doc_first_line": "Parse Universal Sounding Format (USF) electromagnetic data file.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(file_path: str) -> Dict[str, Any]",
+      "source_available": true
+    },
+    "integrate.integrate_io.read_usf_mul": {
+      "aliases": [],
+      "doc_first_line": "Read all USF files in a specified directory and return a list of USF data structures.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(directory: str = '.', ext: str = '.usf') -> List[Dict[str, Any]]",
+      "source_available": true
+    },
+    "integrate.integrate_io.save_data_gaussian": {
+      "aliases": [],
+      "doc_first_line": "Save observational data with Gaussian noise model to HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [
+        "f_gex",
+        "showInfo"
+      ],
+      "signature": "(D_obs, D_std=[], d_std=[], Cd=[], id=1, id_prior=None, i_use=None, is_log=0, f_data_h5='data.h5', UTMX=None, UTMY=None, LINE=None, ELEVATION=None, delete_if_exist=False, name=None, label=None, unit=None, compression=None, compression_opts=None, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_io.save_data_multinomial": {
+      "aliases": [],
+      "doc_first_line": "Save observed data to an HDF5 file in a specified group with a multinomial noise model.",
+      "kind": "function",
+      "kwargs_keys": [
+        "showInfo"
+      ],
+      "signature": "(D_obs, i_use=None, id=[], id_prior=None, f_data_h5='data.h5', name=None, label=None, unit=None, compression=None, compression_opts=None, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_io.save_prior_data": {
+      "aliases": [],
+      "doc_first_line": "Save forward-modeled data arrays to prior HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [
+        "Nfreq",
+        "Nhank",
+        "f5_forward",
+        "im",
+        "method",
+        "showInfo",
+        "type",
+        "with_noise"
+      ],
+      "signature": "(f_prior_h5, D_new, id=None, force_delete=False, compression='gzip', compression_opts=1, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_io.save_prior_model": {
+      "aliases": [],
+      "doc_first_line": "Save model parameter arrays to prior HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [
+        "class_id",
+        "class_name",
+        "clim",
+        "cmap",
+        "is_discrete",
+        "label",
+        "method",
+        "name",
+        "showInfo",
+        "unit",
+        "x"
+      ],
+      "signature": "(f_prior_h5, M_new, im=None, force_replace=False, delete_if_exist=False, compression='gzip', compression_opts=1, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_io.test_read_usf": {
+      "aliases": [],
+      "doc_first_line": "Test function to read a USF file and print some key values.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(file_path: str) -> None",
+      "source_available": true
+    },
+    "integrate.integrate_io.write_borehole": {
+      "aliases": [],
+      "doc_first_line": "Write one or more borehole dictionaries to a JSON file.",
+      "kind": "function",
+      "kwargs_keys": [
+        "showInfo"
+      ],
+      "signature": "(W, filename, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_io.write_data_gaussian": {
+      "aliases": [],
+      "doc_first_line": "[DEPRECATED] Use save_data_gaussian() instead.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(*args, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_io.write_data_multinomial": {
+      "aliases": [],
+      "doc_first_line": "[DEPRECATED] Use save_data_multinomial() instead.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(*args, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_io.write_stm_files": {
+      "aliases": [],
+      "doc_first_line": "Generate STM (System Transfer Matrix) files from GEX system configuration.",
+      "kind": "function",
+      "kwargs_keys": [
+        "DigitFreq",
+        "Ndig",
+        "Nfreq",
+        "Nhank",
+        "NumAbsHM",
+        "NumAbsLM",
+        "NumFreqHM",
+        "NumFreqLM",
+        "WindowWeightingScheme",
+        "file_gex",
+        "showInfo",
+        "stm_dir"
+      ],
+      "signature": "(GEX, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_io.xyz_to_h5": {
+      "aliases": [],
+      "doc_first_line": "Convert Aarhus Workbench XYZ export file(s) to an INTEGRATE HDF5 data file.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(file_xyz, file_gex, f_data_h5=None, i_lm_skip=None, i_hm_skip=None, nan_value=None, showInfo=0, disregardFullNan=True, data_obs=None, data_std=None, altitude=None, altitude_std=None, tx_altitude=None, tx_altitude_std=None, rx_altitude=None, rx_altitude_std=None, name=None, label=None, unit=None, data_scale=1.0)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.find_points_along_line_segments": {
+      "aliases": [],
+      "doc_first_line": "Find point indices that lie along or near specified line segments.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(X, Y, Xl, Yl, ID=None, tolerance=None, method='closest')",
+      "source_available": true
+    },
+    "integrate.integrate_plot.get_colormap_and_limits": {
+      "aliases": [],
+      "doc_first_line": "Return colormap and associated limits for different visualization types.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(cmap_type='default', custom_clim=None)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.h5_get_clim_cmap": {
+      "aliases": [],
+      "doc_first_line": "Retrieve color scale limits and colormap from prior model attributes.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_prior_h5, Mstr='/M1')",
+      "source_available": true
+    },
+    "integrate.integrate_plot.plot_T_EV": {
+      "aliases": [],
+      "doc_first_line": "Plot temperature and evidence field values from posterior sampling results.",
+      "kind": "function",
+      "kwargs_keys": [
+        "CHI2_max",
+        "CHI2_min",
+        "EV_max",
+        "EV_min",
+        "N_UNIQUE_max",
+        "N_UNIQUE_min",
+        "fontsize",
+        "plotPoints",
+        "plot_data_locations",
+        "s"
+      ],
+      "signature": "(f_post_h5, i1=1, i2=1000000000.0, T_min=1, T_max=100, pl='all', hardcopy=False, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.plot_boreholes": {
+      "aliases": [],
+      "doc_first_line": "Plot borehole data as 1-D lithology sticks, one subplot per borehole.",
+      "kind": "function",
+      "kwargs_keys": [
+        "depth_max",
+        "figsize",
+        "fontsize",
+        "i_start",
+        "name",
+        "showInfo",
+        "title"
+      ],
+      "signature": "(W, f_prior_h5=None, Mstr='/M2', hardcopy=False, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.plot_cumulative_probability_profile": {
+      "aliases": [],
+      "doc_first_line": "Plot the cumulative probability profile of different hypotheses.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(P_hypothesis, i1=0, i2=0, label=None, colors=None, hardcopy=True, name='cumulative_probability_profile')",
+      "source_available": true
+    },
+    "integrate.integrate_plot.plot_data": {
+      "aliases": [],
+      "doc_first_line": "Plot observational data from an HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [
+        "hardcopy",
+        "showInfo"
+      ],
+      "signature": "(f_data_h5, i_plot=[], Dkey=[], id=None, plType='imshow', uselog=True, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.plot_data_prior": {
+      "aliases": [],
+      "doc_first_line": "Compare observed data with prior model predictions.",
+      "kind": "function",
+      "kwargs_keys": [
+        "hardcopy"
+      ],
+      "signature": "(f_prior_data_h5, f_data_h5, nr=1000, id=1, id_data=None, d_str='d_obs', alpha=0.5, ylim=None, plot_type=['prior', 'data'], **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.plot_data_prior_post": {
+      "aliases": [],
+      "doc_first_line": "Compare prior predictions, posterior predictions, and observed data.",
+      "kind": "function",
+      "kwargs_keys": [
+        "fontsize",
+        "hardcopy",
+        "is_log",
+        "showInfo",
+        "title"
+      ],
+      "signature": "(f_post_h5, i_plot=-1, nr=200, id=0, ylim=None, Dkey=[], **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.plot_data_xy": {
+      "aliases": [],
+      "doc_first_line": "Create 2D spatial plot of actual data values from electromagnetic surveys.",
+      "kind": "function",
+      "kwargs_keys": [
+        "cmap",
+        "hardcopy",
+        "s"
+      ],
+      "signature": "(f_data_h5, Dkey='D1', data_key='d_obs', data_channel=0, uselog=False, clim=[], **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.plot_discrete_data_entropy": {
+      "aliases": [],
+      "doc_first_line": "Plot the pointwise entropy of one or more multinomial discrete data",
+      "kind": "function",
+      "kwargs_keys": [
+        "showInfo"
+      ],
+      "signature": "(f_data_h5, id_list=None, depth_reduce='min', **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.plot_feature_2d": {
+      "aliases": [],
+      "doc_first_line": "Create 2D spatial scatter plot of model parameter features.",
+      "kind": "function",
+      "kwargs_keys": [
+        "fontsize",
+        "marker",
+        "plotPoints",
+        "plotPoints_color",
+        "s",
+        "showInfo"
+      ],
+      "signature": "(f_post_h5, key='', i1=1, i2=1000000000.0, im=1, iz=0, elevation=None, ic=None, uselog=1, title=None, hardcopy=False, cmap=None, clim=None, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.plot_geometry": {
+      "aliases": [],
+      "doc_first_line": "Plot survey geometry data from INTEGRATE HDF5 files.",
+      "kind": "function",
+      "kwargs_keys": [
+        "cmap",
+        "markersize",
+        "s"
+      ],
+      "signature": "(f_data_h5, i1=0, i2=0, ii=array([], dtype=float64), pl='ELEVATION', hardcopy=False, ax=None, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.plot_post_stats": {
+      "aliases": [],
+      "doc_first_line": "Visualize posterior model parameter distributions and sample realizations.",
+      "kind": "function",
+      "kwargs_keys": [
+        "fontsize",
+        "hardcopy",
+        "title"
+      ],
+      "signature": "(f_post_h5, i_plot=0, Mkey=[], nr=100, use_log=None, showInfo=0, im=None, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.plot_posterior_cumulative_thickness": {
+      "aliases": [],
+      "doc_first_line": "Plot posterior cumulative thickness for specified categories.",
+      "kind": "function",
+      "kwargs_keys": [
+        "hardcopy",
+        "s"
+      ],
+      "signature": "(f_post_h5, im=2, icat=[0], property='median', usePrior=False, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.plot_prior_stats": {
+      "aliases": [],
+      "doc_first_line": "Visualize prior model parameter distributions and sample realizations.",
+      "kind": "function",
+      "kwargs_keys": [
+        "fontsize",
+        "hardcopy",
+        "title"
+      ],
+      "signature": "(f_prior_h5, Mkey=[], nr=100, use_log=None, showInfo=0, im=None, panels=('hist', 'stats', 'reals'), **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.plot_profile": {
+      "aliases": [],
+      "doc_first_line": "Plot 1D profiles from posterior sampling results.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_post_h5, i1=1, i2=1000000000.0, ii=array([], dtype=float64), im=0, xaxis='index', gap_threshold=None, panels=None, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.plot_profile_continuous": {
+      "aliases": [],
+      "doc_first_line": "Create vertical profile plots for continuous model parameters.",
+      "kind": "function",
+      "kwargs_keys": [
+        "BHOLES",
+        "alpha",
+        "bhole_alpha",
+        "bhole_im",
+        "bhole_label",
+        "bhole_max_dist",
+        "bhole_width",
+        "clim",
+        "cmap",
+        "f_png",
+        "fontsize",
+        "hardcopy",
+        "i_plot_realization",
+        "key",
+        "logstd_max",
+        "logstd_min",
+        "plot_kl",
+        "plot_prior",
+        "seed",
+        "showInfo",
+        "show_n_unique",
+        "std_max",
+        "std_min",
+        "title",
+        "txt"
+      ],
+      "signature": "(f_post_h5, i1=1, i2=1000000000.0, ii=array([], dtype=float64), im=1, xaxis='index', gap_threshold=None, panels=None, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.plot_profile_discrete": {
+      "aliases": [],
+      "doc_first_line": "Create vertical profile plots for discrete categorical model parameters.",
+      "kind": "function",
+      "kwargs_keys": [
+        "BHOLES",
+        "alpha",
+        "bhole_alpha",
+        "bhole_im",
+        "bhole_label",
+        "bhole_max_dist",
+        "bhole_width",
+        "clim",
+        "entropy_max",
+        "entropy_min",
+        "f_png",
+        "fontsize",
+        "hardcopy",
+        "i_plot_realization",
+        "plot_kl",
+        "plot_prior",
+        "seed",
+        "showInfo",
+        "show_n_unique",
+        "title",
+        "txt"
+      ],
+      "signature": "(f_post_h5, i1=1, i2=1000000000.0, ii=array([], dtype=float64), im=1, xaxis='index', gap_threshold=None, panels=None, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.plot_voronoi_cells": {
+      "aliases": [],
+      "doc_first_line": "Plot the Voronoi cells of a region returned by :func:`find_coherent_area`.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(AREA, P=None, ax=None, cmap='hot_r', vmin=None, vmax=None, show_edge_affected=True, show_boundary=True, hardcopy=False)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.plot_xy": {
+      "aliases": [],
+      "doc_first_line": "Core 2D scatter map: plot any array of values at survey (X, Y) locations.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(values, X=None, Y=None, f_data_h5=None, f_post_h5=None, im=None, f_prior_h5=None, cmap=None, clim=None, norm=None, uselog=False, title=None, colorbar=True, colorbar_label=None, colorbar_ticks=None, colorbar_ticklabels=None, colorbar_invert=False, ax=None, s=5, hardcopy=False, plotPoints=False, plotPoints_color='0.7', plotPoints_marker='.', plotPoints_size=None, plotPoints_alpha=0.6, fontsize=None, xlabel='X (m)', ylabel='Y (m)', **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.setup_matplotlib_backend": {
+      "aliases": [],
+      "doc_first_line": "Configure matplotlib to use an interactive backend if available.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "()",
+      "source_available": true
+    },
+    "integrate.integrate_query.cells_to_polygon": {
+      "aliases": [],
+      "doc_first_line": "Union of the masked Voronoi cells -> a single shapely Polygon (largest part).",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(cells, mask)",
+      "source_available": true
+    },
+    "integrate.integrate_query.find_coherent_area": {
+      "aliases": [],
+      "doc_first_line": "Grow one coherent high-probability area and return its indices + polygon.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(X, Y, P, p_min, X_center=None, Y_center=None, max_area_m2=None, seed_index=None, xy=None, hull_ratio=0.1, edge_buffer=None, cell_area_k=6.0, elong_max=4.0)",
+      "source_available": true
+    },
+    "integrate.integrate_query.flag_edge_cells": {
+      "aliases": [],
+      "doc_first_line": "Boolean `good` mask -- False for edge-affected soundings on the sparse survey rim.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(X, Y, vor, cells, boundary, edge_buffer=None, k=6.0, elong_max=None)",
+      "source_available": true
+    },
+    "integrate.integrate_query.get_prior_model_info": {
+      "aliases": [],
+      "doc_first_line": "Return metadata for prior model im.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_prior_h5, im)",
+      "source_available": true
+    },
+    "integrate.integrate_query.grow_connected_region": {
+      "aliases": [],
+      "doc_first_line": "Grow one connected high-probability region outward from a seed sounding.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(P, neighbors, cell_area, p_min, max_area_m2=None, seed=None)",
+      "source_available": true
+    },
+    "integrate.integrate_query.load_query": {
+      "aliases": [],
+      "doc_first_line": "Load a query dict from a JSON file.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(path)",
+      "source_available": true
+    },
+    "integrate.integrate_query.prior_describe": {
+      "aliases": [],
+      "doc_first_line": "Print a human-readable summary of all models in a prior HDF5 file.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_prior_h5)",
+      "source_available": true
+    },
+    "integrate.integrate_query.query": {
+      "aliases": [],
+      "doc_first_line": "Dispatcher: route to query_probability() or query_percentile() based on query_dict.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_post_h5, query_dict)",
+      "source_available": true
+    },
+    "integrate.integrate_query.query_from_text": {
+      "aliases": [],
+      "doc_first_line": "Translate a natural-language query into a query dict using an LLM.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(text, f_prior_h5, model='anthropic/claude-sonnet-4-6', api_key=None, max_tokens=4096, verbose=False, system_prompt=None)",
+      "source_available": true
+    },
+    "integrate.integrate_query.query_percentile": {
+      "aliases": [],
+      "doc_first_line": "Compute per-data-point percentiles of a metric over posterior realizations.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_post_h5, query_dict)",
+      "source_available": true
+    },
+    "integrate.integrate_query.query_percentile_plot": {
+      "aliases": [],
+      "doc_first_line": "Plot one probability map per requested percentile as side-by-side subplots.",
+      "kind": "function",
+      "kwargs_keys": [
+        "clim",
+        "cmap"
+      ],
+      "signature": "(percentile_values, meta, query_text=None, interpretation=None, text_panel=False, hardcopy=False, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_query.query_plot": {
+      "aliases": [],
+      "doc_first_line": "Plot query results and optionally detailed model visualization for a data point.",
+      "kind": "function",
+      "kwargs_keys": [
+        "clim",
+        "cmap",
+        "colorbar",
+        "colorbar_label",
+        "plotPoints",
+        "s"
+      ],
+      "signature": "(P, meta, ip=None, query_dict=None, f_prior_h5=None, f_post_h5=None, title=None, query_text=None, interpretation=None, text_panel=False, hardcopy=False, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_query.query_probability": {
+      "aliases": [],
+      "doc_first_line": "Compute per-data-point probability that posterior realizations satisfy a query.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_post_h5, query_dict)",
+      "source_available": true
+    },
+    "integrate.integrate_query.query_test_llm": {
+      "aliases": [],
+      "doc_first_line": "Test whether a given LLM model and API key are working correctly.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(model='anthropic/claude-sonnet-4-6', api_key=None, verbose=1)",
+      "source_available": true
+    },
+    "integrate.integrate_query.region_volumes": {
+      "aliases": [],
+      "doc_first_line": "Volume at each percentile, summed over an area's soundings.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(pct, area)",
+      "source_available": true
+    },
+    "integrate.integrate_query.save_query": {
+      "aliases": [],
+      "doc_first_line": "Save a query dict to a JSON file.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(query, path)",
+      "source_available": true
+    },
+    "integrate.integrate_query.title_from_json": {
+      "aliases": [],
+      "doc_first_line": "Return a plain-language description of what a query JSON dict will do.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(file_json, f_prior_h5=None, model='anthropic/claude-sonnet-4-6', api_key=None, showInfo=1)",
+      "source_available": true
+    },
+    "integrate.integrate_query.voronoi_cells_ordered": {
+      "aliases": [],
+      "doc_first_line": "Per-sounding Voronoi cell polygons, in input order, clipped to `boundary`.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(X, Y, boundary)",
+      "source_available": true
+    },
+    "integrate.integrate_query.voronoi_graph": {
+      "aliases": [],
+      "doc_first_line": "(vor, neighbors): scipy Voronoi object + neighbour-index lists (cells sharing an edge).",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(X, Y)",
+      "source_available": true
+    },
+    "integrate.integrate_rejection.cleanup_shared_memory": {
+      "aliases": [],
+      "doc_first_line": "Clean up shared memory segments.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(shm_objects)",
+      "source_available": true
+    },
+    "integrate.integrate_rejection.compute_hypothesis_probability": {
+      "aliases": [],
+      "doc_first_line": "Compute hypothesis probabilities from evidence values in posterior files.",
+      "kind": "function",
+      "kwargs_keys": [
+        "showInfo"
+      ],
+      "signature": "(f_post_h5_list, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_rejection.create_shared_memory": {
+      "aliases": [],
+      "doc_first_line": "Create shared memory segments for arrays.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(arrays)",
+      "source_available": true
+    },
+    "integrate.integrate_rejection.integrate_posterior_chunk": {
+      "aliases": [],
+      "doc_first_line": "Process a single chunk of data points for parallel rejection sampling.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(args)",
+      "source_available": true
+    },
+    "integrate.integrate_rejection.integrate_posterior_main": {
+      "aliases": [],
+      "doc_first_line": "Coordinate parallel processing of posterior sampling across multiple chunks.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(ip_chunks, D, DATA, idx, N_use, id_use, autoT, T_base, nr, Ncpu, use_N_best, T_N_above=10, T_P_acc_level=0.2, normalize_likelihood=True, progress_callback=None)",
+      "source_available": true
+    },
+    "integrate.integrate_rejection.integrate_rejection": {
+      "aliases": [],
+      "doc_first_line": "Perform probabilistic inversion using rejection sampling.",
+      "kind": "function",
+      "kwargs_keys": [
+        "N_chunks",
+        "N_cpu",
+        "Nbatch",
+        "Nproc",
+        "normalize_likelihood",
+        "post_dir",
+        "showInfo",
+        "updatePostStat"
+      ],
+      "signature": "(f_prior_h5='prior.h5', f_data_h5='DAUGAAD_AVG_inout.h5', f_post_h5='', N_use=100000000000, id_use=[], id_prior=None, ip_range=[], nr=1000, autoT=1, T_base=1, Nchunks=0, Ncpu=0, parallel=True, use_N_best=0, T_N_above=None, T_P_acc_level=None, progress_callback=None, console_progress=None, backend=None, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_rejection.integrate_rejection_range": {
+      "aliases": [],
+      "doc_first_line": "Perform rejection sampling for a specific range of data points.",
+      "kind": "function",
+      "kwargs_keys": [
+        "console_progress",
+        "normalize_likelihood",
+        "showInfo",
+        "useRandomData",
+        "use_N_best"
+      ],
+      "signature": "(D, DATA, idx=[], N_use=None, id_use=[], ip_range=[], nr=1000, autoT=1, T_base=1, T_N_above=10, T_P_acc_level=0.2, progress_callback=None, **kwargs)",
+      "source_available": true
+    },
+    "integrate.integrate_rejection.likelihood_gaussian_diagonal": {
+      "aliases": [],
+      "doc_first_line": "Compute the Gaussian likelihood for a diagonal covariance matrix.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(D, d_obs, d_std, N_app=0, normalize=False, log_norm_const=None, return_norm_const=False)",
+      "source_available": true
+    },
+    "integrate.integrate_rejection.likelihood_gaussian_diagonal_old": {
+      "aliases": [],
+      "doc_first_line": "Compute the Gaussian likelihood for a diagonal covariance matrix (original version).",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(D, d_obs, d_std, N_app=0)",
+      "source_available": true
+    },
+    "integrate.integrate_rejection.likelihood_gaussian_full": {
+      "aliases": [],
+      "doc_first_line": "Calculate the Gaussian likelihood with full covariance matrix.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(D, d_obs, Cd, N_app=0, checkNaN=True, useVectorized=True, normalize=False, log_det_Cd=None, return_norm_const=False)",
+      "source_available": true
+    },
+    "integrate.integrate_rejection.likelihood_multinomial": {
+      "aliases": [],
+      "doc_first_line": "Calculate log-likelihood of multinomial distribution for discrete data.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(D, P_obs, class_id=None, class_is_idx=False, entropyFilter=False, entropyThreshold=0.99)",
+      "source_available": true
+    },
+    "integrate.integrate_rejection.likelihood_multinomial_old": {
+      "aliases": [],
+      "doc_first_line": "Calculate log-likelihood of multinomial distribution for discrete data (old loop-based version).",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(D, P_obs, class_id=None, class_is_idx=False, entropyFilter=False, entropyThreshold=0.99)",
+      "source_available": true
+    },
+    "integrate.integrate_rejection.reconstruct_shared_arrays": {
+      "aliases": [],
+      "doc_first_line": "Reconstruct arrays from shared memory references.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(shared_memory_refs)",
+      "source_available": true
+    },
+    "integrate.integrate_rejection.select_subset_for_inversion": {
+      "aliases": [],
+      "doc_first_line": "Select a subset of indices for inversion based on the sum of squared residuals.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(dd, N_app)",
+      "source_available": true
+    },
+    "integrate.simpeg_forward.forward_simpeg": {
+      "aliases": [],
+      "doc_first_line": "Forward TDEM response of layered models with SimPEG.",
+      "kind": "function",
+      "kwargs_keys": [
+        "Nproc",
+        "apply_filters"
+      ],
+      "signature": "(M=array([], dtype=float64), thickness=array([], dtype=float64), file_gex=None, GEX=None, tx_height=array([], dtype=float64), altitude_bin_width=1.0, is_log=False, doCompress=True, gate_integration='bfield', gate_quad=5, hankel_filter='key_101_2009', time_filter='key_81_2009', n_points_per_path=2, parallel=True, Ncpu=0, showInfo=0, showtime=False, progress_callback=None, **kwargs)",
+      "source_available": true
+    },
+    "integrate.simpeg_forward.prior_data_simpeg": {
+      "aliases": [],
+      "doc_first_line": "Generate prior data ``/D{id}`` with the SimPEG forward backend.",
+      "kind": "function",
+      "kwargs_keys": [
+        "progress_callback",
+        "showInfo"
+      ],
+      "signature": "(f_prior_h5, file_gex=None, N=0, doMakePriorCopy=True, im=1, id=1, im_height=0, is_log=False, altitude_bin_width=1.0, doCompress=True, gate_integration='bfield', gate_quad=5, hankel_filter='key_101_2009', time_filter='key_81_2009', n_points_per_path=2, parallel=True, Ncpu=0, force_replace=False, f_prior_data_h5='', randomize=True, **kwargs)",
+      "source_available": true
+    },
+    "integrate.sr2_gex.gex_apply_sr2": {
+      "aliases": [],
+      "doc_first_line": "Write a GEX in which the system response is folded into the waveform.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(file_gex, file_sr2, file_out=None, tol=1e-05, disable_filters=True, pad_half_cycle=True, showInfo=0)",
+      "source_available": true
+    },
+    "integrate.sr2_gex.sr2_effective_current": {
+      "aliases": [],
+      "doc_first_line": "Piecewise-linear unit current equivalent to a system response.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(time, dsrdt, tol=1e-05, tail_tol=0.0001)",
+      "source_available": true
+    }
+  }
+}

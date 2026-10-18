@@ -26,6 +26,10 @@ that older release and then fail in confusing ways.
   instead of the local path. The mechanism is decided in the CI task. Note that
   `[tool.uv.sources]` takes precedence over a plain git requirement, so CI has to disable sources
   (for example `uv sync --no-sources`) or otherwise override them.
+
+  Update 2026-10-18: the authoritative pin (SHA, HTTPS remote, branch) lives in
+  `docs/parity/UPSTREAM.md`. It was bumped from `c0715a8…` to
+  `0b5e6bffa73bc6198938852d5c6cbf816fcc2a28` because upstream `ui` moved.
 - `uv.lock` is not committed. It embeds the relative path source (which does not exist in CI) and is
   over 1 MB.
 
