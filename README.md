@@ -11,6 +11,8 @@ API, a CLI and exported Python.
 
 Status: **pre-alpha**. Nothing here is usable yet.
 
+Local development needs a sibling checkout of `integrate_module` at `../integrate_module`.
+
 - Working agreement for contributors and AI agents: [AGENT.md](AGENT.md)
 - Plan and architecture: [docs/PLAN.md](docs/PLAN.md)
 - Architecture decisions: [docs/decisions/](docs/decisions/)

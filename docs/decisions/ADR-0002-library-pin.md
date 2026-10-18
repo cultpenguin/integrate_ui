@@ -20,10 +20,12 @@ that older release and then fail in confusing ways.
   ```
 
   uv accepted this combination of a version constraint and a path source without any workaround.
-- Reproducible builds and CI pin the upstream commit by SHA, recorded in
-  `docs/parity/UPSTREAM.md`: `c0715a81842ed3d06bad31e9b83385d7d880242c` (branch `ui`, remote
-  `git@github.com:AUProbGeo/integrate_module.git`). CI installs the library from that git URL
-  instead of the local path.
+- The upstream commit is pinned by SHA, recorded in `docs/parity/UPSTREAM.md`:
+  `c0715a81842ed3d06bad31e9b83385d7d880242c` (branch `ui`, remote
+  `git@github.com:AUProbGeo/integrate_module.git`). CI will install the library from that git URL
+  instead of the local path. The mechanism is decided in the CI task. Note that
+  `[tool.uv.sources]` takes precedence over a plain git requirement, so CI has to disable sources
+  (for example `uv sync --no-sources`) or otherwise override them.
 - `uv.lock` is not committed. It embeds the relative path source (which does not exist in CI) and is
   over 1 MB.
 
@@ -40,8 +42,13 @@ development, and CI can switch from the git URL to the released version.
 
 ## Consequences
 
-- A fresh clone without `../integrate_module` fails at `uv sync` with a clear message. Developers
-  must check out the library next to this repository, or use the git URL pin.
+- A fresh clone without `../integrate_module` fails at `uv sync` with
+  `error: Distribution not found at: file:///.../integrate_module`. Developers must check out the
+  library next to this repository (at `../integrate_module`), or use the git URL pin.
+- Only `integrate_module` is pinned (by SHA). With no lock file, the roughly 212 transitive
+  dependencies (jax and others) re-resolve on every `uv sync` and in CI, so builds are not fully
+  reproducible. Revisit when `integrate_module` 1.0.0 is on PyPI, or when we generate a CI-only
+  lock file without the relative path source.
 - The local checkout can be ahead of the pinned SHA. The parity scan, not the dev environment, is
   the source of truth for what upstream looked like at the pin.
 - Bumping the library is an explicit, reviewed step with a parity diff, not a side effect of
