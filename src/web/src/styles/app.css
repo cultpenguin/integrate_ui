@@ -1,1 +1,49 @@
 /* Application styles: var(--...) design tokens only; no literal colors or fonts. */
+
+:root {
+  color-scheme: light dark;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: var(--size-text-md);
+  line-height: 1.5;
+}
+
+.app {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-4);
+}
+
+.app-title {
+  margin: 0 0 var(--space-4);
+  font-size: var(--size-text-xl);
+  font-weight: 600;
+}
+
+.app-status {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: var(--size-text-md);
+}
+
+.app-status--unavailable {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
