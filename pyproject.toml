@@ -1,0 +1,41 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "integrate-ui"
+version = "0.0.0"
+description = "A project-centric workbench UI for the INTEGRATE probabilistic inversion library"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Thomas Mejer Hansen and INTEGRATE Working Group" }]
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "pydantic>=2",
+    "integrate_module>=1.0.0",
+]
+
+[project.scripts]
+integrate-ui = "integrate_ui.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "httpx",
+    "ruff",
+    "pyyaml",
+]
+
+[tool.uv.sources]
+integrate_module = { path = "../integrate_module", editable = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/backend/integrate_ui"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100

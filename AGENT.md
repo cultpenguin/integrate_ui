@@ -113,8 +113,8 @@ array accessors, cancel hooks).
 ```bash
 uv sync                               # Python >= 3.11 env
 uv run integrate-ui serve             # backend + built web app
-pnpm --dir src/web dev                # web dev server (proxy to backend)
-uv run pytest ; pnpm --dir src/web test ; pnpm --dir src/web e2e
+npm --prefix src/web run dev          # web dev server (proxy to backend)
+uv run pytest ; npm --prefix src/web run test ; npm --prefix src/web run e2e
 uv run python tools/parity_scan.py
 ```
 
