@@ -1,0 +1,16 @@
+import { cleanup } from "@testing-library/react";
+import { afterEach } from "vitest";
+
+// Browsers resolve relative request URLs against the document; Node's Request (what jsdom tests
+// see) rejects them. Emulate the browser so the real client, bound to "/", can be exercised.
+const NodeRequest = globalThis.Request;
+
+class DocumentRelativeRequest extends NodeRequest {
+  constructor(input: RequestInfo | URL, init?: RequestInit) {
+    super(typeof input === "string" ? new URL(input, globalThis.location.href).href : input, init);
+  }
+}
+
+globalThis.Request = DocumentRelativeRequest;
+
+afterEach(cleanup);
