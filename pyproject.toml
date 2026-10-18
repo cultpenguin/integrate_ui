@@ -36,6 +36,7 @@ packages = ["src/backend/integrate_ui"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 
 [tool.ruff]
 line-length = 100

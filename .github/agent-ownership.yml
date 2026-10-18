@@ -1,0 +1,56 @@
+# Path ownership per agent role (AGENT.md section 4). Enforced by tools/check_ownership.py in CI.
+#
+# Patterns: "**" matches any depth, "*" matches within one path segment. A leading "!" negates.
+# The LAST matching pattern wins; a path that matches no pattern is not allowed.
+roles:
+  orchestrator:
+    - AGENT.md
+    - CLAUDE.md
+    - LICENSE
+    - .python-version
+    - docs/PLAN.md
+    - docs/ROADMAP.md
+    - docs/STATUS.md
+    - docs/decisions/**
+    - docs/superpowers/**
+    - .claude/**
+    - .github/agent-ownership.yml
+    - pyproject.toml
+    - uv.lock
+    - .gitignore
+    - spikes/**
+  ux-architect:
+    - docs/design/**
+    - tools/gen_design.py
+    - src/web/src/styles/tokens.css
+  parity-scout:
+    - docs/parity/**
+    - tools/parity_scan.py
+  core-dev:
+    - tools/**
+    - "!tools/parity_scan.py"
+    - "!tools/gen_design.py"
+    - src/backend/**
+    - tests/*.py
+    - tests/backend/**
+    - tests/tools/**
+    - src/web/src/api/generated/**
+    - src/web/openapi.json
+  web-dev:
+    - src/web/**
+    - "!src/web/src/viz/**"
+    - "!src/web/src/api/generated/**"
+    - "!src/web/src/styles/tokens.css"
+    - tests/web/**
+  viz-dev:
+    - src/web/src/viz/**
+  desktop-dev:
+    - src/desktop/**
+  qa:
+    - tests/e2e/**
+    - tests/golden/**
+    - .github/workflows/**
+  reviewer: []
+  docs-writer:
+    - README.md
+    - docs/user/**
