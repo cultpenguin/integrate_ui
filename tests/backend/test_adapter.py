@@ -9,10 +9,25 @@ import pytest
 from integrate_ui.adapter.library import library_info
 
 
-def test_import_is_lazy():
-    code = "import integrate_ui.adapter, sys; assert 'integrate' not in sys.modules"
+@pytest.mark.parametrize(
+    "module",
+    [
+        "integrate_ui.adapter",
+        "integrate_ui.adapter.library",
+        "integrate_ui.api.app",
+        "integrate_ui.cli",
+    ],
+)
+def test_import_is_lazy(module: str):
+    code = (
+        f"import {module}, sys; "
+        "assert 'integrate' not in sys.modules, 'integrate was imported eagerly'"
+    )
     result = subprocess.run(
-        [sys.executable, "-c", code], check=False, capture_output=True, text=True
+        [sys.executable, "-I", "-c", code],
+        check=False,
+        capture_output=True,
+        text=True,
     )
     assert result.returncode == 0, result.stderr
 
