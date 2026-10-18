@@ -1,0 +1,123 @@
+# Weekly parity scan: diff the public API of upstream `integrate_module` (its `ui` branch HEAD, not
+# the pinned SHA) against the committed baseline docs/parity/api_snapshot.json, and open one issue
+# when the API changed.
+#
+# STATUS: this workflow has not run yet. It cannot run until the repository has a remote with
+# GitHub Actions enabled. What was exercised locally:
+#   - tests/tools/test_workflows.py asserts the YAML structure, permissions and action pins, and
+#     executes the scan step under bash against stub `uv` and `gh` programs for every exit code of
+#     parity_scan.py (0, 1 with and without a diff, 2 and other failures), an existing open issue, a
+#     failing label creation, a failing issue listing and an oversized diff;
+#   - by hand, in a scratch copy of the repository: the pin step, the shallow clone of the upstream
+#     branch next to the checkout, `uv sync` and the scan step with the real `uv` and the real
+#     scanner (stub `gh` only), for no API changes, for a changed snapshot and for a broken snapshot.
+# Not exercised: the GitHub-hosted runner, a real `gh issue create` and `gh label create` with the
+# workflow token, and the cron trigger.
+#
+# Exit codes of `tools/parity_scan.py diff` (docs in the script): 0 no API changes (nothing to do),
+# 1 API changes (open an issue), 2 any failure (fail the job and never open an issue).
+name: parity-weekly
+
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - name: Read and validate the upstream pin
+        run: |
+          set -euo pipefail
+          pin() { sed -n "s/^$1=\([^[:space:]]*\)\$/\1/p" docs/parity/UPSTREAM.md | head -n 1; }
+          sha=$(pin UPSTREAM_SHA)
+          remote=$(pin UPSTREAM_REMOTE)
+          branch=$(pin UPSTREAM_BRANCH)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::UPSTREAM_SHA in docs/parity/UPSTREAM.md must be exactly 40 lowercase hex characters"
+            exit 1
+          }
+          [[ "$remote" =~ ^https://[A-Za-z0-9._/-]+$ ]] || {
+            echo "::error::UPSTREAM_REMOTE in docs/parity/UPSTREAM.md must be a plain https URL"
+            exit 1
+          }
+          [[ "$branch" =~ ^[A-Za-z0-9._/-]+$ ]] || {
+            echo "::error::UPSTREAM_BRANCH in docs/parity/UPSTREAM.md must be a plain branch name"
+            exit 1
+          }
+          printf 'UPSTREAM_SHA=%s\nUPSTREAM_REMOTE=%s\nUPSTREAM_BRANCH=%s\n' \
+            "$sha" "$remote" "$branch" >> "$GITHUB_ENV"
+      - name: Clone the upstream branch next to the repository
+        # pyproject.toml's path source is ../integrate_module, so the library and its gallery and
+        # CLI scripts resolve from this checkout. A plain clone does not fetch submodules.
+        run: |
+          set -euo pipefail
+          library="$GITHUB_WORKSPACE/../integrate_module"
+          git clone --depth 1 --branch "$UPSTREAM_BRANCH" -- "$UPSTREAM_REMOTE" "$library"
+          echo "UPSTREAM_HEAD=$(git -C "$library" rev-parse HEAD)" >> "$GITHUB_ENV"
+      - run: uv sync
+      - name: Diff the upstream API against the committed snapshot and report changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          diff_out="$RUNNER_TEMP/parity-diff.txt"
+          error_out="$RUNNER_TEMP/parity-error.txt"
+          code=0
+          PYTHONDONTWRITEBYTECODE=1 uv run python tools/parity_scan.py diff \
+            --against docs/parity/api_snapshot.json >"$diff_out" 2>"$error_out" || code=$?
+          cat "$diff_out"
+          cat "$error_out" >&2
+          case "$code" in
+            0)
+              echo "No API changes upstream at $UPSTREAM_HEAD."
+              exit 0
+              ;;
+            1)
+              # Exit 1 means "API changes" only when the scanner printed them; `uv run` can also exit 1.
+              if ! grep -Eq '^[-+~] ' "$diff_out"; then
+                echo "::error::exit code 1 without a changed symbol on stdout; treating it as a failure"
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error::parity_scan.py failed (exit code $code); no issue opened"
+              exit "$code"
+              ;;
+          esac
+          title="parity: upstream ${UPSTREAM_HEAD:0:7} API changes"
+          open_titles=$(gh issue list --state open --limit 1000 --json title --jq '.[].title')
+          if grep -Fxq -- "$title" <<<"$open_titles"; then
+            echo "An open issue titled '$title' already exists; not opening another."
+            exit 0
+          fi
+          max_bytes=50000
+          body="$RUNNER_TEMP/parity-issue.md"
+          # shellcheck disable=SC2016  # the backticks are Markdown, not command substitution
+          {
+            printf 'Upstream `%s` is at `%s`. Its public API differs from the committed baseline `docs/parity/api_snapshot.json`, scanned at the pinned `%s`.\n\n' \
+              "$UPSTREAM_BRANCH" "$UPSTREAM_HEAD" "$UPSTREAM_SHA"
+            printf 'Markers: `+` added, `-` removed, `~` changed.\n\n'
+            printf '~~~text\n'
+            head -c "$max_bytes" "$diff_out"
+            printf '\n~~~\n'
+            if [ "$(wc -c <"$diff_out")" -gt "$max_bytes" ]; then
+              printf '\n(Output truncated to %s bytes; run the diff locally for the full list.)\n' "$max_bytes"
+            fi
+          } >"$body"
+          gh label create parity --description "Upstream integrate_module API changes to review" \
+            --color 1D76DB >/dev/null 2>&1 || true
+          gh issue create --title "$title" --body-file "$body" --label parity

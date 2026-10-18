@@ -1,0 +1,170 @@
+# CI: backend (lint + tests), web (generated types, typecheck, tests, build) and the repo guards.
+#
+# STATUS: these workflows have not run yet. They cannot run until the repository has a remote with
+# GitHub Actions enabled. What was exercised locally (see tests/tools/test_workflows.py and
+# docs/decisions/ADR-0002-library-pin.md):
+#   - the YAML structure, permissions, action pins and the absence of untrusted context in `run:`
+#     scripts are asserted by the tests;
+#   - the pin-reading step is executed under bash by the tests against good and hostile
+#     docs/parity/UPSTREAM.md files;
+#   - the install sequence (`uv add --no-sync` + `uv sync` with the library from git at the pinned
+#     SHA), the installed-library assertion, ruff, pytest, the guards and every web command were run
+#     by hand in a fresh clone of this repository without a sibling ../integrate_module checkout.
+# Not exercised: the GitHub-hosted runner itself (actions/checkout, setup-uv, setup-node), the
+# pull_request checkout layout that check_ownership relies on, and the concurrency group.
+#
+# The upstream library is installed from git at the SHA in docs/parity/UPSTREAM.md, never from PyPI:
+# 1.0.0 is unreleased there and PyPI only has the older 0.99.9.1. The pin lives in that file only;
+# the workflow reads it and validates it before use. pyproject.toml has a path source
+# (../integrate_module) that exists only on the owner's machine and takes precedence over a plain git
+# requirement, so CI rewrites it in the ephemeral checkout with `uv add`; nothing is committed.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - name: Read and validate the upstream pin
+        run: |
+          set -euo pipefail
+          pin() { sed -n "s/^$1=\([^[:space:]]*\)\$/\1/p" docs/parity/UPSTREAM.md | head -n 1; }
+          sha=$(pin UPSTREAM_SHA)
+          remote=$(pin UPSTREAM_REMOTE)
+          branch=$(pin UPSTREAM_BRANCH)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::UPSTREAM_SHA in docs/parity/UPSTREAM.md must be exactly 40 lowercase hex characters"
+            exit 1
+          }
+          [[ "$remote" =~ ^https://[A-Za-z0-9._/-]+$ ]] || {
+            echo "::error::UPSTREAM_REMOTE in docs/parity/UPSTREAM.md must be a plain https URL"
+            exit 1
+          }
+          [[ "$branch" =~ ^[A-Za-z0-9._/-]+$ ]] || {
+            echo "::error::UPSTREAM_BRANCH in docs/parity/UPSTREAM.md must be a plain branch name"
+            exit 1
+          }
+          printf 'UPSTREAM_SHA=%s\nUPSTREAM_REMOTE=%s\nUPSTREAM_BRANCH=%s\n' \
+            "$sha" "$remote" "$branch" >> "$GITHUB_ENV"
+      - name: Install the project with the library from git at the pinned SHA
+        env:
+          # uv fetches the library with `git submodule update --init`, which fails on the upstream
+          # repository (scripts/ga-aem is a gitlink without a .gitmodules entry and `experimental`
+          # has an ssh URL). The library needs no submodule, so mark none as active: the call
+          # becomes a no-op. The commit that gets installed is still the pinned SHA.
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: submodule.active
+          GIT_CONFIG_VALUE_0: ":(exclude)*"
+        run: |
+          uv add --no-sync "integrate_module @ git+${UPSTREAM_REMOTE}@${UPSTREAM_SHA}"
+          uv sync
+      - name: Assert the installed library is 1.0.0 at the pinned commit
+        run: |
+          uv run python - <<'PY'
+          import json
+          import os
+          from importlib.metadata import distribution
+
+          pinned = os.environ["UPSTREAM_SHA"]
+          dist = distribution("integrate-module")
+          direct_url = json.loads(dist.read_text("direct_url.json") or "{}")
+          commit = direct_url.get("vcs_info", {}).get("commit_id")
+          if dist.version != "1.0.0":
+              raise SystemExit(f"integrate-module {dist.version} is installed, expected 1.0.0")
+          if commit != pinned:
+              raise SystemExit(f"integrate-module was installed from {commit}, expected the pin {pinned}")
+          print(f"integrate-module {dist.version} at {commit}")
+          PY
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest -W error
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm --prefix src/web ci
+      - name: Regenerate the API types and fail if they drifted
+        run: |
+          npm --prefix src/web run gen:api
+          git diff --exit-code -- src/web/src/api/generated
+      - run: npm --prefix src/web run typecheck
+      - run: npm --prefix src/web run test
+      - run: npm --prefix src/web run build
+
+  guards:
+    # gen_api imports integrate_ui.api.app, so this job needs the same environment as `backend`.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # check_ownership diffs against the merge base with the PR's base branch.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - name: Read and validate the upstream pin
+        run: |
+          set -euo pipefail
+          pin() { sed -n "s/^$1=\([^[:space:]]*\)\$/\1/p" docs/parity/UPSTREAM.md | head -n 1; }
+          sha=$(pin UPSTREAM_SHA)
+          remote=$(pin UPSTREAM_REMOTE)
+          branch=$(pin UPSTREAM_BRANCH)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::UPSTREAM_SHA in docs/parity/UPSTREAM.md must be exactly 40 lowercase hex characters"
+            exit 1
+          }
+          [[ "$remote" =~ ^https://[A-Za-z0-9._/-]+$ ]] || {
+            echo "::error::UPSTREAM_REMOTE in docs/parity/UPSTREAM.md must be a plain https URL"
+            exit 1
+          }
+          [[ "$branch" =~ ^[A-Za-z0-9._/-]+$ ]] || {
+            echo "::error::UPSTREAM_BRANCH in docs/parity/UPSTREAM.md must be a plain branch name"
+            exit 1
+          }
+          printf 'UPSTREAM_SHA=%s\nUPSTREAM_REMOTE=%s\nUPSTREAM_BRANCH=%s\n' \
+            "$sha" "$remote" "$branch" >> "$GITHUB_ENV"
+      - name: Install the project with the library from git at the pinned SHA
+        env:
+          # See the same step in the backend job.
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: submodule.active
+          GIT_CONFIG_VALUE_0: ":(exclude)*"
+        run: |
+          uv add --no-sync "integrate_module @ git+${UPSTREAM_REMOTE}@${UPSTREAM_SHA}"
+          uv sync
+      - run: uv run python tools/check_boundaries.py .
+      - name: Ownership of the changed paths (pull requests only)
+        if: github.event_name == 'pull_request'
+        # The refs come from the event and are attacker-controllable: they reach the script through
+        # env and are quoted, never interpolated into it. A pull_request checkout is a detached
+        # HEAD, so the branch name is passed explicitly.
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: uv run python tools/check_ownership.py --base "origin/$BASE_REF" --branch "$HEAD_REF"
+      - run: uv run python tools/gen_api.py --check
+      - run: uv run python tools/gen_design.py --check
