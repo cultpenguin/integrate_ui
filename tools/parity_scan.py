@@ -17,7 +17,15 @@ Usage:
   python tools/parity_scan.py snapshot [--module NAME] [--out PATH]
   python tools/parity_scan.py diff [--module NAME] [--against PATH]
   python tools/parity_scan.py ledger [--snapshot PATH] [--out PATH]
-Exit codes: 0 success (``diff``: no API changes), 1 ``diff`` found changes, 2 unreadable input.
+
+Exit codes (the weekly parity job relies on them): 0 success, and for ``diff`` no API changes; 1 only
+``diff`` found API changes; 2 any failure (library import failure, missing, unreadable or invalid
+input file, invalid ledger status or row, any unexpected exception), reported as one line
+``error: <ExceptionType>: <message>`` on stderr, without a traceback. ``snapshot`` and ``ledger``
+build their output in memory and write last, so a failure never creates or modifies an output file.
+A lazy export that cannot be imported (``ImportError`` or ``AttributeError``) is left out of the
+snapshot with one stderr line ``skipped export <name>: <ExceptionType>: <message>``; any other
+exception while reading an export is a failure.
 """
 
 from __future__ import annotations
@@ -81,11 +89,20 @@ def _kind(obj: object) -> str | None:
     return None
 
 
+def _one_line(text: object) -> str:
+    return " ".join(str(text).split())
+
+
 def _export(module: object, name: str) -> object | None:
-    """``module.name``, or None when a lazy export cannot be imported (optional dependency)."""
+    """``module.name``, or None (with one stderr line) when a lazy export cannot be imported.
+
+    Only ``ImportError`` (missing optional dependency) and ``AttributeError`` (listed by
+    ``__dir__`` but not resolvable) are skipped; anything else is a real failure and propagates.
+    """
     try:
         return getattr(module, name)
-    except Exception:  # noqa: BLE001 - any failure of a lazy import must not stop the scan
+    except (ImportError, AttributeError) as exc:
+        print(f"skipped export {name}: {type(exc).__name__}: {_one_line(exc)}", file=sys.stderr)
         return None
 
 
@@ -330,18 +347,26 @@ def _display(path: Path) -> str:
         return str(path)
 
 
-def _load_snapshot(path: Path) -> dict[str, Any] | None:
+def _load_snapshot(path: Path) -> dict[str, Any]:
+    """The snapshot file at ``path``.
+
+    Raises OSError if unreadable, ValueError if not JSON, TypeError if not a snapshot object.
+    """
+    text = path.read_text(encoding="utf-8")
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        print(f"cannot read snapshot {_display(path)}: {exc}", file=sys.stderr)
-        return None
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"{_display(path)}: not valid JSON ({exc})") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("symbols"), dict):
+        raise TypeError(f"{_display(path)}: not a parity snapshot (no 'symbols' object)")
+    return data
 
 
 def _cmd_snapshot(args: argparse.Namespace) -> int:
     snap = snapshot(args.module)
+    data = render_snapshot(snap).encode("utf-8")
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_bytes(render_snapshot(snap).encode("utf-8"))
+    args.out.write_bytes(data)
     print(
         f"wrote {_display(args.out)}: {len(snap['symbols'])} symbols, {len(snap['exports'])} exports, "
         f"{len(snap['gallery'])} gallery scripts, {len(snap['cli'])} cli scripts"
@@ -350,10 +375,7 @@ def _cmd_snapshot(args: argparse.Namespace) -> int:
 
 
 def _cmd_diff(args: argparse.Namespace) -> int:
-    old = _load_snapshot(args.against)
-    if old is None:
-        return 2
-    result = diff(old, snapshot(args.module))
+    result = diff(_load_snapshot(args.against), snapshot(args.module))
     if not any(result.values()):
         print(f"no API changes against {_display(args.against)}")
         return 0
@@ -364,10 +386,7 @@ def _cmd_diff(args: argparse.Namespace) -> int:
 
 
 def _cmd_ledger(args: argparse.Namespace) -> int:
-    snap = _load_snapshot(args.snapshot)
-    if snap is None:
-        return 2
-    write_ledger(snap, args.out)
+    write_ledger(_load_snapshot(args.snapshot), args.out)
     print(f"wrote {_display(args.out)}")
     return 0
 
@@ -394,7 +413,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_ledger.set_defaults(run=_cmd_ledger)
 
     args = parser.parse_args(argv)
-    return args.run(args)
+    try:
+        return args.run(args)
+    except Exception as exc:  # noqa: BLE001 - exit-code contract: every failure is exit 2, no traceback
+        message = _one_line(exc)
+        print(f"error: {type(exc).__name__}" + (f": {message}" if message else ""), file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

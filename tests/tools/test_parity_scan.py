@@ -8,6 +8,7 @@ import inspect
 import json
 import math
 import re
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -66,6 +67,45 @@ def snap(**symbols: dict) -> dict:
         "gallery": [],
         "cli": [],
     }
+
+
+def error_line(capsys: pytest.CaptureFixture[str]) -> str:
+    """The one-line ``error: ...`` report on stderr (and no traceback)."""
+    err = capsys.readouterr().err
+    assert "Traceback" not in err
+    lines = err.splitlines()
+    assert len(lines) == 1, err
+    assert lines[0].startswith("error: "), err
+    return lines[0]
+
+
+LAZY_LIB = {
+    "fakelib/__init__.py": (
+        "from .a import f\n"
+        "def __dir__():\n"
+        "    return ['f', 'missing', 'multiline', 'needs_dep', 'needs_extra']\n"
+        "def __getattr__(name):\n"
+        "    if name == 'needs_extra':\n"
+        "        raise ImportError('optional dependency not installed')\n"
+        "    if name == 'needs_dep':\n"
+        "        import no_such_dependency_xyz\n"
+        "    if name == 'multiline':\n"
+        "        raise ImportError('first line\\nsecond line')\n"
+        "    raise AttributeError(name)\n"
+    ),
+    "fakelib/a.py": "def f(x):\n    return x\n",
+}
+
+EXPLODING_LIB = {
+    "fakelib/__init__.py": (
+        "from .a import f\n"
+        "def __dir__():\n"
+        "    return ['f', 'explodes']\n"
+        "def __getattr__(name):\n"
+        "    raise RuntimeError('boom')\n"
+    ),
+    "fakelib/a.py": "def f(x):\n    return x\n",
+}
 
 
 # --- snapshot: symbols and exports --------------------------------------------------------------
@@ -173,27 +213,38 @@ def test_function_defined_without_python_source(make_lib: MakeLib):
     assert entry["signature"] == "(x, **options)"
 
 
-def test_unresolvable_lazy_export_is_skipped(make_lib: MakeLib):
-    # A PEP 562 lazy export whose import fails (missing optional dependency) must not stop the scan.
-    make_lib(
-        {
-            "fakelib/__init__.py": (
-                "from .a import f\n"
-                "def __dir__():\n"
-                "    return ['f', 'needs_extra', 'missing']\n"
-                "def __getattr__(name):\n"
-                "    if name == 'needs_extra':\n"
-                "        raise ImportError('optional dependency not installed')\n"
-                "    raise AttributeError(name)\n"
-            ),
-            "fakelib/a.py": "def f(x):\n    return x\n",
-        }
-    )
+def test_unresolvable_lazy_exports_are_skipped_loudly(
+    make_lib: MakeLib, capsys: pytest.CaptureFixture[str]
+):
+    # PEP 562 lazy exports that cannot be resolved (missing optional dependency, or listed by
+    # __dir__ but unknown) are left out, each with exactly one stderr line; the rest is intact.
+    make_lib(LAZY_LIB)
 
     result = snapshot("fakelib")
 
+    assert capsys.readouterr().err.splitlines() == [
+        "skipped export missing: AttributeError: missing",
+        "skipped export multiline: ImportError: first line second line",
+        "skipped export needs_dep: ModuleNotFoundError: No module named 'no_such_dependency_xyz'",
+        "skipped export needs_extra: ImportError: optional dependency not installed",
+    ]
     assert list(result["symbols"]) == ["fakelib.a.f"]
     assert result["exports"] == {"f": "fakelib.a.f"}
+
+
+def test_other_exception_from_an_export_propagates(make_lib: MakeLib):
+    make_lib(EXPLODING_LIB)
+
+    with pytest.raises(RuntimeError, match="boom"):
+        snapshot("fakelib")
+
+
+def test_clean_scan_prints_nothing(make_lib: MakeLib, capsys: pytest.CaptureFixture[str]):
+    make_lib(PLAIN_LIB)
+
+    snapshot("fakelib")
+
+    assert capsys.readouterr().err == ""
 
 
 def test_non_callables_ignored(make_lib: MakeLib):
@@ -469,13 +520,172 @@ def test_main_diff_against_a_snapshot_file(
     assert "~ fakelib.a.f" in out
 
 
-def test_main_diff_with_a_missing_snapshot_file_is_an_error(
+# --- exit-code contract: 0 ok / no changes, 1 only "diff found changes", 2 any failure ------------
+
+
+def test_main_diff_with_a_missing_snapshot_file_is_exit_2(
     make_lib: MakeLib, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ):
     make_lib(PLAIN_LIB)
 
     assert main(["diff", "--module", "fakelib", "--against", str(tmp_path / "none.json")]) == 2
-    assert "none.json" in capsys.readouterr().err
+
+    assert "none.json" in error_line(capsys)
+
+
+@pytest.mark.parametrize("content", ["not json", "[]", '{"no": "symbols"}'])
+@pytest.mark.parametrize("command", ["diff", "ledger"])
+def test_invalid_snapshot_file_is_exit_2(
+    make_lib: MakeLib,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    content: str,
+):
+    make_lib(PLAIN_LIB)
+    bad = tmp_path / "bad.json"
+    bad.write_text(content, encoding="utf-8")
+    ledger = tmp_path / "PARITY.md"
+    argv = {
+        "diff": ["diff", "--module", "fakelib", "--against", str(bad)],
+        "ledger": ["ledger", "--snapshot", str(bad), "--out", str(ledger)],
+    }[command]
+
+    assert main(argv) == 2
+
+    assert "bad.json" in error_line(capsys)
+    assert not ledger.exists()
+
+
+def test_diff_of_a_missing_library_is_exit_2_not_1(
+    make_lib: MakeLib, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    make_lib(PLAIN_LIB)
+    baseline = tmp_path / "baseline.json"
+    assert main(["snapshot", "--module", "fakelib", "--out", str(baseline)]) == 0
+    capsys.readouterr()
+
+    assert main(["diff", "--module", "no_such_mod_xyz", "--against", str(baseline)]) == 2
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "no_such_mod_xyz" in captured.err
+    assert captured.err.startswith("error: ModuleNotFoundError: ")
+    assert len(captured.err.splitlines()) == 1
+
+
+@pytest.mark.parametrize("existing", [None, b'{"keep": "me"}\n'])
+def test_snapshot_of_a_missing_library_writes_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], existing: bytes | None
+):
+    out = tmp_path / "nested" / "api.json"
+    if existing is not None:
+        out.parent.mkdir()
+        out.write_bytes(existing)
+
+    assert main(["snapshot", "--module", "no_such_mod_xyz", "--out", str(out)]) == 2
+
+    assert "no_such_mod_xyz" in error_line(capsys)
+    if existing is None:
+        assert not out.parent.exists()  # not even the directory is created
+    else:
+        assert out.read_bytes() == existing
+
+
+def test_snapshot_that_fails_midway_leaves_an_existing_file_unchanged(
+    make_lib: MakeLib, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    make_lib(EXPLODING_LIB)
+    out = tmp_path / "api.json"
+    out.write_bytes(b'{"keep": "me"}\n')
+
+    assert main(["snapshot", "--module", "fakelib", "--out", str(out)]) == 2
+
+    assert error_line(capsys) == "error: RuntimeError: boom"
+    assert out.read_bytes() == b'{"keep": "me"}\n'
+
+
+def test_unexpected_exception_in_snapshot_is_exit_2(
+    make_lib: MakeLib,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    make_lib(PLAIN_LIB)
+    out = tmp_path / "api.json"
+
+    def explode(*args, **kwargs):
+        raise RuntimeError("internal\nfailure")
+
+    monkeypatch.setattr(parity_scan, "_describe", explode)
+
+    assert main(["snapshot", "--module", "fakelib", "--out", str(out)]) == 2
+
+    assert error_line(capsys) == "error: RuntimeError: internal failure"
+    assert not out.exists()
+
+
+def test_unexpected_exception_in_diff_is_exit_2(
+    make_lib: MakeLib,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    make_lib(PLAIN_LIB)
+    baseline = tmp_path / "baseline.json"
+    assert main(["snapshot", "--module", "fakelib", "--out", str(baseline)]) == 0
+    capsys.readouterr()
+
+    def explode(*args, **kwargs):
+        raise RuntimeError("internal failure")
+
+    monkeypatch.setattr(parity_scan, "diff", explode)
+
+    assert main(["diff", "--module", "fakelib", "--against", str(baseline)]) == 2
+
+    assert error_line(capsys) == "error: RuntimeError: internal failure"
+
+
+def test_unexpected_exception_in_ledger_is_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    snapshot_file = tmp_path / "api.json"
+    snapshot_file.write_text(json.dumps(snap(**{"pkg.a.f": sym()})), encoding="utf-8")
+    ledger = tmp_path / "PARITY.md"
+
+    def explode(*args, **kwargs):
+        raise RuntimeError("internal failure")
+
+    monkeypatch.setattr(parity_scan, "_read_ledger", explode)
+
+    assert main(["ledger", "--snapshot", str(snapshot_file), "--out", str(ledger)]) == 2
+
+    assert error_line(capsys) == "error: RuntimeError: internal failure"
+    assert not ledger.exists()
+
+
+def test_script_exits_2_without_traceback_for_a_missing_library():
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(REPO / "tools" / "parity_scan.py"),
+            "diff",
+            "--module",
+            "no_such_mod_xyz",
+            "--against",
+            str(PARITY / "api_snapshot.json"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=REPO,
+    )
+
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert result.stderr.startswith("error: ModuleNotFoundError: ")
+    assert "no_such_mod_xyz" in result.stderr
+    assert "Traceback" not in result.stderr
 
 
 # --- ledger ---------------------------------------------------------------------------------------
@@ -622,8 +832,30 @@ def test_main_ledger_with_a_missing_snapshot_is_an_error(
 
     assert main(["ledger", "--snapshot", str(tmp_path / "none.json"), "--out", str(ledger)]) == 2
 
-    assert "none.json" in capsys.readouterr().err
+    assert "none.json" in error_line(capsys)
     assert not ledger.exists()
+
+
+def test_main_ledger_with_an_invalid_status_is_exit_2_and_leaves_the_ledger_alone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    snapshot_file = tmp_path / "api.json"
+    snapshot_file.write_text(json.dumps(snap(**{"pkg.a.f": sym()})), encoding="utf-8")
+    ledger = tmp_path / "PARITY.md"
+    assert main(["ledger", "--snapshot", str(snapshot_file), "--out", str(ledger)]) == 0
+    capsys.readouterr()
+    ledger.write_text(
+        ledger.read_text(encoding="utf-8").replace("| unreviewed |", "| done |"), encoding="utf-8"
+    )
+    before = ledger.read_bytes()
+
+    assert main(["ledger", "--snapshot", str(snapshot_file), "--out", str(ledger)]) == 2
+
+    line = error_line(capsys)
+    assert line.startswith("error: ValueError: ")
+    assert "invalid status 'done'" in line
+    assert "pkg.a.f" in line
+    assert ledger.read_bytes() == before
 
 
 # --- committed baseline ---------------------------------------------------------------------------
