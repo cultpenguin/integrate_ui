@@ -40,6 +40,7 @@ roles:
     - src/web/**
     - "!src/web/src/viz/**"
     - "!src/web/src/api/generated/**"
+    - "!src/web/openapi.json"
     - "!src/web/src/styles/tokens.css"
     - tests/web/**
   viz-dev:

@@ -5,7 +5,10 @@
   ``integrate_ui`` package is never mistaken for the library.
 * Web code under ``src/web/src`` must not hard-code colors or fonts; design tokens are the only
   visual truth. ``styles/tokens.css`` (the generated token sheet) and ``api/generated/``
-  (machine-generated client) are exempt.
+  (machine-generated client) are exempt. Comments are blanked before scanning (line numbers are
+  preserved), so issue references like ``// fixes #123`` are not colors. There is deliberately no
+  inline allow marker. Known remaining false positives: a TS private field ``#add``, ``url(#fade)``
+  and URL fragments such as ``https://x.y/#abc`` look like hex colors and are flagged.
 
 Usage: ``python tools/check_boundaries.py [ROOT]`` prints ``path:line: rule: message``; exit 1 if any.
 """
@@ -31,10 +34,20 @@ WEB_EXEMPT = ("src/web/src/styles/tokens.css", "src/web/src/api/generated/")
 
 SKIP_DIRS = frozenset({"node_modules", ".venv", "dist", "__pycache__"})
 
-HEX_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b")
+# Valid CSS hex lengths only (3, 4, 6, 8 digits); `#add-btn` and 5/7-digit tokens are not colors.
+HEX_COLOR = re.compile(r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})(?![\w-])")
 COLOR_FUNCTION = re.compile(r"\b(rgb|rgba|hsl|hsla)\(")
 # A font-family declaration whose value does not start with a token reference `var(`.
 FONT_FAMILY = re.compile(r"font-family\s*:(?!\s*var\()")
+
+# Comment stripping. String literals are matched first and kept, so a comment marker inside a string
+# (a glob like '**/*.ts') cannot open a "comment" that swallows real code. A `//` preceded by `:` is
+# not a comment (`https://...` in JSX text). CSS has block comments only.
+_STRING = r"""'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`"""
+_BLOCK_COMMENT = r"/\*.*?\*/"
+_LINE_COMMENT = r"(?<!:)//[^\n]*"
+_CSS_TOKENS = re.compile(f"{_STRING}|{_BLOCK_COMMENT}", re.DOTALL)
+_TS_TOKENS = re.compile(f"{_STRING}|{_BLOCK_COMMENT}|{_LINE_COMMENT}", re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -114,8 +127,19 @@ def _python_violations(file: Path, rel: str) -> list[Violation]:
     return found
 
 
+def _strip_comments(text: str, suffix: str) -> str:
+    """Blank out comments, keeping every newline (and column) so line numbers stay correct."""
+    tokens = _CSS_TOKENS if suffix == ".css" else _TS_TOKENS
+
+    def blank(match: re.Match[str]) -> str:
+        token = match.group(0)
+        return re.sub(r"[^\n]", " ", token) if token.startswith("/") else token
+
+    return tokens.sub(blank, text)
+
+
 def _web_violations(file: Path, rel: str) -> list[Violation]:
-    text = file.read_text(encoding="utf-8")
+    text = _strip_comments(file.read_text(encoding="utf-8"), file.suffix)
     found: list[Violation] = []
 
     def scan(pattern: re.Pattern[str], rule: str, describe: str) -> None:

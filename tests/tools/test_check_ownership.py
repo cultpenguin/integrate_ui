@@ -283,6 +283,7 @@ def test_real_rules_file_covers_every_tracked_file():
         ("web-dev", "src/web/src/viz/map.ts", False),
         ("web-dev", "src/web/src/api/generated/types.ts", False),
         ("web-dev", "src/web/src/styles/tokens.css", False),
+        ("web-dev", "src/web/openapi.json", False),  # contract file: core-dev only
         ("viz-dev", "src/web/src/viz/map.ts", True),
         ("viz-dev", "src/web/src/App.tsx", False),
         ("desktop-dev", "src/desktop/main.ts", True),
@@ -385,3 +386,90 @@ def test_main_defaults_branch_to_current_git_branch(repo, monkeypatch):
     commit_all(repo, "work")
 
     assert main(["--base", "main"]) == 1  # qa owns tests/e2e but not src/backend
+
+
+# --- branch resolution: detached HEAD and malformed agent branches ------------------------------
+
+
+@pytest.fixture
+def no_diff(monkeypatch):
+    """Fail the test if main() asks for a diff (it must exit before that)."""
+
+    def unexpected(base: str) -> list[str]:
+        raise AssertionError("must not diff")
+
+    monkeypatch.setattr(check_ownership, "changed_files", unexpected)
+
+
+@pytest.fixture
+def detached(repo, monkeypatch):
+    """A repo whose HEAD is detached, with GitHub's branch env vars unset."""
+    put(repo, "a.txt", "a\n")
+    commit_all(repo, "base")
+    git(repo, "switch", "-q", "--detach")
+    monkeypatch.delenv("GITHUB_HEAD_REF", raising=False)
+    monkeypatch.delenv("GITHUB_REF_NAME", raising=False)
+    return repo
+
+
+def test_detached_head_without_env_exit_2(detached, capsys, no_diff):
+    assert main(["--base", "main"]) == 2
+    assert "--branch" in capsys.readouterr().err
+
+
+def test_detached_head_uses_github_head_ref(detached, capsys, monkeypatch):
+    monkeypatch.setenv("GITHUB_HEAD_REF", "agent/qa/e2e")
+    monkeypatch.setattr(
+        check_ownership,
+        "changed_files",
+        lambda base: ["tests/e2e/ok.spec.ts", "src/backend/bad.py"],
+    )
+    assert main(["--base", "main"]) == 1
+    err = capsys.readouterr().err
+    assert "src/backend/bad.py: not owned by role 'qa'" in err
+    assert "tests/e2e/ok.spec.ts" not in err
+
+
+def test_detached_head_falls_back_to_github_ref_name(detached, capsys, monkeypatch):
+    monkeypatch.setenv("GITHUB_REF_NAME", "agent/qa/e2e")
+    monkeypatch.setattr(check_ownership, "changed_files", lambda base: ["src/backend/bad.py"])
+    assert main(["--base", "main"]) == 1
+    assert "role 'qa'" in capsys.readouterr().err
+
+
+def test_github_head_ref_wins_over_ref_name(detached, capsys, monkeypatch):
+    monkeypatch.setenv("GITHUB_HEAD_REF", "agent/core-dev/x")
+    monkeypatch.setenv("GITHUB_REF_NAME", "12/merge")
+    monkeypatch.setattr(check_ownership, "changed_files", lambda base: ["src/web/bad.ts"])
+    assert main(["--base", "main"]) == 1
+    assert "role 'core-dev'" in capsys.readouterr().err
+
+
+def test_detached_head_with_non_agent_env_branch_exit_0(detached, monkeypatch, no_diff):
+    monkeypatch.setenv("GITHUB_HEAD_REF", "feature/x")
+    assert main(["--base", "main"]) == 0
+
+
+def test_empty_github_head_ref_is_ignored(detached, monkeypatch):
+    # GitHub sets GITHUB_HEAD_REF to "" on non-pull-request events.
+    monkeypatch.setenv("GITHUB_HEAD_REF", "")
+    monkeypatch.setenv("GITHUB_REF_NAME", "main")
+    assert main(["--base", "main"]) == 0
+
+
+def test_explicit_branch_beats_env(detached, monkeypatch, no_diff):
+    monkeypatch.setenv("GITHUB_HEAD_REF", "agent/qa/e2e")
+    assert main(["--branch", "main", "--base", "main"]) == 0
+
+
+@pytest.mark.parametrize("branch", ["agent/core-dev", "agent/qa-e2e", "agent/", "agent//x"])
+def test_malformed_agent_branch_exit_2(branch, capsys, no_diff):
+    assert main(["--branch", branch, "--base", "main"]) == 2
+    err = capsys.readouterr().err
+    assert branch in err
+    assert "agent/<role>/<topic>" in err
+
+
+@pytest.mark.parametrize("branch", ["main", "feature/x", "agents/core-dev/x", "agent-x/y/z"])
+def test_non_agent_branch_names_exit_0(branch, no_diff):
+    assert main(["--branch", branch, "--base", "main"]) == 0

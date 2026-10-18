@@ -181,6 +181,136 @@ def test_font_family_literal_is_flagged_but_token_reference_is_not(tmp_path):
     ]
 
 
+# --- comments and hex-color precision -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["a.tsx", "a.ts"])
+@pytest.mark.parametrize(
+    "source",
+    [
+        "// fixes #123\n",
+        "const a = 1; // see #abc and rgb(1, 2, 3)\n",
+        "/* see issue #1234 */\n",
+        "/*\n * multi-line\n * issue #1234, color #ff0000, font-family: Inter\n */\n",
+        "const a = /* #fff */ 1;\n",
+    ],
+)
+def test_comments_are_not_scanned_in_ts(tmp_path, name, source):
+    write(tmp_path, f"src/web/src/{name}", source)
+    assert find_violations(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "/* see issue #1234 */\n.a { margin: 0 }\n",
+        "/*\n  multi-line #ff0000\n  rgb(0, 0, 0) font-family: Inter\n*/\n.a { margin: 0 }\n",
+        ".a { margin: 0 } /* #fff */\n",
+    ],
+)
+def test_comments_are_not_scanned_in_css(tmp_path, source):
+    write(tmp_path, "src/web/src/a.css", source)
+    assert find_violations(tmp_path) == []
+
+
+def test_color_after_a_comment_is_flagged_with_the_right_line(tmp_path):
+    write(
+        tmp_path,
+        "src/web/src/a.tsx",
+        "// header #123\n"
+        "/* block\n"
+        "   still comment #abc\n"
+        "*/\n"
+        "const c = '#ff0000'; // trailing #fff\n"
+        "const d = 1;\n"
+        "const e = 'rgb(1, 2, 3)';\n",
+    )
+    assert rules(find_violations(tmp_path)) == [
+        ("src/web/src/a.tsx", 5, "hardcoded-color"),
+        ("src/web/src/a.tsx", 7, "hardcoded-color"),
+    ]
+
+
+def test_color_and_font_after_a_css_comment_keep_their_line_numbers(tmp_path):
+    write(
+        tmp_path,
+        "src/web/src/a.css",
+        "/* one\n   two #fff */\n.a { color: #ff0000; }\n/* font-family: Inter */\n"
+        ".b { font-family: Inter; }\n",
+    )
+    assert rules(find_violations(tmp_path)) == [
+        ("src/web/src/a.css", 3, "hardcoded-color"),
+        ("src/web/src/a.css", 5, "hardcoded-font"),
+    ]
+
+
+def test_comment_markers_inside_strings_do_not_hide_code(tmp_path):
+    # `'**/*.ts'` contains `/*`; it must not open a comment that swallows the next line.
+    write(
+        tmp_path,
+        "src/web/src/a.ts",
+        "const g = import.meta.glob('**/*.ts');\n"
+        "const c = '#ff0000';\n"
+        "/* a real comment */\n"
+        "const u = 'https://example.com'; const d = '#00ff00';\n",
+    )
+    assert rules(find_violations(tmp_path)) == [
+        ("src/web/src/a.ts", 2, "hardcoded-color"),
+        ("src/web/src/a.ts", 4, "hardcoded-color"),
+    ]
+
+
+def test_double_slash_after_a_colon_is_not_a_line_comment(tmp_path):
+    write(tmp_path, "src/web/src/a.tsx", "const A = () => <p>see https://example.com #fff</p>;\n")
+    assert [v.rule for v in find_violations(tmp_path)] == ["hardcoded-color"]
+
+
+def test_double_slash_is_not_a_comment_in_css(tmp_path):
+    write(
+        tmp_path, "src/web/src/a.css", ".a { background: url(//cdn.example/x.png); color: #fff; }\n"
+    )
+    assert [v.rule for v in find_violations(tmp_path)] == ["hardcoded-color"]
+
+
+@pytest.mark.parametrize("name", ["a.tsx", "a.css"])
+@pytest.mark.parametrize("literal", ["#ff0000", "#fff", "#ff000080", "#FFF8", "#aBcDeF"])
+def test_valid_hex_lengths_are_flagged(tmp_path, name, literal):
+    write(tmp_path, f"src/web/src/{name}", f"x {literal}\nx {literal};\nx ({literal})\n")
+    assert [v.line for v in find_violations(tmp_path)] == [1, 2, 3]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "#add-btn { margin: 0 }",
+        "#add-btn-2:hover { margin: 0 }",
+        ".a { margin: 0 } #fade_in { top: 0 }",
+        "x #12345",  # 5 digits is not a CSS color
+        "x #1234567",  # neither is 7
+        "x #123456789",
+        "x #fffg",
+        "x #ff-ff",
+    ],
+)
+def test_non_color_hash_tokens_are_not_flagged(tmp_path, source):
+    write(tmp_path, "src/web/src/a.css", source + "\n")
+    assert find_violations(tmp_path) == []
+
+
+def test_documented_remaining_false_positives_are_flagged(tmp_path):
+    # Documented behavior, not an endorsement: these look exactly like hex colors, and the guard
+    # has no inline allow marker (design tokens are the only visual truth). Rename the identifier,
+    # use `url("#fade")` with a longer id, or move the code behind a token instead.
+    write(tmp_path, "src/web/src/private.ts", "class A {\n  #add = 1;\n}\n")
+    write(tmp_path, "src/web/src/sprite.css", ".a { filter: url(#fade); }\n")
+    write(tmp_path, "src/web/src/link.ts", "export const u = 'https://x.y/#abc';\n")
+    assert rules(find_violations(tmp_path)) == [
+        ("src/web/src/link.ts", 1, "hardcoded-color"),
+        ("src/web/src/private.ts", 2, "hardcoded-color"),
+        ("src/web/src/sprite.css", 1, "hardcoded-color"),
+    ]
+
+
 # --- CLI ----------------------------------------------------------------------------------------
 
 

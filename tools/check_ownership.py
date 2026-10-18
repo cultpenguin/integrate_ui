@@ -6,7 +6,10 @@ segment, everything else is literal; a leading ``!`` negates; the LAST matching 
 path that matches no pattern is not allowed.
 
 Usage: ``python tools/check_ownership.py [--base origin/main] [--branch agent/<role>/<topic>]``
-Exit codes: 0 ok or not an agent branch, 1 ownership violations, 2 unknown role.
+Exit codes: 0 ok or not an agent branch, 1 ownership violations, 2 unusable input (unknown role,
+malformed ``agent/...`` branch name, or no branch name: detached HEAD without GitHub env vars).
+Without ``--branch`` the current branch is used; on a detached HEAD (CI pull-request checkouts)
+``GITHUB_HEAD_REF`` and then ``GITHUB_REF_NAME`` are tried.
 """
 
 from __future__ import annotations
@@ -94,15 +97,41 @@ def changed_files(base: str) -> list[str]:
     return files
 
 
+def _current_branch() -> str | None:
+    """The checked-out branch; on a detached HEAD (CI PR checkouts) fall back to GitHub's env vars."""
+    branch = _git("rev-parse", "--abbrev-ref", "HEAD").strip()
+    if branch != "HEAD":
+        return branch
+    for variable in ("GITHUB_HEAD_REF", "GITHUB_REF_NAME"):
+        value = os.environ.get(variable)
+        if value:
+            return value
+    return None
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", default="origin/main", help="ref to diff against")
     parser.add_argument("--branch", help="branch name (default: the current git branch)")
     args = parser.parse_args(argv)
 
-    branch = args.branch or _git("rev-parse", "--abbrev-ref", "HEAD").strip()
+    branch = args.branch or _current_branch()
+    if branch is None:
+        print(
+            "cannot determine the branch (detached HEAD and neither GITHUB_HEAD_REF nor "
+            "GITHUB_REF_NAME is set); pass --branch",
+            file=sys.stderr,
+        )
+        return 2
+
     role = role_from_branch(branch)
     if role is None:
+        if branch.startswith("agent/"):
+            print(
+                f"{branch}: malformed agent branch name; expected agent/<role>/<topic>",
+                file=sys.stderr,
+            )
+            return 2
         print(f"{branch}: not an agent branch (agent/<role>/<topic>); ownership not checked")
         return 0
 
