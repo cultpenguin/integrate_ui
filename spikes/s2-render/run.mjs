@@ -38,7 +38,7 @@ const browser = await chromium.launch(launchOpts);
 const env = {
   date: new Date().toISOString(), mode, query, launchArgs, browserKind,
   chromium: browser.version(), playwright: JSON.parse(readFileSync("node_modules/playwright/package.json", "utf8")).version,
-  node: process.version, cpu: os.cpus()[0].model, cores: os.cpus().length, mem_gb: Math.round(os.totalmem() / 2 ** 30),
+  node: process.version, available_parallelism: os.availableParallelism(), note: args.note && args.note !== "true" ? args.note : "", cpu: os.cpus()[0].model, cores: os.cpus().length, mem_gb: Math.round(os.totalmem() / 2 ** 30),
   loadavg_start: os.loadavg().map((v) => Math.round(v * 100) / 100), reps, warmups, dragsPerSize,
 };
 try {
@@ -89,6 +89,7 @@ async function oneRun(cand, view, size) {
       res.brush[size_] = { entries, dropped };
       if (size_ === "medium") first = false;
     }
+    if (res.start.deferred_checks) res.final = await page.evaluate(() => window.__spike.finalCheck());
     if (cand === "deck" && view === "points" && !query) {
       try { res.pick = await withTimeout(page.evaluate((n) => window.__spike.pickVariant(n), size >= 1e6 ? 2 : 3), 300000, "pick"); }
       catch (e) { res.pick_failed = String(e && e.message || e).slice(0, 300); }
@@ -115,7 +116,7 @@ function aggregate(runs) {
     load_ms: rng(g((r) => r.start.load_ms)), gen_ms: rng(g((r) => r.start.gen_ms)),
     create_ms: rng(g((r) => r.start.create_ms)), first_ms: rng(g((r) => r.start.first_ms)),
     first_usable_ms: rng(g((r) => r.start.load_ms + r.start.first_ms)),
-    nonbg_px: ok[0].start.nonbg_px, gl: ok[0].start.gl,
+    nonbg_px: ok[0].final?.nonbg_px ?? ok[0].start.nonbg_px, gl: ok[0].start.gl,
     panA_fps: rng(g((r) => r.start.panA.fps)), zoomA_fps: rng(g((r) => r.start.zoomA.fps)),
     panA_dt_p95: rng(g((r) => r.start.panA.dt.p95)),
     panB_cost_ms: rng(g((r) => r.start.panB.cost.med)), panB_cost_p95: rng(g((r) => r.start.panB.cost.p95)), panB_fps: rng(g((r) => r.start.panB.implied_fps)),

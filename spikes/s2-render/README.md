@@ -79,6 +79,23 @@ node run.mjs --mode swiftshader --candidates webgl --views points --sizes 100000
 node run.mjs --mode swiftshader --candidates deck --views polygons --reps 3 --query "?deck=nostroke" --out results/swiftshader-diag-deck-nostroke.json
 ```
 
+Canvas2D readback variants (added in review round 1). The default Canvas2D candidate uses `getImageData`
+of one pixel as its completion probe, and the harness also reads a whole frame back before the measured
+passes; Chrome moves a canvas that is read back repeatedly to CPU backing, so the default numbers are
+probably for a CPU-backed canvas. `?c2d=wrf` creates the context with `willReadFrequently: true`
+(explicitly CPU-backed, same probe). `?c2d=bitmap` uses no `getImageData` anywhere in a timed path (the
+probe is an awaited `createImageBitmap(canvas, 0, 0, 1, 1)` and the full-frame checks move to the end of
+the run). `build.mjs` no longer overwrites `results/bundle_sizes.json` (it writes `dist/bundle_sizes.json`;
+`--record` writes the results file).
+
+```bash
+node run.mjs --mode swiftshader --candidates canvas2d --views points,polygons --sizes 100000 --reps 3 --query "?c2d=bitmap" --out results/swiftshader-diag-canvas2d-bitmap.json
+node run.mjs --mode swiftshader --candidates canvas2d --views points,polygons --sizes 100000 --reps 3 --query "?c2d=wrf" --out results/swiftshader-diag-canvas2d-wrf.json
+node run.mjs --mode gpu --candidates canvas2d --views points,polygons --sizes 100000,1000000 --reps 5 --query "?c2d=bitmap" --out results/gpu-diag-canvas2d-bitmap.json
+# a CI-class core count: 4 logical CPUs (2 physical cores with SMT) instead of 16
+taskset -c 0-3 node run.mjs --mode swiftshader --candidates webgl,deck --sizes 100000 --reps 5 --note "taskset -c 0-3" --out results/swiftshader-4core.json
+```
+
 `results/*.json` hold the aggregated numbers (median, min, max over the measured runs) and the per-run
 summaries of the runs that the ADR quotes; the per-frame samples were not kept. Chromium is the Playwright
 build already cached in `~/.cache/ms-playwright` (`chromium-1208`, Chromium 145.0.7632.6, launched with

@@ -22,6 +22,9 @@ export function install(candidate, create) {
   const host = document.getElementById("host");
   const S = { r: null, data: null, fit: null, view: null, size: 0, log: [], dropped: 0 };
 
+  // completion probe: sync for the default candidates, awaited for the variants that provide syncAsync
+  async function completion() { if (S.r.syncAsync) await S.r.syncAsync(); else S.r.sync(); }
+
   function summarize(a) {
     return { n: a.length, med: round(median(a)), p95: round(pct(a, 95)), min: round(Math.min(...a)), max: round(Math.max(...a)) };
   }
@@ -55,7 +58,7 @@ export function install(candidate, create) {
       const t0 = performance.now();
       S.r.setView(setScript(kind, k, K)); S.r.draw();
       const t1 = performance.now();
-      S.r.sync();
+      if (S.r.syncAsync) await S.r.syncAsync(); else S.r.sync();
       const t2 = performance.now();
       js.push(t1 - t0); cost.push(t2 - t0);
       if (performance.now() - t_begin > maxMs && k >= 2) break;
@@ -74,7 +77,7 @@ export function install(candidate, create) {
   }
   async function applySel(sel) {
     if (S.r.applySelection) await S.r.applySelection(sel);
-    else { S.r.setSelection(sel); S.r.draw(); S.r.sync(); }
+    else { S.r.setSelection(sel); S.r.draw(); await completion(); }
   }
   async function processJob(j) {
     const tc0 = performance.now();
@@ -86,7 +89,7 @@ export function install(candidate, create) {
       kind: j.kind, tag: j.tag, count: sel.count,
       lat_handler: t2 - j.t0, lat_event: t2 - j.evTs, wait_ms: tc0 - j.t0, compute_ms: tc1 - tc0, draw_ms: t2 - tc1,
     };
-    if (j.check) {
+    if (j.check && !S.r.deferChecks) {
       const f = S.r.readFrame();
       let orange = 0;
       for (let i = 0; i < f.length; i += 4) if (f[i] > 230 && f[i + 1] > 90 && f[i + 1] < 160 && f[i + 2] < 60) orange++;
@@ -109,8 +112,8 @@ export function install(candidate, create) {
   function rectOf(e) {
     return { x0: B.drag.x0, y0: B.drag.y0, x1: e.offsetX, y1: e.offsetY };
   }
-  function brushSetup() {
-    S.r.setView(S.fit); S.r.draw(); S.r.sync();
+  async function brushSetup() {
+    S.r.setView(S.fit); S.r.draw(); await completion();
     S.mask = S.viewName === "section" ? null : new Uint8Array(S.viewName === "points" ? S.data.n : S.data.n);
     const o = document.createElement("div");
     o.style.cssText = "position:absolute;left:0;top:0;width:1200px;height:800px;touch-action:none";
@@ -149,18 +152,21 @@ export function install(candidate, create) {
       const t0 = performance.now();
       S.r = await S.createFn(cfg.view, S.data, host, S.fit);
       out.create_ms = round(performance.now() - t0);
-      S.r.setView(S.fit); S.r.draw(); S.r.sync();
+      S.r.setView(S.fit); S.r.draw(); await completion();
       await nextFrame();
       out.first_ms = round(performance.now() - t0);
       out.gl = S.r.info();
       // quick correctness evidence: non-background pixels in the first frame (differs from the corner pixel)
-      const f0 = S.r.readFrame();
-      let nb = 0;
-      for (let i = 0; i < f0.length; i += 4) if (f0[i] !== f0[0] || f0[i + 1] !== f0[1] || f0[i + 2] !== f0[2]) nb++;
-      out.nonbg_px = nb;
+      if (S.r.deferChecks) out.deferred_checks = true; // variants without any readback before the end of the run
+      else {
+        const f0 = S.r.readFrame();
+        let nb = 0;
+        for (let i = 0; i < f0.length; i += 4) if (f0[i] !== f0[0] || f0[i + 1] !== f0[1] || f0[i + 2] !== f0[2]) nb++;
+        out.nonbg_px = nb;
+      }
       // warm-up (not measured): shader/JIT/first-use costs
       const w0 = performance.now();
-      for (let k = 0; k < 15; k++) { S.r.setView(panView(S.fit, k, 60)); S.r.draw(); S.r.sync(); await yieldMacro(); if (performance.now() - w0 > 10000 && k >= 1) break; }
+      for (let k = 0; k < 15; k++) { S.r.setView(panView(S.fit, k, 60)); S.r.draw(); await completion(); await yieldMacro(); if (performance.now() - w0 > 10000 && k >= 1) break; }
       out.panA = await passA("pan", 120, 4000);
       out.zoomA = await passA("zoom", 90, 4000);
       out.panB = await passB("pan", 60, 6000);
@@ -168,6 +174,13 @@ export function install(candidate, create) {
       return out;
     },
     brushSetup() { return brushSetup(); },
+    // for the variants that defer full-frame readbacks: run once at the very end
+    finalCheck() {
+      const f = S.r.readFrame();
+      let nb = 0;
+      for (let i = 0; i < f.length; i += 4) if (f[i] !== f[0] || f[i + 1] !== f[1] || f[i + 2] !== f[2]) nb++;
+      return { nonbg_px: nb };
+    },
     setCheckNext(v) { B.checkNext = v; },
     setTag(t) { B.rectTag = t; },
     async brushIdle() {

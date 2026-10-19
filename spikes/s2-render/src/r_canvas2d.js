@@ -9,23 +9,37 @@ const bucketStyle = Array.from({ length: NB }, (_, b) => {
 });
 const PX = 4; // point diameter in pixels (matches the other candidates)
 
+// Diagnostic variants (URL ?c2d=...), default = the harness as first run:
+//   wrf     getContext with willReadFrequently: true (explicitly CPU-backed canvas), getImageData probe
+//   bitmap  no getImageData in any timed path: completion probe is await createImageBitmap(canvas, 0, 0, 1, 1),
+//           and the full-frame readbacks are deferred to the end of the run (measure.js finalCheck)
+const VARIANT = new URLSearchParams(location.search).get("c2d") || "";
+
 function makeCanvas(host) {
   const canvas = document.createElement("canvas");
   canvas.width = W; canvas.height = H;
   canvas.style.cssText = "position:absolute;left:0;top:0;width:1200px;height:800px";
   host.appendChild(canvas);
-  const ctx = canvas.getContext("2d", { alpha: false });
+  const opts = { alpha: false }; // default: the attribute is not passed at all, as in the first run
+  if (VARIANT === "wrf") opts.willReadFrequently = true;
+  const ctx = canvas.getContext("2d", opts);
   return { canvas, ctx };
 }
 
 function base(canvas, ctx) {
-  return {
+  const o = {
     canvas,
     sync() { ctx.getImageData(0, 0, 1, 1); },
     readFrame() { return ctx.getImageData(0, 0, W, H).data; },
     destroy() { canvas.remove(); },
-    info() { return { api: "Canvas2D" }; },
+    info() { return { api: "Canvas2D", variant: VARIANT || "default" }; },
   };
+  if (VARIANT === "bitmap") {
+    o.sync = () => {};
+    o.syncAsync = async () => { const b = await createImageBitmap(canvas, 0, 0, 1, 1); b.close(); };
+    o.deferChecks = true;
+  }
+  return o;
 }
 
 function points(data, host) {
