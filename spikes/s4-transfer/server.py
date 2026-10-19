@@ -5,6 +5,7 @@ Run from the repo root:
 Payloads are generated at start-up from a seed (nothing is stored) and encoded once into memory, so
 request time is only transfer + (for gzip) nothing: compression is precomputed too.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -27,7 +28,10 @@ from starlette.staticfiles import StaticFiles
 
 SEED = 20261019
 HERE = Path(__file__).parent
-DATASETS = {"soundings": (5, 1_000_000), "section": (2000, 100)}  # name -> shape (soundings: columns x rows)
+DATASETS = {
+    "soundings": (5, 1_000_000),
+    "section": (2000, 100),
+}  # name -> shape (soundings: columns x rows)
 FORMATS = ("json", "msgpack", "arrow", "raw")
 CTYPE = {
     "json": "application/json",
@@ -55,11 +59,15 @@ def encode(name: str, fmt: str) -> bytes:
         # Columnar for soundings (list of 5 columns), rows for section. float32 -> python float (naive tolist).
         return json.dumps({"shape": list(a.shape), "dtype": "float32", "data": a.tolist()}).encode()
     if fmt == "msgpack":
-        return msgpack.packb({"shape": list(a.shape), "dtype": "float32", "data": a.tolist()}, use_single_float=True)
+        return msgpack.packb(
+            {"shape": list(a.shape), "dtype": "float32", "data": a.tolist()}, use_single_float=True
+        )
     if fmt == "arrow":
         # One float32 column per row of `a` (soundings: 5 columns; section: 2000 columns of 100).
-        table = pa.table({f"c{i}": pa.array(a[i]) for i in range(a.shape[0])}) if name == "soundings" else pa.table(
-            {"v": pa.FixedSizeListArray.from_arrays(pa.array(a.ravel()), a.shape[1])}
+        table = (
+            pa.table({f"c{i}": pa.array(a[i]) for i in range(a.shape[0])})
+            if name == "soundings"
+            else pa.table({"v": pa.FixedSizeListArray.from_arrays(pa.array(a.ravel()), a.shape[1])})
         )
         sink = pa.BufferOutputStream()
         with ipc.new_stream(sink, table.schema) as w:
@@ -72,7 +80,13 @@ def encode(name: str, fmt: str) -> bytes:
 
 def raw_header(name: str) -> dict:
     a = ARR[name]
-    return {"dtype": "float32", "endianness": "little", "shape": list(a.shape), "order": "C", "byteAlignment": 4}
+    return {
+        "dtype": "float32",
+        "endianness": "little",
+        "shape": list(a.shape),
+        "order": "C",
+        "byteAlignment": 4,
+    }
 
 
 for n in DATASETS:
@@ -84,8 +98,12 @@ for n in DATASETS:
         ENC_MS[n][f] = (time.perf_counter() - t) * 1000
         BODY[(n, f, "identity")] = b
         BODY[(n, f, "gzip")] = gzip.compress(b, compresslevel=6)
-    BODY[(n, "rawcopy", "identity")] = bytes(bytearray(BODY[(n, "raw", "identity")]))  # diagnostic copy
-    BODY[(n, "rawpad", "identity")] = BODY[(n, "raw", "identity")] + bytes(648)  # diagnostic: size effect
+    BODY[(n, "rawcopy", "identity")] = bytes(
+        bytearray(BODY[(n, "raw", "identity")])
+    )  # diagnostic copy
+    BODY[(n, "rawpad", "identity")] = BODY[(n, "raw", "identity")] + bytes(
+        648
+    )  # diagnostic: size effect
     ETAG[n] = '"' + hashlib.sha256(BODY[(n, "raw", "identity")]).hexdigest()[:32] + '"'
 print("ready", {k: len(v) for k, v in BODY.items()}, file=sys.stderr, flush=True)
 
@@ -95,16 +113,23 @@ async def array(request):
     if name not in DATASETS or fmt not in FORMATS:
         return JSONResponse({"error": "not found"}, status_code=404)
     enc = "gzip" if request.query_params.get("gzip") == "1" else "identity"
-    headers = {"ETag": ETAG[name] + ("-gz" if enc == "gzip" else ""), "Cache-Control": "public, max-age=31536000, immutable",
-               "Access-Control-Expose-Headers": "X-Array-Meta"}
+    headers = {
+        "ETag": ETAG[name] + ("-gz" if enc == "gzip" else ""),
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "Access-Control-Expose-Headers": "X-Array-Meta",
+    }
     if enc == "gzip":
         headers["Content-Encoding"] = "gzip"
     if fmt == "raw":
         headers["X-Array-Meta"] = json.dumps(raw_header(name), separators=(",", ":"))
     if request.headers.get("if-none-match") == headers["ETag"]:
         return Response(status_code=304, headers=headers)
-    body = BODY[(name, request.query_params.get("body", fmt), enc)]  # ?body=<fmt> is a diagnostic (ADR-0007)
-    pad = request.query_params.get("pad")  # diagnostic: raw body padded (N>0) or trimmed (N<0) by |N| bytes
+    body = BODY[
+        (name, request.query_params.get("body", fmt), enc)
+    ]  # ?body=<fmt> is a diagnostic (ADR-0007)
+    pad = request.query_params.get(
+        "pad"
+    )  # diagnostic: raw body padded (N>0) or trimmed (N<0) by |N| bytes
     if fmt == "raw" and pad is not None and not request.query_params.get("rows"):
         key = (name, "pad" + pad, enc)
         if key not in BODY:
@@ -122,7 +147,9 @@ async def array(request):
         h = raw_header(name) | {"shape": list(sl.shape), "offsetRows": a}
         headers["X-Array-Meta"] = json.dumps(h, separators=(",", ":"))
         headers["ETag"] = ETAG[name][:-1] + f'-r{a}-{b}"'
-        return Response(np.ascontiguousarray(sl).astype("<f4").tobytes(), media_type=CTYPE[fmt], headers=headers)
+        return Response(
+            np.ascontiguousarray(sl).astype("<f4").tobytes(), media_type=CTYPE[fmt], headers=headers
+        )
     # HTTP Range on raw bytes (single range).
     rng = request.headers.get("range")
     if fmt == "raw" and rng and rng.startswith("bytes=") and enc == "identity":
@@ -147,13 +174,23 @@ async def info(request):
     for n, a in ARR.items():
         flat = a.ravel()
         out[n] = {
-            "shape": list(a.shape), "first": float(flat[0]), "last": float(flat[-1]),
-            "sum64": float(flat.astype(np.float64).sum()), "col0_sum64": float(a[0].astype(np.float64).sum()),
-            "sizes": {f"{f}_{e}": len(BODY[(n, f, e)]) for f in FORMATS for e in ("identity", "gzip")},
-            "server_encode_ms": ENC_MS[n], "etag": ETAG[n],
+            "shape": list(a.shape),
+            "first": float(flat[0]),
+            "last": float(flat[-1]),
+            "sum64": float(flat.astype(np.float64).sum()),
+            "col0_sum64": float(a[0].astype(np.float64).sum()),
+            "sizes": {
+                f"{f}_{e}": len(BODY[(n, f, e)]) for f in FORMATS for e in ("identity", "gzip")
+            },
+            "server_encode_ms": ENC_MS[n],
+            "etag": ETAG[n],
         }
     out["seed"] = SEED
-    out["versions"] = {"numpy": np.__version__, "pyarrow": pa.__version__, "msgpack": ".".join(map(str, msgpack.version))}
+    out["versions"] = {
+        "numpy": np.__version__,
+        "pyarrow": pa.__version__,
+        "msgpack": ".".join(map(str, msgpack.version)),
+    }
     return JSONResponse(out)
 
 
@@ -161,12 +198,14 @@ async def index(request):
     return FileResponse(HERE / "src" / "index.html")
 
 
-app = Starlette(routes=[
-    Route("/", index),
-    Route("/info", info),
-    Route("/array/{name}.{fmt}", array),
-    Mount("/dist", StaticFiles(directory=HERE / "dist", check_dir=False)),
-])
+app = Starlette(
+    routes=[
+        Route("/", index),
+        Route("/info", info),
+        Route("/array/{name}.{fmt}", array),
+        Mount("/dist", StaticFiles(directory=HERE / "dist", check_dir=False)),
+    ]
+)
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()

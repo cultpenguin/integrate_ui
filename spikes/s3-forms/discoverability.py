@@ -7,6 +7,7 @@ checkout (../integrate_module, optional) adds the delegates' keys, clearly label
 
 Run: uv run python spikes/s3-forms/discoverability.py
 """
+
 import ast
 import json
 import re
@@ -20,7 +21,11 @@ FNS = {
     "integrate_rejection": "integrate.integrate_rejection.integrate_rejection",
     "plot_profile": "integrate.integrate_plot.plot_profile",
 }
-NOT_FIELDS = {"progress_callback", "console_progress", "showInfo"}  # callables / logging, not form fields
+NOT_FIELDS = {
+    "progress_callback",
+    "console_progress",
+    "showInfo",
+}  # callables / logging, not form fields
 
 
 def sig_params(sig: str) -> list[str]:
@@ -42,7 +47,9 @@ def grep_delegate_keys() -> set[str]:
     return keys
 
 
-print(f"{'function':22} {'in signature':>12} {'kwargs (snapshot)':>18} {'kwargs, no callables':>21} {'kwargs share':>13}")
+print(
+    f"{'function':22} {'in signature':>12} {'kwargs (snapshot)':>18} {'kwargs, no callables':>21} {'kwargs share':>13}"
+)
 for short, key in FNS.items():
     s = SNAP[key]
     sig = [p for p in sig_params(s["signature"])]
@@ -54,8 +61,10 @@ for short, key in FNS.items():
     print(f"    kwargs-only keys: {sorted(kw_f)}")
 if LIB.exists():
     keys = grep_delegate_keys() - NOT_FIELDS
-    n_sig = len([p for p in sig_params(SNAP[FNS['plot_profile']]['signature'])])
-    print(f"plot_profile incl. delegates (grep, NOT snapshot): {len(keys)} kwargs-only keys vs {n_sig} in signature "
-          f"({len(keys)/(len(keys)+n_sig):.0%} via kwargs)")
+    n_sig = len([p for p in sig_params(SNAP[FNS["plot_profile"]]["signature"])])
+    print(
+        f"plot_profile incl. delegates (grep, NOT snapshot): {len(keys)} kwargs-only keys vs {n_sig} in signature "
+        f"({len(keys) / (len(keys) + n_sig):.0%} via kwargs)"
+    )
 else:
     print("plot_profile delegates: not evaluated (library checkout not found)")
