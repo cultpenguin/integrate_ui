@@ -23,6 +23,22 @@
     "rjsf (react external)": {
       "min_kB": 390.5,
       "gzip_kB": 128.5
+    },
+    "custom (react external, no schemas)": {
+      "min_kB": 4.7,
+      "gzip_kB": 1.9
+    },
+    "rjsf (react external, no schemas)": {
+      "min_kB": 377,
+      "gzip_kB": 125.6
+    },
+    "three schemas only": {
+      "min_kB": 11.2,
+      "gzip_kB": 2.6
+    },
+    "@rjsf/validator-ajv8 only (react external)": {
+      "min_kB": 200.4,
+      "gzip_kB": 64
     }
   },
   "checks": {
@@ -67,15 +83,15 @@
       "plot: focusable elements in DOM order (count)": 21
     },
     "rjsf": {
-      "prior: fields in DOM / schema fields": "14 / 16",
+      "prior: fields in DOM / schema fields": "13 / 16",
       "prior: details count, open by default": "1, 0",
       "prior: advanced controls inside <details>": 4,
       "prior: schema fields with x-advanced / x-visible-if": "4 / 3",
-      "rej: fields in DOM / schema fields": "18 / 19",
+      "rej: fields in DOM / schema fields": "17 / 19",
       "rej: details count, open by default": "1, 0",
       "rej: advanced controls inside <details>": 11,
       "rej: schema fields with x-advanced / x-visible-if": "12 / 4",
-      "plot: fields in DOM / schema fields": "15 / 15",
+      "plot: fields in DOM / schema fields": "14 / 15",
       "plot: details count, open by default": "1, 0",
       "plot: advanced controls inside <details>": 9,
       "plot: schema fields with x-advanced / x-visible-if": "10 / 1",
@@ -107,6 +123,318 @@
       "plot: focusable elements in DOM order (count)": 21
     }
   },
+  "assertions": [
+    {
+      "label": "custom prior: fields in DOM (visible-if hides the rest)",
+      "ok": true,
+      "detail": "13 / 16"
+    },
+    {
+      "label": "custom prior: one <details>, closed by default",
+      "ok": true,
+      "detail": "1, 0"
+    },
+    {
+      "label": "custom prior: advanced controls inside <details>",
+      "ok": true,
+      "detail": 4
+    },
+    {
+      "label": "custom prior: clicking the summary opens the advanced group",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "label": "custom rej: fields in DOM (visible-if hides the rest)",
+      "ok": true,
+      "detail": "17 / 19"
+    },
+    {
+      "label": "custom rej: one <details>, closed by default",
+      "ok": true,
+      "detail": "1, 0"
+    },
+    {
+      "label": "custom rej: advanced controls inside <details>",
+      "ok": true,
+      "detail": 11
+    },
+    {
+      "label": "custom rej: clicking the summary opens the advanced group",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "label": "custom plot: fields in DOM (visible-if hides the rest)",
+      "ok": true,
+      "detail": "14 / 15"
+    },
+    {
+      "label": "custom plot: one <details>, closed by default",
+      "ok": true,
+      "detail": "1, 0"
+    },
+    {
+      "label": "custom plot: advanced controls inside <details>",
+      "ok": true,
+      "detail": 9
+    },
+    {
+      "label": "custom plot: clicking the summary opens the advanced group",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "label": "custom prior: NLAY_deg hidden then shown by lay_dist=chi2",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "label": "custom prior: units shown for RHO_min and dz",
+      "ok": true,
+      "detail": "[Ω·m] / [m]"
+    },
+    {
+      "label": "custom prior: cross-field message shown",
+      "ok": true,
+      "detail": "NLAY_max must be at least NLAY_min (the library silently raises it)."
+    },
+    {
+      "label": "custom prior: error container has role=alert",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "label": "custom prior: invalid input has aria-invalid=true",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "label": "custom prior: cross-field error cleared after fix",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "label": "custom rej: N_use=0 gives 'must be > 0'",
+      "ok": true,
+      "detail": "must be > 0"
+    },
+    {
+      "label": "custom rej: T_base hidden then shown by autoT=0",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "label": "custom rej: Browse stub fills the file field",
+      "ok": true,
+      "detail": "/picked/PRIOR.h5"
+    },
+    {
+      "label": "custom plot: h5key widget is a select with 3 options",
+      "ok": true,
+      "detail": 3
+    },
+    {
+      "label": "custom plot: cross-field message shown",
+      "ok": true,
+      "detail": "i2 must be at least i1."
+    },
+    {
+      "label": "custom plot: panels renders 6 checkboxes",
+      "ok": true,
+      "detail": 6
+    },
+    {
+      "label": "custom plot: f_png hidden then shown by hardcopy=true",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "label": "custom prior: axe violations none",
+      "ok": true,
+      "detail": "none"
+    },
+    {
+      "label": "custom prior: no dangling aria-describedby",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "label": "custom rej: axe violations none",
+      "ok": true,
+      "detail": "none"
+    },
+    {
+      "label": "custom rej: no dangling aria-describedby",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "label": "custom plot: axe violations none",
+      "ok": true,
+      "detail": "none"
+    },
+    {
+      "label": "custom plot: no dangling aria-describedby",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "label": "rjsf prior: fields in DOM (visible-if hides the rest)",
+      "ok": true,
+      "detail": "13 / 16"
+    },
+    {
+      "label": "rjsf prior: one <details>, closed by default",
+      "ok": true,
+      "detail": "1, 0"
+    },
+    {
+      "label": "rjsf prior: advanced controls inside <details>",
+      "ok": true,
+      "detail": 4
+    },
+    {
+      "label": "rjsf prior: clicking the summary opens the advanced group",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "label": "rjsf rej: fields in DOM (visible-if hides the rest)",
+      "ok": true,
+      "detail": "17 / 19"
+    },
+    {
+      "label": "rjsf rej: one <details>, closed by default",
+      "ok": true,
+      "detail": "1, 0"
+    },
+    {
+      "label": "rjsf rej: advanced controls inside <details>",
+      "ok": true,
+      "detail": 11
+    },
+    {
+      "label": "rjsf rej: clicking the summary opens the advanced group",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "label": "rjsf plot: fields in DOM (visible-if hides the rest)",
+      "ok": true,
+      "detail": "14 / 15"
+    },
+    {
+      "label": "rjsf plot: one <details>, closed by default",
+      "ok": true,
+      "detail": "1, 0"
+    },
+    {
+      "label": "rjsf plot: advanced controls inside <details>",
+      "ok": true,
+      "detail": 9
+    },
+    {
+      "label": "rjsf plot: clicking the summary opens the advanced group",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "label": "rjsf prior: NLAY_deg hidden then shown by lay_dist=chi2",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "label": "rjsf prior: units shown for RHO_min and dz",
+      "ok": true,
+      "detail": "[Ω·m] / [m]"
+    },
+    {
+      "label": "rjsf prior: cross-field message shown",
+      "ok": true,
+      "detail": "NLAY_max must be at least NLAY_min (the library silently raises it)."
+    },
+    {
+      "label": "rjsf prior: error container has role=alert",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "label": "rjsf prior: rjsf core does NOT set aria-invalid (documented limitation)",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "label": "rjsf prior: cross-field error cleared after fix",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "label": "rjsf rej: N_use=0 gives 'must be > 0'",
+      "ok": true,
+      "detail": "must be > 0"
+    },
+    {
+      "label": "rjsf rej: T_base hidden then shown by autoT=0",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "label": "rjsf rej: Browse stub fills the file field",
+      "ok": true,
+      "detail": "/picked/PRIOR.h5"
+    },
+    {
+      "label": "rjsf plot: h5key widget is a select with 3 options",
+      "ok": true,
+      "detail": 3
+    },
+    {
+      "label": "rjsf plot: cross-field message shown",
+      "ok": true,
+      "detail": "i2 must be at least i1."
+    },
+    {
+      "label": "rjsf plot: panels renders 6 checkboxes",
+      "ok": true,
+      "detail": 6
+    },
+    {
+      "label": "rjsf plot: f_png hidden then shown by hardcopy=true",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "label": "rjsf prior: axe violations none",
+      "ok": true,
+      "detail": "none"
+    },
+    {
+      "label": "rjsf prior: rjsf has dangling aria-describedby ids (documented noise)",
+      "ok": true,
+      "detail": 23
+    },
+    {
+      "label": "rjsf rej: axe violations none",
+      "ok": true,
+      "detail": "none"
+    },
+    {
+      "label": "rjsf rej: rjsf has dangling aria-describedby ids (documented noise)",
+      "ok": true,
+      "detail": 22
+    },
+    {
+      "label": "rjsf plot: axe violations none",
+      "ok": true,
+      "detail": "none"
+    },
+    {
+      "label": "rjsf plot: rjsf has dangling aria-describedby ids (documented noise)",
+      "ok": true,
+      "detail": 31
+    }
+  ],
   "lines": {
     "custom.jsx (non-blank)": 103,
     "rules.js (non-blank, shared)": 15,

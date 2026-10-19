@@ -34,9 +34,12 @@ cross-field rules and `source`. Counts per fragment are in the results below.
 Proposed: render forms with a small custom React renderer (about 100 lines, `spikes/s3-forms/src/custom.jsx`, plus a
 15-line shared rule evaluator) that reads the vocabulary below directly from the JSON Schema, with a widget registry
 as the extension point. rjsf stays the fallback if the schemas ever need JSON Schema features the renderer does not
-interpret (see Status). The evidence in the table decides it: both renderers met every behaviour tested, and the
-custom one costs 15.8 kB minified (4.4 kB gzip) over React against 390.5 kB (128.5 kB gzip) for rjsf, with no
-glue needed for `advanced`, `x-visible-if`, units or `x-rules`.
+interpret (see Status). The evidence in the table decides it: both renderers passed all 62 assertions of the harness
+(`run.mjs` exits nonzero otherwise; the expected rjsf limitations are asserted as such), and the custom one costs
+15.8 kB minified (4.4 kB gzip) over React against 390.5 kB (128.5 kB gzip) for rjsf. Those entry bundles include the
+three schemas (about 11 kB minified, 2.6 kB gzip) and, for rjsf, ajv through `@rjsf/validator-ajv8` (200.4 kB min,
+64 kB gzip on its own); without the schemas it is 4.7 kB (1.9 kB gzip) against 377 kB (125.6 kB gzip), which is the
+renderer-only comparison. The custom renderer needs no glue for `advanced`, `x-visible-if`, units or `x-rules`.
 
 ### The `ModuleSpec` field vocabulary
 
@@ -98,12 +101,14 @@ names, but no default or help; the specs needed the source text.
 
 Renderer comparison (step 3), `node spikes/s3-forms/run.mjs`, run in this session, second run after fixes to the
 rjsf glue (the first run drove rjsf selects by value, but rjsf encodes option values; fixed by choosing by label;
-and `panels` needed `ui:widget: checkboxes`). Fields in the DOM are fewer than schema fields only because of
-`x-visible-if`.
+and `panels` needed `ui:widget: checkboxes`). Fields in the DOM (13 / 17 / 14 of 16 / 19 / 15 schema fields on the prior / rejection / plot
+forms, the same for both renderers) are fewer than schema fields only because of `x-visible-if`; the field count
+excludes the root object, which rjsf also passes through its field template. The harness asserts each row below
+that says "works", "shown", "none" or a count; results are in `spikes/s3-forms/results.json` (62 assertions, 0 failed).
 
 | Axis | Custom renderer | rjsf 6.11.0 | How determined |
 |------|-----------------|-------------|----------------|
-| Advanced collapse | one closed `<details>` with all advanced fields: 4 / 11 / 9 controls for prior / rejection / plot | same counts, needs a custom `ObjectFieldTemplate` | jsdom: `details` count, open state, controls inside |
+| Advanced collapse | one closed `<details>` with all advanced fields: 4 / 11 / 9 controls for prior / rejection / plot | same counts, needs a custom `ObjectFieldTemplate` | jsdom: `details` count, open state, controls inside; clicking the summary opens it (asserted for all 3 forms, both renderers) |
 | Conditional visibility (`x-visible-if`) | works (NLAY_deg, T_base, f_png appear and disappear) | works, in the same custom `ObjectFieldTemplate` | jsdom: change a select / checkbox, check the DOM |
 | Units | shown in the label, `[m]`, `[Ω·m]` | same, needs a custom `FieldTemplate` | jsdom text |
 | Cross-field errors | `x-rules` message on field b, cleared when fixed (3 cases) | same, via `customValidate` (3 cases) | jsdom: set values, read the error text |
@@ -111,8 +116,9 @@ and `panels` needed `ui:widget: checkboxes`). Fields in the DOM are fewer than s
 | Custom widgets (file, h5 key) | registry; Browse stub fills the field; h5 key is a 3-option select | `widgets` prop; same | jsdom: click Browse, count options |
 | Multi-choice | 6 checkboxes | 6 checkboxes, only with `ui:widget: checkboxes` (default is a multiple select) | jsdom |
 | Validation breadth | own checks: type, integer, min/max, exclusive bounds, required; nothing else of JSON Schema | full ajv8 JSON Schema | read from code; not stress-tested |
-| Bundle size, React external | 15.8 kB min, 4.4 kB gzip | 390.5 kB min, 128.5 kB gzip | esbuild minify, `gzip` level default, React excluded |
-| Bundle size, standalone with React 19.3.1 | 234.1 kB min, 71.8 kB gzip | 609.4 kB min, 195.9 kB gzip | same; a React-only baseline is 218.3 kB min, 67.7 kB gzip |
+| Bundle size, React external | 15.8 kB min, 4.4 kB gzip (includes the 3 schemas, about 11 kB) | 390.5 kB min, 128.5 kB gzip (includes the 3 schemas and ajv, 200.4 kB min / 64 kB gzip alone) | esbuild minify, `gzip` level default, React excluded |
+| Bundle size, React external, renderer only (JSON imports stubbed) | 4.7 kB min, 1.9 kB gzip | 377 kB min, 125.6 kB gzip | same, `.json` imports replaced by an empty schema; the three schemas alone are 11.2 kB min, 2.6 kB gzip |
+| Bundle size, standalone with React 19.3.1 (with schemas) | 234.1 kB min, 71.8 kB gzip | 609.4 kB min, 195.9 kB gzip | same; a React-only baseline is 218.3 kB min, 67.7 kB gzip |
 | Code to write | `custom.jsx` 103 non-blank lines + `rules.js` 15 (shared) | `rjsf.jsx` 72 non-blank lines of glue + `rules.js` 15 + the library | line count |
 | Accessibility, automated | axe-core 4.14.0, color-contrast rule off: no violations on all 3 forms, advanced group opened (the rejection form is checked with its two required-field errors showing) | no violations on all 3 forms; checked in the pristine state, with no error displayed | jsdom + axe |
 | `aria-invalid` on an invalid input | set | not set by rjsf core, must be added per widget | jsdom |
@@ -139,7 +145,7 @@ and `panels` needed `ui:widget: checkboxes`). Fields in the DOM are fewer than s
 Proposed, 2026-10-19. Not Accepted because axes that would justify the choice were not measured:
 
 1. Keyboard path and focus order were not tried (only automated axe in jsdom and DOM-order counts: 15, 21 and 21
-   focusable elements for custom, 15, 21 and 16 for rjsf on the prior / rejection / plot forms); colour contrast
+   focusable elements for custom, 15, 21 and 21 for rjsf on the prior / rejection / plot forms); colour contrast
    was off and nothing was styled.
 2. Only three specs and only `le` / `lt` rules; no nested objects, no `oneOf`, no array-of-object fields, no large
    form (render time was not measured).
