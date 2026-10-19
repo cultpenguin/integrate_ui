@@ -1,6 +1,6 @@
 # INTEGRATE UI — Plan (v2)
 
-Status: **DRAFT v2 for owner review; architecture A confirmed** · 2026-10-18 · companion to [`../AGENT.md`](../AGENT.md)
+Status: **DRAFT v2 for owner review; architecture A confirmed** · 2026-10-18 · Phase 0 done 2026-10-19 (ADR-0004 to 0007 Proposed; see `STATUS.md`, `ROADMAP.md`) · companion to [`../AGENT.md`](../AGENT.md)
 Target repo: https://github.com/cultpenguin/integrate_ui (MIT)
 
 v2 supersedes v1. Change of premise: the `ui` branch of `integrate_module` is a prototype, not a foundation. It is a
@@ -58,6 +58,11 @@ Under A the two deliverables are:
 - **Desktop** — native window, native file dialogs, offline, OS integration, installers. Shell **[SPIKE]**:
   pywebview (pure pip, simplest) vs Tauri 2 with Python sidecar (best installer/update story, heavier) vs Qt WebEngine.
   Default path: ship pywebview first, add Tauri only if installers/auto-update justify the weight.
+  **Phase 0 spike S1 result: proposed by ADR-0004 (Proposed, not decided).** pywebview with the operating system's own
+  engine (WebKitGTK on Linux, WebView2 on Windows, WKWebView on macOS) and the Qt backend as a Linux fallback; the
+  Python backend runs as a child process. Tauri 2 was not evaluated (no Rust toolchain or system packages here), so
+  it is neither chosen nor rejected on evidence. ADR-0004 becomes Accepted only after the owner's one-minute human
+  check (folder dialog by click, title-bar close leaves no orphan) on Linux; Windows and macOS were not verified.
 
 ## 4. System architecture
 
@@ -73,14 +78,29 @@ Under A the two deliverables are:
  │ decision/ · scripts/ (export Python/notebook) · mcp/ (AI-agent interface) · adapter/ ◀── only `import integrate`│
  └───────────────┬──────────────────────────────────────────────────────────────────────────────────────────┘
                  ▼
-          integrate_module (PyPI, pinned; version+SHA in docs/parity/UPSTREAM.md)
+          integrate_module (pinned by git SHA, not by a PyPI release; version+SHA in docs/parity/UPSTREAM.md, see ADR-0002)
 ```
 
-Candidate tech **[SPIKE]** (confirmed/replaced by Phase 0 spikes; I am deliberately not pinning versions here):
+Candidate tech **[SPIKE]** (the Phase 0 spikes now propose answers for four rows, listed after this paragraph; none of
+them is decided, all four ADRs are Proposed; I am deliberately not pinning versions here):
 FastAPI + pydantic · React + TypeScript + Vite · TanStack Query + a small store (Zustand) · dock layout library
 (dockview / flexlayout) · Radix primitives + Tailwind bound to design tokens · deck.gl (map) · uPlot/ECharts for
 curves and histograms · custom WebGL/Canvas for sections and Voronoi probability maps · three.js or vtk.js for 3-D
 later · JSON-Schema form renderer with UI-schema overrides · Playwright · pytest · ruff.
+
+What the Phase 0 spikes (each ends in a Proposed ADR) say about the rows above; these are proposals awaiting the
+owner decisions in `docs/STATUS.md`, not settled technology:
+- **Desktop shell:** proposed by ADR-0004 (Proposed): pywebview, system engine by default, Qt as fallback; Tauri not evaluated.
+- **Tier-2 rendering (replaces "deck.gl (map)" and "custom WebGL/Canvas" as an open choice):** proposed by ADR-0005
+  (Proposed): a small custom WebGL2 layer with the CPU-side brush, ideally built on luma.gl, with a deck.gl-backed
+  renderer kept behind the same interface for GPU machines; Canvas2D only as fallback and for overlays. Measured in headless Chromium
+  with software rendering only; WebKitGTK and WKWebView not evaluated; on 4 logical CPUs even this candidate misses 30 fps on points and cells.
+  It carries an ownership cost (AGENT.md section 1 anti-goal) that the owner must accept.
+- **Schema forms (replaces "JSON-Schema form renderer"):** proposed by ADR-0006 (Proposed): a small custom React renderer
+  over a defined `x-*` vocabulary, with rjsf (react-jsonschema-form) as the fallback; the owner picks one.
+- **Binary transfer (replaces "binary arrays, Arrow/msgpack decided by spike" in section 4.5):** proposed by ADR-0007
+  (Proposed): raw little-endian typed-array bytes plus an `X-Array-Meta` JSON header for dense arrays, JSON for everything
+  else, Arrow IPC as the fallback for mixed-type tables; the owner picks raw or Arrow.
 
 ### 4.1 The two-tier visualization rule (resolves "reuse, don't reimplement" vs "interactive")
 - **Tier 1 — library figures.** Anything in `integrate_plot.py`: rendered by the library (matplotlib, SVG/PNG) so it is
@@ -284,6 +304,8 @@ Phases 4–7 parallelize once Phase 3 passes. Phase 0 spikes are time-boxed; a f
 - **[OPEN-D]** Visual identity: keep the Modernist/Archivo/red look or start fresh? Dark mode in v1?
 - **[OPEN-E]** Installers: will you ship frozen desktop installers? (GA-AEM GPL implication)
 - **[OPEN-F]** GitHub owner (`cultpenguin` vs `AUProbGeo`) and whether agents may open issues/PRs autonomously.
+  Status 2026-10-19: the repo exists at `cultpenguin/integrate_ui` and `main` was pushed; the owner intends to move
+  it to `AUProbGeo` later (still pending, the owner's call; this document's repo URL stays until then).
 
 ## 13. Not yet done
-Nothing is scaffolded; no technology is locked until the Phase 0 spikes; no independent reviewer has read this plan.
+Phase 0 is done (see `docs/ROADMAP.md` and `docs/STATUS.md`): the repo is scaffolded (backend and web skeletons, token pipeline, parity scanner, agent definitions, CI) and four spikes produced ADR-0004 to 0007, all Proposed. No technology from the spikes is locked until the owner decisions in `docs/STATUS.md`. No independent reviewer has read this plan as a whole.

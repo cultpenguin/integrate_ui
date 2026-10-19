@@ -37,7 +37,7 @@ Results (Linux only). "Synthetic" means the check was driven by the script, not 
 | No orphan process after the window closes | Observed pass: 7 closes (5 via the toolkit's `close()`, 2 via pywebview's `destroy()`, one of them after the synthetic pick), 0 leftover child, launcher or WebKit helper processes; child gone 0.17 to 0.22 s after close. Title-bar X NOT VERIFIED | Observed pass: same 7 closes, 0 leftover child, launcher or `QtWebEngineProcess` from the spike venv. Title-bar X NOT VERIFIED | Not evaluated | Not applicable |
 | Launcher killed (SIGTERM, SIGKILL) | Child gone with `PR_SET_PDEATHSIG`; survives both signals without it (negative control) | Same | Not evaluated | Not applicable |
 | Cold start to first contentful paint, median of 5 | 1.42 s (1.36 to 1.93) | 1.47 s (1.31 to 2.16; an earlier 5-run bench gave 1.65 s) | Not evaluated | Not evaluated |
-| WebGL2 in the page | Yes, the renderer string reads "Apple GPU" | Yes, ANGLE on the AMD GPU | Not evaluated | Not evaluated |
+| WebGL2 in the page | Yes. The renderer string reads "Apple GPU"; that is a fixed value WebKit reports under GTK and is not evidence of hardware acceleration | Yes, ANGLE on the AMD GPU | Not evaluated | Not evaluated |
 | Install footprint here | 2.4 MB plus system packages that happen to be installed | 679 MB venv (full PySide6, not a minimal deployment) | See below | None |
 | Windows and macOS | NOT VERIFIED | NOT VERIFIED | Not evaluated | Not evaluated |
 
@@ -65,8 +65,8 @@ lacks `libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev 
 reported by the simulation). Rust comes from `rustup` (the same page). A Python sidecar is declared
 under `bundle.externalBin` as a frozen executable named with the target triple, for example
 `binaries/my-sidecar-x86_64-unknown-linux-gnu`; the sidecar page mentions `pyinstaller` for Python programs
-(https://v2.tauri.app/develop/sidecar/, fetched 2026-10-19). That page does not document killing the
-sidecar when the app exits, so the clean-shutdown criterion would need its own test. Install cost,
+(https://v2.tauri.app/develop/sidecar/, fetched 2026-10-19). The fetched summary of that page did not
+mention killing the sidecar when the app exits (the full page was not read), so the clean-shutdown criterion would need its own test. Install cost,
 estimate (not measured): one `sudo apt install` of about 93 packages, a Rust toolchain, a first
 from-source build of the Tauri crates, and a freeze step for the Python sidecar per OS and CPU
 architecture. Budget roughly half a day to a day to reach a first measurement, and a Rust skill in a
@@ -77,20 +77,28 @@ was not measured. A browser page is not handed an absolute path by a native dial
 browsers behave and it was not tested here. If it holds, a browser session needs a backend-side
 folder browser to open a project.
 
-Manual check that settles the open criteria (under 1 minute, needs a desktop session):
+Manual check that settles the open criteria (under 1 minute once set up, needs a desktop session).
+Run it from the repository root (the folder that contains `pyproject.toml`):
 
 ```bash
-cd integrate_ui && uv sync && npm --prefix src/web run build   # the child runs on the project venv
+uv sync && npm --prefix src/web ci && npm --prefix src/web run build   # the child runs on the project venv
+uv pip install --python /usr/bin/python3 --target spikes/s1-shell/.gtk-site pywebview==6.2.1
 PYTHONPATH=spikes/s1-shell/.gtk-site /usr/bin/python3 spikes/s1-shell/launcher.py --gui gtk
 # click "Pick folder (spike)", pick any folder, confirm: its absolute path appears under the button
 # close the window with the title-bar X, then this must print nothing:
-pgrep -af '[s]erve_ui.py'
+pgrep -af '[s]erve_ui.py --port'
 ```
 
-Repeat with `spikes/s1-shell/.venv/bin/python spikes/s1-shell/launcher.py --gui qt` if the Qt
-fallback matters. On Windows and macOS: `uv sync`, `pip install pywebview` into that environment,
-then `python spikes/s1-shell/launcher.py --gui native` and the same two steps (the Windows child
-interpreter path in `launcher.py` is an untested guess).
+The `[s]` in the pattern keeps `pgrep` from matching its own command line. Repeat with
+`spikes/s1-shell/.venv/bin/python spikes/s1-shell/launcher.py --gui qt` if the Qt fallback matters.
+That venv is not created by a command in this repository: `spikes/s1-shell/README.md` lists its
+composition (pywebview 6.2.1, PySide6 6.12.0, pyside6-webengine, qtpy) but not the creation commands.
+On Windows and macOS: `uv sync`, `npm --prefix src/web ci`, `npm --prefix src/web run build`,
+`pip install pywebview` into that environment, then `python spikes/s1-shell/launcher.py --gui native`
+and the same two checks (click the folder button; close with the title-bar X). `pgrep` does not
+exist there: use Task Manager (Windows) or Activity Monitor (macOS) and look for a leftover Python
+process started from `serve_ui.py`. The Windows child interpreter path in `launcher.py` is an
+untested guess.
 
 ## Decision
 
@@ -106,7 +114,11 @@ On Linux pywebview passed both criteria in the rule, one synthetically and one b
 window close, so by the rule it is the choice. The rule's criteria are not verified by a person and
 not verified at all on Windows and macOS, so this ADR is Proposed until that check is done.
 
-Why GTK is the default on Linux: no measured start-time difference, 2.4 MB against 679 MB. Why Qt
+Why GTK is the default on Linux: no measured start-time difference, and a 2.4 MB footprint. That
+figure is not a like-for-like comparison: it compares pywebview alone (the system already supplies
+WebKitGTK) with a 679 MB venv holding the full PySide6, which is not a minimal deployment. The
+rationale also ignores a risk that was not measured: WebKitGTK and Chromium may differ for the
+Tier-2 WebGL and Canvas views (see ADR-0005, which is Proposed on exactly this point). Why Qt
 stays as a fallback: it ships its own Chromium, so it avoids WebKit differences and depends on no
 system WebKit package. Neither engine was tested with the heavy WebGL and Canvas views.
 
@@ -127,7 +139,10 @@ system WebKit package. Neither engine was tested with the heavy WebGL and Canvas
 - Child lifetime. On Linux `PR_SET_PDEATHSIG` ends the child when the launcher dies by SIGTERM or
   SIGKILL, and the negative control shows it is needed: without it the child survived both. It is
   Linux only. Windows needs a job object and macOS needs another mechanism, for example the child
-  exiting when a pipe to its parent closes. None of that is tested.
+  exiting when a pipe to its parent closes. None of that is tested. On Linux, `PR_SET_PDEATHSIG` is
+tied to the thread that spawned the child, not to the process: if that thread exits, the child
+gets the signal. Spawn the child from the main thread (as `launcher.py` does), not from a worker
+thread.
 - Packaging. The GTK path depends on system packages (`python3-gi`, `gir1.2-webkit2-4.1`) that a
   frozen bundle cannot carry, so Linux needs a deb, Flatpak or documented dependencies; the Qt path is
   self-contained but large and needs a licence review under AGENT.md rule 13 before it is bundled,
@@ -140,6 +155,11 @@ system WebKit package. Neither engine was tested with the heavy WebGL and Canvas
   splash while the child boots would overlap them; not tried.
 - Security, not tested: the JS bridge is callable by whatever page the window shows, so the shell
   must only load its own local origin.
+- What desktop-dev should take from `spikes/s1-shell/launcher.py`: `start_child` with the
+  `_die_with_parent` pre-exec hook, `wait_health`, `stop_child`, and the `Api` class (the JS bridge
+  with `pick_folder`). Leave the measurement automation (`probe`, `accept_folder_dialog`,
+  `close_like_user`, `finish`, the `mark` calls) behind: it is about 125 lines of spike-only code. The
+  `--gui native` path starts a GLib-based `finish()` unconditionally and has not been verified.
 - The spike scripts stay under `spikes/s1-shell/` as evidence and can be deleted once this ADR is
   accepted. The environments (`.venv`, `.gtk-site`) are git-ignored.
 

@@ -1,0 +1,117 @@
+# ROADMAP
+
+Owner: orchestrator (AGENT.md section 4). Source of the phases: [`PLAN.md`](PLAN.md) section 10. Current state and
+pending owner decisions: [`STATUS.md`](STATUS.md). Last updated 2026-10-19 (Phase 0 exit).
+
+Read this before relying on an ADR: **ADR-0004, ADR-0005, ADR-0006 and ADR-0007 are all Proposed, not decided.**
+Each one names the owner decision or check that settles it (table below). Phase 1 and later items that depend on
+them say so and may have to change if the owner decides differently.
+
+| ADR | Topic | Status | What settles it |
+|-----|-------|--------|-----------------|
+| [ADR-0001](decisions/ADR-0001-architecture.md) | One TypeScript UI, two shells | Accepted | n/a |
+| [ADR-0002](decisions/ADR-0002-library-pin.md) | Library pinned by git SHA | Accepted | n/a (bump procedure in `docs/parity/UPSTREAM.md`) |
+| [ADR-0003](decisions/ADR-0003-agent-definitions.md) | Agent definitions | Accepted | n/a (R27 divergence from the ownership file is open) |
+| [ADR-0004](decisions/ADR-0004-desktop-shell.md) | Desktop shell: pywebview | **Proposed** | Owner runs the 1-minute human check on Linux (folder dialog by click, title-bar X leaves no orphan); Windows and macOS NOT VERIFIED; Tauri not evaluated |
+| [ADR-0005](decisions/ADR-0005-rendering-stack.md) | Tier-2 rendering: custom WebGL2 | **Proposed** | (1) owner confirms the ownership trade-off of a custom WebGL layer, (2) same harness run in WebKitGTK/WKWebView, (3) a CI performance budget for 4 logical CPUs |
+| [ADR-0006](decisions/ADR-0006-forms.md) | Forms: custom renderer over an `x-*` vocabulary | **Proposed** | Owner picks the custom renderer or rjsf; keyboard path not tried |
+| [ADR-0007](decisions/ADR-0007-array-transfer.md) | Arrays: raw typed-array bytes + `X-Array-Meta` | **Proposed** | Owner picks raw or Arrow IPC; network time, peak heap, FastAPI binary route not evaluated |
+
+## Phase 0: Bootstrap and spikes (done 2026-10-19)
+
+- [x] Repo, MIT licence, uv/pyproject, `CLAUDE.md` importing `AGENT.md`, ADR-0001 and ADR-0002
+- [x] Backend skeleton: `integrate_ui.adapter.library_info()`, FastAPI `create_app()`, `GET /api/health`
+- [x] Guards: `tools/check_boundaries.py`, `tools/check_ownership.py` + `.github/agent-ownership.yml`
+- [x] Web skeleton (Vite, React, strict TypeScript, vitest) and the contract pipeline (`tools/gen_api.py` -> `openapi.json` -> generated types)
+- [x] Design token pipeline (`docs/design/tokens.json` -> `tools/gen_design.py` -> `tokens.css`)
+- [x] Parity scanner and baseline at upstream SHA `0b5e6bf` (`docs/parity/`)
+- [x] Agent definitions and slash commands (ADR-0003)
+- [x] CI: `ci.yml` and `parity-weekly.yml`
+- [x] Spike S1 desktop shell -> ADR-0004 (Proposed)
+- [x] Spike S2 rendering at scale -> ADR-0005 (Proposed)
+- [x] Spike S3 schema forms -> ADR-0006 (Proposed)
+- [x] Spike S4 array transfer -> ADR-0007 (Proposed)
+- [x] Phase 0 exit: this roadmap, STATUS, PLAN sync, full gate run
+
+## Phase 1: Backend foundation (core-dev, parity-scout)
+
+Outcome: adapter, project/lineage, jobs, API + OpenAPI, ModuleSpec -> schema, h5 inspector, Tier-1 figure service, parity baseline.
+
+- [ ] Adapter, project folder + `integrate_project.json`, lineage and staleness (AGENT.md rule 8; PLAN section 4.3)
+- [ ] Jobs: spawned workers, progress, cancel, cost estimate (AGENT.md rule 9; PLAN section 4.4)
+- [ ] h5 inspector (`hdf5_scan`, `hdf5_info`, `get_prior_model_info`); demo data from the library's `examples/` (never commit more than 1 MB)
+- [ ] Tier-1 figure service (library figures rendered by the library)
+- [ ] **Serve the built web app and bundle it for end users** (core-dev). Owner requirement (ruling R33): end users must
+  never need Node or npm; npm stays a contributor and CI tool.
+  - `integrate-ui serve` serves the built web app same-origin from `src/web/dist` (API routes keep priority, as in the S1 spike's `serve_ui.py`).
+  - The release wheel bundles the prebuilt UI: CI builds `src/web/dist` and includes it as package data, with a CI check that the wheel contains `index.html`.
+  - `serve --port 0` picks a free port and prints the bound port (the spike's pick-then-bind has a small race).
+  - Today `serve` only runs the API, so the AGENT.md section 8 line `uv run integrate-ui serve  # backend + built web app` is not yet true; changing that wording needs an ADR and the owner (AGENT.md section 9); the README "Running the UI" section must be updated when this lands.
+  - Depends on: [ADR-0004](decisions/ADR-0004-desktop-shell.md) (Proposed) for the shell's use of `--port 0`.
+- [ ] **Array endpoints** per [ADR-0007](decisions/ADR-0007-array-transfer.md) (Proposed; owner picks raw or Arrow first): raw typed arrays plus an `X-Array-Meta` header, content-hash `ETag`, `Range`; `ArrayMeta` pydantic model shared with the header and reconciled with the OpenAPI schema (the spike's header and OpenAPI schema disagree on `hash`, `byteAlignment`, `offsetRows`); `cols=` slicing for soundings still to be designed; explicit `responses` entry per binary route. With a single `fetchArray` client wrapper in `src/web/src/api/` (web-dev) that owns `parseAs: "arrayBuffer"` and validates `X-Array-Meta`.
+- [ ] **ModuleSpec fields** per [ADR-0006](decisions/ADR-0006-forms.md) (Proposed; owner picks custom renderer or rjsf first): the `x-*` vocabulary; `x-rules` cross-field rules as data, with two evaluators (Python `check_rules`, JavaScript `rules.js`) that need one shared file of test vectors; one stated rule for the `source` / `x-source` format including the module-path form for functions in sub-modules (`integrate.integrate_plot.plot_profile(im)`); decide where rules live (`ModuleSpec.rules` or `params_schema["x-rules"]`, not both).
+- [ ] Upstream pin and weekly parity scan wired to real issues (parity-scout)
+- [ ] Parity ledger rows for gallery examples and CLI entry points (the ledger covers symbols only today)
+
+### Phase 1 items for other roles
+
+- [ ] parity-scout: the scanner misses `kwargs` read in delegate functions (`plot_profile`: 8 in the signature, 0 mined by the snapshot, about 26 by a regular-expression grep of the delegates); fix the scanner and re-snapshot.
+- [ ] parity-scout: **draft an upstream issue** (we never edit upstream) about the library's git-install defect: `git submodule update --init` fails because `scripts/ga-aem` is a gitlink with no `.gitmodules` entry and `experimental` has an ssh URL (CI works around it with `GIT_CONFIG_*`, see ADR-0002).
+- [ ] parity-scout: **draft an upstream issue** for the option registry (PLAN section 9, item 1), using the ADR-0006 discoverability numbers (kwargs-only options: `prior_model_layered` 3 of 17, `integrate_rejection` 7 of 24, `plot_profile` about 26 of 34 by grep).
+- [ ] qa and core-dev, CI hardening (from the Task 8 review):
+  - `tools/check_ownership.py` should load `.github/agent-ownership.yml` from the base branch, not the PR checkout (a PR can edit its own role patterns today).
+  - In `parity-weekly.yml`, split the step that uses the `issues: write` token from the scan of the freshly cloned, unpinned upstream code.
+  - Add `timeout-minutes` to every job; set `GH_REPO` on the weekly scan step.
+  - De-duplicate the pin-reading shell script (three copies: `ci.yml` twice, `parity-weekly.yml`); make the `guards` job install identical to `backend`.
+  - Replace the hard-coded `"1.0.0"` in `ci.yml` (and in `tests/backend/test_adapter.py` and `test_health.py`) with a value read from the pin; today the bump list in `docs/parity/UPSTREAM.md` tells you to edit all three.
+  - Add `.gitattributes` (`src/web/openapi.json` and `schema.d.ts` with `eol=lf`) before the desktop shell, because the generated-file check is byte-exact.
+- [ ] orchestrator and owner: resolve the AGENT.md section 4 vs `.github/agent-ownership.yml` divergence (R27; ADR-0003) and AGENT.md section 8 wording; both need an ADR.
+
+## Phase 2: Design v1 and shell (ux-architect, web-dev)
+
+Outcome: tokens, shell, dock, palette, component gallery, workspace layouts.
+
+- [ ] **First item, before any code uses `--color-accent` (R21, ux-architect):** fix the dark-mode accent token. `#4338ca` is 2.38:1 on the dark background and fails WCAG 1.4.11 (3:1); use dark accent `#818cf8` and dark accent-text `#0b1120` in `docs/design/tokens.json`, then regenerate `tokens.css`. Also consider darker light-mode `kind-*` colours if colour is ever the only carrier of meaning (light values are 1.96 to 3.61:1 today).
+- [ ] Interaction spec `docs/design/interaction.md` including the selection store (`soundings`, `line`, `region`, `focus`); ADR-0005 proposes the typed-array form and needs ux-architect to confirm
+- [ ] App shell, dock layout, command palette, saved layouts, component gallery with visual regression
+- [ ] Status announcements for assistive technology (`role="status"`) in the shell (from the Task 4 review)
+- [ ] Form renderer in `src/web` per [ADR-0006](decisions/ADR-0006-forms.md) (Proposed), including the keyboard path that the spike did not try
+- [ ] Mock-ups still missing: plot workbench, module form + run panel, visual identity (OPEN-D)
+
+## Phase 3: Vertical slice (all)
+
+Outcome: Project/Files + Explore (map + section + sounding linked) + one Tier-1 plot, in browser and desktop shell; perf and visual tests green.
+
+- [ ] Project/Files view and Explore with linked map, section, sounding (viz-dev, web-dev)
+- [ ] **WebGL renderer decision** per [ADR-0005](decisions/ADR-0005-rendering-stack.md) (Proposed), viz-dev:
+  - the owner confirms the ownership trade-off of a custom WebGL layer in a TypeScript codebase (AGENT.md section 1 anti-goal "a UI only its author can change");
+  - run the S2 harness (`spikes/s2-render/`, commands in the ADR; write to `/tmp`, not over the committed evidence) inside WebKitGTK and WKWebView;
+  - the 4-CPU software result is a known miss: custom WebGL2 reaches 29.1 fps on points and 22.4 fps on cells (n = 5), below the 30 fps bar, so a CI budget for such runners must be set (point budget, decimation, or a lower bar);
+  - mitigations to build in: the thin layer on luma.gl, and a deck.gl-backed renderer behind the same renderer interface for GPU machines.
+- [ ] **Desktop shell** per [ADR-0004](decisions/ADR-0004-desktop-shell.md) (Proposed), desktop-dev: pywebview with the OS engine, Qt as Linux fallback; take from the spike `start_child` + `_die_with_parent`, `wait_health`, `stop_child` and the `Api` JS bridge; spawn the child from the main thread (`PR_SET_PDEATHSIG` is per spawning thread); Windows job object and macOS parent-pipe mechanisms are untested; the owner's 1-minute human check settles the status; Tauri not evaluated
+- [ ] Tier-2 vs Tier-1 golden tests (qa); performance, visual and accessibility suites need paths in the ownership file (R27)
+- [ ] Interaction latency and first-paint budgets measured on a 10^5-sounding project, inside the real shell
+
+## Phase 4: Pipeline modules (all)
+
+- [ ] `data`, `prior` (+ geoprior1d), `forward`, `inversion` modules from their `ModuleSpec`s
+- [ ] Job tray, lineage actions, staleness badges, "Copy as Python" per action
+
+## Phase 5: Plot workbench (web-dev, core-dev)
+
+- [ ] Full Tier-1 plot catalog, live parameter tweak, figure board, exports
+
+## Phase 6: QC and Results (viz-dev, web-dev)
+
+- [ ] Evidence, T and N_unique dashboards, outlier workflows, hypothesis comparison
+
+## Phase 7: Decision cockpit (all)
+
+- [ ] Question -> probability -> region -> volume -> compare -> report (PLAN section 6; v1 scope steps 1 to 6 unless OPEN-C changes)
+
+## Phase 8: Release (orchestrator, desktop-dev, docs-writer)
+
+- [ ] PyPI wheel with the prebuilt web app inside (the CI check from Phase 1), CLI, MCP server
+- [ ] Desktop installers (pywebview packaging per ADR-0004; GA-AEM GPL excluded unless the owner decides otherwise, OPEN-E)
+- [ ] User docs, weekly parity live, upstream clean-up (delete the library's `frontend/`, point here)
+- [ ] Repo move to `AUProbGeo` if the owner still wants it (URLs in README, PLAN, STATUS, `origin`)

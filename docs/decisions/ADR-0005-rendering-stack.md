@@ -28,7 +28,9 @@ was not set and `/usr/bin/google-chrome` was not used. No sudo, no system packag
 (exact, in `spikes/s2-render/package.json` and its lockfile): `@deck.gl/core` 9.4.0, `@deck.gl/layers`
 9.4.0 (pulling `@luma.gl/*` 9.4.2, `@loaders.gl/*` 4.5.4, `@math.gl/*` 4.1.0, `earcut` 2.2.4),
 `d3-delaunay` 6.0.4, `esbuild` 0.28.2 (build only). Licences of everything the candidates pull in:
-MIT, ISC or BSD-2-Clause; `playwright` is Apache-2.0 and a spike tool only. None of it is bundled
+MIT, ISC or BSD-2-Clause for most of them, and the lockfile also contains Apache-2.0 (`apache-arrow`,
+`flatbuffers`; `playwright` is Apache-2.0 and a spike tool only), BSD-3-Clause (`@webgpu/types`),
+Unlicense (`robust-predicates`) and 0BSD (`tslib`); none of them is copyleft. None of it is bundled
 into anything distributed.
 
 GPU: software rendering. The required numbers below were taken with SwiftShader forced
@@ -36,16 +38,18 @@ GPU: software rendering. The required numbers below were taken with SwiftShader 
 renderer string, which reads `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) ...))`.
 They are lower bounds for a machine with a GPU. They also depend on the CPU, because SwiftShader uses
 all the cores (16 here); the same run restricted to 4 logical CPUs is recorded below. The load average
-was 6 at the start and 12 at the end of the required run,
-from the benchmark's own threads; a `top` taken right after it showed the CPU 98 % idle and no other
-busy process, but what else ran during it was not logged.
+was 5.8 (1 minute) at the start of the required run, so something else was already running, and 11.7 at
+the end; how much of the rise is the benchmark's own threads was not established. A `top` taken right
+after it showed the CPU 98 % idle and no other busy process, but what else ran during the run was not
+logged.
 
 Decision rule, fixed before measuring (`spikes/s2-render/README.md`): a candidate passes a view at 10^5
 if, under software rendering, the median brush latency is below 100 ms for every rectangle size and
 pan is at least 30 fps by both frame-rate measures. Among the candidates that pass every view prefer
 one renderer for all three views (one view-state model, one selection interface), then the least custom
 rendering code, then better behaviour at 10^6. A candidate that was not measured is "not evaluated".
-Meeting the criteria is necessary for accepting the ADR, not sufficient: see Status.
+Meeting the criteria is necessary for accepting the ADR, not sufficient: see Status. (This sentence
+was added after the review, not before measuring; the rule itself was fixed before.)
 
 How it was measured. Each configuration ran 1 discarded warm-up run and then 5 measured runs, every
 run in a fresh page of a browser that was already running (new GL context, cold shaders, warm
@@ -72,8 +76,10 @@ Inside a page, 15 unmeasured frames warm the pipeline first.
   events do the same live. Latency is from the start of the pointerup handler to that completion, so
   it includes the wait for the next animation frame (up to 16.7 ms at 60 Hz) and any live-preview frame
   still in flight. The latency from `event.timeStamp`, which also includes main-thread queueing, was
-  recorded too and is within 1 ms of it in every configuration but one (deck.gl cells under software
-  rendering: 11 ms more, out of 1,822). deck.gl re-renders
+  recorded too. It is within 1 ms of it in most configurations; the exceptions are all deck.gl under
+  software rendering, where the `event.timeStamp` figure is higher by 3.0 ms (points 10^5, medium), 7.15 and
+  1.15 ms (points 10^6, small and large), and 1.2 and 10.7 ms (cells, small and medium), out of
+  latencies of 1,000 ms and more (source: `results/swiftshader.json`; the 10.7 ms is the largest). deck.gl re-renders
   by itself on the frame after `setProps({layers})`, so its brush waits for that frame rather than forcing
   a second one.
 - Initial render: `load` is navigation start to DOMContentLoaded end (bundle download from localhost,
@@ -121,6 +127,11 @@ not overstating here. Where one frame takes a second or more, the brush latency 
 the release waits behind the live-preview frame still in flight (deck.gl at 10^5: 884 ms of waiting plus
 884 ms of drawing). deck.gl on points at 10^5 and on cells used one drag per size after the first drag
 took over 1 s, so those brush medians rest on 5 or 6 drags instead of 15; at 10^6 on 2 runs of 1 drag.
+Frame counts behind the slow medians (`aggregate.frames` in `results/swiftshader.json`, points): deck.gl
+at 10^5 had 7 to 8 frames in pan measure A and 4 to 5 in measure B, and at 10^6 4 and 3, so those medians
+rest on few frames. The Canvas2D first-usable figures for cells (1,151 ms) and
+for 10^6 points (9,124 ms) are probably also affected by the harness readbacks, as the points figure is
+shown to be below; only the points case was re-measured.
 The bundles, including the harness and the data generator, are 930 KB (265 KB gzip) for deck.gl, 33 KB
 (12.8 KB gzip) for Canvas2D and 39 KB (14.2 KB gzip) for WebGL2; `load` is 64 to 68 ms for deck.gl and 14
 to 16 ms for the others. The Canvas2D rows are affected by the harness, which the next subsection tests.
@@ -133,7 +144,8 @@ willReadFrequently attribute" is that heuristic), and the page cannot observe th
 Canvas2D rows are probably for a CPU-backed canvas, which an application that never reads pixels back
 would not get. Two variants test it at 10^5 points and 10^4 cells (n = 3 after one discarded warm-up
 each, or n = 5 on the GPU; `results/swiftshader-diag-canvas2d-*.json`,
-`results/gpu-diag-canvas2d-bitmap.json`): `wrf` creates the context with `willReadFrequently: true`, an
+`results/gpu-diag-canvas2d-bitmap.json`). The rows labelled software below are GPU: software rendering
+(SwiftShader forced); the rows labelled GPU are the integrated GPU. `wrf` creates the context with `willReadFrequently: true`, an
 explicitly CPU-backed canvas, with the same probe; `bitmap` has no `getImageData` in any timed path (the
 probe is an awaited `createImageBitmap(canvas, 0, 0, 1, 1)` and the full-frame readbacks move to the end
 of the run), so Chrome keeps the canvas accelerated. The backing in the `bitmap` rows is inferred from
@@ -147,7 +159,9 @@ the numbers.
 | default | GPU | 24.9 / 24.8 | 3.1 / 3.5 | 120 |
 | `bitmap`, no readback in timed paths | GPU | 17.1 / 17.2 | 3.7 / 4.1 | 53 |
 
-The verdict does not change: at 10^5 points Canvas2D is below 30 fps in every variant (best 24.9 fps),
+The verdict does not change: at 10^5 points Canvas2D is below 30 fps in every variant (best committed
+number 24.9 fps; an uncommitted GPU `wrf` run, n = 5, whose file was not kept, gave 26.2 / 26.8 fps,
+the best Canvas2D figure seen anywhere and still below 30),
 and the cells are at 1.4 to 4.1 fps, so both rows stay "fail". What the variants change is what the
 24 fps means. It is a CPU-backed figure; without readbacks the canvas stays accelerated, and then
 software rendering costs 1.1 fps at 10^5 points and the integrated GPU 17 fps, which is slower than the
@@ -248,11 +262,19 @@ Exact commands to re-run, on a GPU machine or any other:
 
 ```bash
 cd spikes/s2-render && npm ci && node build.mjs
-node run.mjs --mode swiftshader --reps 5 --out results/swiftshader.json   # required numbers, about 50 minutes
-node run.mjs --mode gpu --reps 5 --out results/gpu.json                   # GPU, add --angle d3d11 or metal off Linux
+node run.mjs --mode swiftshader --reps 5 --out /tmp/rerun-swiftshader.json   # required numbers, about 50 minutes
+node run.mjs --mode gpu --reps 5 --out /tmp/rerun-gpu.json                   # GPU, add --angle d3d11 or metal off Linux
 node run.mjs --mode swiftshader --candidates webgl,canvas2d --sizes 100000 --reps 5 --out /tmp/quick.json  # about 10 minutes
-taskset -c 0-3 node run.mjs --mode swiftshader --candidates webgl,deck --sizes 100000 --reps 5 --note "taskset -c 0-3" --out results/swiftshader-4core.json  # Linux, about 20 minutes
+taskset -c 0-3 node run.mjs --mode swiftshader --candidates webgl,deck --sizes 100000 --reps 5 --note "taskset -c 0-3" --out /tmp/rerun-4core.json  # Linux, about 20 minutes
+# Canvas2D variants (GPU: software rendering for the first two, GPU for the third); n = 3 / 3 / 5
+node run.mjs --mode swiftshader --candidates canvas2d --views points,polygons --sizes 100000 --reps 3 --query "?c2d=wrf" --out /tmp/rerun-wrf.json
+node run.mjs --mode swiftshader --candidates canvas2d --views points,polygons --sizes 100000 --reps 3 --query "?c2d=bitmap" --out /tmp/rerun-bitmap.json
+node run.mjs --mode gpu --candidates canvas2d --views points,polygons --sizes 100000,1000000 --reps 5 --query "?c2d=bitmap" --out /tmp/rerun-gpu-bitmap.json
 ```
+
+The commands above write to `/tmp` on purpose: the committed evidence files in `spikes/s2-render/results/`
+(`swiftshader.json`, `gpu.json`, `swiftshader-4core.json`, the `*-diag-*.json` files) must not be
+overwritten by a re-run. `node build.mjs` writes `dist/bundle_sizes.json` unless `--record` is given.
 
 ## Decision
 
@@ -265,12 +287,14 @@ Why, by the rule fixed before measuring: custom WebGL2 is the only candidate tha
 10^5 in the required run (headless Chromium 145, SwiftShader, 16 threads): pan 48 to 52 fps by both
 measures for points and cells and 60 or more for the section, where the criterion is 30; brush 28 ms at
 worst against 100; first usable paint 64 ms for points against deck.gl's 2.1 s, which is already over the
-2 s budget; and it is the fastest at 10^6 (about 7 fps against 3 for Canvas2D and 0.3 for deck.gl). That
+2 s budget (custom WebGL2 has the lowest first usable time on points and cells only; on the section
+Canvas2D is faster, 28 ms against 51 ms); and it is the fastest at 10^6 (about 7 fps against 3 for Canvas2D and 0.3 for deck.gl). That
 pick is scoped to that configuration. The 4-CPU run weakens the practical argument: custom WebGL2 itself
 falls to 29.5 fps for points and 22 fps for cells there, so a CI budget of 30 fps at 10^5 on a runner of
 that size is not met by any candidate, and has to be set for the runner (a point budget, decimation, or
-a lower bar). What the 4-CPU run does support is narrower: under SwiftShader, deck.gl is 40 to 60 times
-slower than custom WebGL2 at both core counts (deck.gl points: 1.1 fps on 16 threads, 0.6 fps on 4
+a lower bar). What the 4-CPU run does support is narrower: under SwiftShader, deck.gl is 43 to 57 times
+slower than custom WebGL2 on points and cells at both core counts (on the section it is only 2.2 to 2.7
+times slower and passes on 16 threads) (deck.gl points: 1.1 fps on 16 threads, 0.6 fps on 4
 logical CPUs, measure B), so deck.gl-based performance tests on a GPU-less runner would be impractical. That is measured for headless Chromium with
 SwiftShader only. That tests on CI machines without a GPU, or users on a VM or remote desktop, run
 SwiftShader is a hypothesis: llvmpipe (the Mesa software path WebKitGTK would use), a real runner, a VM
@@ -294,8 +318,9 @@ by the capability probe or a setting.
 Not preferred, and why. deck.gl: fails points and cells at 10^5 under software rendering, and the
 diagnostic suggests the reason is the software renderer's cost for instanced draws and not deck.gl, so
 this is about where tests and software-rendered users run, not a verdict on the library. Canvas2D:
-passes only the section; at 10^5 points it is below 30 fps in every backing tried (17 to 25 fps
-CPU-backed or GPU-accelerated, 1.1 fps accelerated through SwiftShader) and at 1.4 to 4.1 fps for
+passes only the section; at 10^5 points it is below 30 fps in every backing tried (17 to 27 fps
+CPU-backed or GPU-accelerated, including the uncommitted GPU `wrf` run at 26.2 / 26.8 fps; 1.1 fps
+accelerated through SwiftShader) and at 1.4 to 4.1 fps for
 10^4 cells.
 
 ## Consequences
@@ -391,7 +416,9 @@ CPU-backed or GPU-accelerated, 1.1 fps accelerated through SwiftShader) and at 1
   to be avoided under software rendering); a basemap, tiled raster or 3-D need arises, for which deck.gl
   is the likely tool; or the desktop shell's engine fails the budgets.
 - The spike stays under `spikes/s2-render/` as evidence and can be deleted once nobody needs to
-  re-run it; `node_modules/`, `dist/` and `data/` are git-ignored, and `results/` (small JSON files,
+  re-run it (the spike's own README says "Delete or ignore once the ADR is accepted" and still
+  describes `build.mjs` as writing `results/bundle_sizes.json`; both are out of date and this ADR
+  governs: keep the spike as evidence, and the build writes `dist/bundle_sizes.json` unless `--record`); `node_modules/`, `dist/` and `data/` are git-ignored, and `results/` (small JSON files,
   see the commit) is committed.
 
 ## Status
@@ -402,7 +429,8 @@ sufficient to accept, and three things settle it:
 
 1. The owner confirms the ownership trade-off of a custom WebGL layer in a TypeScript codebase: it is
    the AGENT.md section 1 anti-goal "a UI only its author can change", set against deck.gl, which
-   measured fine on a GPU and 40 to 60 times slower under software rendering.
+   measured fine on a GPU and 43 to 57 times slower on points and cells under software rendering
+(headless Chromium with SwiftShader only).
 2. The same harness is run in WebKitGTK and WKWebView, the engines ADR-0004 (itself Proposed) proposes
    for the desktop shell. Not evaluated: this spike ran Chromium 145 only, and nothing was installed to
    run the others.

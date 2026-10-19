@@ -23,3 +23,7 @@ UPSTREAM_BRANCH=ui
 4. Run `uv run python tools/parity_scan.py ledger` and update the status of every new or changed row
    (new rows start as `unreviewed`; vanished symbols become `removed-upstream`).
 5. Write an ADR in `docs/decisions/` if the change breaks the adapter contract.
+6. If the library version at the new SHA is no longer 1.0.0, update the hard-coded `"1.0.0"` in the
+   version assertion of `.github/workflows/ci.yml` (job `backend`, step "Assert the installed library is
+   1.0.0 at the pinned commit") and in `tests/backend/test_adapter.py` and `tests/backend/test_health.py`.
+   Otherwise CI and those tests fail after the bump.

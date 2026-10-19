@@ -1,13 +1,67 @@
 # STATUS — handoff note
 
-Last updated: 2026-10-18. Read this first when resuming; then `AGENT.md` and `docs/PLAN.md`.
+Last updated: 2026-10-19 (Phase 0 exit). Read this first when resuming; then `AGENT.md`, `docs/ROADMAP.md` and `docs/PLAN.md`.
+Everything below the line "Historical notes" is older and kept for the record; where it contradicts this top, this top wins.
 
 ## Where we are
+**Phase 0 is done** (13 tasks, all on `main`, all reviewed). The repository is scaffolded and the gate is green
+(`ruff`, 420 pytest tests, boundary guard, `gen_api --check`, `gen_design --check`, TypeScript typecheck, vitest). CI
+(`.github/workflows/ci.yml`) passed on the owner's push of `8d9570f`. What exists:
+
+- **Backend skeleton** (`src/backend/integrate_ui`): `adapter.library_info()` (lazy, the only place that imports `integrate`),
+  FastAPI `create_app()`, `GET /api/health`, CLI `integrate-ui serve` (API only; it does not yet serve the web app).
+- **Web skeleton** (`src/web`): Vite, React, strict TypeScript, vitest; a page that shows the library version; generated API types.
+- **Contract and design pipelines:** `tools/gen_api.py` (OpenAPI -> TypeScript types) and `tools/gen_design.py`
+  (`docs/design/tokens.json` -> `tokens.css`), both with `--check`.
+- **Parity:** `tools/parity_scan.py`, baseline snapshot and ledger at upstream SHA `0b5e6bf` (library 1.0.0), pin in `docs/parity/UPSTREAM.md`.
+- **Agents and guards:** `.claude/agents/` (nine roles), two slash commands, `tools/check_ownership.py` + `.github/agent-ownership.yml`, `tools/check_boundaries.py`.
+- **CI:** `ci.yml` (backend, web, guards, drift checks) and `parity-weekly.yml` (cron/manual; has not run yet).
+- **Four spikes** under `spikes/` (throwaway evidence, not product code), each ending in an ADR.
+- **How to run it today:** see "Running the UI" in `README.md` (two terminals: `uv run integrate-ui serve` and `npm --prefix src/web run dev`).
+  The target is that end users never need Node or npm (see Phase 1 next steps).
+
+Accepted: ADR-0001 (one TypeScript UI, two shells), ADR-0002 (library pinned by git SHA; CI cannot use `uv sync --no-sources`, see its 2026-10-19 update), ADR-0003 (agent definitions).
+
+## Decisions from the spikes: all four are Proposed, none is decided
+| ADR | Proposes | Status | What settles it |
+|-----|----------|--------|-----------------|
+| [ADR-0004](decisions/ADR-0004-desktop-shell.md) | Desktop shell: pywebview, the OS engine by default (WebKitGTK/WebView2/WKWebView), Qt as Linux fallback; Tauri not evaluated | Proposed | Owner's 1-minute human check on Linux; Windows and macOS NOT VERIFIED |
+| [ADR-0005](decisions/ADR-0005-rendering-stack.md) | Tier-2 views on a small custom WebGL2 layer (CPU brush); mitigations: build on luma.gl, keep a deck.gl renderer behind the same interface | Proposed | Owner confirms the ownership trade-off; run in WebKitGTK/WKWebView; CI budget for 4 CPUs (custom WebGL2 gets 29.1 fps on points and 22.4 fps on cells there) |
+| [ADR-0006](decisions/ADR-0006-forms.md) | Schema forms: a small custom renderer over an `x-*` vocabulary; rjsf as fallback | Proposed | Owner picks custom or rjsf; keyboard path not tried |
+| [ADR-0007](decisions/ADR-0007-array-transfer.md) | Dense arrays as raw typed-array bytes + `X-Array-Meta` header; Arrow IPC as fallback for mixed tables | Proposed | Owner picks raw or Arrow; network time and the FastAPI binary route not evaluated |
+
+## Phase 1 next steps (details in `docs/ROADMAP.md`)
+1. core-dev: `integrate-ui serve` serves the built web app from `src/web/dist`, the wheel bundles the prebuilt UI (CI check that the wheel contains `index.html`), `serve --port 0` prints the bound port. Owner requirement: end users never need Node or npm.
+2. core-dev: project/lineage, jobs, h5 inspector, Tier-1 figure service; array endpoints per ADR-0007 and ModuleSpec fields per ADR-0006, once the owner has picked.
+3. parity-scout: fix the scanner's blind spot for kwargs read in delegate functions; draft two upstream issues (git-install submodule defect; option registry).
+4. qa and core-dev: CI hardening list (ownership file loaded from the base branch, token step split, timeouts, one pin-reading script, no hard-coded "1.0.0").
+5. ux-architect (first Phase 2 item, before any code uses `--color-accent`): dark-mode accent token fix (R21).
+
+## Open item: remote creation (OPEN-F)
+The repo exists at https://github.com/cultpenguin/integrate_ui (private) and `main` was pushed by the owner (remote head
+`8d9570f` at the time of writing; the CI run on that push was green). The owner intends to move it to `AUProbGeo` later
+(transfer, then `git remote set-url origin`, then update URLs in `README.md`, `docs/PLAN.md` and this file). That move is the
+owner's call and has not happened; no URL was changed in Phase 0.
+
+## Owner decisions pending
+1. **ADR-0005:** accept or reject the ownership trade-off of a custom WebGL layer in a TypeScript codebase (AGENT.md section 1 anti-goal); have the S2 harness run in WebKitGTK/WKWebView; decide the CI performance budget for 4-CPU runners.
+2. **ADR-0004:** run the 1-minute human check (copy-paste block in the ADR: folder dialog by click, title-bar close leaves no process); say whether Windows/macOS must be checked before the first installer.
+3. **ADR-0006:** custom renderer or rjsf (the custom one is code the Python-native owner must be able to maintain).
+4. **ADR-0007:** raw typed-array bytes or Arrow IPC for dense arrays.
+5. **Repo move to `AUProbGeo`** (and then pushing further commits; Phase 0 exit commit is local until the owner says so).
+6. **AGENT.md changes that need an ADR (AGENT.md section 9), not made in Phase 0:** (a) section 4 role table vs `.github/agent-ownership.yml` (R27: core-dev owns generated API files inside `src/web`, web-dev carve-outs, ux-architect owns `tokens.css`, orchestrator owns far more than its row, qa has no perf/a11y/visual paths; details in ADR-0003's 2026-10-19 update); (b) section 8 line `uv run integrate-ui serve  # backend + built web app` is not yet true (see Phase 1 item 1); (c) `pyproject.toml` is orchestrator-only, so core-dev cannot add backend dependencies on an agent branch.
+7. Still open from PLAN section 12: B web scope, C decision cockpit v1 scope, D visual identity, E installers and GA-AEM GPL (working defaults in brackets in the historical section below).
+
+---
+
+# Historical notes (2026-10-18, before Phase 0 started)
+
+## Where we were (historical, 2026-10-18; superseded by the sections above)
 Planning phase only. **Nothing is scaffolded** (no git repo, no pyproject, no `.claude/agents/`, no code).
 Written so far: `AGENT.md` (operating contract, v2 draft), `docs/PLAN.md` (architecture, UX, agent system, roadmap, v2 draft).
 No independent reviewer has read either document.
 
-## Decided
+## Decided (historical; still valid unless the new top says otherwise)
 - **Architecture A (2026-10-18):** one TypeScript UI, delivered as a web app (`src/web`) and a desktop shell (`src/desktop`),
   over a Python backend (`src/backend`, package `integrate_ui`). Qt and Python-only UIs are dropped.
 - The library's `frontend/` (FastHTML, `ui` branch of `../integrate_module`) is a prototype/reference only, not a seed.
@@ -24,12 +78,12 @@ No independent reviewer has read either document.
 - **Decision cockpit (2026-10-18, via mockups):** live dashboard (A), "for now"; guided-steps overlay possible later.
 - Still unmocked: plot workbench, module form + run panel (inversion), design identity/color (OPEN-D).
 
-## Open (working defaults in brackets; see PLAN §12)
+## Open (historical; see PLAN §12 and "Owner decisions pending" above)
 - B web scope [local single-user] · C decision cockpit v1 scope [steps 1–6, no utility ranking] ·
   D visual identity [fresh, light+dark] · E installers/GA-AEM GPL [exclude GA-AEM] ·
   F GitHub owner `cultpenguin` vs `AUProbGeo`; may agents open issues/PRs autonomously [no].
 
-## UPDATE 4 (2026-10-18): GitHub repo created (OPEN-F resolved)
+## UPDATE 4 (2026-10-18): GitHub repo created (historical; the repo move to AUProbGeo is still pending, see "Open item: remote creation (OPEN-F)" above)
 `gh` now logged in as `cultpenguin` (active; `propet-imaging` also stored, inactive). Created **private, empty** repo
 https://github.com/cultpenguin/integrate_ui (no README/LICENSE/.gitignore; license will be MIT from Phase 0 Task 1). Git protocol is ssh
 → remote URL will be `git@github.com:cultpenguin/integrate_ui.git`. **Not yet added as `origin`; nothing pushed** — local folder is still
@@ -86,7 +140,7 @@ Planned task outline for the Phase 0 plan (each task = tests + deliverable + com
 
 Mockup server stopped; mockup sources persist in `.superpowers/brainstorm/` (gitignored). Plot workbench / module form / visual identity (OPEN-D) mockups deferred by owner ("later").
 
-## Next steps
+## Next steps (historical, written before Phase 0; superseded by "Phase 1 next steps" above)
 1. (Offered, unanswered) Browser mockups of shell, Explore linked views, lineage graph, decision cockpit.
 2. Owner approval of PLAN.md (answer or accept defaults for B–F).
 3. Phase 0: git repo + remote, LICENSE, pyproject (uv), CI skeleton, CLAUDE.md (`@AGENT.md`), `.claude/agents/*.md`

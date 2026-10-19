@@ -34,7 +34,7 @@ cross-field rules and `source`. Counts per fragment are in the results below.
 Proposed: render forms with a small custom React renderer (about 100 lines, `spikes/s3-forms/src/custom.jsx`, plus a
 15-line shared rule evaluator) that reads the vocabulary below directly from the JSON Schema, with a widget registry
 as the extension point. rjsf stays the fallback if the schemas ever need JSON Schema features the renderer does not
-interpret (see Status). The evidence in the table decides it: both renderers passed all 62 assertions of the harness
+interpret (see Status). The evidence in the table favours it (it does not decide it; see Status): both renderers passed all 62 assertions of the harness
 (`run.mjs` exits nonzero otherwise; the expected rjsf limitations are asserted as such), and the custom one costs
 15.8 kB minified (4.4 kB gzip) over React against 390.5 kB (128.5 kB gzip) for rjsf. Those entry bundles include the
 three schemas (about 11 kB minified, 2.6 kB gzip) and, for rjsf, ajv through `@rjsf/validator-ajv8` (200.4 kB min,
@@ -63,6 +63,16 @@ property of the schema may carry:
 | file widget | `x-file: {role: DATA\|PRIOR\|POST\|FIGURE, direction: in\|out}` | which files the picker lists and whether it names a new file |
 | h5 key widget | `x-h5: {file_field, pattern}` | which field holds the h5 path and the key pattern, e.g. `/M{i}` |
 | via kwargs | `x-via-kwargs: true` | the option exists in the library only through `**kwargs` (documentation and the upstream ask, no UI effect) |
+
+The `ModuleSpec` envelope above (`id`, `title`, `source`, `params_schema`, `rules`) is declared as a pydantic
+class in `spikes/s3-forms/specs.py` but is NOT exercised: the spike's `build()` returns the bare schema
+dict, ignores its `module_id`, and attaches the rules a second time as `x-rules` inside `params_schema`, so the
+same rules live in two places (`ModuleSpec.rules` and `params_schema["x-rules"]`) and are not reconciled. The
+product spec must pick one. `x-source` has two forms in the spike: `integrate.<fn>(<arg>)` for functions
+exported at the package top (`integrate.prior_model_layered(dz)`) and the module-path form
+`integrate.<module>.<fn>(<arg>)` for functions in a sub-module (`integrate.integrate_plot.plot_profile(im)`);
+the format needs one stated rule (the module-path form whenever the function is not an `integrate` top-level
+export).
 
 Cross-field rules cannot be written in JSON Schema. The root carries `x-rules`, a list of
 `{id, kind: "le" | "lt", fields: [a, b], message}` objects, data and not code, evaluated by the backend
@@ -99,6 +109,10 @@ evidence for the upstream "option registry" ask (PLAN section 9, upstream asks):
 including the `**kwargs` ones. For `integrate_rejection` and `prior_model_layered` the snapshot-mined keys include
 names, but no default or help; the specs needed the source text.
 
+Scope of the cross-field-error row below (per the task review of the harness; not re-checked in this docs
+pass): clearing of the message after the value is fixed is asserted for the prior form only, and display of the
+message is asserted for two forms. The earlier wording "3 cases" was broader than that.
+
 Renderer comparison (step 3), `node spikes/s3-forms/run.mjs`, run in this session, second run after fixes to the
 rjsf glue (the first run drove rjsf selects by value, but rjsf encodes option values; fixed by choosing by label;
 and `panels` needed `ui:widget: checkboxes`). Fields in the DOM (13 / 17 / 14 of 16 / 19 / 15 schema fields on the prior / rejection / plot
@@ -111,7 +125,7 @@ that says "works", "shown", "none" or a count; results are in `spikes/s3-forms/r
 | Advanced collapse | one closed `<details>` with all advanced fields: 4 / 11 / 9 controls for prior / rejection / plot | same counts, needs a custom `ObjectFieldTemplate` | jsdom: `details` count, open state, controls inside; clicking the summary opens it (asserted for all 3 forms, both renderers) |
 | Conditional visibility (`x-visible-if`) | works (NLAY_deg, T_base, f_png appear and disappear) | works, in the same custom `ObjectFieldTemplate` | jsdom: change a select / checkbox, check the DOM |
 | Units | shown in the label, `[m]`, `[Ω·m]` | same, needs a custom `FieldTemplate` | jsdom text |
-| Cross-field errors | `x-rules` message on field b, cleared when fixed (3 cases) | same, via `customValidate` (3 cases) | jsdom: set values, read the error text |
+| Cross-field errors | `x-rules` message on field b, cleared when fixed | same, via `customValidate` | jsdom: set values, read the error text |
 | Single-field range (`N_use > 0`) | "must be > 0" | "must be > 0" (ajv) | jsdom |
 | Custom widgets (file, h5 key) | registry; Browse stub fills the field; h5 key is a 3-option select | `widgets` prop; same | jsdom: click Browse, count options |
 | Multi-choice | 6 checkboxes | 6 checkboxes, only with `ui:widget: checkboxes` (default is a multiple select) | jsdom |
@@ -130,11 +144,19 @@ that says "works", "shown", "none" or a count; results are in `spikes/s3-forms/r
 
 - One vocabulary, defined once in the backend spec builder and read by the web form; the renderer has no per-module
   code, and a new module gets a form from its spec alone.
+- Maintainability is the real cost of the custom choice. AGENT.md section 1 names "a UI only its author can
+  change" as an anti-goal, and the owner is Python-native, so a hand-written React renderer is exactly the kind
+  of code few people on the project can change. rjsf is community-maintained (not by this project), which
+  moves accessibility fixes and JSON Schema coverage upstream of us but adds a dependency we do not control.
+  The "about 100 lines" figure is generous: the 103 non-blank lines of `custom.jsx` include lines of 150 to
+  200 characters, and its validation covers numbers only. The owner weighs that trade-off (Status).
 - A renderer of about 100 lines is ours to maintain, including its accessibility; rjsf would move validation
   breadth and some ARIA handling to a library but costs 390 kB (128 kB gzip) of JS and still needs templates for
   `advanced`, visibility, units and rules, so most of what makes the forms ours is glue either way.
 - Cross-field rules are data. The UI and backend must keep one semantics; `rules.js` and `check_rules` are the two
-  copies, so a shared test vector file is needed when this is productised (not built).
+  evaluators (Python and JavaScript), so a shared file of test vectors that both must pass is needed when this is
+  productised (not built). Note also that `spikes/s3-forms/run.mjs` says `npm install` in its header where the
+  README says `npm ci`; use `npm ci` (the lockfile is the evidence).
 - `x-via-kwargs` fields exist today only because the specs were written by hand from source text. They are the
   evidence for the upstream option registry; when it exists, the spec builder should read it instead.
 - The custom renderer validates only a subset of JSON Schema. If specs need `oneOf`, `pattern`, nested objects or

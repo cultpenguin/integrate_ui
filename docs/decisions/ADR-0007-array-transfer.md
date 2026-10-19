@@ -108,7 +108,7 @@ side regularly. The table rows above are as measured, not corrected for this. Th
 effect: an earlier full run with the order reversed (JSON, msgpack, Arrow, raw last) gave raw 123.3 ms and Arrow
 75.5 ms identity, raw 180.7 ms and Arrow 127.9 ms gzip, against 124.4 / 74.7 and 173.9 / 126.1 in the default
 order (that run's output was not kept, only the console figures). Fetch time does NOT favour raw in the measured
-10^6 x 5 rows; for the 0.8 MB section (also in the slow regime) raw is faster (10.1 ms against 14.6 ms) because
+10^6 x 5 rows; for the 0.8 MB section raw is faster (10.1 ms against 14.6 ms) because
 Arrow's decode (4.6 ms) is not hidden.
 
 Other observations (all in `results/results.json`, `slices`):
@@ -122,16 +122,17 @@ Other observations (all in `results/results.json`, `slices`):
   `shape [200,100]` and `offsetRows 500`; values equal the rows of the full array. HTTP `Range: bytes=4000-4399`
   on the raw route: status 206, `Content-Range: bytes 4000-4399/800000`, values equal the full array's. Both
   are implemented in the spike server only, not in a FastAPI route of the product.
-- `ETag` (a content hash) with `If-None-Match`: status 304 with an empty body. The `Cache-Control: public,
+- `ETag` (a content hash) with `If-None-Match`: status 304 (only the status was asserted; that the body is empty was not checked). The `Cache-Control: public,
   max-age=31536000, immutable` header was sent, but whether Chromium served a repeat default fetch from its
-  HTTP cache was NOT VERIFIED: the two repeat fetches of the 0.8 MB section took 8.5 and 7.4 ms, which a
+  HTTP cache was NOT VERIFIED: the two further default-cache fetches (the results file lists two default-cache fetches; whether the first of them was already a repeat of an earlier request for the same URL was not checked) of the 0.8 MB section took 8.9 and 8.7 ms, which a
   loopback refetch would also take, and no request log was compared.
 
 ### Ergonomics (step 3, tried against the repo's own generator versions)
 
 `spikes/s4-transfer/ergonomics/` holds an OpenAPI snippet with a binary response, run through
-`openapi-typescript` 7.13.0 (the version `src/web` uses), and two `tsc --strict` checks against `openapi-fetch`
-0.17.0 (also `src/web`'s version):
+`openapi-typescript` 7.13.0 (the spike pins this exactly; `src/web/package.json` has the caret range
+`^7.13.0`, so the version `src/web` installs is the same only while the lockfile holds), and two `tsc --strict` checks against `openapi-fetch`
+0.17.0 (also pinned exactly in the spike; `src/web` has `^0.17.0`):
 
 - A 200 response with `content: application/octet-stream: schema: {type: string, format: binary}` generates
   `content: { "application/octet-stream": string }`: the generated type says `string`, which is wrong at run
@@ -163,7 +164,7 @@ after 0.1 ms and 4.6 ms of decode CPU, against 338 ms (JSON, 99 MB, plus 3.0 s o
 decode against 20 MB (uncollected intermediates included; all four retain about 20 MB afterwards, so the heap
 column is a transient cost, not a retained one). Total time to usable arrays at 10^6 x 5 is 858 ms (JSON), 526 ms
 (msgpack), 124 ms (raw) and 75 ms (Arrow): 4 to 11 times more for the text and msgpack formats, not enough on its
-own to break the 2 s first-paint budget. At the 0.8 MB section the measured totals are 63 ms (JSON) and 36 ms
+own to break the 2 s first-paint budget. At the 0.8 MB section the measured totals are 61 ms (JSON) and 36 ms
 (msgpack) against 10 ms (raw) and 15 ms (Arrow), all under 100 ms, so the measurements alone do not rule JSON or
 msgpack out at that size. The "few thousand values" limit above is therefore a policy chosen from the decode difference (73 to 96
 times Arrow's decode, over 1,000 times raw's), the server encode cost (3.0 s for JSON) and the 5 times wire size, not something that the
@@ -173,13 +174,20 @@ Why raw over Arrow, split by evidence. Measured: decode 0.1 against 4.6 ms; serv
 raw view is at byte offset 0 of its buffer while Arrow's is at 640 (aligned here, but depends on the library's
 padding); total fetch time does not favour raw (124 against 75 ms at 10^6 x 5, see the slowdown note above; raw is
 10.1 against 14.6 ms at the section). Observed but not measured as a number: raw needs no JS dependency (Arrow adds
-`apache-arrow` to the bundle; the spike bundle with msgpack and Arrow is 474 KB, the Arrow share was not measured)
+`apache-arrow` to the bundle; the spike bundle with msgpack and Arrow is 474 KB, unminified (`minify: false` in `build.mjs`); the Arrow share was not measured)
 and no `pyarrow` on the backend. The choice of raw rests on decode time, server encode time, zero-copy simplicity and
 dependencies, and it would be reconsidered if the fetch-time slowdown turns out to be a property of raw bodies in
 the product rather than of the 20,000,000 byte size.
 
 Endpoint conventions (apply when the endpoints are built; the spike server implements the raw route only to
-the extent of the measurements above):
+the extent of the measurements above). Which fields of convention 2 the spike actually exercised: the spike
+server's `X-Array-Meta` header carries `dtype`, `endianness`, `shape`, `order` and `byteAlignment`, plus
+`offsetRows` for a row slice; it does NOT send `hash` (the content hash is only the `ETag`), and the
+hand-written OpenAPI `ArrayMeta` in `spikes/s4-transfer/ergonomics/` requires `hash` and omits
+`byteAlignment` and `offsetRows`, so the spike's header and its OpenAPI schema disagree. The two must be
+reconciled when core-dev writes the real model. Unmeasured and unexercised: `cols=` slicing for soundings
+(a column-major `[5, N]` array has no contiguous byte range for a window of soundings, so the `rows`
+verification covers the section only).
 
 1. URL shape. `GET /api/projects/{pid}/arrays/{name}` returns the bytes with `Content-Type:
    application/octet-stream`. `GET /api/projects/{pid}/arrays/{name}/meta` returns `ArrayMeta` as JSON (a

@@ -47,6 +47,12 @@ Alternatives rejected:
 - The desktop shell stays open until its spike; the default path is pywebview first, Tauri only if
   installers and auto-update justify the extra weight.
 
+Update 2026-10-19 (Phase 0 exit): the technologies named above (React, TypeScript, Vite, vitest, FastAPI,
+pydantic) are working defaults; `docs/PLAN.md` section 4 still marks them as candidates, and the Phase 0
+spikes did not test the choice of React or Vite. What the spikes did propose is in ADR-0004 (desktop shell),
+ADR-0005 (rendering stack), ADR-0006 (forms) and ADR-0007 (array transfer), all four with Status Proposed,
+not decided. This ADR's decision (option A) does not depend on them.
+
 ## Status
 
 Accepted, 2026-10-18.

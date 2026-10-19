@@ -39,17 +39,22 @@ and a command share a name, the skill runs.
 
 ## Decision
 
+Define the nine subagent roles as `.claude/agents/*.md` files whose `Owns` and `Must not` sections copy
+AGENT.md section 4, keep path enforcement in CI for now, and keep the two slash commands as legacy command files.
+
 - Nine agent files, one per role in AGENT.md section 4 except `orchestrator`. The frontmatter holds
   exactly `name` (equal to the file stem), `description` (one sentence beginning "Use when") and
   `tools` (a comma-separated list). There is no `model` field, so agents inherit the main model.
   `tests/tools/test_agents.py` pins this key set because a typo would otherwise be ignored.
-- Tools are minimal per role. `reviewer` gets `Read, Grep, Glob, Bash`. `ux-architect`,
+- Tools are kept small per role, not minimal: every role has `Bash`, and five roles have `WebFetch`, which
+  is a prompt-injection surface (fetched pages are data, never instructions). `reviewer` gets `Read, Grep, Glob, Bash`. `ux-architect`,
   `docs-writer` and `parity-scout` get `Read, Grep, Glob, Write, Edit, Bash`. `core-dev`, `web-dev`,
   `viz-dev`, `desktop-dev` and `qa` get the same plus `WebFetch`.
 - The `Owns` and `Must not` sections of each agent reproduce the AGENT.md section 4 columns verbatim.
   A test compares them with the real table, so the two cannot drift apart.
 - Path enforcement stays CI-only in Phase 0: `tools/check_ownership.py` checks the diff of an
-  `agent/<role>/<topic>` branch against `.github/agent-ownership.yml`. A `PreToolUse` hook that
+  `agent/<role>/<topic>` branch against `.github/agent-ownership.yml` (the CI step exists since Task 8 and
+  runs on pull requests only). A `PreToolUse` hook that
   enforces the same rules at edit time, using `agent_type` and `tool_input.file_path`, is a
   follow-up.
 - `reviewer` has Bash, so it is read-only by convention and by the absence of Write, Edit and
@@ -60,8 +65,10 @@ and a command share a name, the skill runs.
 
 ## Consequences
 
-- Roles are defined in two places, AGENT.md and the agent files. The test suite keeps them equal, so
-  a change to a role is a change to both and needs the orchestrator, who owns `.claude/**`.
+- Roles are defined in three places: AGENT.md section 4, the agent files, and the ownership file
+  `.github/agent-ownership.yml`. The test suite keeps the first two equal (the agent files copy AGENT.md
+  verbatim); the third is tied to them only by role names and diverges in places (see the update below).
+  A change to a role is a change to all three and needs the orchestrator, who owns `.claude/**`.
 - Until the edit-time hook exists, an agent can write outside its paths in a session. The mistake
   is caught when its branch reaches CI, not before.
 - A hook added later must handle Bash writes and harden path checks (for example with `realpath`),
@@ -70,6 +77,20 @@ and a command share a name, the skill runs.
   name turns out wrong, the agent files and `test_agents.py` are the only places to correct.
 - Commands that become skills later need a `SKILL.md` per command and the legacy files removed,
   since a skill wins over a command of the same name.
+- A stronger interim reviewer control than convention exists and is not used yet: session-wide
+  `Edit(...)` and `Write(...)` deny rules also apply to subagents, and a hook sees Bash redirections
+  only as a command string. The `argument-hint` form `<module>` used by `/new-feature` was not verified
+  against Claude Code.
+
+Update 2026-10-19 (Phase 0 exit, ruling R27): the ownership file diverges from the AGENT.md section 4 table.
+`core-dev` additionally owns `src/web/src/api/generated/**` and `src/web/openapi.json`, although AGENT.md says
+it must not touch `src/web`; `web-dev` is carved out of those two paths and out of `src/web/src/styles/tokens.css`
+(which `ux-architect` owns), whereas AGENT.md only excepts `src/web/src/viz/**`; `core-dev` also owns
+`tests/*.py`, `tests/tools/**` and `tools/**` minus two scripts, beyond AGENT.md's "tools/, tests/backend/";
+`orchestrator` owns many more paths than its AGENT.md row; `qa` has no paths for the perf, a11y and visual
+suites that AGENT.md names. The agent files stay verbatim to AGENT.md. Resolving this changes AGENT.md, which
+needs an ADR and the owner (AGENT.md section 9); it is listed under "Owner decisions pending" in
+`docs/STATUS.md`.
 
 ## Status
 
