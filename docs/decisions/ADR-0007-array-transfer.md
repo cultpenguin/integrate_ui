@@ -32,15 +32,18 @@ from `uv run --with msgpack --with pyarrow` (numpy 2.5.4), nothing added to the 
 How it was measured. Per configuration (dataset x format x encoding): 1 discarded warm-up run and 3 measured
 runs, every run in a fresh browser context and page, against a server on `127.0.0.1`. Reported value is the
 median over the 3 runs; min and max are in `spikes/s4-transfer/results/results.json`. The widest spread
-(max minus min over the median) of any `total` was 13 %.
+(max minus min over the median) of any `total` was 12 %.
 
 - `wire`: response body bytes as sent (identity, or after `gzip` level 6), from the server's `/info`.
 - `total`: `fetch()` start to the `Float32Array`s being ready (request, transfer, content decoding, parse,
   conversion). `decode`: the part after the body bytes (or, for JSON, the text) is in the page, so it is
   the CPU cost of getting typed arrays out of the payload. It does not include `response.text()` for JSON.
 - `heap`: `performance.memory.usedJSHeapSize` right after decode with the result still referenced, minus the
-  value after a forced GC before the request. It is not a peak (peak during decode was not sampled), and
-  Chromium counts the 20 MB ArrayBuffer backing stores in it.
+  value after a forced GC before the request; no GC ran after the decode. It therefore includes uncollected
+  intermediates (the 99 MB JSON string, parsed doubles, msgpack's JS arrays), not memory retained by the result:
+  what the four results retain is about 20 MB of typed arrays each (the 133 and 159 MB figures are what was
+  live at that instant, not what stays). It is not a peak (peak during decode was not sampled), and Chromium
+  counts the 20 MB ArrayBuffer backing stores in it.
 
 What this does not measure: network transfer time (loopback only: no bandwidth limit or latency, so the
 gzip rows only show browser decompression cost, and the size columns are the proxy for a real link), server
@@ -51,46 +54,62 @@ on a real link, `float64` or integer arrays, mixed-type tables, or strings.
 
 10^6 soundings x 5 float32 columns (20 MB of values), medians of 3 runs, milliseconds:
 
-| Format | Encoding | Wire MB | total ms (min to max) | decode ms | heap delta MB |
+| Format | Encoding | Wire MB | total ms (min to max) | decode ms | heap delta MB (uncollected intermediates included; retained about 20 MB) |
 |--------|----------|---------|-----------------------|-----------|---------------|
-| raw | identity | 20.00 | 123.4 (121.1 to 126) | 0.2 | 20.1 |
-| Arrow IPC | identity | 20.00 | 75.4 (75.1 to 75.9) | 4.7 | 20.2 |
-| msgpack | identity | 25.00 | 524.7 (514.6 to 534) | 442.1 | 133.1 |
-| JSON | identity | 99.03 | 852.8 (836.4 to 869.7) | 341.3 | 159.1 |
-| raw | gzip | 18.58 | 174.5 (174.1 to 178) | 0.1 | 20.1 |
-| Arrow IPC | gzip | 18.58 | 127.1 (125.1 to 130.9) | 4.9 | 20.2 |
-| msgpack | gzip | 20.71 | 602.5 (599.3 to 603.9) | 440.3 | 133.1 |
-| JSON | gzip | 39.32 | 878.8 (861.4 to 923.8) | 343.6 | 159.1 |
+| raw | identity | 20.00 | 124.4 (121.4 to 124.4) | 0.1 | 20.1 |
+| Arrow IPC | identity | 20.00 | 74.7 (74.4 to 76.4) | 4.6 | 20.2 |
+| msgpack | identity | 25.00 | 526.2 (524.7 to 527.1) | 442.4 | 133.1 |
+| JSON | identity | 99.03 | 858.3 (850 to 861.5) | 337.9 | 159.1 |
+| raw | gzip | 18.58 | 173.9 (171.4 to 176) | 0.1 | 20.1 |
+| Arrow IPC | gzip | 18.58 | 126.1 (125.9 to 130.7) | 4.7 | 20.2 |
+| msgpack | gzip | 20.71 | 602 (597 to 612.1) | 439.5 | 133.1 |
+| JSON | gzip | 39.32 | 861 (850.6 to 911.8) | 338.1 | 159.1 |
 
 Section, 2000 x 100 float32 (0.8 MB of values):
 
-| Format | Encoding | Wire MB | total ms (min to max) | decode ms | heap delta MB |
+| Format | Encoding | Wire MB | total ms (min to max) | decode ms | heap delta MB (uncollected intermediates included) |
 |--------|----------|---------|-----------------------|-----------|---------------|
-| raw | identity | 0.80 | 10.2 (9.3 to 10.6) | 0.0 | 0.9 |
-| Arrow IPC | identity | 0.80 | 14.6 (14.2 to 15.8) | 4.9 | 1.0 |
-| msgpack | identity | 1.01 | 36.2 (35.8 to 39.3) | 25.0 | 8.7 |
-| JSON | identity | 3.97 | 62.7 (60.9 to 63.5) | 27.9 | 10.9 |
-| raw | gzip | 0.74 | 11.7 (11.6 to 12.1) | 0.1 | 0.9 |
-| Arrow IPC | gzip | 0.74 | 16.4 (16.3 to 16.9) | 4.5 | 1.0 |
-| msgpack | gzip | 0.83 | 42.4 (40.8 to 42.4) | 27.9 | 8.7 |
-| JSON | gzip | 1.58 | 63.2 (63.0 to 65.6) | 27.8 | 10.9 |
+| raw | identity | 0.80 | 10.1 (9.9 to 10.8) | 0 | 0.9 |
+| Arrow IPC | identity | 0.80 | 14.6 (14.4 to 14.9) | 4.6 | 1 |
+| msgpack | identity | 1.01 | 35.6 (35.6 to 39.8) | 24.2 | 8.7 |
+| JSON | identity | 3.97 | 61.1 (61 to 62) | 27.3 | 10.9 |
+| raw | gzip | 0.74 | 12.1 (12 to 12.3) | 0 | 0.9 |
+| Arrow IPC | gzip | 0.74 | 16.8 (16.3 to 17.6) | 4.5 | 1 |
+| msgpack | gzip | 0.83 | 39.5 (39.3 to 43.1) | 24.6 | 8.7 |
+| JSON | gzip | 1.58 | 65.8 (62.4 to 66.5) | 27.6 | 10.9 |
 
-Server-side encode time (Python, once, 10^6 x 5): JSON 3,024 ms, msgpack 417 ms, Arrow 220 ms, raw 2.6 ms.
+Server-side encode time (Python, once, 10^6 x 5): JSON 3,044 ms, msgpack 419 ms, Arrow 221 ms, raw 2.4 ms.
 Zero-copy: the raw view starts at byte offset 0 of its ArrayBuffer; the Arrow column view starts at byte offset
 640 of the IPC buffer (a multiple of 8, so it is aligned for `Float32Array`; the padding rule was not checked against the Arrow specification); the msgpack
 and JSON results are fresh 4 MB copies per column (`Float32Array.from`).
 
-Raw versus Arrow total. Raw total (123 ms) is slower than Arrow total (75 ms) for the same 20 MB, although
-decode is 0.2 ms against 4.7 ms. This was investigated with `spikes/s4-transfer/diag.mjs` (6 fetches per
-variant, first discarded, `results/diag.txt`): it is not the header (`X-Array-Meta`, `Accept-Ranges` removed
-separately), not the content type (raw bytes sent as `application/vnd.apache.arrow.stream` still 122 ms), not
-the allocation (a copied `bytes` object, 124 ms), and not the data (the Arrow body sent on the raw route: 70 ms;
-the raw body sent on the Arrow route: 126 ms). Appending 648 zero bytes to the raw body (20,000,648 bytes, the
-Arrow size) brought it to 70 ms. So on this loopback setup a body of exactly 20,000,000 bytes was about 50 ms slower
-to fetch than one of 20,000,648 bytes. The cause (server write chunking, Chromium network buffering, or
-something else) was not found. Treat the raw 123 ms as an artefact of this payload size, the raw and Arrow fetch
-time as equal within what loopback can resolve (about 70 ms for 20 MB), and the decode column as the real
-difference. This is an observation, not a result that was reproduced with other payload sizes (not evaluated).
+Raw versus Arrow total: an unexplained size-dependent slowdown. Raw total (124 ms) is slower than Arrow total
+(75 ms) for the same 20 MB although decode is 0.1 ms against 4.6 ms; the gzip rows show the same gap (raw 174 ms,
+Arrow 126 ms, at wire sizes 295 bytes apart). Investigated with `spikes/s4-transfer/diag.mjs`
+(`results/diag.txt`; 6 fetches per variant, first discarded, median of 5): it is not the header (`X-Array-Meta`,
+`Accept-Ranges` removed separately), not the content type (raw bytes sent as `application/vnd.apache.arrow.stream`
+still 122 ms), not the allocation (a copied `bytes` object, 124 ms), and not the data (the Arrow body sent on the
+raw route: 70 ms; the raw body sent on the Arrow route: 126 ms). A second check, `diag2.mjs`
+(`results/diag2.txt`, same method, fix round 1), trimmed or padded the raw soundings body by N bytes through one
+code path, identity and gzip. The cost steps down at a decoded body size of 20,000,001 bytes:
+
+| Decoded body bytes | 10,000,000 | 15,000,000 | 19,000,000 | 19,999,996 | 20,000,000 | 20,000,001 | 20,000,648 | 21,000,000 | 25,000,000 |
+|--------------------|-----------:|-----------:|-----------:|-----------:|-----------:|-----------:|-----------:|-----------:|-----------:|
+| raw identity, ms   | 61.7 | 88.4 | 112.2 | 122.3 | 117.4 | 65.7 | 66.9 | 69.4 | 79.5 |
+| raw gzip, ms       | 88.5 | 127.2 | 162.8 | 169.1 | 168.8 | 117.4 | 119.4 | 124.8 | 135.3 |
+
+(For gzip the wire size is about 7 % smaller; the step follows the decoded size, so the Arrow gzip row at
+20,000,648 decoded bytes is on the fast side and the raw gzip row at 20,000,000 on the slow side.) So on this
+loopback setup a body of at most 20,000,000 bytes cost about 6 ms per MB to fetch and one a byte larger about
+3 ms per MB. The cause (Chromium body handling, server write chunking, or something else) was not found and not
+investigated further; other payload sizes between the points above, other browsers and other servers were not
+evaluated. A float32 array of 10^6 x 5 is exactly 20,000,000 bytes, so product payloads may land on the slow
+side regularly. The table rows above are as measured, not corrected for this. This was not a measurement-order
+effect: an earlier full run with the order reversed (JSON, msgpack, Arrow, raw last) gave raw 123.3 ms and Arrow
+75.5 ms identity, raw 180.7 ms and Arrow 127.9 ms gzip, against 124.4 / 74.7 and 173.9 / 126.1 in the default
+order (that run's output was not kept, only the console figures). Fetch time does NOT favour raw in the measured
+10^6 x 5 rows; for the 0.8 MB section (also in the slow regime) raw is faster (10.1 ms against 14.6 ms) because
+Arrow's decode (4.6 ms) is not hidden.
 
 Other observations (all in `results/results.json`, `slices`):
 
@@ -136,16 +155,28 @@ Other observations (all in `results/results.json`, `slices`):
 Dense numeric arrays go over the wire as raw little-endian typed-array bytes with the metadata in a JSON
 header; everything that is not a dense array (project, lineage, file listings, array metadata, parameter forms)
 stays JSON. Arrow IPC is the fallback for mixed-type tables (not needed today, not evaluated for strings or
-nulls). JSON and msgpack are not used for arrays of more than a few thousand values.
+nulls). Policy, not a measurement: JSON and msgpack are not used for arrays of more than a few thousand values.
 
-Why. On 10^6 x 5, raw and Arrow IPC each need 20 MB on the wire and each give `Float32Array`s in 0.2 ms
-and 4.7 ms of decode CPU, against 341 ms (JSON, 99 MB, plus 3.0 s of server encode) and 442 ms (msgpack, 25 MB,
-plus 0.42 s of server encode), with 133 to 159 MB of extra JS heap. JSON and msgpack alone exceed the interaction
-budget on the decode and the heap, and their wire size is 5 times and 1.25 times the raw size. Between raw and
-Arrow the measured numbers do not separate them in transfer (see the fetch-time note above); raw wins on the axes
-that the numbers do not show but the spike did observe: it needs no JS dependency (Arrow adds `apache-arrow` to
-the bundle, size not measured separately, 474 KB for the spike bundle with msgpack and Arrow), no pyarrow on the
-backend, and the zero-copy rule is trivially true (offset 0) rather than depending on the library's padding.
+Why. What the numbers support: on 10^6 x 5, raw and Arrow IPC each need 20 MB on the wire and give `Float32Array`s
+after 0.1 ms and 4.6 ms of decode CPU, against 338 ms (JSON, 99 MB, plus 3.0 s of server encode) and 442 ms
+(msgpack, 25 MB, plus 0.42 s of server encode); JSON and msgpack hold 159 and 133 MB of JS heap at the end of the
+decode against 20 MB (uncollected intermediates included; all four retain about 20 MB afterwards, so the heap
+column is a transient cost, not a retained one). Total time to usable arrays at 10^6 x 5 is 858 ms (JSON), 526 ms
+(msgpack), 124 ms (raw) and 75 ms (Arrow): 4 to 11 times more for the text and msgpack formats, not enough on its
+own to break the 2 s first-paint budget. At the 0.8 MB section the measured totals are 63 ms (JSON) and 36 ms
+(msgpack) against 10 ms (raw) and 15 ms (Arrow), all under 100 ms, so the measurements alone do not rule JSON or
+msgpack out at that size. The "few thousand values" limit above is therefore a policy chosen from the decode difference (73 to 96
+times Arrow's decode, over 1,000 times raw's), the server encode cost (3.0 s for JSON) and the 5 times wire size, not something that the
+spike showed to be a budget violation.
+
+Why raw over Arrow, split by evidence. Measured: decode 0.1 against 4.6 ms; server encode 2.4 against 221 ms; the
+raw view is at byte offset 0 of its buffer while Arrow's is at 640 (aligned here, but depends on the library's
+padding); total fetch time does not favour raw (124 against 75 ms at 10^6 x 5, see the slowdown note above; raw is
+10.1 against 14.6 ms at the section). Observed but not measured as a number: raw needs no JS dependency (Arrow adds
+`apache-arrow` to the bundle; the spike bundle with msgpack and Arrow is 474 KB, the Arrow share was not measured)
+and no `pyarrow` on the backend. The choice of raw rests on decode time, server encode time, zero-copy simplicity and
+dependencies, and it would be reconsidered if the fetch-time slowdown turns out to be a property of raw bodies in
+the product rather than of the 20,000,000 byte size.
 
 Endpoint conventions (apply when the endpoints are built; the spike server implements the raw route only to
 the extent of the measurements above):
@@ -189,7 +220,7 @@ the extent of the measurements above):
 - Array routes are `Response` objects (not pydantic response models), so the OpenAPI document needs an explicit
   `responses` entry per route; the `ArrayMeta` model is a pydantic component schema shared with the header.
 - The adapter produces `numpy` arrays; the route makes them C-contiguous, `<f4` or the dtype in the header,
-  and writes `array.tobytes()` (or a read-only buffer; raw encoding was 2.6 ms for 20 MB). Nothing else is
+  and writes `array.tobytes()` (or a read-only buffer; raw encoding was 2.4 ms for 20 MB). Nothing else is
   needed: no new dependency (`pyarrow` and `msgpack` stay out of the backend's required dependencies).
 - Hashes and metadata are computed once per file and kept with the project (cache of file hash to `ArrayMeta`).
 - Large arrays should be streamed from the h5 file without building a Python list; the spike never did this
@@ -210,7 +241,7 @@ the extent of the measurements above):
   separately.
 
 What stays open: network transfer time on a real link, heap peak, h5 read cost, the FastAPI-generated OpenAPI for
-a binary route, browser HTTP cache behaviour with `immutable`, other payload sizes (the raw fetch-time anomaly),
+a binary route, browser HTTP cache behaviour with `immutable`, payload sizes other than those in the slowdown table and the cause of that slowdown,
 `float64` and integer arrays, shortest-repr float32 JSON (JSON here is the naive widened `tolist()`, so the JSON
 wire size is an upper bound; a float32 shortest-repr encoding would be smaller and was not evaluated), msgpack
 with a binary extension type (would be near raw; not evaluated), and the desktop shell (the sidecar speaks the
@@ -219,13 +250,15 @@ same HTTP API, so no change is expected, not tried).
 ## Status
 
 Proposed, 2026-10-19. Not Accepted because axes that would justify the choice were not measured: network
-transfer time (loopback only), peak JS heap (only the heap after decode), the fetch-time gap between raw and
-Arrow bodies is unexplained, browser cache behaviour is NOT VERIFIED, and the FastAPI/OpenAPI representation of
+transfer time (loopback only), peak JS heap (only the heap after decode, with uncollected intermediates), the
+fetch-time slowdown at decoded sizes of 20,000,000 bytes or less (raw 124 ms against Arrow 75 ms) is unexplained, browser cache behaviour is NOT VERIFIED, and the FastAPI/OpenAPI representation of
 a binary route was not tried (the OpenAPI snippet was hand-written). What was measured is one-sided enough to
-carry the main decision: JSON and msgpack cost 341 to 442 ms of decode and 133 to 159 MB of heap at 10^6 x 5
-against 0.2 to 4.7 ms and 20 MB for raw and Arrow.
+carry the main decision: JSON and msgpack cost 338 to 442 ms of decode at 10^6 x 5 against 0.1 to 4.6 ms for raw and
+Arrow, and hold 133 to 159 MB of JS heap at the end of the decode against 20 MB (transient: uncollected intermediates
+included; all four retain about 20 MB). That does not by itself decide raw against Arrow: total fetch time at
+10^6 x 5 favours Arrow in the measured rows (see the slowdown note).
 
 Owner decision needed: take raw bytes plus header (recommended) or Arrow IPC as the dense-array format.
 
 Exact re-run: the commands in `spikes/s4-transfer/README.md` (`npm ci`, `node build.mjs`, `node run.mjs --reps
-3`, `node diag.mjs`, and the three step 3 commands).
+3`, `node diag.mjs`, `node diag2.mjs`, and the three step 3 commands).

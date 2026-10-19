@@ -16,7 +16,7 @@ a typed array in the browser: JSON, msgpack, Arrow IPC, or raw bytes plus a smal
   configuration, each in a fresh browser context, reports median / min / max, asserts sanity (first and last
   value and the float64 sum equal the seed's, checksums equal across formats and repetitions, range /
   rows / 304 behaviour, unaligned `Float32Array` view throws) and exits non-zero on failure.
-- `diag.mjs`: diagnostic for the raw-vs-Arrow fetch gap (see ADR-0007).
+- `diag.mjs`, `diag2.mjs`: diagnostics for the raw-vs-Arrow fetch gap (see ADR-0007); `diag2` pads or trims the raw body by N bytes (`?pad=N`) to show the step at 20,000,000 decoded bytes.
 - `ergonomics/`: OpenAPI snippet, the `openapi-typescript` output and two `tsc` checks (step 3).
 
 Machine, browser: see `results/results.json` (`browser`, `info.versions`); loopback only, headless, so
@@ -30,6 +30,7 @@ npm ci                      # pinned versions, installs only into this directory
 node build.mjs              # bundles src/client.js into dist/ (git-ignored)
 node run.mjs --reps 3       # about 90 s; starts and stops the server (uv run --with msgpack --with pyarrow), writes results/results.json
 node diag.mjs               # about 30 s; raw vs Arrow timing diagnostic (output saved in results/diag.txt)
+node diag2.mjs              # about 40 s; body-size sweep (output saved in results/diag2.txt)
 # step 3 checks (no server needed)
 npx openapi-typescript ergonomics/openapi-binary.json -o ergonomics/schema.d.ts
 npx tsc --noEmit --strict --skipLibCheck --module esnext --moduleResolution bundler --target es2022 --lib es2022,dom ergonomics/client-check.ts   # exit 0

@@ -104,6 +104,14 @@ async def array(request):
     if request.headers.get("if-none-match") == headers["ETag"]:
         return Response(status_code=304, headers=headers)
     body = BODY[(name, request.query_params.get("body", fmt), enc)]  # ?body=<fmt> is a diagnostic (ADR-0007)
+    pad = request.query_params.get("pad")  # diagnostic: raw body padded (N>0) or trimmed (N<0) by |N| bytes
+    if fmt == "raw" and pad is not None and not request.query_params.get("rows"):
+        key = (name, "pad" + pad, enc)
+        if key not in BODY:
+            r0 = BODY[(name, "raw", "identity")]
+            r1 = r0 + bytes(int(pad)) if int(pad) >= 0 else r0[: int(pad)]
+            BODY[key] = gzip.compress(r1, compresslevel=6) if enc == "gzip" else r1
+        body = BODY[key]
     # Viewport query on raw bytes: ?rows=a:b slices the last-axis-major rows of the C-order array
     # (section: sounding rows a..b of the [2000,100] array; soundings: column-major, so rows slice every column
     # via a different endpoint shape, not tried here). Only identity encoding.

@@ -1,0 +1,20 @@
+arrow identity           body bytes  20000648 decoded; median ms 67.9 min 67.5 max 74.4
+arrow gzip               body bytes  20000648 decoded; median ms 122.6 min 121.6 max 122.8
+raw pad=-10000000 identity body bytes  10000000 decoded; median ms 61.7 min 60.5 max 64.8
+raw pad=-5000000 identity body bytes  15000000 decoded; median ms 88.4 min 87.6 max 96.7
+raw pad=-1000000 identity body bytes  19000000 decoded; median ms 112.2 min 110.9 max 118.4
+raw pad=-4 identity      body bytes  19999996 decoded; median ms 122.3 min 120.4 max 130.3
+raw pad=0 identity       body bytes  20000000 decoded; median ms 117.4 min 115.5 max 124.6
+raw pad=1 identity       body bytes  20000001 decoded; median ms 65.7 min 64.5 max 75.0
+raw pad=648 identity     body bytes  20000648 decoded; median ms 66.9 min 64.8 max 72.5
+raw pad=1000000 identity body bytes  21000000 decoded; median ms 69.4 min 67.3 max 76.1
+raw pad=5000000 identity body bytes  25000000 decoded; median ms 79.5 min 77.0 max 87.3
+raw pad=-10000000 gzip   body bytes  10000000 decoded; median ms 88.5 min 87.6 max 96.6
+raw pad=-5000000 gzip    body bytes  15000000 decoded; median ms 127.2 min 126.7 max 128.7
+raw pad=-1000000 gzip    body bytes  19000000 decoded; median ms 162.8 min 160.9 max 164.7
+raw pad=-4 gzip          body bytes  19999996 decoded; median ms 169.1 min 165.4 max 174.1
+raw pad=0 gzip           body bytes  20000000 decoded; median ms 168.8 min 168.0 max 170.5
+raw pad=1 gzip           body bytes  20000001 decoded; median ms 117.4 min 117.2 max 130.9
+raw pad=648 gzip         body bytes  20000648 decoded; median ms 119.4 min 117.7 max 120.7
+raw pad=1000000 gzip     body bytes  21000000 decoded; median ms 124.8 min 122.5 max 125.9
+raw pad=5000000 gzip     body bytes  25000000 decoded; median ms 135.3 min 133.1 max 139.9
