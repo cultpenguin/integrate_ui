@@ -92,6 +92,21 @@ suites that AGENT.md names. The agent files stay verbatim to AGENT.md. Resolving
 needs an ADR and the owner (AGENT.md section 9); it is listed under "Owner decisions pending" in
 `docs/STATUS.md`.
 
+Update 2026-10-19 (final whole-branch review, M3 and precision of the R27 list above):
+
+- The ownership check is advisory today, not a gate. `tools/check_ownership.py` loads the rules from
+  the working tree of the change under test (`RULES_FILE` at line 28, `load_rules(RULES_FILE)` at
+  line 138), so a pull request that edits `.github/agent-ownership.yml` is judged by its own edited
+  rules. It also exits 0 without checking anything for any branch not named `agent/<role>/<topic>`
+  (lines 135-136, "not an agent branch"). Hardening, to be done in the CI hardening item of
+  `docs/ROADMAP.md`: load the file from the base branch with
+  `git show origin/$BASE_REF:.github/agent-ownership.yml`, and decide whether a non-agent branch may
+  change protected paths. The check step itself runs on pull requests only and has not run in CI yet
+  (the one green CI run was a push).
+- The R27 list above is imprecise. The exact list of mismatches between AGENT.md section 4, the
+  agent files and `.github/agent-ownership.yml` is in
+  [ADR-0008](ADR-0008-agent-md-sync-at-phase-0-exit.md) (Proposed).
+
 ## Status
 
 Accepted, 2026-10-18.

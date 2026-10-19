@@ -11,7 +11,25 @@ API, a CLI and exported Python.
 
 Status: **pre-alpha**. Nothing here is usable yet.
 
-Local development needs a sibling checkout of `integrate_module` at `../integrate_module`.
+Local development needs a sibling checkout of `integrate_module` at `../integrate_module`, at the commit
+pinned in [`docs/parity/UPSTREAM.md`](docs/parity/UPSTREAM.md) (`UPSTREAM_SHA`):
+
+```bash
+git clone https://github.com/AUProbGeo/integrate_module.git ../integrate_module
+git -C ../integrate_module checkout 0b5e6bffa73bc6198938852d5c6cbf816fcc2a28
+```
+
+The pin file is authoritative: when it changes, check out the new SHA there. Without this checkout `uv sync` fails.
+
+### Working in a git worktree
+
+`pyproject.toml` points at the library with the path source `../integrate_module`, which `uv` resolves from the
+project root. A git worktree of this repository must therefore sit next to `integrate_module`, as a sibling of
+this checkout; anywhere else `uv sync` fails with "Distribution not found". Create one with:
+
+```bash
+git worktree add ../integrate_ui-<topic> -b agent/<role>/<topic>
+```
 
 ## Running the UI
 

@@ -20,7 +20,7 @@ fix product code (files bugs)
 
 - Read `AGENT.md` (the operating contract), `docs/STATUS.md` and `docs/PLAN.md`.
 - Also read `docs/design/**` (the design contract that the visual and a11y suites check).
-- Work on a branch `agent/qa/<topic>`, in its own git worktree.
+- Work on a branch `agent/qa/<topic>`, in its own git worktree next to the main checkout: `git worktree add ../integrate_ui-<topic> -b agent/qa/<topic>`. The library is a uv path source resolved from the project root, so the worktree must sit next to the `integrate_module` checkout (a sibling directory); anywhere else `uv sync` fails with "Distribution not found".
 - Edit only the paths under Owns; cross-boundary needs go through an issue/handoff note.
 
 ## Report format

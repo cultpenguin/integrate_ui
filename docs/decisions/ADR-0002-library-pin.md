@@ -21,11 +21,17 @@ that older release and then fail in confusing ways.
 
   uv accepted this combination of a version constraint and a path source without any workaround.
 - The upstream commit is pinned by SHA, recorded in `docs/parity/UPSTREAM.md`:
-  `c0715a81842ed3d06bad31e9b83385d7d880242c` (branch `ui`, remote
+  `c0715a81842ed3d06bad31e9b83385d7d880242c` (**superseded, see the Updates below**: the pin is now
+  `0b5e6bffa73bc6198938852d5c6cbf816fcc2a28` and lives in `docs/parity/UPSTREAM.md`; branch `ui`, remote
   `https://github.com/AUProbGeo/integrate_module.git`; the original text named the ssh remote). CI will install the library from that git URL
   instead of the local path. The mechanism is decided in the CI task. Note that
   `[tool.uv.sources]` takes precedence over a plain git requirement, so CI has to disable sources
-  (for example `uv sync --no-sources`) or otherwise override them.
+  (for example `uv sync --no-sources`) or otherwise override them. (Superseded, see the Updates
+  below: `uv sync --no-sources` does not work in CI; CI uses `uv add --no-sync` plus `uv sync`.)
+
+  Note (final review, 2026-10-19): the two Update paragraphs below are not in date order (the
+  2026-10-19 one comes first, the 2026-10-18 one second). Read both: the first records the CI install
+  mechanism, the second records the pin bump to `0b5e6bf`.
 
   Update 2026-10-19 (CI mechanism, found in Task 8): `uv sync --no-sources` cannot work in CI,
   because `integrate_module>=1.0.0` is unsatisfiable on PyPI (latest is 0.99.9.1). CI instead runs

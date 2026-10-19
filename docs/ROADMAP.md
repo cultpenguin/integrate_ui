@@ -3,7 +3,7 @@
 Owner: orchestrator (AGENT.md section 4). Source of the phases: [`PLAN.md`](PLAN.md) section 10. Current state and
 pending owner decisions: [`STATUS.md`](STATUS.md). Last updated 2026-10-19 (Phase 0 exit).
 
-Read this before relying on an ADR: **ADR-0004, ADR-0005, ADR-0006 and ADR-0007 are all Proposed, not decided.**
+Read this before relying on an ADR: **ADR-0004, ADR-0005, ADR-0006 and ADR-0007 are all Proposed, not decided, and so is ADR-0008 (AGENT.md and ownership sync; it must be decided before the first Phase 1 dispatch).**
 Each one names the owner decision or check that settles it (table below). Phase 1 and later items that depend on
 them say so and may have to change if the owner decides differently.
 
@@ -11,11 +11,12 @@ them say so and may have to change if the owner decides differently.
 |-----|-------|--------|-----------------|
 | [ADR-0001](decisions/ADR-0001-architecture.md) | One TypeScript UI, two shells | Accepted | n/a |
 | [ADR-0002](decisions/ADR-0002-library-pin.md) | Library pinned by git SHA | Accepted | n/a (bump procedure in `docs/parity/UPSTREAM.md`) |
-| [ADR-0003](decisions/ADR-0003-agent-definitions.md) | Agent definitions | Accepted | n/a (R27 divergence from the ownership file is open) |
+| [ADR-0003](decisions/ADR-0003-agent-definitions.md) | Agent definitions | Accepted | n/a (the R27 divergence from the ownership file is resolved only by ADR-0008) |
 | [ADR-0004](decisions/ADR-0004-desktop-shell.md) | Desktop shell: pywebview | **Proposed** | Owner runs the 1-minute human check on Linux (folder dialog by click, title-bar X leaves no orphan); Windows and macOS NOT VERIFIED; Tauri not evaluated |
 | [ADR-0005](decisions/ADR-0005-rendering-stack.md) | Tier-2 rendering: custom WebGL2 | **Proposed** | (1) owner confirms the ownership trade-off of a custom WebGL layer, (2) same harness run in WebKitGTK/WKWebView, (3) a CI performance budget for 4 logical CPUs |
 | [ADR-0006](decisions/ADR-0006-forms.md) | Forms: custom renderer over an `x-*` vocabulary | **Proposed** | Owner picks the custom renderer or rjsf; keyboard path not tried |
 | [ADR-0007](decisions/ADR-0007-array-transfer.md) | Arrays: raw typed-array bytes + `X-Array-Meta` | **Proposed** | Owner picks raw or Arrow IPC; network time, peak heap, FastAPI binary route not evaluated |
+| [ADR-0008](decisions/ADR-0008-agent-md-sync-at-phase-0-exit.md) | AGENT.md sections 3, 4, 8 synced with the ownership file and the real commands | **Proposed** | Owner approves the exact replacement text; then the orchestrator applies it (list in the ADR). Before the first Phase 1 dispatch |
 
 ## Phase 0: Bootstrap and spikes (done 2026-10-19)
 
@@ -37,35 +38,47 @@ them say so and may have to change if the owner decides differently.
 
 Outcome: adapter, project/lineage, jobs, API + OpenAPI, ModuleSpec -> schema, h5 inspector, Tier-1 figure service, parity baseline.
 
-- [ ] Adapter, project folder + `integrate_project.json`, lineage and staleness (AGENT.md rule 8; PLAN section 4.3)
-- [ ] Jobs: spawned workers, progress, cancel, cost estimate (AGENT.md rule 9; PLAN section 4.4)
-- [ ] h5 inspector (`hdf5_scan`, `hdf5_info`, `get_prior_model_info`); demo data from the library's `examples/` (never commit more than 1 MB)
-- [ ] Tier-1 figure service (library figures rendered by the library)
+- [ ] **First, before the first file or job route: local-server threat model** (core-dev; from the final whole-branch review, I4). Binding to loopback (`cli.py` default host `127.0.0.1`) does not stop DNS rebinding or cross-site "simple" POSTs from a web page open in the same browser, and Phase 1 adds endpoints that read files and start jobs. Add before any such route exists:
+  - `TrustedHostMiddleware` allowing only `127.0.0.1`, `localhost` and `[::1]`;
+  - no CORS (the UI is same-origin: the Vite proxy in development, the served `dist` in production);
+  - JSON-only request bodies on mutating routes (reject other content types, so a cross-site form post is refused);
+  - a per-launch random token for `integrate-ui serve` and for the desktop shell, passed as a printed URL (Jupyter style) and required on every `/api` call;
+  - file access rooted at the open project folder (no arbitrary paths from the client);
+  - drop or make relative the absolute library `path` in `GET /api/health` (`src/backend/integrate_ui/api/schemas.py`).
+  - ADR advisable (it changes the API contract and the shell launch protocol, ADR-0004). No existing ADR depends on it.
+- [ ] Adapter, project folder + `integrate_project.json`, lineage and staleness (AGENT.md rule 8; PLAN section 4.3). No ADR dependency (dispatch waits for [ADR-0008](decisions/ADR-0008-agent-md-sync-at-phase-0-exit.md), Proposed, only for path ownership)
+- [ ] Jobs: spawned workers, progress, cancel, cost estimate (AGENT.md rule 9; PLAN section 4.4). No ADR dependency
+- [ ] h5 inspector (`hdf5_scan`, `hdf5_info`, `get_prior_model_info`); demo data from the library's `examples/` (never commit more than 1 MB). No ADR dependency (metadata only; bulk arrays would follow ADR-0007)
+- [ ] Tier-1 figure service (library figures rendered by the library). No ADR dependency (images, not numeric arrays; ADR-0007 covers numeric arrays)
 - [ ] **Serve the built web app and bundle it for end users** (core-dev). Owner requirement (ruling R33): end users must
   never need Node or npm; npm stays a contributor and CI tool.
   - `integrate-ui serve` serves the built web app same-origin from `src/web/dist` (API routes keep priority, as in the S1 spike's `serve_ui.py`).
   - The release wheel bundles the prebuilt UI: CI builds `src/web/dist` and includes it as package data, with a CI check that the wheel contains `index.html`.
   - `serve --port 0` picks a free port and prints the bound port (the spike's pick-then-bind has a small race).
   - Today `serve` only runs the API, so the AGENT.md section 8 line `uv run integrate-ui serve  # backend + built web app` is not yet true; changing that wording needs an ADR and the owner (AGENT.md section 9); the README "Running the UI" section must be updated when this lands.
+  - Same change (final review, T1): `pyproject.toml` licence uses the deprecated table form, change to PEP 639 (`license = "MIT"` plus `license-files`), and anchor the unanchored `dist/` line in `.gitignore` (for example `/dist/`) so it cannot silently ignore a bundled-UI path; verify with `git check-ignore` that the bundled path is not ignored.
   - Depends on: [ADR-0004](decisions/ADR-0004-desktop-shell.md) (Proposed) for the shell's use of `--port 0`.
 - [ ] **Array endpoints** per [ADR-0007](decisions/ADR-0007-array-transfer.md) (Proposed; owner picks raw or Arrow first): raw typed arrays plus an `X-Array-Meta` header, content-hash `ETag`, `Range`; `ArrayMeta` pydantic model shared with the header and reconciled with the OpenAPI schema (the spike's header and OpenAPI schema disagree on `hash`, `byteAlignment`, `offsetRows`); `cols=` slicing for soundings still to be designed; explicit `responses` entry per binary route. With a single `fetchArray` client wrapper in `src/web/src/api/` (web-dev) that owns `parseAs: "arrayBuffer"` and validates `X-Array-Meta`.
 - [ ] **ModuleSpec fields** per [ADR-0006](decisions/ADR-0006-forms.md) (Proposed; owner picks custom renderer or rjsf first): the `x-*` vocabulary; `x-rules` cross-field rules as data, with two evaluators (Python `check_rules`, JavaScript `rules.js`) that need one shared file of test vectors; one stated rule for the `source` / `x-source` format including the module-path form for functions in sub-modules (`integrate.integrate_plot.plot_profile(im)`); decide where rules live (`ModuleSpec.rules` or `params_schema["x-rules"]`, not both).
-- [ ] Upstream pin and weekly parity scan wired to real issues (parity-scout)
-- [ ] Parity ledger rows for gallery examples and CLI entry points (the ledger covers symbols only today)
+- [ ] Upstream pin and weekly parity scan wired to real issues (parity-scout). No ADR dependency
+- [ ] Parity ledger rows for gallery examples and CLI entry points (the ledger covers symbols only today). No ADR dependency
 
 ### Phase 1 items for other roles
 
-- [ ] parity-scout: the scanner misses `kwargs` read in delegate functions (`plot_profile`: 8 in the signature, 0 mined by the snapshot, about 26 by a regular-expression grep of the delegates); fix the scanner and re-snapshot.
-- [ ] parity-scout: **draft an upstream issue** (we never edit upstream) about the library's git-install defect: `git submodule update --init` fails because `scripts/ga-aem` is a gitlink with no `.gitmodules` entry and `experimental` has an ssh URL (CI works around it with `GIT_CONFIG_*`, see ADR-0002).
-- [ ] parity-scout: **draft an upstream issue** for the option registry (PLAN section 9, item 1), using the ADR-0006 discoverability numbers (kwargs-only options: `prior_model_layered` 3 of 17, `integrate_rejection` 7 of 24, `plot_profile` about 26 of 34 by grep).
-- [ ] qa and core-dev, CI hardening (from the Task 8 review):
-  - `tools/check_ownership.py` should load `.github/agent-ownership.yml` from the base branch, not the PR checkout (a PR can edit its own role patterns today).
-  - In `parity-weekly.yml`, split the step that uses the `issues: write` token from the scan of the freshly cloned, unpinned upstream code.
+- [ ] parity-scout: the scanner misses `kwargs` read in delegate functions (`plot_profile`: 8 in the signature, 0 mined by the snapshot, about 26 by a regular-expression grep of the delegates); fix the scanner and re-snapshot. No ADR dependency (needs the `tests/tools/test_parity_scan.py` ownership change in [ADR-0008](decisions/ADR-0008-agent-md-sync-at-phase-0-exit.md), Proposed).
+- [ ] parity-scout: **draft an upstream issue** (we never edit upstream) about the library's git-install defect: `git submodule update --init` fails because `scripts/ga-aem` is a gitlink with no `.gitmodules` entry and `experimental` has an ssh URL (CI works around it with `GIT_CONFIG_*`, see ADR-0002). No ADR dependency.
+- [ ] parity-scout: **draft an upstream issue** for the option registry (PLAN section 9, item 1), using the ADR-0006 discoverability numbers (kwargs-only options: `prior_model_layered` 3 of 17, `integrate_rejection` 7 of 24, `plot_profile` about 26 of 34 by grep). Cites [ADR-0006](decisions/ADR-0006-forms.md) (Proposed) as evidence only.
+- [ ] qa and core-dev, CI hardening (from the Task 8 review and the final whole-branch review). No ADR dependency:
+  - `tools/check_ownership.py` should load `.github/agent-ownership.yml` from the base branch, not the PR checkout (a PR can edit its own role patterns today; ADR-0003 update, M3): `git show origin/$BASE_REF:.github/agent-ownership.yml`. Decide separately whether a non-`agent/*` branch may change protected paths (it exits 0 unchecked today).
+  - **`parity-weekly.yml`: split into TWO jobs** (M2, replaces the earlier "split the step" text). Today `uv sync` builds the freshly cloned, unpinned upstream checkout (a path source, so its build code runs and can write `GITHUB_ENV`/`GITHUB_PATH`) in the same job that holds `issues: write`. Job `scan` has `contents: read` only, clones upstream, runs `uv sync` and `parity_scan.py diff`, and uploads the diff and the upstream head SHA as an artifact. Job `issues` (`needs: scan`, `issues: write`) downloads the artifact, opens or updates the issue with `gh`, and never checks out or runs upstream code.
+  - **Weekly issue de-duplication** (M10): the title today embeds the upstream `sha7`, so every week with a new upstream commit opens a near-identical issue (AGENT.md section 7 says one issue per gap). De-duplicate on any open issue labelled `parity` and add a comment with the new diff instead of opening another issue.
+  - **Supply chain** (M6): add Dependabot for `github-actions` (and `npm`/`pip` if wanted; `.github/dependabot.yml` needs a qa path, see ADR-0008), pin the `uv` version in CI (the `version:` input of `astral-sh/setup-uv`), and move `setup-uv` to its current major tag (the final review found `@v7` in use while a newer major existed; not re-verified here).
+  - **Unpinned transitive dependencies** (R14 follow-up): `uv.lock` is not committed, so a new release of a transitive dependency of the library (for example `jax`) can break CI with no change in this repository. Add a CI-only lock or constraints file (not committed with the local path source in it, ADR-0002) and refresh it by a reviewed bump.
   - Add `timeout-minutes` to every job; set `GH_REPO` on the weekly scan step.
   - De-duplicate the pin-reading shell script (three copies: `ci.yml` twice, `parity-weekly.yml`); make the `guards` job install identical to `backend`.
   - Replace the hard-coded `"1.0.0"` in `ci.yml` (and in `tests/backend/test_adapter.py` and `test_health.py`) with a value read from the pin; today the bump list in `docs/parity/UPSTREAM.md` tells you to edit all three.
   - Add `.gitattributes` (`src/web/openapi.json` and `schema.d.ts` with `eol=lf`) before the desktop shell, because the generated-file check is byte-exact.
-- [ ] orchestrator and owner: resolve the AGENT.md section 4 vs `.github/agent-ownership.yml` divergence (R27; ADR-0003) and AGENT.md section 8 wording; both need an ADR.
+- [ ] **Before the first Phase 1 dispatch** (orchestrator and owner): decide [ADR-0008](decisions/ADR-0008-agent-md-sync-at-phase-0-exit.md) (Proposed): AGENT.md section 4 vs `.github/agent-ownership.yml` (R27), AGENT.md section 8 wording, rule 3 exemptions; then apply its change list. Also required: one green CI run on the new HEAD after the owner pushes it.
 
 ## Phase 2: Design v1 and shell (ux-architect, web-dev)
 
@@ -98,7 +111,7 @@ Outcome: Project/Files + Explore (map + section + sounding linked) + one Tier-1 
 - [ ] Spike S2 (evidence only): the deck.gl diagnostics `?deck=nopick|noaa|noblend` and the `--browser shell` option of the harness have no recorded results (report or remove); ADR-0005 does not fully label n and frame counts for the Canvas2D variants; one `wall_s` outlier (2564.6 against about 56 for its siblings) in `results/gpu-diag-canvas2d-bitmap.json`
 - [ ] Spike S4 (evidence only): ADR-0007 `ct=text/plain` fetch of 350 ms (about 3 times the others, in `results/diag.txt`) is unexplained and unmentioned; `wire_bytes_hint` is collected in `src/client.js` but never asserted against `/info`; the tsc outputs of the ergonomics experiment were not saved
 - [ ] Task 4 (web-dev): `App.tsx` renders "integrate " or "library unavailable: " with nothing after when the value is null; the `mockHealth` test helper is not tied to the generated `HealthResponse` type; unverified: `gen_api.py` fails under `python -OO` (`__doc__` is None); `src/web/package.json` has no `engines` field
-- [ ] Tasks 1 to 7 code-level minors (core-dev unless noted): `pyproject.toml` licence uses the deprecated table form (PEP 639: `license = "MIT"` plus `license-files`); `.gitignore` `dist/` is unanchored; `uv.lock` is a dead entry in the ownership file because the lock is ignored; `adapter/library.py` demotes an importable library to unavailable on narrow failures such as `PackageNotFoundError` (one broad `except Exception`); unverified: `check_boundaries.py` gaps (dynamic-import bypasses, colour/font regex gaps, mistyped root exits 0, `SyntaxError` exits 1 like a violation); unverified: `gen_design.py` does not validate token values and keys; `parity_scan.py` writes its snapshot with a plain `write_bytes`, not atomically; `tests/tools/test_agents.py` imports `agent_md_roles` from a sibling test module and its `sections()` helper is dict-based (duplicates and preambles pass); `.claude/agents/reviewer.md` tells a no-write agent to work in its own branch and worktree
+- [ ] Tasks 1 to 7 code-level minors (core-dev unless noted): `pyproject.toml` licence uses the deprecated table form (PEP 639: `license = "MIT"` plus `license-files`) and `.gitignore` `dist/` is unanchored (both moved into the wheel-bundling item of Phase 1); `uv.lock` is a dead entry in the ownership file because the lock is ignored; `adapter/library.py` demotes an importable library to unavailable on narrow failures such as `PackageNotFoundError` (one broad `except Exception`); unverified: `check_boundaries.py` gaps (dynamic-import bypasses, colour/font regex gaps, mistyped root exits 0, `SyntaxError` exits 1 like a violation); unverified: `gen_design.py` does not validate token values and keys; `parity_scan.py` writes its snapshot with a plain `write_bytes`, not atomically; `tests/tools/test_agents.py` imports `agent_md_roles` from a sibling test module and its `sections()` helper is dict-based (duplicates and preambles pass); `.claude/agents/reviewer.md` tells a no-write agent to work in its own branch and worktree
 
 ## Phase 4: Pipeline modules (all)
 

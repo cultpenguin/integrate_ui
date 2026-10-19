@@ -4,9 +4,14 @@ Last updated: 2026-10-19 (Phase 0 exit). Read this first when resuming; then `AG
 Everything below the line "Historical notes" is older and kept for the record; where it contradicts this top, this top wins.
 
 ## Where we are
-**Phase 0 is done** (13 tasks, all on `main`; each task was reviewed on its own, the whole-branch review is still to come). The repository is scaffolded and the gate is green
-(`ruff`, 420 pytest tests, boundary guard, `gen_api --check`, `gen_design --check`, TypeScript typecheck, vitest). CI
-(`.github/workflows/ci.yml`) passed on the owner's push of `8d9570f`. What exists:
+**Phase 0 is done** (13 tasks, all on `main`; each task was reviewed on its own, and a final whole-branch review was made; its fixes are in the commits `style(spikes): ruff format` and `docs: phase 0 final review fixes`). The repository is scaffolded.
+The local gate is exactly the CI command list: `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest -W error`,
+`uv run python tools/check_boundaries.py .`, `uv run python tools/gen_api.py --check`, `uv run python tools/gen_design.py --check`,
+`npm --prefix src/web run typecheck`, `npm --prefix src/web test` (CI also runs `gen:api` with a drift check and `npm --prefix src/web run build`).
+Correction: the earlier "gate green" statements for the Phase 0 exit did not include `ruff format --check .` and `pytest -W error`
+(the Task 13 gate list omitted them); three spike files then failed `ruff format --check .`, so CI would have failed on `7a467f7`
+and `41137aa`. The files were formatted in `style(spikes): ruff format`. The local gate now passes on that commit, but **the new HEAD is not pushed and
+has not been CI-run**; CI is green only on the owner's push of `8d9570f`. What exists:
 
 - **Backend skeleton** (`src/backend/integrate_ui`): `adapter.library_info()` (lazy, the only place that imports `integrate`),
   FastAPI `create_app()`, `GET /api/health`, CLI `integrate-ui serve` (API only; it does not yet serve the web app).
@@ -31,10 +36,11 @@ Accepted: ADR-0001 (one TypeScript UI, two shells), ADR-0002 (library pinned by 
 | [ADR-0007](decisions/ADR-0007-array-transfer.md) | Dense arrays as raw typed-array bytes + `X-Array-Meta` header; Arrow IPC as fallback for mixed tables | Proposed | Owner picks raw or Arrow; network time and the FastAPI binary route not evaluated |
 
 ## Phase 1 next steps (details in `docs/ROADMAP.md`)
+0. core-dev, FIRST (before any file or job route): local-server threat model (Host allowlist, no CORS, JSON-only mutating routes, per-launch token, file access rooted at the project, no absolute path in `/api/health`); see `docs/ROADMAP.md` Phase 1. ADR advisable.
 1. core-dev: `integrate-ui serve` serves the built web app from `src/web/dist`, the wheel bundles the prebuilt UI (CI check that the wheel contains `index.html`), `serve --port 0` prints the bound port. Owner requirement: end users never need Node or npm.
 2. core-dev: project/lineage, jobs, h5 inspector, Tier-1 figure service; array endpoints per ADR-0007 and ModuleSpec fields per ADR-0006, once the owner has picked.
 3. parity-scout: fix the scanner's blind spot for kwargs read in delegate functions; draft two upstream issues (git-install submodule defect; option registry).
-4. qa and core-dev: CI hardening list (ownership file loaded from the base branch, token step split, timeouts, one pin-reading script, no hard-coded "1.0.0").
+4. qa and core-dev: CI hardening list (ownership file loaded from the base branch, `parity-weekly.yml` split into a scan job and an issue job, weekly issue de-duplication, Dependabot and pinned uv, a CI-only constraints file, timeouts, one pin-reading script, no hard-coded "1.0.0").
 5. ux-architect (first Phase 2 item, before any code uses `--color-accent`): dark-mode accent token fix (R21).
 
 ## Open item: remote creation (OPEN-F)
@@ -50,8 +56,9 @@ owner's call and has not happened; no URL was changed in Phase 0.
 4. **ADR-0007:** raw typed-array bytes or Arrow IPC for dense arrays.
 5. **Push the local commits to `cultpenguin/integrate_ui`?** Commits after `8d9570f` are local, not pushed and not CI-run (see `git log 8d9570f..HEAD`); they include ADR-0006 and ADR-0007 and the Phase 0 exit commits. Agents do not push; this is the owner's call, and it is independent of the next item.
 5b. **Repo move to `AUProbGeo`** (transfer, `git remote set-url origin`, URL updates in README, PLAN and this file).
-6. **AGENT.md changes that need an ADR (AGENT.md section 9), not made in Phase 0:** (a) section 4 role table vs `.github/agent-ownership.yml` (R27: core-dev owns generated API files inside `src/web`, web-dev carve-outs, ux-architect owns `tokens.css`, orchestrator owns far more than its row, qa has no perf/a11y/visual paths; details in ADR-0003's 2026-10-19 update); (b) section 8 line `uv run integrate-ui serve  # backend + built web app` is not yet true (see Phase 1 item 1); (c) `pyproject.toml` is orchestrator-only, so core-dev cannot add backend dependencies on an agent branch.
-7. Still open from PLAN section 12: B web scope, C decision cockpit v1 scope, D visual identity, E installers and GA-AEM GPL (working defaults in brackets in the historical section below).
+6. **AGENT.md changes that need an ADR (AGENT.md section 9), not made in Phase 0; now drafted as [ADR-0008](decisions/ADR-0008-agent-md-sync-at-phase-0-exit.md) (Proposed, exact replacement text), see item 7:** (a) section 4 role table vs `.github/agent-ownership.yml` (R27: core-dev owns generated API files inside `src/web`, web-dev carve-outs, ux-architect owns `tokens.css`, orchestrator owns far more than its row, qa has no perf/a11y/visual paths; details in ADR-0003's 2026-10-19 update); (b) section 8 line `uv run integrate-ui serve  # backend + built web app` is not yet true (see Phase 1 item 1); (c) `pyproject.toml` is orchestrator-only, so core-dev cannot add backend dependencies on an agent branch.
+7. **Approve ADR-0008 (AGENT.md and ownership sync) BEFORE the first Phase 1 dispatch.** It makes AGENT.md sections 3, 4 and 8, `.github/agent-ownership.yml` and the agent files agree, and lists the files to change after approval. **Phase 1 must not start until ADR-0008 is decided and one CI run on the new HEAD is green after the owner pushes it** (item 5).
+8. Still open from PLAN section 12: B web scope, C decision cockpit v1 scope, D visual identity, E installers and GA-AEM GPL (working defaults in brackets in the historical section below).
 
 ---
 

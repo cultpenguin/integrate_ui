@@ -1,8 +1,8 @@
 # CI: backend (lint + tests), web (generated types, typecheck, tests, build) and the repo guards.
 #
-# STATUS: these workflows have not run yet. They cannot run until the repository has a remote with
-# GitHub Actions enabled. What was exercised locally (see tests/tools/test_workflows.py and
-# docs/decisions/ADR-0002-library-pin.md):
+# STATUS: this workflow ran green on the owner's push of 8d9570f (the one CI run on record). Later
+# commits are not CI-run until the owner pushes them. What was exercised locally (see
+# tests/tools/test_workflows.py and docs/decisions/ADR-0002-library-pin.md):
 #   - the YAML structure, permissions, action pins and the absence of untrusted context in `run:`
 #     scripts are asserted by the tests;
 #   - the pin-reading step is executed under bash by the tests against good and hostile
@@ -10,8 +10,8 @@
 #   - the install sequence (`uv add --no-sync` + `uv sync` with the library from git at the pinned
 #     SHA), the installed-library assertion, ruff, pytest, the guards and every web command were run
 #     by hand in a fresh clone of this repository without a sibling ../integrate_module checkout.
-# Not exercised: the GitHub-hosted runner itself (actions/checkout, setup-uv, setup-node), the
-# pull_request checkout layout that check_ownership relies on, and the concurrency group.
+# Not exercised on a runner: the pull_request-only ownership step and the pull_request checkout
+# layout that check_ownership relies on (the green run was a push event).
 #
 # The upstream library is installed from git at the SHA in docs/parity/UPSTREAM.md, never from PyPI:
 # 1.0.0 is unreleased there and PyPI only has the older 0.99.9.1. The pin lives in that file only;

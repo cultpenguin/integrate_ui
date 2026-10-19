@@ -20,7 +20,7 @@ change behavior
 
 - Read `AGENT.md` (the operating contract), `docs/STATUS.md` and `docs/PLAN.md`.
 - Also read `README.md` and `docs/decisions/` (accepted decisions).
-- Work on a branch `agent/docs-writer/<topic>`, in its own git worktree.
+- Work on a branch `agent/docs-writer/<topic>`, in its own git worktree next to the main checkout: `git worktree add ../integrate_ui-<topic> -b agent/docs-writer/<topic>`. The library is a uv path source resolved from the project root, so the worktree must sit next to the `integrate_module` checkout (a sibling directory); anywhere else `uv sync` fails with "Distribution not found".
 - Edit only the paths under Owns; cross-boundary needs go through an issue/handoff note.
 
 ## Report format
