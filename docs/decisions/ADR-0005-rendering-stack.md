@@ -160,8 +160,9 @@ the numbers.
 | `bitmap`, no readback in timed paths | GPU | 17.1 / 17.2 | 3.7 / 4.1 | 53 |
 
 The verdict does not change: at 10^5 points Canvas2D is below 30 fps in every variant (best committed
-number 24.9 fps; an uncommitted GPU `wrf` run, n = 5, whose file was not kept, gave 26.2 / 26.8 fps,
-the best Canvas2D figure seen anywhere and still below 30),
+number 24.9 fps). One further figure is not backed by a committed file: the Task 10 fix report records a GPU
+`wrf` run (n = 5) at 26.2 / 26.8 fps; the run file was not kept and the figure was not reproduced, so it is
+not used in any range here (it would also be below 30),
 and the cells are at 1.4 to 4.1 fps, so both rows stay "fail". What the variants change is what the
 24 fps means. It is a CPU-backed figure; without readbacks the canvas stays accelerated, and then
 software rendering costs 1.1 fps at 10^5 points and the integrated GPU 17 fps, which is slower than the
@@ -318,9 +319,9 @@ by the capability probe or a setting.
 Not preferred, and why. deck.gl: fails points and cells at 10^5 under software rendering, and the
 diagnostic suggests the reason is the software renderer's cost for instanced draws and not deck.gl, so
 this is about where tests and software-rendered users run, not a verdict on the library. Canvas2D:
-passes only the section; at 10^5 points it is below 30 fps in every backing tried (17 to 27 fps
-CPU-backed or GPU-accelerated, including the uncommitted GPU `wrf` run at 26.2 / 26.8 fps; 1.1 fps
-accelerated through SwiftShader) and at 1.4 to 4.1 fps for
+passes only the section; at 10^5 points it is below 30 fps in every backing tried (17 to 25 fps
+CPU-backed or GPU-accelerated, committed numbers only; 1.1 fps accelerated through SwiftShader; a GPU `wrf`
+run reported at 26.2 / 26.8 fps in the Task 10 fix report, run file not kept, not reproduced, is also below 30) and at 1.4 to 4.1 fps for
 10^4 cells.
 
 ## Consequences

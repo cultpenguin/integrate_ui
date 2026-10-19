@@ -4,7 +4,7 @@ Last updated: 2026-10-19 (Phase 0 exit). Read this first when resuming; then `AG
 Everything below the line "Historical notes" is older and kept for the record; where it contradicts this top, this top wins.
 
 ## Where we are
-**Phase 0 is done** (13 tasks, all on `main`, all reviewed). The repository is scaffolded and the gate is green
+**Phase 0 is done** (13 tasks, all on `main`; each task was reviewed on its own, the whole-branch review is still to come). The repository is scaffolded and the gate is green
 (`ruff`, 420 pytest tests, boundary guard, `gen_api --check`, `gen_design --check`, TypeScript typecheck, vitest). CI
 (`.github/workflows/ci.yml`) passed on the owner's push of `8d9570f`. What exists:
 
@@ -39,7 +39,7 @@ Accepted: ADR-0001 (one TypeScript UI, two shells), ADR-0002 (library pinned by 
 
 ## Open item: remote creation (OPEN-F)
 The repo exists at https://github.com/cultpenguin/integrate_ui (private) and `main` was pushed by the owner (remote head
-`8d9570f` at the time of writing; the CI run on that push was green). The owner intends to move it to `AUProbGeo` later
+`8d9570f` at the time of writing; the one CI run on record was green and covers `8d9570f` only). The owner intends to move it to `AUProbGeo` later
 (transfer, then `git remote set-url origin`, then update URLs in `README.md`, `docs/PLAN.md` and this file). That move is the
 owner's call and has not happened; no URL was changed in Phase 0.
 
@@ -48,7 +48,8 @@ owner's call and has not happened; no URL was changed in Phase 0.
 2. **ADR-0004:** run the 1-minute human check (copy-paste block in the ADR: folder dialog by click, title-bar close leaves no process); say whether Windows/macOS must be checked before the first installer.
 3. **ADR-0006:** custom renderer or rjsf (the custom one is code the Python-native owner must be able to maintain).
 4. **ADR-0007:** raw typed-array bytes or Arrow IPC for dense arrays.
-5. **Repo move to `AUProbGeo`** (and then pushing further commits; Phase 0 exit commit is local until the owner says so).
+5. **Push the local commits to `cultpenguin/integrate_ui`?** Commits after `8d9570f` are local, not pushed and not CI-run (see `git log 8d9570f..HEAD`); they include ADR-0006 and ADR-0007 and the Phase 0 exit commits. Agents do not push; this is the owner's call, and it is independent of the next item.
+5b. **Repo move to `AUProbGeo`** (transfer, `git remote set-url origin`, URL updates in README, PLAN and this file).
 6. **AGENT.md changes that need an ADR (AGENT.md section 9), not made in Phase 0:** (a) section 4 role table vs `.github/agent-ownership.yml` (R27: core-dev owns generated API files inside `src/web`, web-dev carve-outs, ux-architect owns `tokens.css`, orchestrator owns far more than its row, qa has no perf/a11y/visual paths; details in ADR-0003's 2026-10-19 update); (b) section 8 line `uv run integrate-ui serve  # backend + built web app` is not yet true (see Phase 1 item 1); (c) `pyproject.toml` is orchestrator-only, so core-dev cannot add backend dependencies on an agent branch.
 7. Still open from PLAN section 12: B web scope, C decision cockpit v1 scope, D visual identity, E installers and GA-AEM GPL (working defaults in brackets in the historical section below).
 
