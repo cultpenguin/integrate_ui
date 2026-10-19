@@ -1,0 +1,199 @@
+{
+  "properties": {
+    "f_post_h5": {
+      "description": "POST.h5 with posterior sampling results.",
+      "title": "f_post_h5",
+      "type": "string",
+      "x-file": {
+        "direction": "in",
+        "role": "POST"
+      },
+      "x-source": "integrate.integrate_plot.plot_profile(f_post_h5)",
+      "x-widget": "file"
+    },
+    "im": {
+      "default": 0,
+      "description": "Model to plot (/M{i} of the prior); 0 = all models.",
+      "minimum": 0,
+      "title": "im",
+      "type": "integer",
+      "x-h5": {
+        "file_field": "f_post_h5",
+        "pattern": "/M{i}"
+      },
+      "x-source": "integrate.integrate_plot.plot_profile(im)",
+      "x-widget": "h5key"
+    },
+    "i1": {
+      "default": 1,
+      "description": "First data point (1-based).",
+      "minimum": 1,
+      "title": "i1",
+      "type": "integer",
+      "x-source": "integrate.integrate_plot.plot_profile(i1)"
+    },
+    "i2": {
+      "default": 1000000000,
+      "description": "Last data point (1-based).",
+      "minimum": 1,
+      "title": "i2",
+      "type": "integer",
+      "x-source": "integrate.integrate_plot.plot_profile(i2)"
+    },
+    "xaxis": {
+      "default": "index",
+      "description": "What the profile x-axis shows.",
+      "enum": [
+        "index",
+        "id",
+        "x",
+        "y"
+      ],
+      "title": "xaxis",
+      "type": "string",
+      "x-source": "integrate.integrate_plot.plot_profile(xaxis)"
+    },
+    "panels": {
+      "default": null,
+      "description": "Panels to show; empty = all (valid names depend on the model type).",
+      "title": "panels",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_plot.plot_profile(panels)",
+      "items": {
+        "enum": [
+          "value",
+          "std",
+          "stats",
+          "mode",
+          "entropy",
+          "realization"
+        ],
+        "type": "string"
+      },
+      "type": "array",
+      "x-nullable": true,
+      "uniqueItems": true
+    },
+    "ii": {
+      "default": [],
+      "description": "Explicit data point indices; overrides i1 and i2.",
+      "items": {
+        "type": "integer"
+      },
+      "title": "ii",
+      "type": "array",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_plot.plot_profile(ii)"
+    },
+    "gap_threshold": {
+      "default": null,
+      "description": "Distance above which the section is made transparent.",
+      "title": "gap_threshold",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_plot.plot_profile(gap_threshold)",
+      "x-unit": "m",
+      "exclusiveMinimum": 0,
+      "type": "number",
+      "x-nullable": true
+    },
+    "alpha": {
+      "default": null,
+      "description": "Uncertainty-based transparency of the main panel (0 to 1).",
+      "title": "alpha",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_plot.plot_profile(alpha)",
+      "x-via-kwargs": true,
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number",
+      "x-nullable": true
+    },
+    "title": {
+      "default": "",
+      "description": "Figure title.",
+      "title": "title",
+      "type": "string",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_plot.plot_profile(title)",
+      "x-via-kwargs": true
+    },
+    "seed": {
+      "default": null,
+      "description": "Seed of the realization panel.",
+      "title": "seed",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_plot.plot_profile(seed)",
+      "x-via-kwargs": true,
+      "type": "integer",
+      "x-nullable": true
+    },
+    "hardcopy": {
+      "default": false,
+      "description": "Write a PNG instead of showing the figure.",
+      "title": "hardcopy",
+      "type": "boolean",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_plot.plot_profile(hardcopy)",
+      "x-via-kwargs": true
+    },
+    "f_png": {
+      "default": "",
+      "description": "Output PNG file name.",
+      "title": "f_png",
+      "type": "string",
+      "x-advanced": true,
+      "x-file": {
+        "direction": "out",
+        "role": "FIGURE"
+      },
+      "x-source": "integrate.integrate_plot.plot_profile(f_png)",
+      "x-via-kwargs": true,
+      "x-visible-if": {
+        "field": "hardcopy",
+        "in": [
+          true
+        ]
+      },
+      "x-widget": "file"
+    },
+    "bhole_max_dist": {
+      "default": 200,
+      "description": "Borehole overlay: maximum distance.",
+      "exclusiveMinimum": 0,
+      "title": "bhole_max_dist",
+      "type": "number",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_plot.plot_profile(bhole_max_dist)",
+      "x-unit": "m",
+      "x-via-kwargs": true
+    },
+    "bhole_width": {
+      "default": 10,
+      "description": "Borehole overlay: column width.",
+      "minimum": 1,
+      "title": "bhole_width",
+      "type": "integer",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_plot.plot_profile(bhole_width)",
+      "x-unit": "px",
+      "x-via-kwargs": true
+    }
+  },
+  "required": [
+    "f_post_h5"
+  ],
+  "title": "Plot profile",
+  "type": "object",
+  "x-source": "integrate.integrate_plot.plot_profile",
+  "x-rules": [
+    {
+      "id": "i-order",
+      "kind": "le",
+      "fields": [
+        "i1",
+        "i2"
+      ],
+      "message": "i2 must be at least i1."
+    }
+  ]
+}

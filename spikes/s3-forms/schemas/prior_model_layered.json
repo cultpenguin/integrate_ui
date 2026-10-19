@@ -1,0 +1,208 @@
+{
+  "properties": {
+    "lay_dist": {
+      "default": "uniform",
+      "description": "Distribution of the number of layers.",
+      "enum": [
+        "uniform",
+        "chi2"
+      ],
+      "title": "lay_dist",
+      "type": "string",
+      "x-source": "integrate.prior_model_layered(lay_dist)"
+    },
+    "dz": {
+      "default": 1,
+      "description": "Depth discretization step.",
+      "exclusiveMinimum": 0,
+      "title": "dz",
+      "type": "number",
+      "x-source": "integrate.prior_model_layered(dz)",
+      "x-unit": "m"
+    },
+    "z_max": {
+      "default": 90,
+      "description": "Maximum depth.",
+      "exclusiveMinimum": 0,
+      "title": "z_max",
+      "type": "number",
+      "x-source": "integrate.prior_model_layered(z_max)",
+      "x-unit": "m"
+    },
+    "NLAY_min": {
+      "default": 3,
+      "description": "Minimum number of layers.",
+      "minimum": 1,
+      "title": "NLAY_min",
+      "type": "integer",
+      "x-source": "integrate.prior_model_layered(NLAY_min)"
+    },
+    "NLAY_max": {
+      "default": 6,
+      "description": "Maximum number of layers.",
+      "minimum": 1,
+      "title": "NLAY_max",
+      "type": "integer",
+      "x-source": "integrate.prior_model_layered(NLAY_max)"
+    },
+    "NLAY_deg": {
+      "default": 6,
+      "description": "Degrees of freedom of the chi-square layer-count distribution.",
+      "minimum": 1,
+      "title": "NLAY_deg",
+      "type": "integer",
+      "x-source": "integrate.prior_model_layered(NLAY_deg)",
+      "x-visible-if": {
+        "field": "lay_dist",
+        "in": [
+          "chi2"
+        ]
+      }
+    },
+    "RHO_dist": {
+      "default": "log-uniform",
+      "description": "Distribution of resistivity within each layer.",
+      "enum": [
+        "log-uniform",
+        "uniform",
+        "normal",
+        "lognormal"
+      ],
+      "title": "RHO_dist",
+      "type": "string",
+      "x-source": "integrate.prior_model_layered(RHO_dist)"
+    },
+    "RHO_min": {
+      "default": 0.1,
+      "description": "Minimum resistivity.",
+      "exclusiveMinimum": 0,
+      "title": "RHO_min",
+      "type": "number",
+      "x-source": "integrate.prior_model_layered(RHO_min)",
+      "x-unit": "Ω·m"
+    },
+    "RHO_max": {
+      "default": 5000,
+      "description": "Maximum resistivity.",
+      "exclusiveMinimum": 0,
+      "title": "RHO_max",
+      "type": "number",
+      "x-source": "integrate.prior_model_layered(RHO_max)",
+      "x-unit": "Ω·m"
+    },
+    "RHO_mean": {
+      "default": 100,
+      "description": "Mean resistivity (normal and lognormal only).",
+      "exclusiveMinimum": 0,
+      "title": "RHO_mean",
+      "type": "number",
+      "x-source": "integrate.prior_model_layered(RHO_mean)",
+      "x-unit": "Ω·m",
+      "x-visible-if": {
+        "field": "RHO_dist",
+        "in": [
+          "normal",
+          "lognormal"
+        ]
+      }
+    },
+    "RHO_std": {
+      "default": 80,
+      "description": "Standard deviation of resistivity (normal and lognormal only).",
+      "exclusiveMinimum": 0,
+      "title": "RHO_std",
+      "type": "number",
+      "x-source": "integrate.prior_model_layered(RHO_std)",
+      "x-unit": "Ω·m",
+      "x-visible-if": {
+        "field": "RHO_dist",
+        "in": [
+          "normal",
+          "lognormal"
+        ]
+      }
+    },
+    "N": {
+      "default": 100000,
+      "description": "Number of prior models to generate.",
+      "exclusiveMinimum": 0,
+      "title": "N",
+      "type": "integer",
+      "x-source": "integrate.prior_model_layered(N)"
+    },
+    "save_sparse": {
+      "default": true,
+      "description": "Also save the sparse (depth, resistivity) representation.",
+      "title": "save_sparse",
+      "type": "boolean",
+      "x-advanced": true,
+      "x-source": "integrate.prior_model_layered(save_sparse)"
+    },
+    "RHO_threshold": {
+      "default": 0.001,
+      "description": "Values below this are clamped to it.",
+      "exclusiveMinimum": 0,
+      "title": "RHO_threshold",
+      "type": "number",
+      "x-advanced": true,
+      "x-source": "integrate.prior_model_layered(RHO_threshold)",
+      "x-unit": "Ω·m"
+    },
+    "f_prior_h5": {
+      "default": "",
+      "description": "Output PRIOR.h5 path; empty = the library generates a name.",
+      "title": "f_prior_h5",
+      "type": "string",
+      "x-advanced": true,
+      "x-file": {
+        "direction": "out",
+        "role": "PRIOR"
+      },
+      "x-source": "integrate.prior_model_layered(f_prior_h5)",
+      "x-via-kwargs": true,
+      "x-widget": "file"
+    },
+    "compression": {
+      "default": null,
+      "description": "h5py compression filter, if any.",
+      "title": "compression",
+      "x-advanced": true,
+      "x-source": "integrate.prior_model_layered(compression)",
+      "x-via-kwargs": true,
+      "type": "string",
+      "x-nullable": true
+    }
+  },
+  "title": "Layered prior",
+  "type": "object",
+  "x-source": "integrate.prior_model_layered",
+  "x-rules": [
+    {
+      "id": "nlay-order",
+      "kind": "le",
+      "fields": [
+        "NLAY_min",
+        "NLAY_max"
+      ],
+      "message": "NLAY_max must be at least NLAY_min (the library silently raises it)."
+    },
+    {
+      "id": "rho-order",
+      "kind": "lt",
+      "fields": [
+        "RHO_min",
+        "RHO_max"
+      ],
+      "message": "RHO_max must be greater than RHO_min."
+    },
+    {
+      "id": "dz-zmax",
+      "kind": "lt",
+      "fields": [
+        "dz",
+        "z_max"
+      ],
+      "message": "z_max must be greater than dz."
+    }
+  ]
+}

@@ -1,0 +1,225 @@
+{
+  "properties": {
+    "f_prior_h5": {
+      "description": "PRIOR.h5 with prior models and data samples.",
+      "title": "f_prior_h5",
+      "type": "string",
+      "x-file": {
+        "direction": "in",
+        "role": "PRIOR"
+      },
+      "x-source": "integrate.integrate_rejection(f_prior_h5)",
+      "x-widget": "file"
+    },
+    "f_data_h5": {
+      "description": "DATA.h5 with the observed data.",
+      "title": "f_data_h5",
+      "type": "string",
+      "x-file": {
+        "direction": "in",
+        "role": "DATA"
+      },
+      "x-source": "integrate.integrate_rejection(f_data_h5)",
+      "x-widget": "file"
+    },
+    "f_post_h5": {
+      "default": "",
+      "description": "Output POST.h5; empty = derived from the prior file name.",
+      "title": "f_post_h5",
+      "type": "string",
+      "x-file": {
+        "direction": "out",
+        "role": "POST"
+      },
+      "x-source": "integrate.integrate_rejection(f_post_h5)",
+      "x-widget": "file"
+    },
+    "N_use": {
+      "default": 100000000000,
+      "description": "Maximum number of prior samples to use.",
+      "exclusiveMinimum": 0,
+      "title": "N_use",
+      "type": "integer",
+      "x-source": "integrate.integrate_rejection(N_use)"
+    },
+    "nr": {
+      "default": 1000,
+      "description": "Posterior samples retained per data point.",
+      "minimum": 1,
+      "title": "nr",
+      "type": "integer",
+      "x-source": "integrate.integrate_rejection(nr)"
+    },
+    "autoT": {
+      "default": 1,
+      "description": "Automatic temperature estimation (1 on, 0 off).",
+      "enum": [
+        1,
+        0
+      ],
+      "title": "autoT",
+      "type": "integer",
+      "x-source": "integrate.integrate_rejection(autoT)"
+    },
+    "T_base": {
+      "default": 1,
+      "description": "Base temperature when autoT is 0.",
+      "exclusiveMinimum": 0,
+      "title": "T_base",
+      "type": "number",
+      "x-source": "integrate.integrate_rejection(T_base)",
+      "x-visible-if": {
+        "field": "autoT",
+        "in": [
+          0
+        ]
+      }
+    },
+    "T_N_above": {
+      "default": null,
+      "description": "Top samples used to estimate the temperature (library default 10).",
+      "title": "T_N_above",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_rejection(T_N_above)",
+      "x-visible-if": {
+        "field": "autoT",
+        "in": [
+          1
+        ]
+      },
+      "minimum": 1,
+      "type": "integer",
+      "x-nullable": true
+    },
+    "T_P_acc_level": {
+      "default": null,
+      "description": "Target acceptance probability (library default 0.2).",
+      "title": "T_P_acc_level",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_rejection(T_P_acc_level)",
+      "x-visible-if": {
+        "field": "autoT",
+        "in": [
+          1
+        ]
+      },
+      "exclusiveMaximum": 1,
+      "exclusiveMinimum": 0,
+      "type": "number",
+      "x-nullable": true
+    },
+    "use_N_best": {
+      "default": 0,
+      "description": "Use only the N best-fitting samples (0 = disabled).",
+      "minimum": 0,
+      "title": "use_N_best",
+      "type": "integer",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_rejection(use_N_best)"
+    },
+    "id_use": {
+      "default": [],
+      "description": "Data identifiers to use; empty = all.",
+      "items": {
+        "type": "integer"
+      },
+      "title": "id_use",
+      "type": "array",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_rejection(id_use)"
+    },
+    "id_prior": {
+      "default": null,
+      "description": "Override which prior dataset each observed dataset is compared against.",
+      "title": "id_prior",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_rejection(id_prior)",
+      "minimum": 1,
+      "type": "integer",
+      "x-nullable": true
+    },
+    "ip_range": {
+      "default": [],
+      "description": "Data point indices to invert; empty = all.",
+      "items": {
+        "type": "integer"
+      },
+      "title": "ip_range",
+      "type": "array",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_rejection(ip_range)"
+    },
+    "parallel": {
+      "default": true,
+      "description": "Use multiprocessing where the environment supports it.",
+      "title": "parallel",
+      "type": "boolean",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_rejection(parallel)"
+    },
+    "Ncpu": {
+      "default": 0,
+      "description": "CPU cores to use; 0 = automatic.",
+      "minimum": 0,
+      "title": "Ncpu",
+      "type": "integer",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_rejection(Ncpu)"
+    },
+    "Nchunks": {
+      "default": 0,
+      "description": "Chunks for parallel processing; 0 = automatic.",
+      "minimum": 0,
+      "title": "Nchunks",
+      "type": "integer",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_rejection(Nchunks)"
+    },
+    "backend": {
+      "default": null,
+      "description": "Computation backend; empty = REJECTION_BACKEND env, else numpy.",
+      "title": "backend",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_rejection(backend)",
+      "enum": [
+        "numpy",
+        "jax"
+      ],
+      "type": "string",
+      "x-nullable": true
+    },
+    "Nbatch": {
+      "default": 64,
+      "description": "Batch size for backend jax.",
+      "minimum": 1,
+      "title": "Nbatch",
+      "type": "integer",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_rejection(Nbatch)",
+      "x-via-kwargs": true,
+      "x-visible-if": {
+        "field": "backend",
+        "in": [
+          "jax"
+        ]
+      }
+    },
+    "normalize_likelihood": {
+      "default": true,
+      "description": "Include the full Gaussian normalization constant.",
+      "title": "normalize_likelihood",
+      "type": "boolean",
+      "x-advanced": true,
+      "x-source": "integrate.integrate_rejection(normalize_likelihood)",
+      "x-via-kwargs": true
+    }
+  },
+  "required": [
+    "f_prior_h5",
+    "f_data_h5"
+  ],
+  "title": "Rejection sampling",
+  "type": "object",
+  "x-source": "integrate.integrate_rejection",
+  "x-rules": []
+}

@@ -1,0 +1,115 @@
+{
+  "sizes": {
+    "baseline (standalone)": {
+      "min_kB": 218.3,
+      "gzip_kB": 67.7
+    },
+    "baseline (react external)": {
+      "min_kB": 0.2,
+      "gzip_kB": 0.1
+    },
+    "custom (standalone)": {
+      "min_kB": 234.1,
+      "gzip_kB": 71.8
+    },
+    "custom (react external)": {
+      "min_kB": 15.8,
+      "gzip_kB": 4.4
+    },
+    "rjsf (standalone)": {
+      "min_kB": 609.4,
+      "gzip_kB": 195.9
+    },
+    "rjsf (react external)": {
+      "min_kB": 390.5,
+      "gzip_kB": 128.5
+    }
+  },
+  "checks": {
+    "custom": {
+      "prior: fields in DOM / schema fields": "13 / 16",
+      "prior: details count, open by default": "1, 0",
+      "prior: advanced controls inside <details>": 4,
+      "prior: schema fields with x-advanced / x-visible-if": "4 / 3",
+      "rej: fields in DOM / schema fields": "17 / 19",
+      "rej: details count, open by default": "1, 0",
+      "rej: advanced controls inside <details>": 11,
+      "rej: schema fields with x-advanced / x-visible-if": "12 / 4",
+      "plot: fields in DOM / schema fields": "14 / 15",
+      "plot: details count, open by default": "1, 0",
+      "plot: advanced controls inside <details>": 9,
+      "plot: schema fields with x-advanced / x-visible-if": "10 / 1",
+      "prior: NLAY_deg hidden while lay_dist=uniform": true,
+      "prior: NLAY_deg shown after lay_dist=chi2": true,
+      "prior: unit text next to RHO_min / dz": "[Ω·m] / [m]",
+      "prior: cross-field error (NLAY_min=5 > NLAY_max=3)": "NLAY_max must be at least NLAY_min (the library silently raises it).",
+      "prior: invalid input has aria-invalid=true": true,
+      "prior: error list has role=alert": true,
+      "prior: cross-field error cleared after NLAY_max=8": true,
+      "rej: N_use=0 error": "must be > 0",
+      "rej: T_base hidden while autoT=1": true,
+      "rej: T_base shown after autoT=0": true,
+      "rej: file widget has Browse button": true,
+      "rej: file widget value after Browse click": "/picked/PRIOR.h5",
+      "plot: im renders as <select> with options (h5key widget)": 3,
+      "plot: cross-field error (i1=10 > i2=5)": "i2 must be at least i1.",
+      "plot: panels renders N checkboxes": 6,
+      "plot: f_png hidden while hardcopy=false": true,
+      "plot: f_png shown after hardcopy=true": true,
+      "prior: axe violations (color-contrast off, details opened)": "none",
+      "prior: controls / dangling aria-describedby ids": "13 / 0",
+      "prior: focusable elements in DOM order (count)": 15,
+      "rej: axe violations (color-contrast off, details opened)": "none",
+      "rej: controls / dangling aria-describedby ids": "17 / 0",
+      "rej: focusable elements in DOM order (count)": 21,
+      "plot: axe violations (color-contrast off, details opened)": "none",
+      "plot: controls / dangling aria-describedby ids": "19 / 0",
+      "plot: focusable elements in DOM order (count)": 21
+    },
+    "rjsf": {
+      "prior: fields in DOM / schema fields": "14 / 16",
+      "prior: details count, open by default": "1, 0",
+      "prior: advanced controls inside <details>": 4,
+      "prior: schema fields with x-advanced / x-visible-if": "4 / 3",
+      "rej: fields in DOM / schema fields": "18 / 19",
+      "rej: details count, open by default": "1, 0",
+      "rej: advanced controls inside <details>": 11,
+      "rej: schema fields with x-advanced / x-visible-if": "12 / 4",
+      "plot: fields in DOM / schema fields": "15 / 15",
+      "plot: details count, open by default": "1, 0",
+      "plot: advanced controls inside <details>": 9,
+      "plot: schema fields with x-advanced / x-visible-if": "10 / 1",
+      "prior: NLAY_deg hidden while lay_dist=uniform": true,
+      "prior: NLAY_deg shown after lay_dist=chi2": true,
+      "prior: unit text next to RHO_min / dz": "[Ω·m] / [m]",
+      "prior: cross-field error (NLAY_min=5 > NLAY_max=3)": "NLAY_max must be at least NLAY_min (the library silently raises it).",
+      "prior: invalid input has aria-invalid=true": false,
+      "prior: error list has role=alert": true,
+      "prior: cross-field error cleared after NLAY_max=8": true,
+      "rej: N_use=0 error": "must be > 0",
+      "rej: T_base hidden while autoT=1": true,
+      "rej: T_base shown after autoT=0": true,
+      "rej: file widget has Browse button": true,
+      "rej: file widget value after Browse click": "/picked/PRIOR.h5",
+      "plot: im renders as <select> with options (h5key widget)": 3,
+      "plot: cross-field error (i1=10 > i2=5)": "i2 must be at least i1.",
+      "plot: panels renders N checkboxes": 6,
+      "plot: f_png hidden while hardcopy=false": true,
+      "plot: f_png shown after hardcopy=true": true,
+      "prior: axe violations (color-contrast off, details opened)": "none",
+      "prior: controls / dangling aria-describedby ids": "13 / 23",
+      "prior: focusable elements in DOM order (count)": 15,
+      "rej: axe violations (color-contrast off, details opened)": "none",
+      "rej: controls / dangling aria-describedby ids": "15 / 22",
+      "rej: focusable elements in DOM order (count)": 21,
+      "plot: axe violations (color-contrast off, details opened)": "none",
+      "plot: controls / dangling aria-describedby ids": "18 / 31",
+      "plot: focusable elements in DOM order (count)": 21
+    }
+  },
+  "lines": {
+    "custom.jsx (non-blank)": 103,
+    "rules.js (non-blank, shared)": 15,
+    "rjsf.jsx glue (non-blank)": 72
+  }
+}
