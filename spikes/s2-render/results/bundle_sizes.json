@@ -1,0 +1,14 @@
+{
+ "deck": {
+  "bytes": 930489,
+  "gzip_bytes": 264768
+ },
+ "canvas2d": {
+  "bytes": 32986,
+  "gzip_bytes": 12809
+ },
+ "webgl": {
+  "bytes": 39326,
+  "gzip_bytes": 14196
+ }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "integrate-ui-spike-s2-render",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Spike S2 (throwaway): interactive rendering at scale. See docs/decisions/ADR-0005-rendering-stack.md",
+  "type": "module",
+  "dependencies": {
+    "@deck.gl/core": "9.4.0",
+    "@deck.gl/layers": "9.4.0",
+    "d3-delaunay": "6.0.4",
+    "playwright": "1.58.2"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
