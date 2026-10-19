@@ -1,0 +1,40 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "s4 ergonomics", "version": "0" },
+  "paths": {
+    "/api/projects/{pid}/arrays/{name}": {
+      "get": {
+        "operationId": "get_array",
+        "parameters": [
+          { "name": "pid", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "name", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "rows", "in": "query", "required": false, "schema": { "type": "string", "pattern": "^\\d+:\\d+$" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dense float32 array as raw little-endian bytes",
+            "headers": { "X-Array-Meta": { "description": "JSON ArrayMeta", "schema": { "type": "string" } }, "ETag": { "schema": { "type": "string" } } },
+            "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } }
+          },
+          "304": { "description": "Not modified" }
+        }
+      }
+    },
+    "/api/projects/{pid}/arrays/{name}/meta": {
+      "get": {
+        "operationId": "get_array_meta",
+        "parameters": [
+          { "name": "pid", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "ok", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ArrayMeta" } } } } }
+      }
+    }
+  },
+  "components": { "schemas": { "ArrayMeta": { "type": "object", "required": ["dtype", "endianness", "shape", "order", "hash"], "properties": {
+    "dtype": { "type": "string", "enum": ["float32", "float64", "int32", "uint8", "uint32"] },
+    "endianness": { "type": "string", "enum": ["little"] },
+    "shape": { "type": "array", "items": { "type": "integer" } },
+    "order": { "type": "string", "enum": ["C"] },
+    "hash": { "type": "string" } } } } }
+}

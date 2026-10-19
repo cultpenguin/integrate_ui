@@ -1,0 +1,12 @@
+arrow.arrow            median ms 70.0 min 68.7 max 74.2
+raw (default)          median ms 123.3 min 120.0 max 132.6
+raw noaccept           median ms 118.8 min 117.3 max 126.6
+raw nometa             median ms 121.0 min 117.4 max 127.2
+raw noaccept+nometa    median ms 122.5 min 119.6 max 128.5
+raw ct=arrow-type      median ms 121.8 min 120.2 max 130.9
+raw ct=text/plain      median ms 350.6 min 346.4 max 359.8
+arrow route, raw body  median ms 126.2 min 121.1 max 131.7
+raw route, arrow body  median ms 69.5 min 68.1 max 72.8
+raw route, copied raw body median ms 123.5 min 120.7 max 126.7
+raw route, raw+648 zero bytes median ms 69.6 min 69.4 max 72.7
+raw route, msgpack body median ms 83.0 min 78.5 max 84.7
