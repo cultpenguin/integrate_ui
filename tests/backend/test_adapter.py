@@ -135,6 +135,20 @@ REDACTIONS = [
     ("~root/x y", "<path>"),
     ("path=/home/u/x, other=/tmp/y", "path=<path>"),
     ("from '/home/u/lib/integrate/__init__.py' failed", "from '<path>' failed"),
+    # paths glued to punctuation (fix round 2): the character before the path never hides it
+    ("Error:/home/u/x", "Error:<path>"),
+    ("Error: /home/u/x", "Error: <path>"),
+    (":C:\\Users\\u\\x", ":<path>"),
+    ("Error:~/secret", "Error:<path>"),
+    ("</home/u/x>", "<<path>"),  # `<` is not an opener, so the path runs to the end of the line
+    ("<module>/home/u/x", "<module><path>"),
+    ("a>/home/u/x", "a><path>"),
+    ("x.../home/u/x", "x...<path>"),
+    ("a\\/home/u/x", "a\\<path>"),  # a backslash before a slash: the slash starts the path
+    ("scheme:/home/u/x", "scheme:<path>"),  # one slash after a colon is a path, two are a URL
+    ("x=/home/u", "x=<path>"),
+    ("x=/home/u and tail", "x=<path>"),
+    ("<path>/home/u/x", "<path><path>"),  # a literal `>` before a slash is just punctuation
 ]
 
 
@@ -156,10 +170,59 @@ def test_sanitize_redacts_whole_paths(message: str, expected: str):
         "ftp://host/path and s3://bucket/key",
         "ratio 3/4 of x/y",
         "jax missing",
+        "https://example.org/a/b",
+        "ftp://a/b",
+        "mailto:a@b",
+        "git+ssh://host/a/b and svn.ext://h/p",
+        "foo/home/u/x",
+        "see ../../etc/passwd and ./x/y",
+        "(./x) '../y/z' [./w]",
+        "/",
+        "a / b",
+        "end /",
     ],
 )
 def test_sanitize_leaves_relative_forms_and_urls_alone(message: str):
     assert sanitize_error_text(message) == message
+
+
+@pytest.mark.parametrize(("message", "expected"), REDACTIONS)
+def test_sanitize_is_idempotent_on_the_table(message: str, expected: str):
+    once = sanitize_error_text(message)
+
+    assert sanitize_error_text(once).rstrip() == once.rstrip()
+
+
+SWEEP_PREFIXES = [
+    "", " ", ":", "Error:", "Error: ", "<", ">", "<module>", "a>", "<a>", "x...", "x.", "a\\", "\\", "=",
+    "x=", "(", "[", "{", "'", '"', "`", ",", ";", "|", "@", "!", "*", "-",
+]  # fmt: skip
+SWEEP_SHAPES = [
+    "/home/alice/secret/data.h5",
+    "C:\\Users\\alice\\secret\\data.h5",
+    "~/alice/secret/data.h5",
+    "\\\\srv\\alice\\secret\\data.h5",
+    "//srv/alice/secret/data.h5",
+    "c:/alice/secret/data.h5",
+]
+SWEEP_SUFFIXES = ["", " tail", ")", "'", '"', ":12", ":12:3", ".", ", more", " (nested) tail/dir"]
+
+
+def test_sanitize_sweep_no_directory_component_survives():
+    """Prefix x path shape x suffix: whatever glues to the path start, no directory name of it survives."""
+    survivors = []
+    checked = 0
+    for prefix in SWEEP_PREFIXES:
+        for shape in SWEEP_SHAPES:
+            if prefix == "Error:" and shape.startswith("//"):
+                continue  # `word://...` is indistinguishable from a URL and is deliberately left alone
+            for suffix in SWEEP_SUFFIXES:
+                cleaned = sanitize_error_text(prefix + shape + suffix)
+                checked += 1
+                if "alice" in cleaned or "secret" in cleaned or "data.h5" in cleaned:
+                    survivors.append((prefix + shape + suffix, cleaned))
+    assert checked == (len(SWEEP_PREFIXES) * len(SWEEP_SHAPES) - 1) * len(SWEEP_SUFFIXES) > 1500
+    assert survivors == []
 
 
 def test_sanitize_never_cuts_a_placeholder_in_half():
@@ -180,7 +243,20 @@ def test_sanitize_truncates_after_replacement_not_before():
 def test_sanitize_is_fast_on_hostile_input():
     import time
 
-    for text in ("/" * 400_000, "'" * 400_000, "/a " * 130_000, "(/" * 200_000, "C:\\" * 130_000):
+    for text in (
+        "/" * 400_000,
+        "'" * 400_000,
+        "/a " * 130_000,
+        "(/" * 200_000,
+        "C:\\" * 130_000,
+        ":/" * 200_000,
+        "</" * 200_000,
+        ".../" * 100_000,
+        "a:///" * 80_000,
+        "." * 400_000 + "/x",
+        "~/" * 200_000,
+        "a.b-c+d" * 50_000 + ":/x",
+    ):
         start = time.perf_counter()
         cleaned = sanitize_error_text(text)
         assert time.perf_counter() - start < 1.0

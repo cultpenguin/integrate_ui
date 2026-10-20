@@ -25,15 +25,43 @@ MAX_ERROR_CHARS = 300
 PATH_PLACEHOLDER = "<path>"
 _MAX_LINE_CHARS = 4096  # bounds the work whatever an exception message holds
 
-# Where an absolute path starts: `file://`, a drive (`C:\\`, `C:/`), UNC (`\\\\host`), `/x` (also `//host/share`)
-# and `~/x`, `~user/x`. A `/` that follows a word character, `.`, `:` or another `/` is not a start, so `a/b`,
-# `1/2`, `./x`, `../x` and `https://host/x` stay as they are.
-_PATH_START = re.compile(
-    r"file://"
-    r"|(?<![\w:])[A-Za-z]:[\\/]"
-    r"|\\\\"
-    r"|(?<![\w.~:/\\<>])(?:/(?=\S)|~[\w.-]*/)"
-)
+# Candidate path starts. `file://`, a UNC `\\\\` and a drive (`C:\\`, `C:/`; not after a word character) always
+# start a path. A `/` (not the last character) or a `~name/` is only a candidate: `_starts_path` looks at what
+# precedes it, because `a/b`, `1/2`, `./x`, `../x` and `https://host/x` are not paths.
+_PATH_CANDIDATE = re.compile(r"file://|(?<!\w)[A-Za-z]:[\\/]|\\\\|/(?=\S)|~[\w.-]*/")
+_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*")
+
+
+def _starts_path(line: str, match: re.Match[str]) -> bool:
+    """Does the candidate at `match` start an absolute path, given the text before it?
+
+    Glued to punctuation counts (`Error:/home/u`, `<m>/home/u`, `a\\/home/u`, `x.../home/u`, `Error:~/s`); a word
+    character, another `/` or a `~` before a slash means it is a fraction, a relative path or a longer one.
+    """
+    text, i = match.group(), match.start()
+    if text[0] not in "/~" or i == 0:
+        return True
+    prev = line[i - 1]
+    if prev.isalnum() or prev == "_" or prev in "/~" and text[0] == "/":
+        return False
+    if text[0] == "~":
+        return prev != "/"
+    if (
+        prev == "."
+    ):  # `./x`, `../x` (a dot run of one or two, not after a word character) is relative
+        j = i - 1
+        while j > 0 and line[j - 1] == ".":
+            j -= 1
+        before = line[j - 1] if j > 0 else ""
+        return i - j > 2 or before.isalnum() or before == "_"
+    if prev == ":" and line.startswith("//", i):  # `scheme://...` is a URL, `scheme:/x` is a path
+        k = i - 1
+        while k > 0 and (line[k - 1].isalnum() or line[k - 1] in "+.-"):
+            k -= 1
+        return _SCHEME.fullmatch(line, k, i - 1) is None
+    return True
+
+
 # A path opened by one of these (right before its start) ends at the matching closer, which is kept. The
 # closer only counts when followed by the end, whitespace or punctuation, so a quote inside a name does not end it.
 _CLOSERS = {
@@ -49,13 +77,19 @@ _CLOSERS = {
 def _redact_paths(line: str) -> str:
     out: list[str] = []
     pos = 0
-    while (match := _PATH_START.search(line, pos)) is not None:
+    search_from = pos
+    while (match := _PATH_CANDIDATE.search(line, search_from)) is not None:
+        if not _starts_path(line, match):
+            search_from = match.start() + 1
+            continue
         start = match.start()
         out.append(line[pos:start])
         out.append(PATH_PLACEHOLDER)
         closer = _CLOSERS.get(line[start - 1]) if start > 0 else None
         found = closer.search(line, match.end()) if closer else None
-        pos = found.start() if found else len(line)  # no closer: to the end of the line
+        pos = search_from = (
+            found.start() if found else len(line)
+        )  # no closer: to the end of the line
     out.append(line[pos:])
     return "".join(out)
 
