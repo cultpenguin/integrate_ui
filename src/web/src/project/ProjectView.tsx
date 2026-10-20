@@ -1,4 +1,5 @@
 import FileBrowser from "./FileBrowser";
+import H5Inspector from "./H5Inspector";
 import OpenProjectForm from "./OpenProjectForm";
 import { safeText } from "./format";
 import { useProject } from "./useProject";
@@ -31,7 +32,7 @@ export default function ProjectView() {
             <div>
               <h2 className="project-heading">{safeText(p.project.name)}</h2>
               <p className="project-meta">
-                Folder {safeText(p.project.folder_name)} · {p.project.file_count} files
+                Folder {safeText(p.project.folder_name)} · {p.project.file_count} registered files
               </p>
             </div>
             <button type="button" className="button" onClick={() => void p.closeProject()}>
@@ -52,7 +53,7 @@ export default function ProjectView() {
               <section className="inspection" aria-label="Selected file">
                 {p.inspectionStatus === "loading" && (
                   <p role="status" className="app-status">
-                    Reading {safeText(p.selectedFile)}...
+                    Reading {safeText(p.selectedFile)}... (the first read can take a few seconds)
                   </p>
                 )}
                 {p.inspectionError !== null && (
@@ -60,11 +61,7 @@ export default function ProjectView() {
                     {p.inspectionError}
                   </p>
                 )}
-                {p.inspection !== null && (
-                  <p role="status" className="app-status">
-                    {safeText(p.inspection.file_name)}: {p.inspection.file_type} file
-                  </p>
-                )}
+                {p.inspection !== null && <H5Inspector inspection={p.inspection} />}
               </section>
             )}
           </div>

@@ -54,7 +54,15 @@ uv run integrate-ui serve        # UI and API on http://127.0.0.1:8000
 
 Open the link on the `open:` line (see the token below). `--port 0` picks a free port and prints it
 (`integrate-ui serving on http://127.0.0.1:<port>`). Without a built `src/web/dist`, `serve` runs the API
-only. The page is still a skeleton: it only shows the library version (for example "integrate 1.0.0").
+only.
+
+**Using the UI (slice 1).** The page shows the library version and a project form. Type the absolute path of a
+project folder (tick **Create** to make a new project in a folder that is not one yet, with an optional name) and
+press **Open project**. The folder is listed; click a folder name to go in (the path above the list takes you back)
+and click an `.h5` file to see its type (DATA, PRIOR, POST), size, attributes, datasets with shape and type, and the
+PRIOR model parameters. **Close project** returns to the form. This is all the UI does so far: no editing, no
+plots, no jobs. The typed path is sent once and not shown or stored again. No Node.js is needed to use it, only to
+build it from a source checkout.
 
 **The launch token.** Every `serve` launch makes a random token, and every `/api` call must send it as
 `Authorization: Bearer <token>` (otherwise `401`). Only the API docs (`GET /api/docs`,

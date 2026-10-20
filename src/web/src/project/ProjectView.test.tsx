@@ -75,7 +75,7 @@ describe("ProjectView", () => {
 
       expect(await screen.findByRole("heading", { name: "Demo project" })).toBeTruthy();
       expect(screen.getByText(/demo-folder/)).toBeTruthy();
-      expect(screen.getByText(/3 files/)).toBeTruthy();
+      expect(screen.getByText(/3 registered files/)).toBeTruthy();
       expect(await screen.findByRole("button", { name: "raw" })).toBeTruthy();
       expect(screen.queryByRole("textbox", { name: /project folder/i })).toBeNull();
     });
@@ -339,6 +339,9 @@ describe("ProjectView", () => {
       expect(screen.queryByRole("heading", { name: "Demo project" })).toBeNull();
       expect(screen.queryByRole("button", { name: "raw" })).toBeNull();
       expect(calls.some((c) => c.method === "POST" && c.path === "/api/project/close")).toBe(true);
+      // The backend answers 415 to a mutating request without a JSON content type (the stub does too).
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(screen.queryByRole("alert")).toBeNull();
     });
   });
 

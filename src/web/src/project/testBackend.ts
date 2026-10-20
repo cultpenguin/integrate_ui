@@ -54,6 +54,10 @@ export function stubBackend(routes: Record<string, Handler>) {
       body: await request.clone().text(),
     };
     calls.push(call);
+    // Like the real backend (JsonOnlyMutations): a mutating request must declare application/json.
+    if (request.method !== "GET" && !(request.headers.get("content-type") ?? "").startsWith("application/json")) {
+      return json({ detail: "JSON only" }, 415);
+    }
     const handler = routes[`${request.method} ${url.pathname}`];
     return handler ? handler(call) : json({ detail: "no route in test" }, 500);
   });

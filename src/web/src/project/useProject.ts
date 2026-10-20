@@ -193,7 +193,10 @@ export function useProject(): ProjectApi {
     gen.inspection += 1;
     const id = gen.project;
     setState({ ...INITIAL, projectStatus: "idle" });
-    const outcome = await call<components["schemas"]["CloseResponse"]>(() => api.POST("/api/project/close"));
+    const outcome = await call<components["schemas"]["CloseResponse"]>(() =>
+      // The backend refuses a mutating request without a JSON content type (415), even with no body.
+      api.POST("/api/project/close", { headers: { "Content-Type": "application/json" } }),
+    );
     if (!isCurrent("project", id) || outcome.ok) return;
     setState((s) => ({ ...s, projectError: failureText("close", outcome.status) }));
   }, [isCurrent]);
