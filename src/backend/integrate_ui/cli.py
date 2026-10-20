@@ -35,12 +35,33 @@ def _allowed_host(text: str) -> str:
         raise argparse.ArgumentTypeError(str(error)) from None
 
 
+def _host(text: str) -> str:
+    """A `--host` value: empty (all interfaces), or one bare host name or IP address.
+
+    Anything else is a usage error whose message never echoes the value (it may hold control
+    characters). A bracketed IPv6 literal loses its brackets: that is the form a socket binds.
+    """
+    if text == "":
+        return text
+    try:
+        normalize_allowed_host(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            "invalid host: expected a bare host name or IP address "
+            "(no scheme, port, path, wildcard or spaces), or an empty value for all interfaces"
+        ) from None
+    return text[1:-1] if text.startswith("[") and text.endswith("]") else text
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="integrate-ui")
     commands = parser.add_subparsers(dest="command", required=True)
     serve = commands.add_parser("serve", help="start the local web server")
     serve.add_argument(
-        "--host", default=DEFAULT_HOST, help="interface to bind (default: %(default)s)"
+        "--host",
+        type=_host,
+        default=DEFAULT_HOST,
+        help="interface to bind (default: %(default)s); anything but loopback needs --allow-network",
     )
     serve.add_argument(
         "--port",
@@ -56,6 +77,12 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="NAME",
         help="extra Host name the server answers to (repeatable; bare name or IP, no port); "
         "loopback names are always allowed",
+    )
+    serve.add_argument(
+        "--allow-network",
+        action="store_true",
+        help="allow --host to be a non-loopback address or name: this exposes the UI and the API "
+        "to the network, and the token travels in clear text over plain HTTP",
     )
     return parser
 
@@ -88,17 +115,20 @@ def _wildcard_local_url(host: str, port: int) -> str | None:
     return f"http://[::1]:{port}" if address.version == 6 else f"http://127.0.0.1:{port}"
 
 
-def _bound_ip_host(host: str) -> str | None:
-    """The `Host` form of a specific, non-loopback IP literal `--host`; `None` for a name or a wildcard.
+def _own_host(host: str) -> str | None:
+    """The `Host` form of a non-loopback, non-wildcard `--host` (IP literal or name); else `None`.
 
-    A browser sends an IP-literal `Host` only when the page's own address is that IP, so allowing it
-    cannot be used for DNS rebinding. A host *name* can be pointed anywhere, so it is never added.
+    The URL printed for such a bind must answer. An IP literal can only come from a page at that very
+    address; a host *name* typed by the user is, with `--allow-network`, an explicit choice of that name.
     """
     try:
         if ipaddress.ip_address(host).is_unspecified:
             return None
+    except ValueError:  # a name
+        pass
+    try:
         return normalize_allowed_host(host)
-    except ValueError:  # not an IP literal (or one with a scope id, which has no Host form)
+    except ValueError:  # cannot happen after `_host`; fail closed anyway
         return None
 
 
@@ -115,11 +145,20 @@ def _launch_token() -> tuple[str, bool]:
     return validate_token(supplied), False
 
 
-def _serve(host: str, port: int, extra_hosts: list[str]) -> int:
+def _serve(host: str, port: int, extra_hosts: list[str], allow_network: bool = False) -> int:
     try:
-        token, generated = _launch_token()
+        token, generated = _launch_token()  # first: an early exit never leaves the variable behind
     except ValueError as error:
         print(f"error: {TOKEN_ENV_VAR}: {error}", file=sys.stderr)
+        return 2
+    if not is_loopback(host) and not allow_network:
+        # `host` was validated by `_host`: no control characters, safe to show
+        shown = host or '""'
+        print(
+            f"error: refusing to bind {shown}: this exposes the UI and the API "
+            "(token in clear text) to the network; pass --allow-network to allow it",
+            file=sys.stderr,
+        )
         return 2
     try:
         sock = _bind(host, port)
@@ -131,8 +170,8 @@ def _serve(host: str, port: int, extra_hosts: list[str]) -> int:
         bound = sock.getsockname()[1]
         shown = f"[{host}]" if ":" in host else host
         names = allowed_hosts(extra_hosts)
-        # e.g. 127.0.0.2 or 192.168.1.5: the URL printed below must answer
-        own = _bound_ip_host(host) or (shown if is_loopback(host) else None)
+        # e.g. 127.0.0.2, 192.168.1.5 or myhost.lan: the URL printed below must answer
+        own = shown if is_loopback(host) else _own_host(host)
         if own is not None and own.lower() not in names:
             names.append(own.lower())
         # create the app before the "serving" line: a failing app never announces a server
@@ -164,5 +203,5 @@ def _serve(host: str, port: int, extra_hosts: list[str]) -> int:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "serve":
-        return _serve(args.host, args.port, args.allowed_host)
+        return _serve(args.host, args.port, args.allowed_host, args.allow_network)
     return 0

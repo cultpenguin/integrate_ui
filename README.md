@@ -86,11 +86,14 @@ INTEGRATE_UI_TOKEN=dev-token-0123456789 uv run integrate-ui serve
 
 The server answers only to loopback host names (`127.0.0.1`, `localhost`, `[::1]`); a request with any other
 `Host` header gets `400`. Behind a proxy or on a lab machine, name the host you expect with
-`--allowed-host NAME` (repeatable; a bare host name or IP, no port). `--host` other than a loopback address
-exposes the UI and API to the network and prints a warning: the API needs the launch token, but over plain
-HTTP the token is sent in clear text, so this is unsupported and at risk (use an SSH tunnel or a TLS proxy and
-keep the server on loopback). `--host 0.0.0.0` is reached locally at `http://127.0.0.1:<port>`, and other
-machines need `--allowed-host` for the name or IP they use. A reverse proxy in front of the server exposes the
+`--allowed-host NAME` (repeatable; a bare host name or IP, no port). A `--host` that is not loopback
+(`127.0.0.0/8`, `::1`, `localhost`) is refused (exit status 2, nothing is bound) unless you also pass
+`--allow-network`: it exposes the UI and API to the network, and although the API needs the launch token, over
+plain HTTP the token is sent in clear text, so this is unsupported and at risk (use an SSH tunnel or a TLS
+proxy and keep the server on loopback). With the flag, `serve` prints a warning. A specific IP address or a host
+name typed to `--host` is allowed as a `Host` automatically, so the printed URL works; `--host 0.0.0.0` (or
+`::`) is reached locally at `http://127.0.0.1:<port>`, and other machines need `--allowed-host` for the name or
+IP they use. An invalid `--host` (a port, a path, spaces, a trailing dot) is a usage error. A reverse proxy in front of the server exposes the
 API and the token path to its network just as a non-loopback `--host` does, and no warning is printed in that
 case; serving under a path prefix (`root_path`) is not supported. The API documentation is
 at http://127.0.0.1:8000/api/docs.

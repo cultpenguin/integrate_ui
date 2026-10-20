@@ -36,7 +36,7 @@ apply commit `3092fe8` was pushed later; see "Pushed vs local" below. What exist
   (checked 2026-10-20) shows the `ci` workflow completed with success on `8d9570f`, `8364179`, `3092fe8`, `aa15780` and `6b5c388`. The run on `aa15780`
   (run 39425254569) passed all four jobs, `guards`, `wheel`, `web` and `backend`; it was the first GitHub run of the `wheel` job (Node and uv setup,
   git install of the library, wheel build with `INTEGRATE_UI_REQUIRE_WEB_DIST=1`, contents assertion, wheel tests with a skip counted as a failure).
-  The run on `6b5c388` (run 39441438637) also passed all four jobs; it carries the token and project-path work. Any commit after `6b5c388` (list them with `git log --oneline 6b5c388..HEAD`) is local only: not pushed, not run by CI.
+  The run on `6b5c388` (run 39441438637) also passed all four jobs; it carries the token and project-path work. Any commit after `6b5c388` (list them with `git log --oneline 6b5c388..HEAD`) is local only: not pushed, not run by CI. Local so far: hardening part 3, task 1 (`serve` refuses a non-loopback `--host` unless `--allow-network`; a typed host name is auto-allowed; the owner's decisions of 2026-10-20 on open items 10 and 12; the items are closed in the ADR/housekeeping task).
   `actionlint` was not installed here and not run.
 
 Accepted: ADR-0001 (one TypeScript UI, two shells), ADR-0002 (library pinned by git SHA; CI cannot use `uv sync --no-sources`, see its 2026-10-19 update), ADR-0003 (agent definitions), ADR-0008 (AGENT.md sections 3, 4, 8 and the ownership file synced; accepted by the owner 2026-10-20 as written and applied; a test now fails if the AGENT.md Owns cells and `.github/agent-ownership.yml` drift apart).

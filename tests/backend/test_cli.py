@@ -10,6 +10,7 @@ import pytest
 import uvicorn
 from fastapi import FastAPI
 from integrate_ui.api.auth import validate_token
+from integrate_ui.api.security import LOOPBACK_HOSTS
 from integrate_ui.cli import build_parser, main
 
 TOKEN_VAR = "INTEGRATE_UI_TOKEN"
@@ -230,7 +231,7 @@ def test_specific_ip_host_is_reachable_at_its_printed_url(
     fake_bind,
     capsys: pytest.CaptureFixture[str],
 ):
-    assert main(["serve", "--host", bind_host, "--port", "0"]) == 0
+    assert main(["serve", "--host", bind_host, "--allow-network", "--port", "0"]) == 0
 
     ((config, sockets),) = served
     captured = capsys.readouterr()
@@ -255,7 +256,7 @@ def test_specific_ip_host_is_reachable_at_its_printed_url(
 def test_wildcard_bind_warns_once_with_the_local_url_and_the_lan_hint(
     bind_host: str, local_url: str, served, fake_bind, capsys: pytest.CaptureFixture[str]
 ):
-    assert main(["serve", "--host", bind_host, "--port", "0"]) == 0
+    assert main(["serve", "--host", bind_host, "--allow-network", "--port", "0"]) == 0
 
     ((config, sockets),) = served
     port = sockets[0][1]
@@ -278,23 +279,9 @@ def test_wildcard_bind_warns_once_with_the_local_url_and_the_lan_hint(
     assert _answers(config, "127.0.0.1") == 200
 
 
-def test_hostname_host_is_never_auto_allowed(served, fake_bind, capsys: pytest.CaptureFixture[str]):
-    assert main(["serve", "--host", "lab.example", "--port", "0"]) == 0
-
-    ((config, sockets),) = served
-    captured = capsys.readouterr()
-    assert captured.err == WARNING.format(host="lab.example")
-    port = sockets[0][1]
-    assert captured.out == (
-        f"integrate-ui serving on http://lab.example:{port}\n"
-        f"integrate-ui open: http://lab.example:{port}/#token={config.app.state.token}\n"
-    )
-    assert _answers(config, "lab.example") == 400
-    assert _answers(config, "localhost") == 200
-
-
 def test_allowed_host_still_adds_to_an_ip_host(served, fake_bind):
-    assert main(["serve", "--host", "192.168.1.5", "--allowed-host", "box", "--port", "0"]) == 0
+    argv = ["serve", "--host", "192.168.1.5", "--allow-network", "--allowed-host", "box"]
+    assert main([*argv, "--port", "0"]) == 0
 
     ((config, _),) = served
     assert _answers(config, "box") == 200
@@ -451,7 +438,7 @@ def test_a_supplied_token_is_not_printed_on_a_non_loopback_bind_either(
 ):
     monkeypatch.setenv(TOKEN_VAR, FIXED_TOKEN)
 
-    assert main(["serve", "--host", "0.0.0.0", "--port", "0"]) == 0
+    assert main(["serve", "--host", "0.0.0.0", "--allow-network", "--port", "0"]) == 0
 
     out, err = _read_all(capsys)
     assert len(out.splitlines()) == 1
@@ -586,7 +573,7 @@ def test_a_supplied_token_works_in_a_real_process_and_is_not_printed():
 def test_the_non_loopback_warning_no_longer_says_unauthenticated(
     bind_host: str, served, fake_bind, capsys: pytest.CaptureFixture[str]
 ):
-    assert main(["serve", "--host", bind_host, "--port", "0"]) == 0
+    assert main(["serve", "--host", bind_host, "--allow-network", "--port", "0"]) == 0
 
     out, err = _read_all(capsys)
     lines = err.splitlines()
@@ -598,3 +585,281 @@ def test_the_non_loopback_warning_no_longer_says_unauthenticated(
     assert "--allowed-host" in warning
     assert served[0][0].app.state.token not in err
     assert out.splitlines()[0].startswith("integrate-ui serving on http://")
+
+
+# --- network bind rule: a non-loopback --host needs --allow-network ------------------------------
+
+REFUSAL = (
+    "error: refusing to bind {host}: this exposes the UI and the API (token in clear text) to the "
+    "network; pass --allow-network to allow it\n"
+)
+
+
+@pytest.fixture
+def spies(monkeypatch: pytest.MonkeyPatch) -> dict[str, list]:
+    """Record every `_bind` and `create_app` call (both are fakes: nothing leaves loopback)."""
+    from integrate_ui.api.app import create_app
+
+    seen: dict[str, list] = {"bind": [], "app": []}
+
+    def bind(host: str, port: int) -> socket.socket:
+        seen["bind"].append((host, port))
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        return sock
+
+    def app(**kwargs: object) -> FastAPI:
+        seen["app"].append(kwargs)
+        return create_app(**kwargs)
+
+    monkeypatch.setattr("integrate_ui.cli._bind", bind)
+    monkeypatch.setattr("integrate_ui.cli.create_app", app)
+    return seen
+
+
+def _run(argv: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
+    try:
+        code = main(argv)
+    except SystemExit as exit_:  # argparse usage errors
+        code = exit_.code if isinstance(exit_.code, int) else 1
+    out, err = _read_all(capsys)
+    return code, out, err
+
+
+def test_allow_network_is_a_plain_flag_off_by_default():
+    parser = build_parser()
+
+    assert parser.parse_args(["serve"]).allow_network is False
+    assert parser.parse_args(["serve", "--allow-network"]).allow_network is True
+    assert "--allow-network" in parser.format_help() or "--allow-network" in (
+        parser._subparsers._group_actions[0].choices["serve"].format_help()  # type: ignore[union-attr]
+    )
+
+
+# host as typed, host shown in the refusal line
+NON_LOOPBACK = [
+    ("0.0.0.0", "0.0.0.0"),
+    ("::", "::"),
+    ("", '""'),
+    ("192.168.1.5", "192.168.1.5"),
+    ("2001:db8::1", "2001:db8::1"),
+    ("[2001:db8::1]", "2001:db8::1"),
+    ("myhost.lan", "myhost.lan"),
+    ("MyHost.Lan", "MyHost.Lan"),
+    ("xn--bcher-kva.example", "xn--bcher-kva.example"),
+    ("lab", "lab"),
+]
+
+
+@pytest.mark.parametrize(("host", "shown"), NON_LOOPBACK)
+def test_a_non_loopback_host_is_refused_without_the_flag(
+    host: str,
+    shown: str,
+    spies,
+    served,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    monkeypatch.setenv(TOKEN_VAR, FIXED_TOKEN)
+
+    code, out, err = _run(["serve", "--host", host, "--port", "0"], capsys)
+
+    assert code == 2
+    assert out == ""
+    assert err == REFUSAL.format(host=shown)  # exactly one line
+    assert spies == {"bind": [], "app": []}  # before binding, before creating the app
+    assert served == []
+    assert FIXED_TOKEN not in out + err
+    assert TOKEN_VAR not in os.environ  # popped first: an early exit never leaves it behind
+
+
+@pytest.mark.parametrize(("host", "shown"), NON_LOOPBACK)
+def test_a_non_loopback_host_starts_with_the_flag_and_warns_once(
+    host: str, shown: str, spies, served, capsys: pytest.CaptureFixture[str]
+):
+    code, out, err = _run(["serve", "--host", host, "--allow-network", "--port", "0"], capsys)
+
+    assert code == 0
+    assert len(spies["bind"]) == 1
+    ((config, _),) = served
+    assert len(out.splitlines()) == 2
+    assert out.startswith("integrate-ui serving on http://")
+    lines = err.splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith("warning: serving on ")
+    assert "clear text" in lines[0] and "--allowed-host" in lines[0]
+    assert config.app.state.token not in err
+
+
+@pytest.mark.parametrize(
+    "host", ["127.0.0.1", "127.0.0.2", "localhost", "LOCALHOST", "::1", "[::1]"]
+)
+@pytest.mark.parametrize("flag", [[], ["--allow-network"]])
+def test_a_loopback_host_needs_no_flag_and_never_warns(
+    host: str, flag: list[str], spies, served, capsys: pytest.CaptureFixture[str]
+):
+    code, out, err = _run(["serve", "--host", host, *flag, "--port", "0"], capsys)
+
+    assert code == 0
+    assert err == ""
+    ((config, _),) = served
+    assert out.startswith("integrate-ui serving on http://")
+    # the printed URL answers, for whatever case the name was typed in
+    netloc = out.splitlines()[0].removeprefix("integrate-ui serving on http://")
+    assert _answers(config, netloc) == 200
+    assert _answers(config, "evil.example") == 400
+    assert not any("*" in name for name in spies["app"][0]["allowed_hosts"])
+
+
+INVALID_HOSTS = [
+    "a%b",
+    "a/b",
+    "a:b",
+    "a b",
+    "a,b",
+    "a\0b",
+    "*",
+    "*.lan",
+    " ",
+    "a\nb",
+    "a\x1b[31mb",
+    "http://lab.example",
+    "lab.example:8000",
+    "localhost.",  # a trailing dot is never accepted: fail closed, not treated as loopback or a name
+    "myhost.lan.",
+    "1.2.3",  # browsers read an all-numeric name as an IPv4 address
+    "fe80::1%eth0",
+    "a" * 254,
+    ("a" * 64) + ".lan",
+]
+
+
+@pytest.mark.parametrize("flag", [[], ["--allow-network"]])
+@pytest.mark.parametrize("host", INVALID_HOSTS, ids=lambda v: repr(v)[:30])
+def test_an_invalid_host_is_a_usage_error_that_does_not_echo_it(
+    host: str, flag: list[str], spies, served, capsys: pytest.CaptureFixture[str]
+):
+    code, out, err = _run(["serve", f"--host={host}", *flag, "--port", "0"], capsys)
+
+    assert code == 2
+    assert out == ""
+    assert "Traceback" not in err
+    assert spies == {"bind": [], "app": []}
+    assert served == []
+    assert "refusing to bind" not in err
+    last = err.strip().splitlines()[-1]
+    assert "--host" in last
+    echoed = err.replace("a bare host name", "")  # the fixed message itself contains "a b"
+    for fragment in (host, host.strip(), host[:8]):
+        if fragment.strip():
+            assert fragment not in echoed, fragment
+    assert "\x00" not in err and "\x1b" not in err
+
+
+def test_an_invalid_host_in_a_real_process_exits_2_with_empty_stdout():
+    proc = _spawn_serve("--host=lab.example:80 x", "--allow-network", "--port", "0")
+    out, err = proc.communicate(timeout=30)
+
+    assert proc.returncode == 2
+    assert out == ""
+    assert "lab.example" not in err
+    assert "Traceback" not in err
+
+
+def test_a_refused_host_in_a_real_process_binds_nothing_and_prints_one_line():
+    proc = _spawn_serve(
+        "--host", "0.0.0.0", "--port", "0", env={**os.environ, TOKEN_VAR: FIXED_TOKEN}
+    )
+    out, err = proc.communicate(timeout=30)
+
+    assert proc.returncode == 2
+    assert out == ""
+    assert err == REFUSAL.format(host="0.0.0.0")
+    assert FIXED_TOKEN not in err
+
+
+@pytest.mark.parametrize(
+    ("host", "allowed", "denied"),
+    [
+        (
+            "myhost.lan",
+            ["myhost.lan", "MYHOST.LAN:9"],
+            ["other.lan", "myhost.lan.evil", "192.168.1.5"],
+        ),
+        ("MyHost.Lan", ["myhost.lan", "MyHost.Lan"], ["other.lan", "evil.example"]),
+        ("xn--bcher-kva.example", ["xn--bcher-kva.example:1"], ["bcher.example"]),
+        ("lab", ["lab"], ["lab.evil", "other"]),
+    ],
+)
+def test_a_typed_hostname_is_allowed_in_lower_case_and_nothing_else_is(
+    host: str,
+    allowed: list[str],
+    denied: list[str],
+    spies,
+    served,
+    capsys: pytest.CaptureFixture[str],
+):
+    code, out, _ = _run(["serve", "--host", host, "--allow-network", "--port", "0"], capsys)
+
+    assert code == 0
+    ((config, sockets),) = served
+    port = sockets[0][1]
+    line1, line2 = out.splitlines()
+    assert line1 == f"integrate-ui serving on http://{host}:{port}"
+    # the printed URL answers 200 for its own Host, with the token and without it only 401
+    assert _answers(config, f"{host}:{port}") == 200
+    assert _answers(config, f"{host.lower()}:{port}") == 200
+    assert line2 == f"integrate-ui open: http://{host}:{port}/#token={config.app.state.token}"
+    for name in allowed:
+        assert _answers(config, name) == 200, name
+    for name in [*denied, "evil.example", "127.0.0.2", "0.0.0.0"]:
+        assert _answers(config, name) == 400, name
+    names = spies["app"][0]["allowed_hosts"]
+    assert names == [*LOOPBACK_HOSTS, host.lower()]
+    assert "*" not in "".join(names)
+
+
+def test_allowed_host_is_additive_to_a_typed_hostname(spies, served):
+    argv = ["serve", "--host", "myhost.lan", "--allow-network", "--allowed-host", "BOX"]
+    assert main([*argv, "--allowed-host", "MyHost.LAN", "--port", "0"]) == 0
+
+    ((config, _),) = served
+    assert spies["app"][0]["allowed_hosts"] == [*LOOPBACK_HOSTS, "box", "myhost.lan"]
+    assert _answers(config, "box") == 200
+    assert _answers(config, "myhost.lan") == 200
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", ""])
+def test_a_wildcard_bind_allows_only_loopback_and_explicit_names(
+    host: str, spies, served, capsys: pytest.CaptureFixture[str]
+):
+    code, _, err = _run(["serve", "--host", host, "--allow-network", "--port", "0"], capsys)
+
+    assert code == 0
+    ((config, sockets),) = served
+    port = sockets[0][1]
+    assert spies["app"][0]["allowed_hosts"] == list(LOOPBACK_HOSTS)
+    for name in ("0.0.0.0", "[::]", "192.168.1.5", "myhost.lan", f"0.0.0.0:{port}"):
+        assert _answers(config, name) == 400, name
+    assert _answers(config, "127.0.0.1") == 200
+    assert "this machine" in err and "--allowed-host" in err
+
+
+def test_a_specific_ip_is_allowed_exactly_as_before(spies, served):
+    assert main(["serve", "--host", "192.168.1.5", "--allow-network", "--port", "0"]) == 0
+
+    assert spies["app"][0]["allowed_hosts"] == [*LOOPBACK_HOSTS, "192.168.1.5"]
+
+
+def test_the_flag_never_relaxes_the_token_rule(spies, served, monkeypatch: pytest.MonkeyPatch):
+    from fastapi.testclient import TestClient
+
+    assert main(["serve", "--host", "myhost.lan", "--allow-network", "--port", "0"]) == 0
+
+    ((config, _),) = served
+    client = TestClient(config.app)
+    assert client.get("/api/health", headers={"host": "myhost.lan"}).status_code == 401
+    assert (
+        client.get("/api/health", headers={"host": "myhost.lan", **_auth(config)}).status_code
+        == 200
+    )
