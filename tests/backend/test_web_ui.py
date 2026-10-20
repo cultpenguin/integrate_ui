@@ -24,7 +24,7 @@ def dist(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def client(dist: Path) -> TestClient:
-    return TestClient(create_app(web_dist=dist))
+    return TestClient(create_app(web_dist=dist), base_url="http://localhost")
 
 
 def test_root_serves_index_no_cache(client: TestClient):
@@ -120,7 +120,7 @@ def test_symlink_pointing_outside_dist_is_not_followed(client: TestClient, dist:
 
 
 def test_missing_dist_gives_503_message_and_api_works(tmp_path: Path):
-    client = TestClient(create_app(web_dist=tmp_path / "missing"))
+    client = TestClient(create_app(web_dist=tmp_path / "missing"), base_url="http://localhost")
 
     response = client.get("/")
     assert response.status_code == 503
@@ -133,14 +133,14 @@ def test_missing_dist_gives_503_message_and_api_works(tmp_path: Path):
 
 def test_dist_without_index_is_not_built(tmp_path: Path):
     (tmp_path / "assets").mkdir()
-    client = TestClient(create_app(web_dist=tmp_path))
+    client = TestClient(create_app(web_dist=tmp_path), base_url="http://localhost")
 
     assert client.get("/").status_code == 503
     assert client.get("/api/health").status_code == 200
 
 
 def test_openapi_has_no_ui_routes(client: TestClient):
-    paths = client.get("/openapi.json").json()["paths"]
+    paths = client.get("/api/openapi.json").json()["paths"]
 
     assert paths
     assert all(path.startswith("/api") for path in paths)

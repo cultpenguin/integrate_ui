@@ -136,7 +136,7 @@ def test_port_zero_and_max_are_valid():
 def test_failing_app_construction_prints_no_serving_line(
     served, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
-    def boom() -> FastAPI:
+    def boom(**_: object) -> FastAPI:
         raise RuntimeError("app construction failed")
 
     monkeypatch.setattr("integrate_ui.cli.create_app", boom)
@@ -145,3 +145,98 @@ def test_failing_app_construction_prints_no_serving_line(
         main(["serve", "--port", "0"])
 
     assert "serving" not in capsys.readouterr().out
+
+
+# --- loopback hardening -------------------------------------------------------------------------
+
+WARNING = (
+    "warning: serving on {host} exposes the UI and the API to the network without authentication; "
+    "use --allowed-host to name the host names you expect\n"
+)
+
+
+def test_non_loopback_host_warns_once_on_stderr_and_stdout_is_unchanged(
+    served, capsys: pytest.CaptureFixture[str]
+):
+    assert main(["serve", "--host", "0.0.0.0", "--port", "0"]) == 0
+
+    ((_, sockets),) = served
+    captured = capsys.readouterr()
+    assert captured.err == WARNING.format(host="0.0.0.0")
+    assert captured.out == f"integrate-ui serving on http://0.0.0.0:{sockets[0][1]}\n"
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "::1", "127.0.0.2"])
+def test_loopback_host_prints_no_warning(host: str, served, capsys: pytest.CaptureFixture[str]):
+    try:
+        assert main(["serve", "--host", host, "--port", "0"]) == 0
+    except OSError:  # no IPv6 / no 127.0.0.2 on this machine
+        pytest.skip(f"cannot bind {host}")
+
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert captured.out.startswith("integrate-ui serving on http://")
+
+
+def test_allowed_host_is_repeatable_and_defaults_to_empty():
+    parser = build_parser()
+
+    assert parser.parse_args(["serve"]).allowed_host == []
+    args = parser.parse_args(
+        ["serve", "--allowed-host", "Lab.Example", "--allowed-host", "10.0.0.5"]
+    )
+    assert args.allowed_host == ["lab.example", "10.0.0.5"]
+
+
+def test_allowed_hosts_reach_the_app(served, monkeypatch: pytest.MonkeyPatch):
+    from fastapi.testclient import TestClient
+
+    assert (
+        main(["serve", "--port", "0", "--allowed-host", "lab.example", "--allowed-host", "box"])
+        == 0
+    )
+
+    ((config, _),) = served
+    client = TestClient(config.app)
+    for host, status in [
+        ("lab.example:8000", 200),
+        ("box", 200),
+        ("localhost", 200),
+        ("evil.example", 400),
+    ]:
+        assert client.get("/api/health", headers={"host": host}).status_code == status, host
+
+
+def test_loopback_bind_host_outside_the_default_list_is_allowed(served):
+    from fastapi.testclient import TestClient
+
+    try:
+        assert main(["serve", "--host", "127.0.0.2", "--port", "0"]) == 0
+    except OSError:
+        pytest.skip("cannot bind 127.0.0.2")
+
+    ((config, _),) = served
+    client = TestClient(config.app)
+    assert client.get("/api/health", headers={"host": "127.0.0.2:9"}).status_code == 200
+    assert client.get("/api/health", headers={"host": "evil.example"}).status_code == 400
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "http://lab.example",
+        "lab.example:8000",
+        "lab.example/path",
+        "lab example",
+        "",
+        "*",
+    ],
+)
+def test_bad_allowed_host_is_a_usage_error(value: str):
+    proc = _spawn_serve(f"--allowed-host={value}", "--port", "0")
+    out, err = proc.communicate(timeout=30)
+
+    assert proc.returncode == 2
+    assert out == ""
+    assert "Traceback" not in err
+    assert "--allowed-host" in err.strip().splitlines()[-1]

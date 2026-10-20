@@ -15,7 +15,7 @@ from starlette.staticfiles import StaticFiles
 NOT_BUILT_MESSAGE = (
     "The web app is not built, so there is no UI to serve.\n"
     "Build it once with:  npm --prefix src/web run build\n"
-    "(the API is still available under /api, see /docs)\n"
+    "(the API is still available under /api, see /api/docs)\n"
 )
 IMMUTABLE = "public, max-age=31536000, immutable"
 REVALIDATE = "no-cache"

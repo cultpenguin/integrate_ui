@@ -7,7 +7,7 @@ from integrate_ui.api.app import create_app
 
 
 def test_health_ok():
-    response = TestClient(create_app()).get("/api/health")
+    response = TestClient(create_app(), base_url="http://localhost").get("/api/health")
 
     assert response.status_code == 200
     body = response.json()
@@ -19,7 +19,7 @@ def test_health_ok():
 
 @pytest.mark.usefixtures("library_import_fails")
 def test_health_survives_library_failure():
-    response = TestClient(create_app()).get("/api/health")
+    response = TestClient(create_app(), base_url="http://localhost").get("/api/health")
 
     assert response.status_code == 200
     body = response.json()

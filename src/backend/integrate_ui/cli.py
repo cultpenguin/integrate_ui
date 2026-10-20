@@ -7,6 +7,7 @@ import sys
 import uvicorn
 
 from integrate_ui.api.app import create_app
+from integrate_ui.api.security import allowed_hosts, is_loopback, normalize_allowed_host
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
@@ -24,6 +25,13 @@ def _port(text: str) -> int:
     return value
 
 
+def _allowed_host(text: str) -> str:
+    try:
+        return normalize_allowed_host(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="integrate-ui")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -36,6 +44,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=_port,
         default=DEFAULT_PORT,
         help="port (default: %(default)s); 0 picks a free port and prints it",
+    )
+    serve.add_argument(
+        "--allowed-host",
+        type=_allowed_host,
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="extra Host name the server answers to (repeatable; bare name or IP, no port); "
+        "loopback names are always allowed",
     )
     return parser
 
@@ -55,7 +72,7 @@ def _bind(host: str, port: int) -> socket.socket:
     return sock
 
 
-def _serve(host: str, port: int) -> int:
+def _serve(host: str, port: int, extra_hosts: list[str]) -> int:
     try:
         sock = _bind(host, port)
     except OSError as error:
@@ -64,8 +81,19 @@ def _serve(host: str, port: int) -> int:
         return 1
     with sock:
         bound = sock.getsockname()[1]
-        app = create_app()  # before the "serving" line: a failing app never announces a server
         shown = f"[{host}]" if ":" in host else host
+        names = allowed_hosts(extra_hosts)
+        if is_loopback(host) and shown not in names:  # e.g. --host 127.0.0.2
+            names.append(shown)
+        # create the app before the "serving" line: a failing app never announces a server
+        app = create_app(allowed_hosts=names)
+        if not is_loopback(host):
+            print(
+                f"warning: serving on {host} exposes the UI and the API to the network without "
+                "authentication; use --allowed-host to name the host names you expect",
+                file=sys.stderr,
+                flush=True,
+            )
         print(f"integrate-ui serving on http://{shown}:{bound}", flush=True)
         config = uvicorn.Config(app, host=host, port=bound)
         uvicorn.Server(config).run(sockets=[sock])
@@ -75,5 +103,5 @@ def _serve(host: str, port: int) -> int:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "serve":
-        return _serve(args.host, args.port)
+        return _serve(args.host, args.port, args.allowed_host)
     return 0
