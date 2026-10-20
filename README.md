@@ -57,7 +57,7 @@ Open the link on the `open:` line (see the token below). `--port 0` picks a free
 only. The page is still a skeleton: it only shows the library version (for example "integrate 1.0.0").
 
 **The launch token.** Every `serve` launch makes a random token, and every `/api` call must send it as
-`Authorization: Bearer <token>` (otherwise `401`). Only the API docs (`GET /api/docs`, `/api/redoc`,
+`Authorization: Bearer <token>` (otherwise `401`). Only the API docs (`GET /api/docs`,
 `/api/openapi.json`) and the UI files are public. `serve` prints a second line with the link to open:
 
 ```text
@@ -97,7 +97,8 @@ name typed to `--host` is allowed as a `Host` automatically, so the printed URL 
 IP they use. An invalid `--host` (a port, a path, spaces, a trailing dot) is a usage error. A reverse proxy in front of the server exposes the
 API and the token path to its network just as a non-loopback `--host` does, and no warning is printed in that
 case; serving under a path prefix (`root_path`) is not supported. The API documentation is
-at http://127.0.0.1:8000/api/docs.
+at http://127.0.0.1:8000/api/docs; it works offline (the Swagger UI files come from the `swagger-ui-bundle`
+package and are served by the app itself; there is no ReDoc page).
 
 ### Working on the UI (two terminals)
 

@@ -243,7 +243,7 @@ TLS-terminating proxy or an SSH tunnel and keep the server on loopback.
   also decides how the root is chosen), session expiry, token rotation or revocation, per-route scopes (read-only
   versus job-starting tokens), rate limiting of failed attempts, and a Content-Security-Policy with self-hosted
   Swagger assets (not optional: it is a gate before the first route that returns user data, see "Owner decisions of
-  2026-10-20"). The hostname `--host` gap is closed.
+  2026-10-20"; done 2026-10-21, see "Update 2026-10-21"). The hostname `--host` gap is closed.
 
 ## Owner decisions of 2026-10-20
 
@@ -267,3 +267,27 @@ Accepted, 2026-10-20 (the owner accepted it as written). It was drafted under R4
 `docs/superpowers/plans/2026-10-20-token-and-project-root.md`; the owner's follow-up decisions are recorded above. It
 does not supersede any ADR; ADR-0004 should absorb the shell consequences when it is decided (it carries an "Update
 2026-10-20 (token)" section meanwhile).
+
+## Update 2026-10-21
+
+The CSP gate of the owner decision 2026-10-20 (item 3) is implemented (local commits, not pushed):
+
+- **Security headers on every HTTP response**, errors included (an outermost middleware sets them and overwrites any
+  value an inner layer produced): `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self';
+  img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';
+  object-src 'none'`, plus `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`,
+  `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin` and
+  `Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()`.
+- **The Swagger page is self-hosted.** `GET /api/docs` is a small page whose stylesheet and scripts are same-origin
+  files under `/docs-assets/`: the Swagger UI files (4.15.5, Apache-2.0) are served read-only from the installed
+  `swagger-ui-bundle` package (an allow-list of three names; no directory listing, no source maps), and the start-up call
+  is our own `swagger-initializer.js` (no inline script). `validatorUrl` is null. The OAuth redirect page stays disabled.
+  The bundled UI reads only OpenAPI 3.0.n while FastAPI emits 3.1.0, so the initializer re-labels the version in the
+  browser for display; the document served at `/api/openapi.json` is unchanged.
+- **ReDoc is removed** (`/api/redoc` is now an unknown `/api` path: 401 without a token, 404 with one).
+- **The token-exempt set is now exactly two GET paths:** `/api/docs` and `/api/openapi.json` (was three). Every other
+  spelling or method still needs the token.
+- **No `style-src` exception was needed:** the built UI and the Swagger page rendered in headless Chromium under
+  `style-src 'self'` with no CSP violation. `script-src` stays `'self'` everywhere.
+- **The residual risk named in "Consequences" (an exempt docs page loading a CDN script that could read a token held in
+  `sessionStorage`) is satisfied:** no page loads anything from another origin, and the CSP forbids it.

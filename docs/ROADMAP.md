@@ -1,7 +1,7 @@
 # ROADMAP
 
 Owner: orchestrator (AGENT.md section 4). Source of the phases: [`PLAN.md`](PLAN.md) section 10. Current state and
-pending owner decisions: [`STATUS.md`](STATUS.md). Last updated 2026-10-20 (ADR-0008 and ADR-0009 accepted; CSP gate added).
+pending owner decisions: [`STATUS.md`](STATUS.md). Last updated 2026-10-21 (ADR-0008 and ADR-0009 accepted; CSP gate cleared, local).
 
 Read this before relying on an ADR: **ADR-0004, ADR-0005, ADR-0006 and ADR-0007 are all Proposed, not decided.** (ADR-0008, the AGENT.md and ownership sync, was accepted on 2026-10-20 and applied.)
 Each one names the owner decision or check that settles it (table below). Phase 1 and later items that depend on
@@ -54,7 +54,7 @@ Outcome: adapter, project/lineage, jobs, API + OpenAPI, ModuleSpec -> schema, h5
   - [x] Slice 1 (local, not pushed): manifest (`project/manifest.py`), `ProjectService`, the open, summary, list-files and close routes (`api/project.py`), contract regenerated; plan `docs/superpowers/plans/2026-10-20-project-open.md`. Backend only: no web UI yet.
   - [ ] Later: lineage, staleness, run history, writing file roles into the manifest, the web Project/Files view.
 - [ ] Jobs: spawned workers, progress, cancel, cost estimate (AGENT.md rule 9; PLAN section 4.4). No ADR dependency. Requirement from ADR-0009: job workers get a scrubbed environment without `INTEGRATE_UI_TOKEN` (`serve` already deletes it from its own `os.environ`; a worker must not inherit it by any other route), and progress streams over `fetch`, not WebSocket or `EventSource`.
-- [ ] **Gate (owner decision 2026-10-20): CSP and self-hosted API-docs assets (Swagger loads scripts from a CDN today) must be done before this item and before any route that returns user data.**
+- [x] **Gate cleared 2026-10-21 (local, not pushed; owner decision 2026-10-20): CSP and self-hosted API-docs assets.** Every response carries a strict `Content-Security-Policy` and companion security headers (commit `90e5c5f`); `/api/docs` is self-hosted from the `swagger-ui-bundle` package at `/docs-assets/`, ReDoc is removed, the token-exempt set is two GET paths (see the "Update 2026-10-21" section of ADR-0009). Plan: `docs/superpowers/plans/2026-10-21-csp-and-docs.md`.
 - [ ] h5 inspector (`hdf5_scan`, `hdf5_info`, `get_prior_model_info`); demo data from the library's `examples/` (never commit more than 1 MB). No ADR dependency (metadata only; bulk arrays would follow ADR-0007)
 - [ ] Tier-1 figure service (library figures rendered by the library). No ADR dependency (images, not numeric arrays; ADR-0007 covers numeric arrays)
 - [ ] **Serve the built web app and bundle it for end users** (core-dev). Owner requirement (ruling R33): end users must

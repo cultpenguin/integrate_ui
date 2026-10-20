@@ -288,12 +288,11 @@ def test_preflight_gets_no_cors_headers(client: TestClient, path: str):
 
 def test_docs_live_under_api(client: TestClient):
     docs = client.get("/api/docs")
-    redoc = client.get("/api/redoc")
     schema = client.get("/api/openapi.json")
 
     assert docs.status_code == 200 and "swagger" in docs.text.lower()
-    assert "/api/openapi.json" in docs.text
-    assert redoc.status_code == 200 and "redoc" in redoc.text.lower()
+    assert "/docs-assets/swagger-initializer.js" in docs.text  # the page loads the initializer
+    assert client.get("/api/redoc").status_code == 404  # ReDoc was removed
     assert schema.status_code == 200
     assert "/api/health" in schema.json()["paths"]
 
@@ -309,7 +308,7 @@ def test_old_docs_paths_are_the_spa_now(client: TestClient, path: str):
 
 
 def test_docs_obey_the_host_allow_list(client: TestClient):
-    for path in ("/api/docs", "/api/redoc", "/api/openapi.json"):
+    for path in ("/api/docs", "/api/openapi.json"):
         assert client.get(path, headers={"host": "evil.example"}).status_code == 400, path
 
 

@@ -2,7 +2,7 @@
 
 One random token per server launch, held in memory only. `TokenAuthMiddleware` answers `401` to any
 `/api` request that does not carry exactly one `Authorization: Bearer <token>` header, except `GET` of the
-three documentation paths. The token is never accepted from a query string or a cookie, never read from
+two documentation paths. The token is never accepted from a query string or a cookie, never read from
 the request body, and never appears in a response, a header, or an error message.
 """
 
@@ -21,8 +21,9 @@ TOKEN_MIN_LENGTH = 16
 TOKEN_MAX_LENGTH = 128
 UNAUTHORIZED_DETAIL = "missing or invalid token"
 # Public by design: the schema holds no token, and the docs page is how a developer finds the API.
-# Exactly these three paths, `GET` only; any other spelling or method is protected.
-EXEMPT_PATHS = frozenset({"/api/docs", "/api/redoc", "/api/openapi.json"})
+# Exactly these two paths, `GET` only; any other spelling or method is protected (ReDoc is gone: `/api/redoc` is
+# an unknown `/api` path now).
+EXEMPT_PATHS = frozenset({"/api/docs", "/api/openapi.json"})
 
 _TOKEN_CHARSET = re.compile(r"[A-Za-z0-9._~-]+", re.ASCII)
 _BEARER_PREFIX = b"bearer "  # scheme compared case-insensitively, then exactly one space

@@ -15,6 +15,7 @@ from integrate_ui.api.auth import (
     generate_token,
     validate_token,
 )
+from integrate_ui.api.docs_page import mount_docs
 from integrate_ui.api.headers import SecurityHeadersMiddleware, server_error_handler
 from integrate_ui.api.project import invalid_request_handler
 from integrate_ui.api.project import router as project_router
@@ -98,15 +99,16 @@ def create_app(
     token is kept in `app.state.token`. Authentication cannot be switched off.
     Mutating `/api` requests must be `application/json` (see `JsonOnlyMutations`).
     Every HTTP response, errors included, carries the security headers and CSP (see `SecurityHeadersMiddleware`).
-    The API docs live under `/api` so that every other path belongs to the web app.
+    The API docs live under `/api` so that every other path belongs to the web app; the Swagger page is
+    self-hosted (`/api/docs`, assets under `/docs-assets/`), there is no ReDoc.
     """
     app = FastAPI(
         title="integrate-ui",
         version=__version__,
-        docs_url="/api/docs",
-        redoc_url="/api/redoc",
+        docs_url=None,  # our own self-hosted page (see `mount_docs`); no CDN, no ReDoc
+        redoc_url=None,
         openapi_url="/api/openapi.json",
-        swagger_ui_oauth2_redirect_url="/api/docs/oauth2-redirect",
+        swagger_ui_oauth2_redirect_url=None,
     )
     token = generate_token() if token is None else validate_token(token)
     app.state.token = token
@@ -123,5 +125,6 @@ def create_app(
     app.add_middleware(AllowedHostMiddleware, allowed_hosts=_checked_hosts(allowed_hosts))
     app.add_middleware(SecurityHeadersMiddleware)
     app.include_router(router)
+    mount_docs(app)
     mount_web_ui(app, web_dist if web_dist is not None else find_web_dist())
     return app

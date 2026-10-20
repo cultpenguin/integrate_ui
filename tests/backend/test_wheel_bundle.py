@@ -103,6 +103,18 @@ def test_wheel_contains_built_ui(tmp_path: Path):
     assert (Path(found) / "index.html").is_file()
 
 
+def test_wheel_carries_the_docs_initializer_but_not_swagger_ui(tmp_path: Path):
+    """Our one-file initializer ships; the Swagger UI files come from the `swagger-ui-bundle` dependency."""
+    project = _copy_project(tmp_path, with_dist=False)
+    wheel = _build_wheel(project, tmp_path / "out")
+    with zipfile.ZipFile(wheel) as zf:
+        names = zf.namelist()
+        metadata = zf.read(next(n for n in names if n.endswith(".dist-info/METADATA"))).decode()
+    assert "integrate_ui/api/docs_assets/swagger-initializer.js" in names
+    assert "Requires-Dist: swagger-ui-bundle" in metadata
+    assert not [n for n in names if "swagger-ui-bundle" in n or n.endswith("swagger-ui.css")]
+
+
 def test_wheel_builds_without_dist(tmp_path: Path):
     project = _copy_project(tmp_path, with_dist=False)
     wheel = _build_wheel(project, tmp_path / "out")

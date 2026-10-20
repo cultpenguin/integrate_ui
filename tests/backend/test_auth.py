@@ -290,16 +290,21 @@ def test_the_body_is_never_read_before_the_decision(token: str):
 
 # --- exempt paths (Review Focus 3) --------------------------------------------------------------
 
-EXEMPT = ["/api/docs", "/api/redoc", "/api/openapi.json"]
+EXEMPT = ["/api/docs", "/api/openapi.json"]
 
 
 @pytest.mark.parametrize("path", EXEMPT)
-def test_the_three_docs_paths_are_public_for_get(app: FastAPI, path: str):
+def test_the_two_docs_paths_are_public_for_get(app: FastAPI, path: str):
     assert call(app, "GET", path)[0] == 200
+
+
+def test_the_exempt_set_is_exactly_two_get_paths():
+    assert auth.EXEMPT_PATHS == frozenset({"/api/docs", "/api/openapi.json"})
 
 
 NOT_EXEMPT = [
     ("GET", "/api/docs/"),
+    ("GET", "/api/redoc"),  # ReDoc is gone: an unknown /api path, protected like the rest
     ("GET", "/api/redoc/"),
     ("GET", "/api/openapi.json/"),
     ("GET", "/api/docs/oauth2-redirect"),
