@@ -1,7 +1,7 @@
 # CI: backend (lint + tests), web (generated types, typecheck, tests, build), the repo guards and the
 # wheel (the release wheel must contain the built UI).
 #
-# STATUS: this workflow ran green on 8d9570f, 8364179, 3092fe8, aa15780 and 6b5c388 (checked with `gh run list`
+# STATUS: this workflow ran green on 8d9570f, 8364179, 3092fe8, aa15780, 6b5c388 and 21ddbee (checked with `gh run list`
 # on 2026-10-20; aa15780 was the first run of the `wheel` job; see docs/STATUS.md for the current
 # record). Later commits are not CI-run until they are pushed. What was exercised locally (see
 # tests/tools/test_workflows.py and docs/decisions/ADR-0002-library-pin.md):
