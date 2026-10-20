@@ -1,6 +1,8 @@
 """Command line entry point: `integrate-ui serve [--host 127.0.0.1] [--port 8000]`."""
 
 import argparse
+import socket
+import sys
 
 import uvicorn
 
@@ -17,12 +19,48 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument(
         "--host", default=DEFAULT_HOST, help="interface to bind (default: %(default)s)"
     )
-    serve.add_argument("--port", type=int, default=DEFAULT_PORT, help="port (default: %(default)s)")
+    serve.add_argument(
+        "--port",
+        type=int,
+        default=DEFAULT_PORT,
+        help="port (default: %(default)s); 0 picks a free port and prints it",
+    )
     return parser
+
+
+def _bind(host: str, port: int) -> socket.socket:
+    """Bind the listening socket ourselves, so `--port 0` has no pick-then-bind race."""
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        if sys.platform != "win32":  # on Windows SO_REUSEADDR lets a second process steal the port
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((host, port))
+        sock.listen(socket.SOMAXCONN)  # connections queue until uvicorn accepts: no start-up race
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
+def _serve(host: str, port: int) -> int:
+    try:
+        sock = _bind(host, port)
+    except OSError as error:
+        reason = error.strerror or str(error)
+        print(f"error: cannot bind {host}:{port}: {reason}", file=sys.stderr)
+        return 1
+    with sock:
+        bound = sock.getsockname()[1]
+        shown = f"[{host}]" if ":" in host else host
+        print(f"integrate-ui serving on http://{shown}:{bound}", flush=True)
+        config = uvicorn.Config(create_app(), host=host, port=bound)
+        uvicorn.Server(config).run(sockets=[sock])
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "serve":
-        uvicorn.run(create_app(), host=args.host, port=args.port)
+        return _serve(args.host, args.port)
     return 0

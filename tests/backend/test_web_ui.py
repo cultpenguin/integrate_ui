@@ -1,0 +1,151 @@
+"""The built web app is served same-origin; API routes keep priority and the contract is unchanged."""
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from integrate_ui.api.app import create_app
+from integrate_ui.api.web_ui import find_web_dist
+
+SECRET = "TOP-SECRET-OUTSIDE-DIST"
+
+
+@pytest.fixture
+def dist(tmp_path: Path) -> Path:
+    root = tmp_path / "dist"
+    (root / "assets").mkdir(parents=True)
+    (root / "index.html").write_text("<html>UI-SHELL</html>")
+    (root / "assets" / "app.abc123.js").write_text("console.log(1)")
+    (root / "favicon.svg").write_text("<svg/>")
+    (tmp_path / "secret.txt").write_text(SECRET)
+    return root
+
+
+@pytest.fixture
+def client(dist: Path) -> TestClient:
+    return TestClient(create_app(web_dist=dist))
+
+
+def test_root_serves_index_no_cache(client: TestClient):
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert "UI-SHELL" in response.text
+    assert response.headers["cache-control"] == "no-cache"
+
+
+def test_hashed_asset_is_immutable(client: TestClient):
+    response = client.get("/assets/app.abc123.js")
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+
+def test_missing_asset_is_404_not_index(client: TestClient):
+    response = client.get("/assets/nope.js")
+
+    assert response.status_code == 404
+    assert "UI-SHELL" not in response.text
+
+
+def test_root_level_file_is_served(client: TestClient):
+    response = client.get("/favicon.svg")
+
+    assert response.status_code == 200
+    assert response.text == "<svg/>"
+
+
+def test_spa_fallback_serves_index_for_unknown_ui_path(client: TestClient):
+    response = client.get("/explore/map")
+
+    assert response.status_code == 200
+    assert "UI-SHELL" in response.text
+    assert response.headers["cache-control"] == "no-cache"
+
+
+def test_head_on_ui_path_is_ok(client: TestClient):
+    assert client.head("/explore/map").status_code == 200
+
+
+def test_api_unknown_is_json_404(client: TestClient):
+    for path in ("/api/nope", "/api", "/api/"):
+        response = client.get(path)
+
+        assert response.status_code == 404, path
+        assert response.headers["content-type"].startswith("application/json"), path
+        assert "UI-SHELL" not in response.text, path
+
+
+def test_api_health_still_served(client: TestClient):
+    response = client.get("/api/health")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+
+
+@pytest.mark.parametrize("method", ["post", "put", "delete", "patch"])
+def test_write_methods_to_ui_path_are_405(client: TestClient, method: str):
+    response = getattr(client, method)("/explore/map")
+
+    assert response.status_code == 405
+    assert "UI-SHELL" not in response.text
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/..%2f..%2fsecret.txt",
+        "/%2e%2e/secret.txt",
+        "/%2e%2e%2fsecret.txt",
+        "/assets/..%2f..%2fsecret.txt",
+        "/../secret.txt",
+        "/....//secret.txt",
+        "//etc/passwd",
+    ],
+)
+def test_path_traversal_never_leaves_dist(client: TestClient, url: str):
+    response = client.get(url)
+
+    assert SECRET not in response.text
+    assert "root:" not in response.text
+
+
+def test_symlink_pointing_outside_dist_is_not_followed(client: TestClient, dist: Path):
+    (dist / "leak.txt").symlink_to(dist.parent / "secret.txt")
+    (dist / "assets" / "leak.js").symlink_to(dist.parent / "secret.txt")
+
+    for url in ("/leak.txt", "/assets/leak.js"):
+        assert SECRET not in client.get(url).text, url
+
+
+def test_missing_dist_gives_503_message_and_api_works(tmp_path: Path):
+    client = TestClient(create_app(web_dist=tmp_path / "missing"))
+
+    response = client.get("/")
+    assert response.status_code == 503
+    assert response.headers["content-type"].startswith("text/plain")
+    assert "npm --prefix src/web run build" in response.text
+    assert client.get("/explore/map").status_code == 503
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/nope").status_code == 404
+
+
+def test_dist_without_index_is_not_built(tmp_path: Path):
+    (tmp_path / "assets").mkdir()
+    client = TestClient(create_app(web_dist=tmp_path))
+
+    assert client.get("/").status_code == 503
+    assert client.get("/api/health").status_code == 200
+
+
+def test_openapi_has_no_ui_routes(client: TestClient):
+    paths = client.get("/openapi.json").json()["paths"]
+
+    assert paths
+    assert all(path.startswith("/api") for path in paths)
+
+
+def test_find_web_dist_returns_dir_with_index_or_none():
+    found = find_web_dist()
+
+    assert found is None or (found / "index.html").is_file()
