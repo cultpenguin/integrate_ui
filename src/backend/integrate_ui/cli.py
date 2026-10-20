@@ -64,9 +64,10 @@ def _serve(host: str, port: int) -> int:
         return 1
     with sock:
         bound = sock.getsockname()[1]
+        app = create_app()  # before the "serving" line: a failing app never announces a server
         shown = f"[{host}]" if ":" in host else host
         print(f"integrate-ui serving on http://{shown}:{bound}", flush=True)
-        config = uvicorn.Config(create_app(), host=host, port=bound)
+        config = uvicorn.Config(app, host=host, port=bound)
         uvicorn.Server(config).run(sockets=[sock])
     return 0
 

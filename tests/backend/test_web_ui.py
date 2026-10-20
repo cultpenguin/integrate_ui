@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from integrate_ui.api import web_ui
 from integrate_ui.api.app import create_app
 from integrate_ui.api.web_ui import find_web_dist
 
@@ -145,10 +146,51 @@ def test_openapi_has_no_ui_routes(client: TestClient):
     assert all(path.startswith("/api") for path in paths)
 
 
-def test_find_web_dist_returns_dir_with_index_or_none():
-    found = find_web_dist()
+def _fake_layout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    """A fake `<root>/src/backend/integrate_ui` package dir; returns (bundled web_dist, checkout dist)."""
+    package = tmp_path / "src" / "backend" / "integrate_ui"
+    package.mkdir(parents=True)
+    monkeypatch.setattr(web_ui, "_PACKAGE_DIR", package)
+    return package / "web_dist", tmp_path / "src" / "web" / "dist"
 
-    assert found is None or (found / "index.html").is_file()
+
+def _make_dist(root: Path) -> None:
+    root.mkdir(parents=True)
+    (root / "index.html").write_text("<html/>")
+
+
+def test_find_web_dist_finds_the_bundled_web_dist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    bundled, _ = _fake_layout(tmp_path, monkeypatch)
+    _make_dist(bundled)
+
+    assert find_web_dist() == bundled
+
+
+def test_find_web_dist_prefers_bundled_over_checkout_dist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    bundled, checkout = _fake_layout(tmp_path, monkeypatch)
+    _make_dist(bundled)
+    _make_dist(checkout)
+
+    assert find_web_dist() == bundled
+
+
+def test_find_web_dist_falls_back_to_checkout_dist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _, checkout = _fake_layout(tmp_path, monkeypatch)
+    _make_dist(checkout)
+
+    assert find_web_dist() == checkout
+
+
+def test_find_web_dist_is_none_without_index_html(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    bundled, checkout = _fake_layout(tmp_path, monkeypatch)
+    bundled.mkdir()  # a directory without index.html does not count
+    assert find_web_dist() is None
+
+    _make_dist(checkout)
+    checkout.joinpath("index.html").unlink()
+    assert find_web_dist() is None
 
 
 @pytest.mark.parametrize(

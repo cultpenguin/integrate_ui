@@ -25,6 +25,8 @@ _PACKAGE_DIR = Path(__file__).resolve().parents[1]
 
 def find_web_dist() -> Path | None:
     """First directory with an `index.html`: the bundled `web_dist`, then the repo's `src/web/dist`."""
+    # Layout: `_PACKAGE_DIR.parents[1]` is `src/` in a checkout or editable install (so `src/web/dist`)
+    # and a harmless non-existent path inside site-packages, where only `web_dist` matters.
     candidates = (
         _PACKAGE_DIR / "web_dist",
         _PACKAGE_DIR.parents[1] / "web" / "dist",

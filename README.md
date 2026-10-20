@@ -91,8 +91,8 @@ CI runs exactly this build and checks that the wheel contains `integrate_ui/web_
 npm is the package and build tool of Node.js. The web UI is written in TypeScript and React; npm
 downloads its dependencies and compiles that source into plain HTML, JavaScript and CSS files that any
 browser runs. The compiled UI does not need Node or npm at run time, so npm is a **developer** tool:
-a contributor builds the UI once, and a release ships the compiled files inside the Python package
-(see [ADR-0004](docs/decisions/ADR-0004-desktop-shell.md) for the follow-up of the desktop shell).
+a contributor builds the UI once, and a release ships the compiled files inside the Python package.
+The desktop shell will start `integrate-ui serve --port 0`, see [ADR-0004](docs/decisions/ADR-0004-desktop-shell.md).
 
 ## More
 

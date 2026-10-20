@@ -45,6 +45,8 @@ Outcome: adapter, project/lineage, jobs, API + OpenAPI, ModuleSpec -> schema, h5
   - a per-launch random token for `integrate-ui serve` and for the desktop shell, passed as a printed URL (Jupyter style) and required on every `/api` call;
   - file access rooted at the open project folder (no arbitrary paths from the client);
   - drop or make relative the absolute library `path` in `GET /api/health` (`src/backend/integrate_ui/api/schemas.py`).
+  - warn on stderr when `--host` is not loopback (`0.0.0.0` exposes the UI and the API without a token);
+  - move FastAPI's `/docs`, `/redoc` and `/openapi.json` to `/api/docs`, `/api/redoc` and `/api/openapi.json` so they never collide with single-page-app routes (`tools/gen_api.py` uses `app.openapi()` and is unaffected);
   - ADR advisable (it changes the API contract and the shell launch protocol, ADR-0004). No existing ADR depends on it.
 - [ ] Adapter, project folder + `integrate_project.json`, lineage and staleness (AGENT.md rule 8; PLAN section 4.3). No ADR dependency
 - [ ] Jobs: spawned workers, progress, cancel, cost estimate (AGENT.md rule 9; PLAN section 4.4). No ADR dependency
@@ -104,6 +106,7 @@ Outcome: Project/Files + Explore (map + section + sounding linked) + one Tier-1 
   - the 4-CPU software result is a known miss: custom WebGL2 reaches 29.1 fps on points and 22.4 fps on cells (n = 5), below the 30 fps bar, so a CI budget for such runners must be set (point budget, decimation, or a lower bar);
   - mitigations to build in: the thin layer on luma.gl, and a deck.gl-backed renderer behind the same renderer interface for GPU machines.
 - [ ] **Desktop shell** per [ADR-0004](decisions/ADR-0004-desktop-shell.md) (Proposed), desktop-dev: pywebview with the OS engine, Qt as Linux fallback; take from the spike `start_child` + `_die_with_parent`, `wait_health`, `stop_child` and the `Api` JS bridge; spawn the child from the main thread (`PR_SET_PDEATHSIG` is per spawning thread); Windows job object and macOS parent-pipe mechanisms are untested; the owner's 1-minute human check settles the status; Tauri not evaluated
+  - the shell must keep draining the child's stdout after it reads the port line (uvicorn's access log goes to stdout, and a full 64 KB pipe buffer would block the server), or `serve` adds `--no-access-log`
 - [ ] Accessibility and brush semantics for canvas views (viz-dev, ux-architect), not covered by [ADR-0005](decisions/ADR-0005-rendering-stack.md): AGENT.md rule 11 (colour accessibility, a keyboard path for brushing, assistive-technology access) is not addressed for canvas or WebGL views; there is a possible tension between rule 2 (use the Tier-1 library figure's colormap) and rule 11 (perceptually uniform colourblind-safe default) that needs a ux-architect ruling; the S2 spike did not exercise the real brush semantics (its cell brush tests Voronoi seed points, not polygon overlap, and its section brush tests one contiguous interval, not a non-contiguous soundings selection mapped to several intervals)
 - [ ] Tier-2 vs Tier-1 golden tests (qa); performance, visual and accessibility suites have ownership paths (`tests/perf/`, `tests/a11y/`, `tests/visual/`, ADR-0008); the e2e/visual runner configuration location is not decided
 - [ ] Interaction latency and first-paint budgets measured on a 10^5-sounding project, inside the real shell

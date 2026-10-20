@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -15,6 +16,13 @@ MAX_FILE_BYTES = 5 * 1024 * 1024
 BUILD_INPUTS = ("pyproject.toml", "README.md", "LICENSE", "tools/hatch_build.py")
 REQUIRE = "INTEGRATE_UI_REQUIRE_WEB_DIST"
 MISSING_MSG = "src/web/dist/index.html missing"
+# Run in a subprocess whose sys.path starts with the unzipped wheel: proves the installed layout and
+# `find_web_dist()` agree, and that the unzipped package (not the editable repo install) was imported.
+FIND_IN_SITE = (
+    "import sys; sys.path.insert(0, sys.argv[1]); "
+    "import integrate_ui; from integrate_ui.api.web_ui import find_web_dist; "
+    "print(integrate_ui.__file__); print(find_web_dist())"
+)
 
 
 def _build(args: list[str], project: Path, out: Path, env_extra: dict[str, str] | None = None):
@@ -74,6 +82,25 @@ def test_wheel_contains_built_ui(tmp_path: Path):
     assert assets, "integrate_ui/web_dist/assets/ has no files"
     too_big = {n: i.file_size for n, i in infos.items() if i.file_size > MAX_FILE_BYTES}
     assert not too_big, f"files over 5 MB in the wheel: {too_big}"
+
+    site = tmp_path / "site"
+    with zipfile.ZipFile(wheel) as zf:
+        zf.extractall(site)
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")}
+    result = subprocess.run(
+        [sys.executable, "-c", FIND_IN_SITE, str(site)],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=tmp_path,
+        env=env,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    package_file, found = result.stdout.splitlines()
+    assert Path(package_file).is_relative_to(site), f"imported {package_file}, not the wheel"
+    assert Path(found) == site / "integrate_ui" / "web_dist"
+    assert (Path(found) / "index.html").is_file()
 
 
 def test_wheel_builds_without_dist(tmp_path: Path):

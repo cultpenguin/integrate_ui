@@ -131,3 +131,17 @@ def test_port_zero_and_max_are_valid():
 
     assert parser.parse_args(["serve", "--port", "0"]).port == 0
     assert parser.parse_args(["serve", "--port", "65535"]).port == 65535
+
+
+def test_failing_app_construction_prints_no_serving_line(
+    served, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    def boom() -> FastAPI:
+        raise RuntimeError("app construction failed")
+
+    monkeypatch.setattr("integrate_ui.cli.create_app", boom)
+
+    with pytest.raises(RuntimeError, match="app construction failed"):
+        main(["serve", "--port", "0"])
+
+    assert "serving" not in capsys.readouterr().out

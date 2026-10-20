@@ -12,7 +12,7 @@ Correction: the earlier "gate green" statements for the Phase 0 exit did not inc
 (the Task 13 gate list omitted them); three spike files then failed `ruff format --check .`, so CI would have failed on `7a467f7`
 and `41137aa`. The files were formatted in `style(spikes): ruff format`. The local gate passed on that commit. The owner pushed on 2026-10-20: `origin/main` was `8364179`
 (`docs: phase 0 final review fixes`) and the `ci` run on it was green (52 s; checked with `gh run list`). The ADR-0008
-commit made after that is local until the owner pushes it. What exists:
+apply commit `3092fe8` was pushed later; see "Pushed vs local" below. What exists:
 
 - **Backend skeleton** (`src/backend/integrate_ui`): `adapter.library_info()` (lazy, the only place that imports `integrate`),
   FastAPI `create_app()`, `GET /api/health`, CLI `integrate-ui serve`, which now also serves the built web app same-origin
@@ -32,8 +32,10 @@ commit made after that is local until the owner pushes it. What exists:
   sdist without the git-ignored dist). The new `wheel` job in `ci.yml` builds the UI, builds the wheel that way and asserts
   `integrate_ui/web_dist/index.html` and an asset are inside; every job of both workflows is pinned to `ubuntu-24.04`.
   No release has been published, so end users cannot yet install a wheel with the UI.
-- **Pushed vs local:** `origin/main` is `3092fe8` (ADR-0008 apply). Everything after it (the serve-the-UI and wheel commits and
-  the `wheel` job) is local only: not pushed, not run by CI. Only GitHub can prove the `wheel` job (the Node and uv setup, the
+- **Pushed vs local:** `origin/main` is `3092fe8` (ADR-0008 apply). `gh run list --repo cultpenguin/integrate_ui --limit 3`
+  (checked 2026-10-20) shows the `ci` workflow completed with success on `8d9570f`, `8364179` and `3092fe8`; those are the only
+  CI runs on record. Every commit after `3092fe8` (list them with `git log --oneline 3092fe8..HEAD`: the serve-the-UI and wheel
+  commits, the `wheel` job and the review fixes) is local only: not pushed, not run by CI. Only GitHub can prove the `wheel` job (the Node and uv setup, the
   git install of the library on a runner, the skip check); each of its shell steps was run locally. `actionlint` was not installed here and not run.
 
 Accepted: ADR-0001 (one TypeScript UI, two shells), ADR-0002 (library pinned by git SHA; CI cannot use `uv sync --no-sources`, see its 2026-10-19 update), ADR-0003 (agent definitions), ADR-0008 (AGENT.md sections 3, 4, 8 and the ownership file synced; accepted by the owner 2026-10-20 as written and applied; a test now fails if the AGENT.md Owns cells and `.github/agent-ownership.yml` drift apart).
@@ -56,7 +58,7 @@ Accepted: ADR-0001 (one TypeScript UI, two shells), ADR-0002 (library pinned by 
 
 ## Open item: remote creation (OPEN-F)
 The repo exists at https://github.com/cultpenguin/integrate_ui (private) and `main` was pushed by the owner (remote head
-`8364179` on 2026-10-20, CI green on it). The owner intends to move it to `AUProbGeo` later
+`3092fe8` on 2026-10-20; `ci` green on it and on `8364179` and `8d9570f`). The owner intends to move it to `AUProbGeo` later
 (transfer, then `git remote set-url origin`, then update URLs in `README.md`, `docs/PLAN.md` and this file). That move is the
 owner's call and has not happened; no URL was changed in Phase 0.
 
