@@ -36,6 +36,7 @@ export function getToken(): string | null {
 }
 
 export function storeToken(token: string): void {
+  if (!isValidToken(token)) return; // a bad caller must not poison memory or storage
   memoryToken = token;
   try {
     globalThis.sessionStorage.setItem(STORAGE_KEY, token);

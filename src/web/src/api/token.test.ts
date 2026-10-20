@@ -19,6 +19,24 @@ function setUrl(url: string) {
   history.replaceState(null, "", url);
 }
 
+// jsdom's Storage turns a property assignment on an instance into a stored item, so a spy on
+// `localStorage.setItem` itself never fires. Spy on the shared prototype method and tell the two
+// storages apart by the receiver (`mock.contexts`).
+function spyStorageWrites() {
+  const spy = vi.spyOn(Storage.prototype, "setItem");
+  const writesTo = (storage: Storage) =>
+    spy.mock.calls.filter((_call, i) => spy.mock.contexts[i] === storage);
+  return {
+    local: () => writesTo(globalThis.localStorage),
+    session: () => writesTo(globalThis.sessionStorage),
+    restore: () => spy.mockRestore(),
+  };
+}
+
+function spyCookieWrites() {
+  return vi.spyOn(Document.prototype, "cookie", "set");
+}
+
 beforeEach(() => {
   clearToken();
   resetAuthState();
@@ -54,6 +72,18 @@ describe("readTokenFromLocation", () => {
     ["malformed percent", `#token=${GOOD}%zz`, null],
     ["similar name", `#tokens=${GOOD}`, null],
     ["uppercase name", `#TOKEN=${GOOD}`, null],
+    ["trailing encoded newline", `#token=${GOOD}%0A`, null],
+    ["double encoding decodes once and is rejected", "#token=%2541bcdef0123456789abc", null],
+    ["encoded markup", "#token=%3Cscript%3E", null],
+    ["token inside a route-like fragment", `#/route?token=${GOOD}`, null],
+    ["second fragment marker", `#token=${GOOD}#more`, null],
+    ["two empty token params", "#token=&token=", null],
+    ["bracket name", `#token[]=${GOOD}`, null],
+    ["__proto__ name", `#__proto__=${GOOD}`, null],
+    ["constructor name", `#constructor=${GOOD}`, null],
+    // A percent-encoded parameter NAME decodes to "token" and is accepted. Harmless: the value
+    // still passes the same charset and length rule and the fragment is no more trusted.
+    ["encoded parameter name", `#%74oken=${GOOD}`, GOOD],
   ];
   it.each(cases)("%s", (_name, hash, expected) => {
     setUrl(`/${hash}`);
@@ -62,15 +92,32 @@ describe("readTokenFromLocation", () => {
 });
 
 describe("token storage", () => {
-  it("keeps the token in sessionStorage and never in localStorage or a cookie", () => {
-    const local = vi.spyOn(Storage.prototype, "setItem");
+  it("keeps the token in sessionStorage and never writes localStorage or a cookie", () => {
+    const writes = spyStorageWrites();
+    const cookie = spyCookieWrites();
     storeToken(GOOD);
     expect(getToken()).toBe(GOOD);
     expect(sessionStorage.getItem("integrate_ui_token")).toBe(GOOD);
-    expect(localStorage.length).toBe(0);
+    expect(writes.session()).toEqual([["integrate_ui_token", GOOD]]);
+    expect(writes.local()).toEqual([]);
+    expect(cookie).not.toHaveBeenCalled();
     expect(document.cookie).toBe("");
-    for (const call of local.mock.calls) expect(call[0]).toBe("integrate_ui_token");
-    local.mockRestore();
+    writes.restore();
+    cookie.mockRestore();
+  });
+
+  it("ignores an invalid token (memory and storage stay untouched)", () => {
+    const writes = spyStorageWrites();
+    storeToken("short");
+    storeToken(`${GOOD}%`);
+    storeToken("");
+    expect(getToken()).toBeNull();
+    expect(writes.session()).toEqual([]);
+    expect(writes.local()).toEqual([]);
+    storeToken(GOOD);
+    storeToken("bad value");
+    expect(getToken()).toBe(GOOD);
+    writes.restore();
   });
 
   it("falls back to memory when sessionStorage throws", () => {
@@ -153,10 +200,33 @@ describe("initToken", () => {
     expect(getAuthState()).toBe("unknown");
   });
 
-  it("never writes localStorage", () => {
+  it("never writes localStorage or a cookie, and writes sessionStorage under the one key", () => {
+    const writes = spyStorageWrites();
+    const cookie = spyCookieWrites();
     setUrl(`/#token=${GOOD}`);
     initToken();
-    expect(localStorage.length).toBe(0);
+    expect(writes.local()).toEqual([]);
+    expect(writes.session()).toEqual([["integrate_ui_token", GOOD]]);
+    expect(cookie).not.toHaveBeenCalled();
+    expect(document.cookie).toBe("");
+    writes.restore();
+    cookie.mockRestore();
+  });
+
+  it("leaves Object.prototype alone for hostile parameter names", () => {
+    const before = Object.getOwnPropertyNames(Object.prototype).sort();
+    setUrl(`/#__proto__=${GOOD}&constructor=${GOOD}`);
+    expect(readTokenFromLocation()).toBeNull();
+    initToken();
+    expect(Object.getOwnPropertyNames(Object.prototype).sort()).toEqual(before);
+    expect(location.hash).toBe("");
+  });
+
+  it("clears a route-like fragment that carries a token without storing it", () => {
+    setUrl(`/#/route?token=${GOOD}`);
+    initToken();
+    expect(getToken()).toBeNull();
+    expect(location.hash).toBe("");
   });
 });
 
@@ -217,6 +287,28 @@ describe("client middleware", () => {
     expect(getAuthState()).toBe("unauthorised");
     expect(listener).toHaveBeenCalled();
     unsubscribe();
+  });
+
+  it("a 401 never writes localStorage or a cookie", async () => {
+    storeToken(GOOD);
+    stubFetch(401);
+    const writes = spyStorageWrites();
+    const cookie = spyCookieWrites();
+    await api.GET("/api/health");
+    expect(writes.local()).toEqual([]);
+    expect(writes.session()).toEqual([]);
+    expect(cookie).not.toHaveBeenCalled();
+    writes.restore();
+    cookie.mockRestore();
+  });
+
+  it.each([403, 500])("a %i keeps the token and does not set the unauthorised state", async (status) => {
+    storeToken(GOOD);
+    stubFetch(status);
+    await api.GET("/api/health");
+    expect(getToken()).toBe(GOOD);
+    expect(sessionStorage.getItem("integrate_ui_token")).toBe(GOOD);
+    expect(getAuthState()).toBe("unknown");
   });
 
   it("a 200 leaves the token and the state alone", async () => {
