@@ -1,6 +1,6 @@
 # STATUS — handoff note
 
-Last updated: 2026-10-20 (ADR-0008 accepted and applied; built UI served and bundled in the wheel, local commits). Read this first when resuming; then `AGENT.md`, `docs/ROADMAP.md` and `docs/PLAN.md`.
+Last updated: 2026-10-20 (ADR-0008 accepted and applied; built UI served and bundled in the wheel, local-server hardening part 1; local commits). Read this first when resuming; then `AGENT.md`, `docs/ROADMAP.md` and `docs/PLAN.md`.
 Everything below the line "Historical notes" is older and kept for the record; where it contradicts this top, this top wins.
 
 ## Where we are
@@ -35,7 +35,7 @@ apply commit `3092fe8` was pushed later; see "Pushed vs local" below. What exist
 - **Pushed vs local:** `origin/main` is `3092fe8` (ADR-0008 apply). `gh run list --repo cultpenguin/integrate_ui --limit 3`
   (checked 2026-10-20) shows the `ci` workflow completed with success on `8d9570f`, `8364179` and `3092fe8`; those are the only
   CI runs on record. Every commit after `3092fe8` (list them with `git log --oneline 3092fe8..HEAD`: the serve-the-UI and wheel
-  commits, the `wheel` job and the review fixes) is local only: not pushed, not run by CI. Only GitHub can prove the `wheel` job (the Node and uv setup, the
+  commits, the `wheel` job, the review fixes and the local-server hardening commits) is local only: not pushed, not run by CI. Only GitHub can prove the `wheel` job (the Node and uv setup, the
   git install of the library on a runner, the skip check); each of its shell steps was run locally. `actionlint` was not installed here and not run.
 
 Accepted: ADR-0001 (one TypeScript UI, two shells), ADR-0002 (library pinned by git SHA; CI cannot use `uv sync --no-sources`, see its 2026-10-19 update), ADR-0003 (agent definitions), ADR-0008 (AGENT.md sections 3, 4, 8 and the ownership file synced; accepted by the owner 2026-10-20 as written and applied; a test now fails if the AGENT.md Owns cells and `.github/agent-ownership.yml` drift apart).
@@ -49,7 +49,7 @@ Accepted: ADR-0001 (one TypeScript UI, two shells), ADR-0002 (library pinned by 
 | [ADR-0007](decisions/ADR-0007-array-transfer.md) | Dense arrays as raw typed-array bytes + `X-Array-Meta` header; Arrow IPC as fallback for mixed tables | Proposed | Owner picks raw or Arrow; network time and the FastAPI binary route not evaluated |
 
 ## Phase 1 next steps (details in `docs/ROADMAP.md`)
-0. core-dev, FIRST (before any file or job route): local-server threat model (Host allowlist, no CORS, JSON-only mutating routes, per-launch token, file access rooted at the project, no absolute path in `/api/health`); see `docs/ROADMAP.md` Phase 1. ADR advisable.
+0. core-dev, FIRST (before any file or job route): local-server threat model. **Part 1 is done locally** and now enforced: only loopback `Host` values (plus `--allowed-host` names) are served, no CORS, `POST`/`PUT`/`PATCH`/`DELETE` under `/api` must be `application/json` (415 otherwise), `/api/health` no longer exposes the library path, the API docs live under `/api/docs|redoc|openapi.json`, and a non-loopback `--host` warns on stderr. **Part 2 is the next security step** (before any file or job route): the per-launch token and file access rooted at the project folder; both need an ADR first (token protocol, shell launch: ADR-0004). See `docs/ROADMAP.md` Phase 1 and `docs/superpowers/plans/2026-10-20-local-server-hardening.md`.
 1. core-dev: done locally (see above): `serve` serves the built UI, the wheel bundles it (CI `wheel` job), `serve --port 0`. Remaining: the AGENT.md section 8 wording (owner decision 7) and two Minor items listed in `docs/ROADMAP.md`. Owner requirement: end users never need Node or npm.
 2. core-dev: project/lineage, jobs, h5 inspector, Tier-1 figure service; array endpoints per ADR-0007 and ModuleSpec fields per ADR-0006, once the owner has picked.
 3. parity-scout: fix the scanner's blind spot for kwargs read in delegate functions; draft two upstream issues (git-install submodule defect; option registry).

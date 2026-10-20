@@ -57,6 +57,12 @@ Open http://127.0.0.1:8000. `--port 0` picks a free port and prints it
 only. The page is still a skeleton: it only shows the library version (for example "integrate 1.0.0").
 To check the backend alone, open http://127.0.0.1:8000/api/health.
 
+The server answers only to loopback host names (`127.0.0.1`, `localhost`, `[::1]`); a request with any other
+`Host` header gets `400`. Behind a proxy or on a lab machine, name the host you expect with
+`--allowed-host NAME` (repeatable; a bare host name or IP, no port). `--host` other than a loopback address
+exposes the UI and API to the network without authentication, and prints a warning. The API documentation is
+at http://127.0.0.1:8000/api/docs.
+
 ### Working on the UI (two terminals)
 
 For live reload while you change the UI, run the backend and the Vite dev server separately:

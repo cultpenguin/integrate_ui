@@ -39,14 +39,15 @@ them say so and may have to change if the owner decides differently.
 Outcome: adapter, project/lineage, jobs, API + OpenAPI, ModuleSpec -> schema, h5 inspector, Tier-1 figure service, parity baseline.
 
 - [ ] **First, before the first file or job route: local-server threat model** (core-dev; from the final whole-branch review, I4). Binding to loopback (`cli.py` default host `127.0.0.1`) does not stop DNS rebinding or cross-site "simple" POSTs from a web page open in the same browser, and Phase 1 adds endpoints that read files and start jobs. Add before any such route exists:
-  - `TrustedHostMiddleware` allowing only `127.0.0.1`, `localhost` and `[::1]`;
-  - no CORS (the UI is same-origin: the Vite proxy in development, the served `dist` in production);
-  - JSON-only request bodies on mutating routes (reject other content types, so a cross-site form post is refused);
-  - a per-launch random token for `integrate-ui serve` and for the desktop shell, passed as a printed URL (Jupyter style) and required on every `/api` call;
-  - file access rooted at the open project folder (no arbitrary paths from the client);
-  - drop or make relative the absolute library `path` in `GET /api/health` (`src/backend/integrate_ui/api/schemas.py`).
-  - warn on stderr when `--host` is not loopback (`0.0.0.0` exposes the UI and the API without a token);
-  - move FastAPI's `/docs`, `/redoc` and `/openapi.json` to `/api/docs`, `/api/redoc` and `/api/openapi.json` so they never collide with single-page-app routes (`tools/gen_api.py` uses `app.openapi()` and is unaffected);
+  - [x] Host allow-list: only `127.0.0.1`, `localhost` and `[::1]` (plus names given with `--allowed-host`); implemented as `AllowedHostMiddleware` (a strict `TrustedHostMiddleware`) in `api/security.py`;
+  - [x] no CORS (the UI is same-origin: the Vite proxy in development, the served `dist` in production);
+  - [x] JSON-only mutating requests: `JsonOnlyMutations` answers 415 to `POST`, `PUT`, `PATCH`, `DELETE` under `/api` unless the Content-Type is `application/json` (so a cross-site form post or no-content-type post is refused, also without a body);
+  - [ ] a per-launch random token for `integrate-ui serve` and for the desktop shell, passed as a printed URL (Jupyter style) and required on every `/api` call; needs an ADR (token protocol, shell launch: ADR-0004) before the first file or job route;
+  - [ ] file access rooted at the open project folder (no arbitrary paths from the client); needs an ADR (token protocol, shell launch: ADR-0004) before the first file or job route;
+  - [x] the absolute library `path` is gone from `GET /api/health` (`LibraryInfoModel`; the adapter's own dataclass keeps it);
+  - [x] warn on stderr when `--host` is not loopback (`0.0.0.0` exposes the UI and the API without a token);
+  - [x] move FastAPI's `/docs`, `/redoc` and `/openapi.json` to `/api/docs`, `/api/redoc` and `/api/openapi.json` so they never collide with single-page-app routes (`tools/gen_api.py` uses `app.openapi()` and is unaffected);
+  - Part 1 (every `[x]` above) is done locally; part 2 is the token and project-rooted access, after an ADR. The parent item stays open until part 2 is done.
   - ADR advisable (it changes the API contract and the shell launch protocol, ADR-0004). No existing ADR depends on it.
 - [ ] Adapter, project folder + `integrate_project.json`, lineage and staleness (AGENT.md rule 8; PLAN section 4.3). No ADR dependency
 - [ ] Jobs: spawned workers, progress, cancel, cost estimate (AGENT.md rule 9; PLAN section 4.4). No ADR dependency

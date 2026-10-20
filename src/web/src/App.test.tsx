@@ -17,7 +17,6 @@ function mockHealth(body: unknown, status = 200) {
 const library = {
   status: "ok",
   version: "1.0.0",
-  path: null,
   git_sha: null,
   public_names: 120,
   error: null,

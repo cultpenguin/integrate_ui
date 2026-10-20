@@ -42,8 +42,6 @@ export interface components {
             error: string | null;
             /** Git Sha */
             git_sha: string | null;
-            /** Path */
-            path: string | null;
             /** Public Names */
             public_names: number | null;
             /**

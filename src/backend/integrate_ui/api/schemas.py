@@ -8,7 +8,6 @@ from pydantic import BaseModel
 class LibraryInfoModel(BaseModel):
     status: Literal["ok", "unavailable"]
     version: str | None
-    path: str | None
     git_sha: str | None
     public_names: int | None
     error: str | None

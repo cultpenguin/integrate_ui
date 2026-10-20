@@ -48,17 +48,6 @@
             ],
             "title": "Git Sha"
           },
-          "path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Path"
-          },
           "public_names": {
             "anyOf": [
               {
@@ -93,7 +82,6 @@
         "required": [
           "status",
           "version",
-          "path",
           "git_sha",
           "public_names",
           "error"
