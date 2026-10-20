@@ -16,9 +16,7 @@ import ipaddress
 import re
 from collections.abc import Sequence
 
-from starlette._utils import parse_host_header
 from starlette.datastructures import Headers
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -27,7 +25,30 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 LOOPBACK_HOSTS: tuple[str, ...] = ("127.0.0.1", "localhost", "[::1]")
 
 _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
-_HOSTNAME = re.compile(rf"{_LABEL}(?:\.{_LABEL})*", re.IGNORECASE)
+# ASCII only: under Unicode case folding `[a-z]` would also match the Kelvin sign and the long s.
+_HOSTNAME = re.compile(rf"{_LABEL}(?:\.{_LABEL})*", re.IGNORECASE | re.ASCII)
+
+# The grammar of a `Host` header (RFC 3986 `reg-name` or a bracketed IP literal, optional decimal port),
+# the same one Starlette applies; copied here so no private Starlette API is imported.
+_HOST_HEADER = re.compile(
+    r"(?P<host>[a-z0-9._~%!$&'()*+,;=-]+"
+    r"|\[(?:(?P<ipv6>[a-f0-9]*:[a-f0-9.:]+)|(?-i:v)[a-f0-9]+\.[a-z0-9._~!$&'()*+,;=:-]+)\])"
+    r"(?::(?P<port>[0-9]+))?",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def _host_of(header: str) -> str | None:
+    """The host part of a `Host` header value (brackets of an IP literal kept), or `None` if invalid."""
+    match = _HOST_HEADER.fullmatch(header)
+    if match is None:
+        return None
+    if match["ipv6"] is not None:
+        try:
+            ipaddress.IPv6Address(match["ipv6"])
+        except ValueError:
+            return None
+    return match["host"]
 
 
 def _unbracket(host: str) -> str:
@@ -60,6 +81,9 @@ def normalize_allowed_host(value: str) -> str:
         try:
             return str(ipaddress.IPv4Address(value))
         except ValueError:
+            pass
+        # Browsers read an all-numeric host as an IPv4 address (`1.2.3` is 1.2.0.3): refuse the ambiguous ones.
+        if not all(label.isdigit() for label in value.split(".")):
             return value.lower()
     raise ValueError(
         f"invalid host {value!r}: expected a bare host name or IP address "
@@ -77,27 +101,28 @@ def allowed_hosts(extra: Sequence[str] = ()) -> list[str]:
     return result
 
 
-class AllowedHostMiddleware(TrustedHostMiddleware):
-    """`TrustedHostMiddleware` made strict: exact, case-insensitive host match, fail closed.
+class AllowedHostMiddleware:
+    """Pure-ASGI host check: exact, case-insensitive match against a fixed list, fail closed.
 
-    Starlette's own check compares the host case-sensitively (`LOCALHOST` would be refused) and
-    redirects `x` to `www.x` when `www.x` is allowed; neither is wanted here. A missing, empty,
-    unparsable or repeated `Host` header is rejected, and the port is ignored (it is not a security
-    boundary on a loopback server). `X-Forwarded-Host` and `Forwarded` are never consulted.
+    No wildcards and no `www.` redirect. A missing, empty, unparsable or repeated `Host` header is
+    rejected with `400 Invalid host header` (a constant body that never echoes the host), and the port is
+    ignored (it is not a security boundary on a loopback server). `X-Forwarded-Host` and `Forwarded` are
+    never consulted. Other scope types (`lifespan`) pass through.
     """
 
     def __init__(self, app: ASGIApp, allowed_hosts: Sequence[str]) -> None:
         if not allowed_hosts or any("*" in pattern for pattern in allowed_hosts):
             raise ValueError("the host allow-list must be non-empty and contain no wildcards")
-        super().__init__(app, allowed_hosts=[h.lower() for h in allowed_hosts], www_redirect=False)
+        self.app = app
+        self.allowed_hosts = frozenset(h.lower() for h in allowed_hosts)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket"):
             await self.app(scope, receive, send)
             return
         values = Headers(scope=scope).getlist("host")
-        parsed = parse_host_header(values[0]) if len(values) == 1 else None
-        if parsed is not None and parsed.host.lower() in self.allowed_hosts:
+        host = _host_of(values[0]) if len(values) == 1 else None
+        if host is not None and host.lower() in self.allowed_hosts:
             await self.app(scope, receive, send)
             return
         await PlainTextResponse("Invalid host header", status_code=400)(scope, receive, send)

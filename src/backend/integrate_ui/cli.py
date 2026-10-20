@@ -1,6 +1,7 @@
 """Command line entry point: `integrate-ui serve [--host 127.0.0.1] [--port 8000]`."""
 
 import argparse
+import ipaddress
 import socket
 import sys
 
@@ -72,6 +73,33 @@ def _bind(host: str, port: int) -> socket.socket:
     return sock
 
 
+def _wildcard_local_url(host: str, port: int) -> str | None:
+    """Where this machine itself reaches a wildcard bind (`0.0.0.0`, `::`, empty), else `None`."""
+    if host == "":
+        return f"http://127.0.0.1:{port}"
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    if not address.is_unspecified:
+        return None
+    return f"http://[::1]:{port}" if address.version == 6 else f"http://127.0.0.1:{port}"
+
+
+def _bound_ip_host(host: str) -> str | None:
+    """The `Host` form of a specific, non-loopback IP literal `--host`; `None` for a name or a wildcard.
+
+    A browser sends an IP-literal `Host` only when the page's own address is that IP, so allowing it
+    cannot be used for DNS rebinding. A host *name* can be pointed anywhere, so it is never added.
+    """
+    try:
+        if ipaddress.ip_address(host).is_unspecified:
+            return None
+        return normalize_allowed_host(host)
+    except ValueError:  # not an IP literal (or one with a scope id, which has no Host form)
+        return None
+
+
 def _serve(host: str, port: int, extra_hosts: list[str]) -> int:
     try:
         sock = _bind(host, port)
@@ -83,14 +111,23 @@ def _serve(host: str, port: int, extra_hosts: list[str]) -> int:
         bound = sock.getsockname()[1]
         shown = f"[{host}]" if ":" in host else host
         names = allowed_hosts(extra_hosts)
-        if is_loopback(host) and shown not in names:  # e.g. --host 127.0.0.2
-            names.append(shown)
+        # e.g. 127.0.0.2 or 192.168.1.5: the URL printed below must answer
+        own = _bound_ip_host(host) or (shown if is_loopback(host) else None)
+        if own is not None and own.lower() not in names:
+            names.append(own.lower())
         # create the app before the "serving" line: a failing app never announces a server
         app = create_app(allowed_hosts=names)
         if not is_loopback(host):
+            local_url = _wildcard_local_url(host, bound)
+            advice = (
+                f"use it locally at {local_url}; LAN clients need --allowed-host <this machine's "
+                "IP or name>"
+                if local_url
+                else "use --allowed-host to name the host names you expect"
+            )
             print(
                 f"warning: serving on {host} exposes the UI and the API to the network without "
-                "authentication; use --allowed-host to name the host names you expect",
+                f"authentication; {advice}",
                 file=sys.stderr,
                 flush=True,
             )

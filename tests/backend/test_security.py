@@ -9,12 +9,14 @@ from fastapi.testclient import TestClient
 from integrate_ui.api.app import create_app
 from integrate_ui.api.security import (
     LOOPBACK_HOSTS,
+    AllowedHostMiddleware,
     JsonOnlyMutations,
     allowed_hosts,
     is_loopback,
     normalize_allowed_host,
 )
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 
 @pytest.fixture
@@ -180,6 +182,57 @@ def test_wildcard_is_never_taken_from_the_allow_list_helper():
         allowed_hosts(["*"])
 
 
+def test_create_app_normalizes_programmatic_allowed_hosts(tmp_path: Path):
+    app = create_app(web_dist=tmp_path, allowed_hosts=["::1", "Lab.Example", "192.168.1.5"])
+    client = TestClient(app)
+
+    for host in ["[::1]:9", "lab.example", "LAB.EXAMPLE:80", "192.168.1.5"]:
+        assert client.get("/api/health", headers={"host": host}).status_code == 200, host
+    assert client.get("/api/health", headers={"host": "localhost"}).status_code == 400
+
+
+@pytest.mark.parametrize(
+    "bad", [["lab.example:80"], ["*"], ["*.example"], ["http://x"], ["999.1.1.1"]]
+)
+def test_create_app_rejects_invalid_allowed_hosts_up_front(tmp_path: Path, bad: list[str]):
+    with pytest.raises(ValueError, match="allowed_hosts"):
+        create_app(web_dist=tmp_path, allowed_hosts=bad)
+
+
+def test_create_app_rejects_an_empty_allow_list_up_front(tmp_path: Path):
+    with pytest.raises(ValueError, match="allowed_hosts"):
+        create_app(web_dist=tmp_path, allowed_hosts=[])
+
+
+def test_host_middleware_is_standalone_and_uses_no_private_starlette_api():
+    from integrate_ui.api import security
+
+    assert not issubclass(AllowedHostMiddleware, TrustedHostMiddleware)
+    source = Path(security.__file__).read_text()
+    assert "starlette._utils" not in source
+    assert "trustedhost" not in source
+
+
+@pytest.mark.parametrize("hosts", [[], ["*"], ["localhost", "*.example"], ["a*"]])
+def test_host_middleware_refuses_an_empty_or_wildcard_list(hosts: list[str]):
+    async def noop(scope: object, receive: object, send: object) -> None: ...
+
+    with pytest.raises(ValueError):
+        AllowedHostMiddleware(noop, allowed_hosts=hosts)  # type: ignore[arg-type]
+
+
+def test_host_middleware_passes_lifespan_through_without_a_host():
+    seen: list[str] = []
+
+    async def inner(scope: dict[str, object], receive: object, send: object) -> None:
+        seen.append(str(scope["type"]))
+
+    middleware = AllowedHostMiddleware(inner, allowed_hosts=["localhost"])  # type: ignore[arg-type]
+    asyncio.run(middleware({"type": "lifespan"}, None, None))  # type: ignore[arg-type]
+
+    assert seen == ["lifespan"]
+
+
 # --- CORS ---------------------------------------------------------------------------------------
 
 
@@ -287,6 +340,9 @@ def test_allowed_hosts_defaults_to_loopback_and_appends_extras_once():
         ("::1", "[::1]"),
         ("[::1]", "[::1]"),
         ("fe80::1", "[fe80::1]"),
+        ("127.0.0.2", "127.0.0.2"),
+        ("a1.example", "a1.example"),
+        ("1a.2b", "1a.2b"),
     ],
 )
 def test_normalize_allowed_host_accepts_bare_names_and_ips(value: str, expected: str):
@@ -314,6 +370,15 @@ def test_normalize_allowed_host_accepts_bare_names_and_ips(value: str, expected:
         "lab.example.",
         "-bad.example",
         "a..b",
+        "999.1.1.1",  # all-numeric labels but not an IPv4 address
+        "1.2.3",
+        "01.2.3.4",
+        "1.2.3.4.5",
+        "256.256.256.256",
+        "123",
+        "\u212a.example",  # Kelvin sign: matches [a-z] under Unicode case folding
+        "\u017f.example",  # long s
+        "caf\u00e9.example",
     ],
 )
 def test_normalize_allowed_host_rejects_everything_else(value: str):

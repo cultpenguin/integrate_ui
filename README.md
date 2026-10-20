@@ -60,7 +60,10 @@ To check the backend alone, open http://127.0.0.1:8000/api/health.
 The server answers only to loopback host names (`127.0.0.1`, `localhost`, `[::1]`); a request with any other
 `Host` header gets `400`. Behind a proxy or on a lab machine, name the host you expect with
 `--allowed-host NAME` (repeatable; a bare host name or IP, no port). `--host` other than a loopback address
-exposes the UI and API to the network without authentication, and prints a warning. The API documentation is
+exposes the UI and API to the network without authentication, and prints a warning; `--host 0.0.0.0` is
+reached locally at `http://127.0.0.1:<port>`, and other machines need `--allowed-host` for the name or IP they
+use. A reverse proxy exposes the unauthenticated API just as a non-loopback `--host` does, and no warning is
+printed in that case; serving under a path prefix (`root_path`) is not supported. The API documentation is
 at http://127.0.0.1:8000/api/docs.
 
 ### Working on the UI (two terminals)

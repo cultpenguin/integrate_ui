@@ -155,15 +155,104 @@ WARNING = (
 )
 
 
-def test_non_loopback_host_warns_once_on_stderr_and_stdout_is_unchanged(
-    served, capsys: pytest.CaptureFixture[str]
-):
-    assert main(["serve", "--host", "0.0.0.0", "--port", "0"]) == 0
+@pytest.fixture
+def fake_bind(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Bind to loopback whatever `--host` says, so non-local addresses can be tested safely."""
 
-    ((_, sockets),) = served
+    def bind(host: str, port: int) -> socket.socket:
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        return sock
+
+    monkeypatch.setattr("integrate_ui.cli._bind", bind)
+
+
+def _answers(config: uvicorn.Config, host: str) -> int:
+    from fastapi.testclient import TestClient
+
+    return TestClient(config.app).get("/api/health", headers={"host": host}).status_code
+
+
+@pytest.mark.parametrize(
+    ("bind_host", "shown", "good_hosts", "bad_hosts"),
+    [
+        (
+            "192.168.1.5",
+            "192.168.1.5",
+            ["192.168.1.5", "192.168.1.5:9", "localhost"],
+            ["192.168.1.6"],
+        ),
+        ("2001:db8::1", "[2001:db8::1]", ["[2001:db8::1]", "[2001:db8::1]:9"], ["[2001:db8::2]"]),
+        ("2001:DB8::1", "[2001:DB8::1]", ["[2001:db8::1]:9"], ["evil.example"]),
+    ],
+)
+def test_specific_ip_host_is_reachable_at_its_printed_url(
+    bind_host: str,
+    shown: str,
+    good_hosts: list[str],
+    bad_hosts: list[str],
+    served,
+    fake_bind,
+    capsys: pytest.CaptureFixture[str],
+):
+    assert main(["serve", "--host", bind_host, "--port", "0"]) == 0
+
+    ((config, sockets),) = served
     captured = capsys.readouterr()
-    assert captured.err == WARNING.format(host="0.0.0.0")
-    assert captured.out == f"integrate-ui serving on http://0.0.0.0:{sockets[0][1]}\n"
+    assert captured.out == f"integrate-ui serving on http://{shown}:{sockets[0][1]}\n"
+    assert captured.err == WARNING.format(
+        host=bind_host
+    )  # still exactly the one, unchanged warning
+    for host in good_hosts:
+        assert _answers(config, host) == 200, host
+    for host in [*bad_hosts, "evil.example"]:
+        assert _answers(config, host) == 400, host
+
+
+@pytest.mark.parametrize(
+    ("bind_host", "local_url"),
+    [("0.0.0.0", "http://127.0.0.1:{port}"), ("::", "http://[::1]:{port}")],
+)
+def test_wildcard_bind_warns_once_with_the_local_url_and_the_lan_hint(
+    bind_host: str, local_url: str, served, fake_bind, capsys: pytest.CaptureFixture[str]
+):
+    assert main(["serve", "--host", bind_host, "--port", "0"]) == 0
+
+    ((config, sockets),) = served
+    port = sockets[0][1]
+    captured = capsys.readouterr()
+    assert (
+        captured.out
+        == f"integrate-ui serving on http://{'[::]' if ':' in bind_host else bind_host}:{port}\n"
+    )
+    lines = captured.err.splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith(f"warning: serving on {bind_host} exposes the UI and the API")
+    assert local_url.format(port=port) in lines[0]
+    assert "--allowed-host" in lines[0]
+    assert "this machine" in lines[0]
+    assert _answers(config, f"{bind_host}:{port}") == 400  # a wildcard is never an allowed Host
+    assert _answers(config, "192.168.1.5") == 400
+    assert _answers(config, "127.0.0.1") == 200
+
+
+def test_hostname_host_is_never_auto_allowed(served, fake_bind, capsys: pytest.CaptureFixture[str]):
+    assert main(["serve", "--host", "lab.example", "--port", "0"]) == 0
+
+    ((config, sockets),) = served
+    captured = capsys.readouterr()
+    assert captured.err == WARNING.format(host="lab.example")
+    assert captured.out == f"integrate-ui serving on http://lab.example:{sockets[0][1]}\n"
+    assert _answers(config, "lab.example") == 400
+    assert _answers(config, "localhost") == 200
+
+
+def test_allowed_host_still_adds_to_an_ip_host(served, fake_bind):
+    assert main(["serve", "--host", "192.168.1.5", "--allowed-host", "box", "--port", "0"]) == 0
+
+    ((config, _),) = served
+    assert _answers(config, "box") == 200
+    assert _answers(config, "192.168.1.5") == 200
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "::1", "127.0.0.2"])

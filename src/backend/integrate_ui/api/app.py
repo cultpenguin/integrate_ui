@@ -8,7 +8,11 @@ from fastapi import APIRouter, FastAPI
 from integrate_ui import __version__
 from integrate_ui.adapter.library import library_info
 from integrate_ui.api.schemas import HealthResponse, LibraryInfoModel
-from integrate_ui.api.security import AllowedHostMiddleware, JsonOnlyMutations
+from integrate_ui.api.security import (
+    AllowedHostMiddleware,
+    JsonOnlyMutations,
+    normalize_allowed_host,
+)
 from integrate_ui.api.security import allowed_hosts as default_allowed_hosts
 from integrate_ui.api.web_ui import find_web_dist, mount_web_ui
 
@@ -32,10 +36,24 @@ def health() -> HealthResponse:
     )
 
 
+def _checked_hosts(allowed_hosts: Sequence[str] | None) -> list[str]:
+    """`None` is loopback only; otherwise every entry in its `Host` form (`::1` becomes `[::1]`, case folded)."""
+    if allowed_hosts is None:
+        return default_allowed_hosts()
+    try:
+        hosts = [normalize_allowed_host(host) for host in allowed_hosts]
+    except ValueError as error:
+        raise ValueError(f"allowed_hosts: {error}") from None
+    if not hosts:
+        raise ValueError("allowed_hosts: the allow-list must not be empty")
+    return hosts
+
+
 def create_app(web_dist: Path | None = None, allowed_hosts: Sequence[str] | None = None) -> FastAPI:
     """Build the app. `web_dist` is the built UI directory; `None` looks for the bundled or repo build.
 
-    `allowed_hosts` are the `Host` names the server answers to; `None` means loopback only. No CORS
+    `allowed_hosts` are the `Host` names the server answers to (bare names or IPs, normalized and
+    validated here; `ValueError` otherwise); `None` means loopback only. No CORS
     middleware is installed on purpose: the UI is same-origin, so cross-origin callers get nothing.
     Mutating `/api` requests must be `application/json` (see `JsonOnlyMutations`).
     The API docs live under `/api` so that every other path belongs to the web app.
@@ -50,10 +68,7 @@ def create_app(web_dist: Path | None = None, allowed_hosts: Sequence[str] | None
     )
     # `add_middleware` puts the newest outermost: the JSON check is added first so the host check runs first.
     app.add_middleware(JsonOnlyMutations)
-    app.add_middleware(
-        AllowedHostMiddleware,
-        allowed_hosts=default_allowed_hosts() if allowed_hosts is None else list(allowed_hosts),
-    )
+    app.add_middleware(AllowedHostMiddleware, allowed_hosts=_checked_hosts(allowed_hosts))
     app.include_router(router)
     mount_web_ui(app, web_dist if web_dist is not None else find_web_dist())
     return app
