@@ -65,9 +65,11 @@ integrate-ui serving on http://127.0.0.1:8000
 integrate-ui open: http://127.0.0.1:8000/#token=<token>
 ```
 
-The token is in the URL fragment, which the browser never sends to the server. The token is kept in memory
-only and changes with every launch. The web page does not send it yet (that is the next change), so for now
-the page only shows an error; to use the API directly:
+The token is in the URL fragment, which the browser never sends to the server. The server keeps it in memory
+only and it changes with every launch. The page reads it from the link, keeps it in `sessionStorage` (this tab
+only, gone when the tab closes), removes it from the address bar and sends it with every API call, so reloading
+the page works. Opening the bare address (or a new tab or browser) shows "Open the link printed by
+`integrate-ui serve`". To use the API directly:
 
 ```bash
 curl -H "Authorization: Bearer <token>" http://127.0.0.1:8000/api/health
@@ -102,8 +104,17 @@ npm --prefix src/web run dev     # terminal 2: web UI, prints its address (norma
 ```
 
 Open the address printed by terminal 2. The dev server forwards `/api` requests to the backend, so both
-terminals must be running. The dev server does not add the launch token yet (the next change wires it to the same
-`INTEGRATE_UI_TOKEN` variable), so until then API calls from the dev page get `401`.
+terminals must be running. The backend needs the launch token, so give both terminals the same throwaway value
+(16 to 128 characters from `A-Z a-z 0-9 . _ ~ -`):
+
+```bash
+INTEGRATE_UI_TOKEN=dev-token-0123456789 uv run integrate-ui serve        # terminal 1
+INTEGRATE_UI_TOKEN=dev-token-0123456789 npm --prefix src/web run dev     # terminal 2
+```
+
+The dev server's proxy adds `Authorization: Bearer <token>` to every `/api` request from that variable, so the
+dev page needs no `#token=` link. Without the variable on terminal 2 the dev page shows "Open the link printed by
+`integrate-ui serve`". A value outside the allowed form stops the dev server at start without printing it.
 
 ### End users
 

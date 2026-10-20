@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { api } from "./api/client";
+import { getAuthState, subscribeAuth } from "./api/token";
 import type { components } from "./api/generated/schema";
 import "./styles/tokens.css";
 import "./styles/app.css";
@@ -24,6 +25,7 @@ function LibraryStatus({ library }: { library: Health["library"] }) {
 
 export default function App() {
   const [state, setState] = useState<State>({ phase: "loading" });
+  const auth = useSyncExternalStore(subscribeAuth, getAuthState);
 
   useEffect(() => {
     let active = true;
@@ -43,11 +45,16 @@ export default function App() {
   return (
     <main className="app">
       <h1 className="app-title">INTEGRATE UI</h1>
-      {state.phase === "loading" && <p className="app-status">Connecting to the backend...</p>}
-      {state.phase === "failed" && (
+      {auth === "unauthorised" && (
+        <p className="app-status app-status--unavailable">
+          Open the link printed by <code>integrate-ui serve</code>
+        </p>
+      )}
+      {auth !== "unauthorised" && state.phase === "loading" && <p className="app-status">Connecting to the backend...</p>}
+      {auth !== "unauthorised" && state.phase === "failed" && (
         <p className="app-status app-status--unavailable">Backend unavailable</p>
       )}
-      {state.phase === "ready" && <LibraryStatus library={state.health.library} />}
+      {auth !== "unauthorised" && state.phase === "ready" && <LibraryStatus library={state.health.library} />}
     </main>
   );
 }

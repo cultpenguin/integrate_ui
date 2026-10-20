@@ -1,6 +1,9 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { clearToken, resetAuthState, storeToken } from "./api/token";
+
+const TOKEN = "app-test-token-0123456789";
 
 function mockHealth(body: unknown, status = 200) {
   const fetchMock = vi.fn(
@@ -23,6 +26,16 @@ const library = {
 };
 
 describe("App", () => {
+  beforeEach(() => {
+    resetAuthState();
+    storeToken(TOKEN);
+  });
+
+  afterEach(() => {
+    clearToken();
+    resetAuthState();
+  });
+
   it("renders the library version", async () => {
     const fetchMock = mockHealth({ status: "ok", app_version: "0.0.0", library });
 
@@ -66,5 +79,37 @@ describe("App", () => {
     render(<App />);
 
     expect(await screen.findByText(/backend unavailable/i)).toBeTruthy();
+  });
+
+  it("asks to open the printed link on a 401 and never renders the token", async () => {
+    mockHealth({ detail: "missing or invalid token" }, 401);
+
+    const { container } = render(<App />);
+
+    expect(await screen.findByText(/open the link printed by/i)).toBeTruthy();
+    expect(container.querySelector("code")?.textContent).toBe("integrate-ui serve");
+    expect(screen.queryByText(/backend unavailable/i)).toBeNull();
+    expect(container.innerHTML).not.toContain(TOKEN);
+  });
+
+  it("asks to open the printed link when no token exists and the backend refuses", async () => {
+    clearToken();
+    const fetchMock = mockHealth({ detail: "missing or invalid token" }, 401);
+
+    const { container } = render(<App />);
+
+    expect(await screen.findByText(/open the link printed by/i)).toBeTruthy();
+    const request = fetchMock.mock.calls[0]?.[0];
+    expect(request?.headers.has("authorization")).toBe(false);
+    expect(container.innerHTML).not.toContain(TOKEN);
+  });
+
+  it("does not render the token when the page is ready", async () => {
+    mockHealth({ status: "ok", app_version: "0.0.0", library });
+
+    const { container } = render(<App />);
+
+    await screen.findByText("integrate 1.0.0");
+    expect(container.innerHTML).not.toContain(TOKEN);
   });
 });
