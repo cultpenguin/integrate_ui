@@ -39,22 +39,20 @@ function FileRow({
   const name = safeText(file.name);
   return (
     <li className="entry">
-      <span className="entry-main">
-        {file.error === null ? (
-          <button
-            type="button"
-            className="link-button"
-            aria-current={selected ? "true" : undefined}
-            onClick={() => onSelectFile(file.path)}
-          >
-            {name}
-          </button>
-        ) : (
-          <span className="entry-name">{name}</span>
-        )}
-        <span className="entry-folder">{folder === "" ? "(project root)" : safeText(folder)}</span>
-      </span>
+      {file.error === null ? (
+        <button
+          type="button"
+          className="link-button"
+          aria-current={selected ? "true" : undefined}
+          onClick={() => onSelectFile(file.path)}
+        >
+          {name}
+        </button>
+      ) : (
+        <span className="entry-name">{name}</span>
+      )}
       <span className="entry-meta">
+        <span>{folder === "" ? "(project root)" : safeText(folder)}</span>
         {file.error !== null && <span>{file.error}</span>}
         <span>{formatSize(file.size)}</span>
         <span>{formatModified(file.modified)}</span>
@@ -111,6 +109,7 @@ export default function H5Browser({ scan, status, error, selectedFile, onSelectF
 
   return (
     <section className="file-browser" aria-label="HDF5 files">
+      <div className="file-browser-head">
       <div className="file-browser-bar">
         <h2 className="project-heading">HDF5 files</h2>
         <button type="button" className="button" disabled={status === "loading"} onClick={onRescan}>
@@ -130,6 +129,7 @@ export default function H5Browser({ scan, status, error, selectedFile, onSelectF
           />
         </div>
       )}
+      </div>
       {status === "loading" && (
         <p role="status" className="app-status">
           Scanning the folder for HDF5 files... (the first scan can take a few seconds)

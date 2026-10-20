@@ -1,11 +1,16 @@
 import H5Browser from "./H5Browser";
+import FigureSection from "./FigureSection";
 import H5Inspector from "./H5Inspector";
 import OpenProjectForm from "./OpenProjectForm";
 import { safeText } from "./format";
+import { useFigure } from "./useFigure";
 import { useProject } from "./useProject";
 
 export default function ProjectView() {
   const p = useProject();
+  const figure = useFigure(p.selectedFile);
+  const fileName = p.selectedFile === null ? "" : (p.selectedFile.split("/").pop() ?? p.selectedFile);
+  const figureSection = <FigureSection figure={figure} fileName={fileName} />;
 
   return (
     <section className="project" aria-label="Project">
@@ -50,6 +55,7 @@ export default function ProjectView() {
             />
             {p.selectedFile !== null && (
               <section className="inspection" aria-label="Selected file">
+                {p.inspection === null && figureSection}
                 {p.inspectionStatus === "loading" && (
                   <p role="status" className="app-status">
                     Reading {safeText(p.selectedFile)}... (the first read can take a few seconds)
@@ -60,7 +66,9 @@ export default function ProjectView() {
                     {p.inspectionError}
                   </p>
                 )}
-                {p.inspection !== null && <H5Inspector inspection={p.inspection} />}
+                {p.inspection !== null && (
+                  <H5Inspector inspection={p.inspection} figure={figureSection} detailsOpen={figure.status === "error"} />
+                )}
               </section>
             )}
           </div>

@@ -97,7 +97,15 @@ function numberOrDash(value: number | null): string {
   return value === null ? "-" : String(value);
 }
 
-export default function H5Inspector({ inspection }: { inspection: H5Inspection }) {
+interface Props {
+  inspection: H5Inspection;
+  /** The figure section, shown above the details. */
+  figure?: ReactNode;
+  /** Whether "File details" starts open (the figure is the first thing to look at when there is one). */
+  detailsOpen?: boolean;
+}
+
+export default function H5Inspector({ inspection, figure = null, detailsOpen = true }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus();
@@ -115,6 +123,9 @@ export default function H5Inspector({ inspection }: { inspection: H5Inspection }
         <span className={`badge ${KIND_CLASS[inspection.file_type]}`}>{inspection.file_type}</span>
         <span>{formatSize(inspection.size_bytes)}</span>
       </p>
+      {figure}
+      <details className="file-details" open={detailsOpen}>
+        <summary>File details</summary>
       {sourceRows.length > 0 && (
         <details className="inspection-source">
           <summary>Where this information comes from</summary>
@@ -189,6 +200,7 @@ export default function H5Inspector({ inspection }: { inspection: H5Inspection }
           <CutNote shown={Math.min(models.length, MAX_ROWS)} total={models.length} />
         </Section>
       )}
+      </details>
     </article>
   );
 }

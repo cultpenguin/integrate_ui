@@ -84,7 +84,7 @@ body {
 
 @media (min-width: 56rem) {
   .project-body {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
     align-items: start;
   }
 }
@@ -186,11 +186,8 @@ input:focus-visible {
 }
 
 .entry {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-2);
+  display: grid;
+  gap: var(--space-1);
   padding: var(--space-1) 0;
   border-bottom: 1px solid var(--color-border);
 }
@@ -335,13 +332,55 @@ input:focus-visible {
   border-left-color: var(--color-kind-forward);
 }
 
-.entry-main {
-  display: grid;
-  min-width: 0;
+
+/* Long scan lists scroll inside their panel; the title row and the filter stay visible. */
+
+.file-browser {
+  max-height: 80vh;
+  overflow-y: auto;
+  align-content: start;
 }
 
-.entry-folder {
-  color: var(--color-text-muted);
-  font-size: var(--size-text-sm);
-  overflow-wrap: anywhere;
+.file-browser-head {
+  position: sticky;
+  top: calc(var(--space-4) * -1);
+  z-index: 1;
+  display: grid;
+  gap: var(--space-3);
+  margin: calc(var(--space-4) * -1) calc(var(--space-4) * -1) 0;
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+/* Library figure and file details */
+
+.figure {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.figure-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+}
+
+.figure-section {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.file-details > summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.file-details {
+  display: grid;
+  gap: var(--space-3);
 }

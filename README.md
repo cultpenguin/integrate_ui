@@ -62,8 +62,9 @@ only. The optional `PROJECT_DIR` is resolved against the current directory; if i
 opens: there is nothing to create and nothing is written to your folder when you open it. The UI scans the folder (and
 its subfolders) once for HDF5 files and lists them under PRIOR, DATA, POSTERIOR, FORWARD and "Unknown / unreadable"
 (a group with no files is not shown), each with its folder, size and date; **Rescan** scans again and the filter box
-narrows the list by name. Click a file to see its type, size, attributes, datasets with shape and type, and the PRIOR
-model parameters. This is all the UI does so far: no editing, no plots, no jobs. No Node.js is needed to use it, only to
+narrows the list by name. Click a file to see the INTEGRATE library's own figure for it (PRIOR, DATA and POSTERIOR files; rendered by the
+library in a separate process, a few seconds the first time, with the exact library call as the caption) and, under
+"File details", its type, size, attributes, datasets with shape and type, and the PRIOR model parameters. This is all the UI does so far: no editing, no plot options, no jobs. No Node.js is needed to use it, only to
 build it from a source checkout.
 
 **No login.** The UI is a local, single-user tool: the API has no authentication, and the protection is that the

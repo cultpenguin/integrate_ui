@@ -26,8 +26,16 @@ describe("statusMessage (R67)", () => {
     expect(statusMessage("h5", 503)).toBe("The INTEGRATE library is not available");
   });
 
+  it("maps the statuses of the library figure", () => {
+    expect(statusMessage("figure", 409)).toBe("The figure could not be rendered (missing or incompatible files)");
+    expect(statusMessage("figure", 415)).toBe("No figure for this file type");
+    expect(statusMessage("figure", 504)).toBe("Rendering took too long");
+    expect(statusMessage("figure", 503)).toBe("The INTEGRATE library is not available");
+    expect(statusMessage("figure", 500)).toBe("The backend reported an error");
+  });
+
   it("maps a network failure to Backend unavailable", () => {
-    for (const kind of ["open", "project", "scan", "h5", "close"] as const) {
+    for (const kind of ["open", "project", "scan", "h5", "figure", "close"] as const) {
       expect(statusMessage(kind, null)).toBe("Backend unavailable");
     }
   });

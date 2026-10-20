@@ -43,7 +43,17 @@ export function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 
-export function stubBackend(routes: Record<string, Handler>) {
+export const FIGURE_CALL = "integrate_plot.plot_prior_stats(f_prior_h5, hardcopy=False)";
+
+export function pngResponse(call: string | null = FIGURE_CALL): Response {
+  const headers: Record<string, string> = { "content-type": "image/png" };
+  if (call !== null) headers["X-Library-Call"] = call;
+  return new Response(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), { status: 200, headers });
+}
+
+export function stubBackend(overrides: Record<string, Handler>) {
+  // Tests that do not look at the figure get a successful one.
+  const routes: Record<string, Handler> = { "GET /api/project/figure": () => pngResponse(), ...overrides };
   const calls: Recorded[] = [];
   const fetchMock = vi.fn(async (request: Request) => {
     const url = new URL(request.url);
