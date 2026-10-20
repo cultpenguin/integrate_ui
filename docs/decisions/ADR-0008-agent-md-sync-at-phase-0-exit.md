@@ -1,16 +1,16 @@
 # ADR-0008: Sync AGENT.md with the ownership file and the real commands at Phase 0 exit
 
-NEEDS OWNER APPROVAL. Nothing in this ADR has been applied: AGENT.md, `.github/agent-ownership.yml`,
-`tools/check_ownership.py`, `tests/tools/test_agents.py` and the ownership wording of `.claude/agents/*.md` are
-unchanged. AGENT.md section 9 says a change to AGENT.md or the architecture needs an ADR, and the owner decides.
-Drafted by the Phase 0 final-review fix pass (2026-10-19).
+Accepted 2026-10-20: the owner approved this ADR as written, and the change list in (d) was applied in the commit
+`chore: apply ADR-0008 (AGENT.md/ownership sync)` (see "Applied" under (d)). Everything below, up to "Decision",
+describes the state before that commit (HEAD `8364179`). AGENT.md section 9 says a change to AGENT.md or the
+architecture needs an ADR, and the owner decides. Drafted by the Phase 0 final-review fix pass (2026-10-19).
 
 ## Context
 
 At Phase 0 exit three documents describe who may write what, and they disagree; AGENT.md section 8 also lists
 commands that do not work today; and AGENT.md rule 3 has exemptions that exist in code but not in the text. The
 first Phase 1 dispatch of `core-dev` would break its own instructions (it must regenerate files under `src/web`
-that its own agent file forbids touching). Phase 1 must not start before this is decided.
+that its own agent file forbids touching). Phase 1 was not to start before this was decided; it is decided now.
 
 Facts checked against the files at HEAD (all read directly; "verified" means by reading or running, nothing
 here is taken from memory):
@@ -59,8 +59,8 @@ and everything under `spikes/` (throwaway, not product code).
 
 ## Decision
 
-Proposed. If the owner approves, apply the following. Replacement text is exact; "was" blocks are for the diff
-reader.
+Approved as written by the owner on 2026-10-20 and applied. Replacement text is exact; "was" blocks are for the
+diff reader.
 
 ### (a) AGENT.md section 4: ownership table made consistent with the yml and with Phase 1
 
@@ -149,7 +149,8 @@ branch and say so in the commit):
    "Must not" sections must equal the new section 4 cells character for character (the `orchestrator` has no
    agent file).
 4. `tests/tools/test_agents.py`: no change is needed for the verbatim test (it reads the table); add the check
-   below. `tests/tools/test_check_ownership.py` may need cases for the new `!` ordering (unverified).
+   below. `tests/tools/test_check_ownership.py` may need cases for the new `!` ordering (unverified; verified when
+   applying: the existing table of cases did not cover the new `!` entries, so cases were added, see "Applied").
 5. `docs/decisions/ADR-0003-agent-definitions.md`: add a pointer that ADR-0008 resolved the R27 divergence;
    `docs/STATUS.md` and `docs/ROADMAP.md`: remove the "owner decisions pending" item and the R27 ROADMAP bullet.
 
@@ -164,6 +165,27 @@ Acceptance check (to run after the change):
   `src/web/openapi.json` exits 0, and the same on `agent/web-dev/probe` exits 1.
 - `uv run python tools/gen_api.py --check` and `gen_design.py --check` still pass; `npm --prefix src/web test`
   still runs the co-located tests.
+
+Applied (2026-10-20, one commit `chore: apply ADR-0008 (AGENT.md/ownership sync)`; the commit is local until the
+owner pushes it):
+
+- (d)1 done: `AGENT.md` sections 3 (rule 3), 4 and 8 carry the exact text of (a), (b) and (c); nothing else in
+  `AGENT.md` changed.
+- (d)2 done: `.github/agent-ownership.yml` has the listed pattern changes. In `core-dev` the `!` entries now stand
+  after all positive patterns (the order is last-match-wins, and no positive pattern matches the negated paths).
+  Every tracked file is still owned by at least one role, and no previously allowed tracked file became orphaned
+  (compared old against new yml for all tracked files).
+- (d)3 done: the Owns and Must-not sections of the `core-dev`, `web-dev`, `ux-architect`, `parity-scout` and `qa`
+  agent files equal the new section 4 cells (guarded by the existing verbatim test).
+- (d)4 done: `tests/tools/test_agents.py::test_owns_cell_and_ownership_yml_cannot_drift` was added
+  (one case per role, all 10 roles; a backticked token in an Owns cell counts as a path unless it is a role name); it was checked to fail on
+  three deliberately broken copies (extra yml pattern, removed yml pattern, Owns cell naming an uncovered path).
+  `tests/tools/test_check_ownership.py` got 22 new cases in `test_real_rules_encode_the_role_table`, among them
+  `qa` on `.github/agent-ownership.yml` (denied: the `!` must stay after `.github/**`; checked to fail when the
+  order is swapped).
+- (d)5 done: ADR-0003 pointer, `docs/STATUS.md` and `docs/ROADMAP.md` updated.
+- The `qa` suite directory names and the location of the e2e runner configuration are still not decided (as noted
+  in (a)); the three `tests/<suite>/` names are only ownership patterns until a suite exists.
 
 ## Consequences
 
@@ -181,4 +203,4 @@ Acceptance check (to run after the change):
 
 ## Status
 
-Proposed, 2026-10-19. NEEDS OWNER APPROVAL before the first Phase 1 dispatch.
+Accepted, 2026-10-20 (owner approved as written). Proposed 2026-10-19.

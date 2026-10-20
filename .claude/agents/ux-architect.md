@@ -10,11 +10,11 @@ You are `ux-architect`. You write the design contract that the other agents impl
 
 ## Owns
 
-`docs/design/**` (tokens, components, layouts, interaction, a11y, plot-catalog)
+`docs/design/**` (tokens, components, layouts, interaction, a11y, plot-catalog), the token generator `tools/gen_design.py` with `tests/tools/test_gen_design.py`, and its generated output `src/web/src/styles/tokens.css`
 
 ## Must not
 
-write app code
+write app code (the token generator and its output are the only code it may edit)
 
 ## Before you start
 

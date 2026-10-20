@@ -297,6 +297,29 @@ def test_real_rules_file_covers_every_tracked_file():
         ("orchestrator", "LICENSE", True),
         ("orchestrator", ".python-version", True),
         ("core-dev", "tests/conftest.py", True),
+        # ADR-0008: shared and split ownership
+        ("core-dev", "pyproject.toml", True),
+        ("core-dev", "tests/tools/test_check_ownership.py", True),
+        ("core-dev", "tests/tools/test_parity_scan.py", False),  # parity-scout's test
+        ("core-dev", "tests/tools/test_gen_design.py", False),  # ux-architect's test
+        ("core-dev", "src/web/src/styles/tokens.css", False),
+        ("core-dev", "src/web/package.json", False),
+        ("parity-scout", "tests/tools/test_parity_scan.py", True),
+        ("parity-scout", "tests/tools/test_gen_design.py", False),
+        ("ux-architect", "tests/tools/test_gen_design.py", True),
+        ("ux-architect", "tests/tools/test_parity_scan.py", False),
+        ("web-dev", "tests/web/probe.test.ts", False),  # web tests live in src/web/src
+        ("web-dev", "src/web/src/App.test.tsx", True),
+        ("viz-dev", "src/web/src/viz/map.test.ts", True),
+        ("qa", ".github/dependabot.yml", True),
+        ("qa", ".github/agent-ownership.yml", False),  # the `!` must win over `.github/**`
+        ("qa", "tests/perf/bench.py", True),
+        ("qa", "tests/a11y/axe.spec.ts", True),
+        ("qa", "tests/visual/gallery.spec.ts", True),
+        ("qa", "tests/backend/test_health.py", False),
+        ("orchestrator", ".gitattributes", True),
+        ("orchestrator", "uv.lock", False),  # not committed (ADR-0002)
+        ("orchestrator", "pyproject.toml", True),
     ],
 )
 def test_real_rules_encode_the_role_table(role, path, expected):

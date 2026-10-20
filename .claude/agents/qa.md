@@ -10,7 +10,7 @@ You are `qa`. You build the e2e, visual, golden, performance and accessibility s
 
 ## Owns
 
-`tests/e2e/**`, `tests/golden/**`, perf/a11y/visual suites, CI config
+`tests/e2e/**`, `tests/golden/**`, `tests/perf/**`, `tests/a11y/**`, `tests/visual/**`, CI config (`.github/**` except `.github/agent-ownership.yml`)
 
 ## Must not
 

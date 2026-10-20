@@ -16,33 +16,37 @@ roles:
     - .claude/**
     - .github/agent-ownership.yml
     - pyproject.toml
-    - uv.lock
     - .gitignore
+    - .gitattributes
     - spikes/**
   ux-architect:
     - docs/design/**
     - tools/gen_design.py
+    - tests/tools/test_gen_design.py
     - src/web/src/styles/tokens.css
   parity-scout:
     - docs/parity/**
     - tools/parity_scan.py
+    - tests/tools/test_parity_scan.py
   core-dev:
-    - tools/**
-    - "!tools/parity_scan.py"
-    - "!tools/gen_design.py"
     - src/backend/**
+    - tools/**
     - tests/*.py
     - tests/backend/**
     - tests/tools/**
+    - pyproject.toml
     - src/web/src/api/generated/**
     - src/web/openapi.json
+    - "!tools/parity_scan.py"
+    - "!tools/gen_design.py"
+    - "!tests/tools/test_parity_scan.py"
+    - "!tests/tools/test_gen_design.py"
   web-dev:
     - src/web/**
     - "!src/web/src/viz/**"
     - "!src/web/src/api/generated/**"
     - "!src/web/openapi.json"
     - "!src/web/src/styles/tokens.css"
-    - tests/web/**
   viz-dev:
     - src/web/src/viz/**
   desktop-dev:
@@ -50,7 +54,11 @@ roles:
   qa:
     - tests/e2e/**
     - tests/golden/**
-    - .github/workflows/**
+    - tests/perf/**
+    - tests/a11y/**
+    - tests/visual/**
+    - .github/**
+    - "!.github/agent-ownership.yml"
   reviewer: []
   docs-writer:
     - README.md

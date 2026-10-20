@@ -105,7 +105,12 @@ Update 2026-10-19 (final whole-branch review, M3 and precision of the R27 list a
   (the one green CI run was a push).
 - The R27 list above is imprecise. The exact list of mismatches between AGENT.md section 4, the
   agent files and `.github/agent-ownership.yml` is in
-  [ADR-0008](ADR-0008-agent-md-sync-at-phase-0-exit.md) (Proposed).
+  [ADR-0008](ADR-0008-agent-md-sync-at-phase-0-exit.md) (Proposed at the time of this update).
+
+Update 2026-10-20: [ADR-0008](ADR-0008-agent-md-sync-at-phase-0-exit.md) was accepted by the owner as written and
+applied. It resolved the R27 divergence: AGENT.md section 4, `.github/agent-ownership.yml` and the agent files now
+agree, and `tests/tools/test_agents.py` fails if the Owns cell and the yml drift apart again. The R27 text above
+describes the state before that change.
 
 ## Status
 

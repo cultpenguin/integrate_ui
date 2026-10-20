@@ -10,11 +10,11 @@ You are `core-dev`, the Python agent. You build the backend in `src/backend/` (p
 
 ## Owns
 
-`src/backend/**`, `tools/`, `tests/backend/`
+`src/backend/**`, `tools/**` except `tools/parity_scan.py` and `tools/gen_design.py`, `tests/*.py`, `tests/backend/**`, `tests/tools/**` except the two script tests above, `pyproject.toml` (backend dependencies and packaging, co-owned with the orchestrator), and the generated contract files `src/web/openapi.json` and `src/web/src/api/generated/**`
 
 ## Must not
 
-touch `src/web` or `src/desktop`
+touch `src/desktop`, or anything else under `src/web`
 
 ## Before you start
 

@@ -12,7 +12,7 @@ import yaml
 from test_check_ownership import agent_md_roles  # the one parser for the section 4 role names
 
 from tools import parity_scan
-from tools.check_ownership import load_rules
+from tools.check_ownership import is_allowed, load_rules
 
 REPO = Path(__file__).resolve().parents[2]
 AGENTS_DIR = REPO / ".claude" / "agents"
@@ -203,6 +203,29 @@ def test_owns_and_must_not_match_agent_md_verbatim(role):
     owns, must_not = role_table()[role]
     assert parsed["Owns"] == owns
     assert parsed["Must not"] == must_not
+
+
+def owns_paths(role: str) -> list[str]:
+    """Backticked tokens of the AGENT.md Owns cell that are paths: every one except role names
+    (for example `core-dev` in "co-owned with `core-dev`")."""
+    owns = role_table()[role][0]
+    return [token for token in re.findall(r"`([^`]+)`", owns) if token not in role_table()]
+
+
+@pytest.mark.parametrize("role", sorted(role_table()))
+def test_owns_cell_and_ownership_yml_cannot_drift(role):
+    # AGENT.md section 4 (Owns) and .github/agent-ownership.yml are two copies of one fact (ADR-0008).
+    patterns = load_rules(RULES_FILE)[role]
+    positive = [pattern for pattern in patterns if not pattern.startswith("!")]
+    named = owns_paths(role)
+    assert len(named) == len(set(named)), f"{role}: a path is named twice in the Owns cell"
+    # Every path named in the cell is covered by a pattern of the role. Exceptions named in the
+    # cell ("except `tools/parity_scan.py`") match the broad pattern they are carved out of.
+    uncovered = [path for path in named if not is_allowed(role, path, {role: positive})]
+    assert not uncovered, f"{role}: in the Owns cell but matched by no yml pattern: {uncovered}"
+    # Every positive pattern of the role is named in the cell.
+    unnamed = [pattern for pattern in positive if pattern not in named]
+    assert not unnamed, f"{role}: in the yml but not named in the Owns cell: {unnamed}"
 
 
 @pytest.mark.parametrize("role", ROLES)

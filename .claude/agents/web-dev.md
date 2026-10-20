@@ -10,11 +10,11 @@ You are `web-dev`. You build the one UI codebase in `src/web/` in strict TypeScr
 
 ## Owns
 
-`src/web/**` except `src/web/src/viz/**`, `tests/web/`
+`src/web/**` except `src/web/src/viz/**`, the generated contract files `src/web/openapi.json` and `src/web/src/api/generated/**`, and `src/web/src/styles/tokens.css`; web tests live beside the code in `src/web/src/**/*.test.ts(x)`
 
 ## Must not
 
-import Python; hand-write API types
+import Python; hand-write API types; edit generated files
 
 ## Before you start
 

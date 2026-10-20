@@ -44,6 +44,9 @@ interaction; hidden state not recorded in the project.
    *already-computed arrays* (no new science). Every Tier-2 view has a golden test against the Tier-1 figure (same
    arrays, same colormap/clim logic).
 3. **One boundary.** Only `src/backend/integrate_ui/adapter/` (and worker entry points) imports `integrate`.
+   Exempt, by name: `tools/parity_scan.py` (it must load the library to snapshot its public API),
+   `tests/backend/test_package.py` (asserts the installed library version) and everything under `spikes/`
+   (throwaway, not product code). `tools/check_boundaries.py` scans `src/` only.
 4. **Contract-first.** `ModuleSpec` → JSON Schema → OpenAPI → generated TS client/types. UI code never hand-writes API
    types; core-dev merges contract changes before UI work depends on them.
 5. **Schema-driven forms** for module parameters; custom components only for genuinely interactive pieces.
@@ -65,14 +68,14 @@ Each agent edits only its paths; cross-boundary needs go through an issue/handof
 
 | Agent | Owns (write) | Must NOT |
 |-------|--------------|----------|
-| `orchestrator` (main session) | `docs/ROADMAP.md`, `docs/decisions/`, triage, merges | write feature code |
-| `ux-architect` | `docs/design/**` (tokens, components, layouts, interaction, a11y, plot-catalog) | write app code |
-| `parity-scout` | `docs/parity/**`, `tools/parity_scan.py`, issues | edit code; edit upstream (drafts issues only) |
-| `core-dev` — *the Python agent* | `src/backend/**`, `tools/`, `tests/backend/` | touch `src/web` or `src/desktop` |
-| `web-dev` | `src/web/**` except `src/web/src/viz/**`, `tests/web/` | import Python; hand-write API types |
+| `orchestrator` (main session) | `docs/ROADMAP.md`, `docs/STATUS.md`, `docs/PLAN.md`, `docs/decisions/**`, `docs/superpowers/**`, `AGENT.md`, `CLAUDE.md`, `.claude/**`, `.github/agent-ownership.yml`, `pyproject.toml` (co-owned with `core-dev`), `.gitignore`, `.gitattributes`, `.python-version`, `LICENSE`, `spikes/**`, triage, merges | write feature code |
+| `ux-architect` | `docs/design/**` (tokens, components, layouts, interaction, a11y, plot-catalog), the token generator `tools/gen_design.py` with `tests/tools/test_gen_design.py`, and its generated output `src/web/src/styles/tokens.css` | write app code (the token generator and its output are the only code it may edit) |
+| `parity-scout` | `docs/parity/**`, `tools/parity_scan.py` with `tests/tools/test_parity_scan.py`, issues | edit other code; edit upstream (drafts issues only) |
+| `core-dev` — *the Python agent* | `src/backend/**`, `tools/**` except `tools/parity_scan.py` and `tools/gen_design.py`, `tests/*.py`, `tests/backend/**`, `tests/tools/**` except the two script tests above, `pyproject.toml` (backend dependencies and packaging, co-owned with the orchestrator), and the generated contract files `src/web/openapi.json` and `src/web/src/api/generated/**` | touch `src/desktop`, or anything else under `src/web` |
+| `web-dev` | `src/web/**` except `src/web/src/viz/**`, the generated contract files `src/web/openapi.json` and `src/web/src/api/generated/**`, and `src/web/src/styles/tokens.css`; web tests live beside the code in `src/web/src/**/*.test.ts(x)` | import Python; hand-write API types; edit generated files |
 | `viz-dev` | `src/web/src/viz/**` (linked views, WebGL/Canvas, Tier-2 renderers, perf) | add science; own selection store design (ux-architect specifies) |
 | `desktop-dev` | `src/desktop/**` (shell, sidecar, packaging, installers, native integration) | fork UI behavior from web |
-| `qa` | `tests/e2e/**`, `tests/golden/**`, perf/a11y/visual suites, CI config | fix product code (files bugs) |
+| `qa` | `tests/e2e/**`, `tests/golden/**`, `tests/perf/**`, `tests/a11y/**`, `tests/visual/**`, CI config (`.github/**` except `.github/agent-ownership.yml`) | fix product code (files bugs) |
 | `reviewer` | nothing (comments only) | edit code |
 | `docs-writer` | `README.md`, `docs/user/**` | change behavior |
 
@@ -108,14 +111,16 @@ scripts, CLI entry points) → diff vs `docs/parity/api_snapshot.json`. Ledger `
 Because the library is `**kwargs`-heavy, the scout also mines docstrings/examples and drafts upstream requests (option registry,
 array accessors, cancel hooks).
 
-## 8. Commands (to be created in Phase 0)
+## 8. Commands (state at Phase 0 exit; lines marked "later" do not work yet)
 
 ```bash
-uv sync                               # Python >= 3.11 env
-uv run integrate-ui serve             # backend + built web app
+uv sync                               # Python >= 3.11 env; needs the sibling checkout ../integrate_module (README)
+uv run integrate-ui serve             # backend API only; later (Phase 1): also serves the built web app
 npm --prefix src/web run dev          # web dev server (proxy to backend)
-uv run pytest ; npm --prefix src/web run test ; npm --prefix src/web run e2e
-uv run python tools/parity_scan.py
+uv run ruff check . && uv run ruff format --check . && uv run pytest -W error   # as CI runs them
+npm --prefix src/web run typecheck ; npm --prefix src/web run test
+# later (Phase 3): npm --prefix src/web run e2e      (no such script yet)
+uv run python tools/parity_scan.py diff --against docs/parity/api_snapshot.json   # exit 0 none, 1 changes, 2 failure
 ```
 
 ## 9. Conventions

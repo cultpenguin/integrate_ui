@@ -1,9 +1,9 @@
 # ROADMAP
 
 Owner: orchestrator (AGENT.md section 4). Source of the phases: [`PLAN.md`](PLAN.md) section 10. Current state and
-pending owner decisions: [`STATUS.md`](STATUS.md). Last updated 2026-10-19 (Phase 0 exit).
+pending owner decisions: [`STATUS.md`](STATUS.md). Last updated 2026-10-20 (ADR-0008 accepted and applied).
 
-Read this before relying on an ADR: **ADR-0004, ADR-0005, ADR-0006 and ADR-0007 are all Proposed, not decided, and so is ADR-0008 (AGENT.md and ownership sync; it must be decided before the first Phase 1 dispatch).**
+Read this before relying on an ADR: **ADR-0004, ADR-0005, ADR-0006 and ADR-0007 are all Proposed, not decided.** (ADR-0008, the AGENT.md and ownership sync, was accepted on 2026-10-20 and applied.)
 Each one names the owner decision or check that settles it (table below). Phase 1 and later items that depend on
 them say so and may have to change if the owner decides differently.
 
@@ -11,12 +11,12 @@ them say so and may have to change if the owner decides differently.
 |-----|-------|--------|-----------------|
 | [ADR-0001](decisions/ADR-0001-architecture.md) | One TypeScript UI, two shells | Accepted | n/a |
 | [ADR-0002](decisions/ADR-0002-library-pin.md) | Library pinned by git SHA | Accepted | n/a (bump procedure in `docs/parity/UPSTREAM.md`) |
-| [ADR-0003](decisions/ADR-0003-agent-definitions.md) | Agent definitions | Accepted | n/a (the R27 divergence from the ownership file is resolved only by ADR-0008) |
+| [ADR-0003](decisions/ADR-0003-agent-definitions.md) | Agent definitions | Accepted | n/a (the R27 divergence from the ownership file was resolved by ADR-0008) |
 | [ADR-0004](decisions/ADR-0004-desktop-shell.md) | Desktop shell: pywebview | **Proposed** | Owner runs the 1-minute human check on Linux (folder dialog by click, title-bar X leaves no orphan); Windows and macOS NOT VERIFIED; Tauri not evaluated |
 | [ADR-0005](decisions/ADR-0005-rendering-stack.md) | Tier-2 rendering: custom WebGL2 | **Proposed** | (1) owner confirms the ownership trade-off of a custom WebGL layer, (2) same harness run in WebKitGTK/WKWebView, (3) a CI performance budget for 4 logical CPUs |
 | [ADR-0006](decisions/ADR-0006-forms.md) | Forms: custom renderer over an `x-*` vocabulary | **Proposed** | Owner picks the custom renderer or rjsf; keyboard path not tried |
 | [ADR-0007](decisions/ADR-0007-array-transfer.md) | Arrays: raw typed-array bytes + `X-Array-Meta` | **Proposed** | Owner picks raw or Arrow IPC; network time, peak heap, FastAPI binary route not evaluated |
-| [ADR-0008](decisions/ADR-0008-agent-md-sync-at-phase-0-exit.md) | AGENT.md sections 3, 4, 8 synced with the ownership file and the real commands | **Proposed** | Owner approves the exact replacement text; then the orchestrator applies it (list in the ADR). Before the first Phase 1 dispatch |
+| [ADR-0008](decisions/ADR-0008-agent-md-sync-at-phase-0-exit.md) | AGENT.md sections 3, 4, 8 synced with the ownership file and the real commands | Accepted 2026-10-20 | n/a (applied; the drift test in `tests/tools/test_agents.py` guards the table against the ownership file) |
 
 ## Phase 0: Bootstrap and spikes (done 2026-10-19)
 
@@ -46,7 +46,7 @@ Outcome: adapter, project/lineage, jobs, API + OpenAPI, ModuleSpec -> schema, h5
   - file access rooted at the open project folder (no arbitrary paths from the client);
   - drop or make relative the absolute library `path` in `GET /api/health` (`src/backend/integrate_ui/api/schemas.py`).
   - ADR advisable (it changes the API contract and the shell launch protocol, ADR-0004). No existing ADR depends on it.
-- [ ] Adapter, project folder + `integrate_project.json`, lineage and staleness (AGENT.md rule 8; PLAN section 4.3). No ADR dependency (dispatch waits for [ADR-0008](decisions/ADR-0008-agent-md-sync-at-phase-0-exit.md), Proposed, only for path ownership)
+- [ ] Adapter, project folder + `integrate_project.json`, lineage and staleness (AGENT.md rule 8; PLAN section 4.3). No ADR dependency
 - [ ] Jobs: spawned workers, progress, cancel, cost estimate (AGENT.md rule 9; PLAN section 4.4). No ADR dependency
 - [ ] h5 inspector (`hdf5_scan`, `hdf5_info`, `get_prior_model_info`); demo data from the library's `examples/` (never commit more than 1 MB). No ADR dependency (metadata only; bulk arrays would follow ADR-0007)
 - [ ] Tier-1 figure service (library figures rendered by the library). No ADR dependency (images, not numeric arrays; ADR-0007 covers numeric arrays)
@@ -65,20 +65,19 @@ Outcome: adapter, project/lineage, jobs, API + OpenAPI, ModuleSpec -> schema, h5
 
 ### Phase 1 items for other roles
 
-- [ ] parity-scout: the scanner misses `kwargs` read in delegate functions (`plot_profile`: 8 in the signature, 0 mined by the snapshot, about 26 by a regular-expression grep of the delegates); fix the scanner and re-snapshot. No ADR dependency (needs the `tests/tools/test_parity_scan.py` ownership change in [ADR-0008](decisions/ADR-0008-agent-md-sync-at-phase-0-exit.md), Proposed).
+- [ ] parity-scout: the scanner misses `kwargs` read in delegate functions (`plot_profile`: 8 in the signature, 0 mined by the snapshot, about 26 by a regular-expression grep of the delegates); fix the scanner and re-snapshot. No ADR dependency (`tests/tools/test_parity_scan.py` is parity-scout's since [ADR-0008](decisions/ADR-0008-agent-md-sync-at-phase-0-exit.md)).
 - [ ] parity-scout: **draft an upstream issue** (we never edit upstream) about the library's git-install defect: `git submodule update --init` fails because `scripts/ga-aem` is a gitlink with no `.gitmodules` entry and `experimental` has an ssh URL (CI works around it with `GIT_CONFIG_*`, see ADR-0002). No ADR dependency.
 - [ ] parity-scout: **draft an upstream issue** for the option registry (PLAN section 9, item 1), using the ADR-0006 discoverability numbers (kwargs-only options: `prior_model_layered` 3 of 17, `integrate_rejection` 7 of 24, `plot_profile` about 26 of 34 by grep). Cites [ADR-0006](decisions/ADR-0006-forms.md) (Proposed) as evidence only.
 - [ ] qa and core-dev, CI hardening (from the Task 8 review and the final whole-branch review). No ADR dependency:
   - `tools/check_ownership.py` should load `.github/agent-ownership.yml` from the base branch, not the PR checkout (a PR can edit its own role patterns today; ADR-0003 update, M3): `git show origin/$BASE_REF:.github/agent-ownership.yml`. Decide separately whether a non-`agent/*` branch may change protected paths (it exits 0 unchecked today).
   - **`parity-weekly.yml`: split into TWO jobs** (M2, replaces the earlier "split the step" text). Today `uv sync` builds the freshly cloned, unpinned upstream checkout (a path source, so its build code runs and can write `GITHUB_ENV`/`GITHUB_PATH`) in the same job that holds `issues: write`. Job `scan` has `contents: read` only, clones upstream, runs `uv sync` and `parity_scan.py diff`, and uploads the diff and the upstream head SHA as an artifact. Job `issues` (`needs: scan`, `issues: write`) downloads the artifact, opens or updates the issue with `gh`, and never checks out or runs upstream code.
   - **Weekly issue de-duplication** (M10): the title today embeds the upstream `sha7`, so every week with a new upstream commit opens a near-identical issue (AGENT.md section 7 says one issue per gap). De-duplicate on any open issue labelled `parity` and add a comment with the new diff instead of opening another issue.
-  - **Supply chain** (M6): add Dependabot for `github-actions` (and `npm`/`pip` if wanted; `.github/dependabot.yml` needs a qa path, see ADR-0008), pin the `uv` version in CI (the `version:` input of `astral-sh/setup-uv`), and move `setup-uv` to its current major tag (the final review found `@v7` in use while a newer major existed; not re-verified here).
+  - **Supply chain** (M6): add Dependabot for `github-actions` (and `npm`/`pip` if wanted; `.github/dependabot.yml` is a qa path since ADR-0008), pin the `uv` version in CI (the `version:` input of `astral-sh/setup-uv`), and move `setup-uv` to its current major tag (the final review found `@v7` in use while a newer major existed; not re-verified here).
   - **Unpinned transitive dependencies** (R14 follow-up): `uv.lock` is not committed, so a new release of a transitive dependency of the library (for example `jax`) can break CI with no change in this repository. Add a CI-only lock or constraints file (not committed with the local path source in it, ADR-0002) and refresh it by a reviewed bump.
   - Add `timeout-minutes` to every job; set `GH_REPO` on the weekly scan step.
   - De-duplicate the pin-reading shell script (three copies: `ci.yml` twice, `parity-weekly.yml`); make the `guards` job install identical to `backend`.
   - Replace the hard-coded `"1.0.0"` in `ci.yml` (and in `tests/backend/test_adapter.py` and `test_health.py`) with a value read from the pin; today the bump list in `docs/parity/UPSTREAM.md` tells you to edit all three.
   - Add `.gitattributes` (`src/web/openapi.json` and `schema.d.ts` with `eol=lf`) before the desktop shell, because the generated-file check is byte-exact.
-- [ ] **Before the first Phase 1 dispatch** (orchestrator and owner): decide [ADR-0008](decisions/ADR-0008-agent-md-sync-at-phase-0-exit.md) (Proposed): AGENT.md section 4 vs `.github/agent-ownership.yml` (R27), AGENT.md section 8 wording, rule 3 exemptions; then apply its change list. Also required: one green CI run on the new HEAD after the owner pushes it.
 
 ## Phase 2: Design v1 and shell (ux-architect, web-dev)
 
@@ -103,7 +102,7 @@ Outcome: Project/Files + Explore (map + section + sounding linked) + one Tier-1 
   - mitigations to build in: the thin layer on luma.gl, and a deck.gl-backed renderer behind the same renderer interface for GPU machines.
 - [ ] **Desktop shell** per [ADR-0004](decisions/ADR-0004-desktop-shell.md) (Proposed), desktop-dev: pywebview with the OS engine, Qt as Linux fallback; take from the spike `start_child` + `_die_with_parent`, `wait_health`, `stop_child` and the `Api` JS bridge; spawn the child from the main thread (`PR_SET_PDEATHSIG` is per spawning thread); Windows job object and macOS parent-pipe mechanisms are untested; the owner's 1-minute human check settles the status; Tauri not evaluated
 - [ ] Accessibility and brush semantics for canvas views (viz-dev, ux-architect), not covered by [ADR-0005](decisions/ADR-0005-rendering-stack.md): AGENT.md rule 11 (colour accessibility, a keyboard path for brushing, assistive-technology access) is not addressed for canvas or WebGL views; there is a possible tension between rule 2 (use the Tier-1 library figure's colormap) and rule 11 (perceptually uniform colourblind-safe default) that needs a ux-architect ruling; the S2 spike did not exercise the real brush semantics (its cell brush tests Voronoi seed points, not polygon overlap, and its section brush tests one contiguous interval, not a non-contiguous soundings selection mapped to several intervals)
-- [ ] Tier-2 vs Tier-1 golden tests (qa); performance, visual and accessibility suites need paths in the ownership file (R27)
+- [ ] Tier-2 vs Tier-1 golden tests (qa); performance, visual and accessibility suites have ownership paths (`tests/perf/`, `tests/a11y/`, `tests/visual/`, ADR-0008); the e2e/visual runner configuration location is not decided
 - [ ] Interaction latency and first-paint budgets measured on a 10^5-sounding project, inside the real shell
 
 ## Deferred minors from Phase 0 reviews (final reviewer, then the owning role)

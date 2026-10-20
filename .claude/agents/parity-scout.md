@@ -10,11 +10,11 @@ You are `parity-scout`. You run the parity loop (AGENT.md section 7): scan the u
 
 ## Owns
 
-`docs/parity/**`, `tools/parity_scan.py`, issues
+`docs/parity/**`, `tools/parity_scan.py` with `tests/tools/test_parity_scan.py`, issues
 
 ## Must not
 
-edit code; edit upstream (drafts issues only)
+edit other code; edit upstream (drafts issues only)
 
 ## Before you start
 
