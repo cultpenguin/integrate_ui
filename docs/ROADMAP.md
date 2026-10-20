@@ -54,7 +54,7 @@ Outcome: adapter, project/lineage, jobs, API + OpenAPI, ModuleSpec -> schema, h5
 - [ ] h5 inspector (`hdf5_scan`, `hdf5_info`, `get_prior_model_info`); demo data from the library's `examples/` (never commit more than 1 MB). No ADR dependency (metadata only; bulk arrays would follow ADR-0007)
 - [ ] Tier-1 figure service (library figures rendered by the library). No ADR dependency (images, not numeric arrays; ADR-0007 covers numeric arrays)
 - [ ] **Serve the built web app and bundle it for end users** (core-dev). Owner requirement (ruling R33): end users must
-  never need Node or npm; npm stays a contributor and CI tool. Done locally (commits from `abd35ce` on; not pushed, not yet CI-run):
+  never need Node or npm; npm stays a contributor and CI tool. Done and pushed (commits from `abd35ce` on; `ci` green on `aa15780`, including the first run of the `wheel` job):
   - [x] `integrate-ui serve` serves the built web app same-origin (`<package>/web_dist`, else `src/web/dist`; API routes keep priority).
   - [x] The wheel bundles the prebuilt UI (`tools/hatch_build.py`, `INTEGRATE_UI_REQUIRE_WEB_DIST=1` makes a missing dist fail the build); the `wheel` job in `ci.yml` builds the UI and asserts the wheel contains `integrate_ui/web_dist/index.html` and an asset.
   - [x] `serve --port 0` picks a free port and prints the bound port.

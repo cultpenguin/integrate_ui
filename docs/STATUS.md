@@ -32,11 +32,12 @@ apply commit `3092fe8` was pushed later; see "Pushed vs local" below. What exist
   sdist without the git-ignored dist). The new `wheel` job in `ci.yml` builds the UI, builds the wheel that way and asserts
   `integrate_ui/web_dist/index.html` and an asset are inside; every job of both workflows is pinned to `ubuntu-24.04`.
   No release has been published, so end users cannot yet install a wheel with the UI.
-- **Pushed vs local:** `origin/main` is `3092fe8` (ADR-0008 apply). `gh run list --repo cultpenguin/integrate_ui --limit 3`
-  (checked 2026-10-20) shows the `ci` workflow completed with success on `8d9570f`, `8364179` and `3092fe8`; those are the only
-  CI runs on record. Every commit after `3092fe8` (list them with `git log --oneline 3092fe8..HEAD`: the serve-the-UI and wheel
-  commits, the `wheel` job, the review fixes and the local-server hardening commits) is local only: not pushed, not run by CI. Only GitHub can prove the `wheel` job (the Node and uv setup, the
-  git install of the library on a runner, the skip check); each of its shell steps was run locally. `actionlint` was not installed here and not run.
+- **Pushed vs local:** `origin/main` is `aa15780` (pushed by the controller on the owner's "push", 2026-10-20). `gh run list --repo cultpenguin/integrate_ui`
+  (checked 2026-10-20) shows the `ci` workflow completed with success on `8d9570f`, `8364179`, `3092fe8` and `aa15780`. The run on `aa15780`
+  (run 39425254569) passed all four jobs, `guards`, `wheel`, `web` and `backend`; it was the first GitHub run of the `wheel` job (Node and uv setup,
+  git install of the library, wheel build with `INTEGRATE_UI_REQUIRE_WEB_DIST=1`, contents assertion, wheel tests with a skip counted as a failure).
+  Any commit after `aa15780` (list them with `git log --oneline aa15780..HEAD`) is local only: not pushed, not run by CI.
+  `actionlint` was not installed here and not run.
 
 Accepted: ADR-0001 (one TypeScript UI, two shells), ADR-0002 (library pinned by git SHA; CI cannot use `uv sync --no-sources`, see its 2026-10-19 update), ADR-0003 (agent definitions), ADR-0008 (AGENT.md sections 3, 4, 8 and the ownership file synced; accepted by the owner 2026-10-20 as written and applied; a test now fails if the AGENT.md Owns cells and `.github/agent-ownership.yml` drift apart).
 
@@ -58,7 +59,7 @@ Accepted: ADR-0001 (one TypeScript UI, two shells), ADR-0002 (library pinned by 
 
 ## Open item: remote creation (OPEN-F)
 The repo exists at https://github.com/cultpenguin/integrate_ui (private) and `main` was pushed by the owner (remote head
-`3092fe8` on 2026-10-20; `ci` green on it and on `8364179` and `8d9570f`). The owner intends to move it to `AUProbGeo` later
+`aa15780` on 2026-10-20; `ci` green on it and on `3092fe8`, `8364179` and `8d9570f`). The owner intends to move it to `AUProbGeo` later
 (transfer, then `git remote set-url origin`, then update URLs in `README.md`, `docs/PLAN.md` and this file). That move is the
 owner's call and has not happened; no URL was changed in Phase 0.
 
