@@ -5,16 +5,21 @@ import { clearToken, initToken, resetAuthState, stopWatchingTokenFragment, store
 
 const TOKEN = "app-test-token-0123456789";
 
+// Answers /api/health with `body`/`status`; the project view's own request (no project open) with 404.
 function mockHealth(body: unknown, status = 200) {
-  const fetchMock = vi.fn(
-    async (_request: Request) =>
-      new Response(JSON.stringify(body), {
-        status,
-        headers: { "content-type": "application/json" },
-      }),
-  );
+  const fetchMock = vi.fn(async (request: Request) => {
+    const isHealth = new URL(request.url).pathname === "/api/health";
+    return new Response(JSON.stringify(isHealth ? body : { detail: "No project is open" }), {
+      status: isHealth ? status : 404,
+      headers: { "content-type": "application/json" },
+    });
+  });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
+}
+
+function healthCalls(fetchMock: ReturnType<typeof mockHealth>) {
+  return fetchMock.mock.calls.filter(([request]) => new URL(request.url).pathname === "/api/health");
 }
 
 const library = {
@@ -44,9 +49,7 @@ describe("App", () => {
     render(<App />);
 
     expect(await screen.findByText("integrate 1.0.0")).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalledOnce();
-    const request = fetchMock.mock.calls[0]?.[0];
-    expect(new URL(request?.url ?? "").pathname).toBe("/api/health");
+    expect(healthCalls(fetchMock)).toHaveLength(1);
   });
 
   it("renders the unavailable message", async () => {
@@ -101,7 +104,7 @@ describe("App", () => {
     const { container } = render(<App />);
 
     expect(await screen.findByText(/open the link printed by/i)).toBeTruthy();
-    const request = fetchMock.mock.calls[0]?.[0];
+    const request = healthCalls(fetchMock)[0]?.[0];
     expect(request?.headers.has("authorization")).toBe(false);
     expect(container.innerHTML).not.toContain(TOKEN);
   });
@@ -115,9 +118,38 @@ describe("App", () => {
     expect(container.innerHTML).not.toContain(TOKEN);
   });
 
+  it("shows the project view once the backend answered", async () => {
+    mockHealth({ status: "ok", app_version: "0.0.0", library });
+
+    render(<App />);
+
+    expect(await screen.findByRole("textbox", { name: /project folder/i })).toBeTruthy();
+    expect(screen.getByText("integrate 1.0.0")).toBeTruthy();
+  });
+
+  it("shows no project view on a 401", async () => {
+    mockHealth({ detail: "missing or invalid token" }, 401);
+
+    render(<App />);
+
+    await screen.findByText(/open the link printed by/i);
+    expect(screen.queryByRole("textbox", { name: /project folder/i })).toBeNull();
+  });
+
+  it("shows no project view and makes no project request after a backend failure", async () => {
+    const fetchMock = mockHealth({ detail: "boom" }, 500);
+
+    render(<App />);
+
+    await screen.findByText(/backend unavailable/i);
+    expect(screen.queryByRole("textbox", { name: /project folder/i })).toBeNull();
+    expect(fetchMock.mock.calls.some(([r]) => new URL(r.url).pathname === "/api/project")).toBe(false);
+  });
+
   it("recovers without a reload when a new link is opened in the same tab", async () => {
     clearToken();
     const fetchMock = vi.fn(async (request: Request) => {
+      if (new URL(request.url).pathname !== "/api/health") return new Response(JSON.stringify({ detail: "No project is open" }), { status: 404, headers: { "content-type": "application/json" } });
       const authorised = request.headers.get("authorization") === `Bearer ${TOKEN}`;
       return new Response(
         JSON.stringify(
@@ -152,6 +184,6 @@ describe("App", () => {
     await screen.findByText(/open the link printed by/i);
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(healthCalls(fetchMock).length).toBeLessThanOrEqual(2);
   });
 });

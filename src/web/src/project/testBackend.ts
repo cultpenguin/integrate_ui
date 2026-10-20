@@ -1,0 +1,92 @@
+// Test helpers only (not imported by product code): a stubbed `fetch` that records every request
+// and answers per "METHOD /path" route, with controllable (deferred) responses.
+import { vi } from "vitest";
+import type { components } from "../api/generated/schema";
+
+export type ProjectSummary = components["schemas"]["ProjectSummary"];
+export type DirEntry = components["schemas"]["DirEntry"];
+export type DirListing = components["schemas"]["DirListing"];
+export type H5Inspection = components["schemas"]["H5Inspection"];
+
+export interface Recorded {
+  method: string;
+  url: string;
+  path: string;
+  query: URLSearchParams;
+  body: string;
+}
+
+export type Handler = (call: Recorded) => Response | Promise<Response>;
+
+export function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+export function errorResponse(status: number): Response {
+  return json({ detail: `server text ${status}` }, status);
+}
+
+export interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason: unknown) => void;
+}
+
+export function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+export function stubBackend(routes: Record<string, Handler>) {
+  const calls: Recorded[] = [];
+  const fetchMock = vi.fn(async (request: Request) => {
+    const url = new URL(request.url);
+    const call: Recorded = {
+      method: request.method,
+      url: request.url,
+      path: url.pathname,
+      query: url.searchParams,
+      body: await request.clone().text(),
+    };
+    calls.push(call);
+    const handler = routes[`${request.method} ${url.pathname}`];
+    return handler ? handler(call) : json({ detail: "no route in test" }, 500);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return { calls, fetchMock };
+}
+
+export const summary: ProjectSummary = {
+  created: "2026-10-20T10:00:00Z",
+  file_count: 3,
+  folder_name: "demo-folder",
+  name: "Demo project",
+  schema_version: 1,
+};
+
+export function entry(partial: Partial<DirEntry> & { name: string }): DirEntry {
+  return { is_h5: false, kind: "file", modified: "2026-10-19T08:30:00Z", role: null, size: 1536, ...partial };
+}
+
+export function listing(entries: DirEntry[], truncated = false): DirListing {
+  return { entries, truncated };
+}
+
+export function inspection(partial: Partial<H5Inspection> = {}): H5Inspection {
+  return {
+    datasets: [],
+    file_name: "x.h5",
+    file_type: "PRIOR",
+    prior_models: null,
+    root_attributes: {},
+    size_bytes: 10,
+    source: {},
+    truncated: false,
+    ...partial,
+  };
+}

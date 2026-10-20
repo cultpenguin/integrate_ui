@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { api } from "./api/client";
 import { getAuthState, getTokenGeneration, subscribeAuth } from "./api/token";
 import type { components } from "./api/generated/schema";
+import ProjectView from "./project/ProjectView";
 import "./styles/tokens.css";
 import "./styles/app.css";
 
@@ -59,6 +60,7 @@ export default function App() {
         <p className="app-status app-status--unavailable">Backend unavailable</p>
       )}
       {auth !== "unauthorised" && state.phase === "ready" && <LibraryStatus library={state.health.library} />}
+      {auth !== "unauthorised" && state.phase === "ready" && <ProjectView />}
     </main>
   );
 }
