@@ -177,6 +177,15 @@ and the HDF5 signature must be at offset 0 of the file. Symbolic links on the pa
 `404 not found` or `no project is open`, `409 unreadable HDF5 file` (valid signature, but it could not be read, or it has
 external links), `415 not an HDF5 file`, `422 invalid request` (no `path` given), `503 library unavailable`.
 
+## Figures of HDF5 files
+
+`GET /api/project/figure?path=<project-relative file>` answers `image/png`: the figure the library itself draws for the
+file (PRIOR `plot_prior_stats`, DATA `plot_data`, POST `plot_T_EV`; only the first figure of the call). It is drawn in a
+separate worker process (60 s limit, at most 2 at a time, PNG at most 20 MB, nothing is written into the project) and the
+last 8 figures are cached. The response header `X-Library-Call` names the exact library call. Errors are constant:
+the codes of the inspector plus `409 figure could not be rendered`, `415 no figure for this file type` (FORWARD,
+unknown) and `504 figure timed out`. A POST file needs its DATA file, named relative to the POST file, inside the project.
+
 ## More
 
 - Working agreement for contributors and AI agents: [AGENT.md](AGENT.md)

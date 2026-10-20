@@ -10,6 +10,8 @@ They follow the ADR-0009 checklist for the first file route:
   request, and an unexpected exception is a constant `500` with the full detail in the `integrate_ui.api` log;
 - no response carries an absolute path (`ProjectSummary.folder_name` is a base name).
 
+- `GET /api/project/figure` classifies the file (threadpool) and has the library render its figure in a worker
+  process (`adapter/render.py`), answering `image/png` with the constant header `X-Library-Call`.
 - `GET /api/project/h5` runs the (synchronous, metadata-only) adapter in the threadpool and maps its typed errors to
   constant bodies; the adapter, not this module, imports `integrate`.
 
@@ -22,8 +24,9 @@ from contextlib import contextmanager
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from integrate_ui.adapter.h5 import (
     H5Inspection,
@@ -34,6 +37,7 @@ from integrate_ui.adapter.h5 import (
     inspect_h5,
     prepare_classification,
 )
+from integrate_ui.adapter.render import FigureFailed, FigureRenderer, FigureTimeout, NoFigure
 from integrate_ui.api.schemas import CloseResponse, ErrorDetail, OpenProjectRequest
 from integrate_ui.project.paths import InvalidProjectPath
 from integrate_ui.project.scan import H5FileList, scan_h5_files
@@ -52,6 +56,9 @@ _ERRORS: tuple[tuple[type[BaseException], int, str], ...] = (
     (NotHdf5, 415, "not an HDF5 file"),
     (UnreadableHdf5, 409, "unreadable HDF5 file"),
     (LibraryUnavailable, 503, "library unavailable"),
+    (NoFigure, 415, "no figure for this file type"),
+    (FigureFailed, 409, "figure could not be rendered"),
+    (FigureTimeout, 504, "figure timed out"),
 )
 
 
@@ -158,6 +165,63 @@ def project_h5(
     """
     with _mapped():
         return inspect_h5(service.resolve_file(path))
+
+
+FIGURE_CALL_HEADER = "X-Library-Call"
+
+
+def get_renderer(request: Request) -> FigureRenderer:
+    renderer: FigureRenderer = request.app.state.figures
+    return renderer
+
+
+@router.get(
+    "/figure",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "The library's own figure of the file as a PNG.",
+            "content": {"image/png": {"schema": {"type": "string", "format": "binary"}}},
+            "headers": {
+                FIGURE_CALL_HEADER: {
+                    "description": "Constant text: the library call and parameters that made the figure "
+                    "(never a path).",
+                    "schema": {"type": "string"},
+                }
+            },
+        },
+        **_PATH_ERRORS,
+        **_INVALID_REQUEST,
+        **_error(409, "The file could not be read, or the library could not render its figure."),
+        **_error(415, "Not an HDF5 file, or the library has no figure for this file type."),
+        **_error(503, "The INTEGRATE library cannot be imported."),
+        **_error(504, "The figure took longer than 60 seconds."),
+    },
+)
+async def project_figure(
+    service: Service,
+    renderer: Annotated[FigureRenderer, Depends(get_renderer)],
+    path: Annotated[str, Query(description="An HDF5 file of the project, relative to its root.")],
+) -> Response:
+    """The library's figure of an HDF5 file: PRIOR `plot_prior_stats`, DATA `plot_data`, POST `plot_post_stats`.
+
+    Drawn by the library in a worker process (never in the server), as a PNG of at most 20 MB, and cached for
+    re-selection. Only the first figure of the call is returned. `X-Library-Call` names the call. The library
+    writes nothing into the project. FORWARD and UNKNOWN files have no figure (415). The first call imports the
+    library and takes seconds; a render is stopped after 60 seconds (504).
+    """
+    with _mapped():
+        root = service.root()
+        file = service.resolve_file(path)
+        file_type = await run_in_threadpool(classify_h5, file)
+        figure = await renderer.figure(
+            file, root.path, file.relative_to(root.path).as_posix(), file_type
+        )
+    return Response(
+        content=figure.png,
+        media_type="image/png",
+        headers={FIGURE_CALL_HEADER: figure.call, "Cache-Control": "no-store"},
+    )
 
 
 @router.post("/close", response_model=CloseResponse, responses=_INVALID_REQUEST)

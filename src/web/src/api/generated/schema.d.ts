@@ -58,6 +58,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/project/figure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Project Figure
+         * @description The library's figure of an HDF5 file: PRIOR `plot_prior_stats`, DATA `plot_data`, POST `plot_post_stats`.
+         *
+         *     Drawn by the library in a worker process (never in the server), as a PNG of at most 20 MB, and cached for
+         *     re-selection. Only the first figure of the call is returned. `X-Library-Call` names the call. The library
+         *     writes nothing into the project. FORWARD and UNKNOWN files have no figure (415). The first call imports the
+         *     library and takes seconds; a render is stopped after 60 seconds (504).
+         */
+        get: operations["project_figure_api_project_figure_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/project/h5": {
         parameters: {
             query?: never;
@@ -375,6 +400,112 @@ export interface operations {
             };
             /** @description Unexpected server error (constant body; the detail is in the server log). */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    project_figure_api_project_figure_get: {
+        parameters: {
+            query: {
+                /** @description An HDF5 file of the project, relative to its root. */
+                path: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The library's own figure of the file as a PNG. */
+            200: {
+                headers: {
+                    /** @description Constant text: the library call and parameters that made the figure (never a path). */
+                    "X-Library-Call"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file could not be read, or the library could not render its figure. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not an HDF5 file, or the library has no figure for this file type. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request (constant body; the request is never echoed). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The INTEGRATE library cannot be imported. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The figure took longer than 60 seconds. */
+            504: {
                 headers: {
                     [name: string]: unknown;
                 };

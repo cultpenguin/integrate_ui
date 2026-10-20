@@ -8,6 +8,7 @@ from fastapi.exceptions import RequestValidationError
 
 from integrate_ui import __version__
 from integrate_ui.adapter.library import library_info
+from integrate_ui.adapter.render import FigureRenderer
 from integrate_ui.api.docs_page import mount_docs
 from integrate_ui.api.headers import SecurityHeadersMiddleware, server_error_handler
 from integrate_ui.api.project import invalid_request_handler
@@ -82,6 +83,7 @@ def create_app(
         swagger_ui_oauth2_redirect_url=None,
     )
     app.state.project = ProjectService()  # per app: two apps never share the open project
+    app.state.figures = FigureRenderer()  # per app: the figure cache and the render limit
     # FastAPI's default 422 body echoes the submitted input (for `open`, an absolute path); answer a constant.
     app.add_exception_handler(RequestValidationError, invalid_request_handler)  # type: ignore[arg-type]
     app.add_exception_handler(

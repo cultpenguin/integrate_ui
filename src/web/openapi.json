@@ -574,6 +574,140 @@
         ]
       }
     },
+    "/api/project/figure": {
+      "get": {
+        "description": "The library's figure of an HDF5 file: PRIOR `plot_prior_stats`, DATA `plot_data`, POST `plot_post_stats`.\n\nDrawn by the library in a worker process (never in the server), as a PNG of at most 20 MB, and cached for\nre-selection. Only the first figure of the call is returned. `X-Library-Call` names the call. The library\nwrites nothing into the project. FORWARD and UNKNOWN files have no figure (415). The first call imports the\nlibrary and takes seconds; a render is stopped after 60 seconds (504).",
+        "operationId": "project_figure_api_project_figure_get",
+        "parameters": [
+          {
+            "description": "An HDF5 file of the project, relative to its root.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "An HDF5 file of the project, relative to its root.",
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The library's own figure of the file as a PNG.",
+            "headers": {
+              "X-Library-Call": {
+                "description": "Constant text: the library call and parameters that made the figure (never a path).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file could not be read, or the library could not render its figure."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not an HDF5 file, or the library has no figure for this file type."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed request (constant body; the request is never echoed)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The INTEGRATE library cannot be imported."
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The figure took longer than 60 seconds."
+          }
+        },
+        "summary": "Project Figure",
+        "tags": [
+          "project"
+        ]
+      }
+    },
     "/api/project/h5": {
       "get": {
         "description": "Metadata of an HDF5 file in the open project (file type, attributes, datasets, PRIOR models).\n\nReads no data values. A symlink anywhere on the path is refused; files with HDF5 external links are refused.\nThe first call imports the library and takes seconds. A missing `path` is a constant `422`, an empty one `400`.",
