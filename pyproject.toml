@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27.0"]
 build-backend = "hatchling.build"
 
 [project]
@@ -8,7 +8,8 @@ version = "0.0.0"
 description = "A project-centric workbench UI for the INTEGRATE probabilistic inversion library"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Thomas Mejer Hansen and INTEGRATE Working Group" }]
 dependencies = [
     "fastapi",
@@ -33,6 +34,10 @@ integrate_module = { path = "../integrate_module", editable = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/backend/integrate_ui"]
+
+# Bundles src/web/dist as integrate_ui/web_dist when it exists (tolerates a missing dist); see tools/hatch_build.py.
+[tool.hatch.build.hooks.custom]
+path = "tools/hatch_build.py"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

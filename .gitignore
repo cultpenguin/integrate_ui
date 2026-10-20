@@ -4,6 +4,7 @@ node_modules/
 .venv/
 .ruff_cache/
 .pytest_cache/
-dist/
+/dist/
 src/web/dist/
+spikes/*/dist/
 uv.lock
