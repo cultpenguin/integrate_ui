@@ -10,6 +10,9 @@ They follow the ADR-0009 checklist for the first file route:
   request, and an unexpected exception is a constant `500` with the full detail in the `integrate_ui.api` log;
 - no response carries an absolute path (`ProjectSummary.folder_name` is a base name).
 
+- `GET /api/project/h5` runs the (synchronous, metadata-only) adapter in the threadpool and maps its typed errors to
+  constant bodies; the adapter, not this module, imports `integrate`.
+
 This module never imports `integrate`.
 """
 
@@ -22,6 +25,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from integrate_ui.adapter.h5 import (
+    H5Inspection,
+    LibraryUnavailable,
+    NotHdf5,
+    UnreadableHdf5,
+    inspect_h5,
+)
 from integrate_ui.api.schemas import CloseResponse, ErrorDetail, OpenProjectRequest
 from integrate_ui.project.manifest import ManifestError, ManifestTooNew
 from integrate_ui.project.paths import InvalidProjectPath
@@ -44,6 +54,9 @@ _ERRORS: tuple[tuple[type[BaseException], int, str], ...] = (
     (FileNotFoundError, 404, "not found"),
     (PermissionError, 403, "permission denied"),
     (NoProjectOpen, 404, "no project is open"),
+    (NotHdf5, 415, "not an HDF5 file"),
+    (UnreadableHdf5, 409, "unreadable HDF5 file"),
+    (LibraryUnavailable, 503, "library unavailable"),
     (NotAProject, 409, "not an integrate-ui project"),
     (ManifestTooNew, 409, "project manifest is newer than this app"),
     (ManifestError, 409, "invalid project manifest"),
@@ -126,6 +139,32 @@ def project_files(
     """The entries of a project folder (`dir`, project-relative; empty is the root). Never follows symlinks."""
     with _mapped():
         return service.list_dir(dir)
+
+
+@router.get(
+    "/h5",
+    response_model=H5Inspection,
+    responses={
+        **_PATH_ERRORS,
+        **_INVALID_REQUEST,
+        **_error(
+            409, "The file has the HDF5 signature but could not be read (or has external links)."
+        ),
+        **_error(415, "The file is not an HDF5 file."),
+        **_error(503, "The INTEGRATE library cannot be imported."),
+    },
+)
+def project_h5(
+    service: Service,
+    path: Annotated[str, Query(description="An HDF5 file of the project, relative to its root.")],
+) -> H5Inspection:
+    """Metadata of an HDF5 file in the open project (file type, attributes, datasets, PRIOR models).
+
+    Reads no data values. A symlink anywhere on the path is refused; files with HDF5 external links are refused.
+    The first call imports the library and takes seconds. A missing `path` is a constant `422`, an empty one `400`.
+    """
+    with _mapped():
+        return inspect_h5(service.resolve_file(path))
 
 
 @router.post("/close", response_model=CloseResponse, responses=_INVALID_REQUEST)

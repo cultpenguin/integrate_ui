@@ -78,6 +78,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/project/h5": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Project H5
+         * @description Metadata of an HDF5 file in the open project (file type, attributes, datasets, PRIOR models).
+         *
+         *     Reads no data values. A symlink anywhere on the path is refused; files with HDF5 external links are refused.
+         *     The first call imports the library and takes seconds. A missing `path` is a constant `422`, an empty one `400`.
+         */
+        get: operations["project_h5_api_project_h5_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/project/open": {
         parameters: {
             query?: never;
@@ -143,6 +166,45 @@ export interface components {
             /** Detail */
             detail: string;
         };
+        /** H5Dataset */
+        H5Dataset: {
+            /** Attributes */
+            attributes: {
+                [key: string]: components["schemas"]["JsonValue"];
+            };
+            /** Dtype */
+            dtype: string;
+            /** Name */
+            name: string;
+            /** Shape */
+            shape: number[];
+        };
+        /** H5Inspection */
+        H5Inspection: {
+            /** Datasets */
+            datasets: components["schemas"]["H5Dataset"][];
+            /** File Name */
+            file_name: string;
+            /**
+             * File Type
+             * @enum {string}
+             */
+            file_type: "DATA" | "PRIOR" | "POST" | "FORWARD" | "UNKNOWN";
+            /** Prior Models */
+            prior_models: components["schemas"]["PriorModel"][] | null;
+            /** Root Attributes */
+            root_attributes: {
+                [key: string]: components["schemas"]["JsonValue"];
+            };
+            /** Size Bytes */
+            size_bytes: number;
+            /** Source */
+            source: {
+                [key: string]: string;
+            };
+            /** Truncated */
+            truncated: boolean;
+        };
         /** HealthResponse */
         HealthResponse: {
             /** App Version */
@@ -154,6 +216,9 @@ export interface components {
              */
             status: "ok";
         };
+        JsonValue: string | number | boolean | components["schemas"]["JsonValue"][] | {
+            [key: string]: components["schemas"]["JsonValue"];
+        } | null;
         /** LibraryInfoModel */
         LibraryInfoModel: {
             /** Error */
@@ -184,6 +249,27 @@ export interface components {
             name?: string | null;
             /** Path */
             path: string;
+        };
+        /**
+         * PriorModel
+         * @description One `M<index>` model of a PRIOR file; every field but `index` and `name` is null when the library could not
+         *     describe the model (for example the `x` depth attribute is missing).
+         */
+        PriorModel: {
+            /** Class Names */
+            class_names: string[] | null;
+            /** Depth Max */
+            depth_max: number | null;
+            /** Depth Min */
+            depth_min: number | null;
+            /** Index */
+            index: number;
+            /** Is Discrete */
+            is_discrete: boolean | null;
+            /** N Layers */
+            n_layers: number | null;
+            /** Name */
+            name: string;
         };
         /** ProjectSummary */
         ProjectSummary: {
@@ -410,6 +496,113 @@ export interface operations {
             };
             /** @description Unexpected server error (constant body; the detail is in the server log). */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    project_h5_api_project_h5_get: {
+        parameters: {
+            query: {
+                /** @description An HDF5 file of the project, relative to its root. */
+                path: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["H5Inspection"];
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Missing or invalid bearer token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        detail: "missing or invalid token";
+                    };
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file has the HDF5 signature but could not be read (or has external links). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file is not an HDF5 file. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request (constant body; the request is never echoed). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The INTEGRATE library cannot be imported. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

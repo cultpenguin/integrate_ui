@@ -121,6 +121,114 @@
         "title": "ErrorDetail",
         "type": "object"
       },
+      "H5Dataset": {
+        "properties": {
+          "attributes": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Attributes",
+            "type": "object"
+          },
+          "dtype": {
+            "title": "Dtype",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "shape": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Shape",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "shape",
+          "dtype",
+          "attributes"
+        ],
+        "title": "H5Dataset",
+        "type": "object"
+      },
+      "H5Inspection": {
+        "properties": {
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/H5Dataset"
+            },
+            "title": "Datasets",
+            "type": "array"
+          },
+          "file_name": {
+            "title": "File Name",
+            "type": "string"
+          },
+          "file_type": {
+            "enum": [
+              "DATA",
+              "PRIOR",
+              "POST",
+              "FORWARD",
+              "UNKNOWN"
+            ],
+            "title": "File Type",
+            "type": "string"
+          },
+          "prior_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PriorModel"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prior Models"
+          },
+          "root_attributes": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Root Attributes",
+            "type": "object"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "source": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Source",
+            "type": "object"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "file_name",
+          "file_type",
+          "size_bytes",
+          "root_attributes",
+          "datasets",
+          "truncated",
+          "prior_models",
+          "source"
+        ],
+        "title": "H5Inspection",
+        "type": "object"
+      },
       "HealthResponse": {
         "properties": {
           "app_version": {
@@ -143,6 +251,37 @@
         ],
         "title": "HealthResponse",
         "type": "object"
+      },
+      "JsonValue": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "items": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "type": "array"
+          },
+          {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "type": "object"
+          },
+          {
+            "type": "null"
+          }
+        ]
       },
       "LibraryInfoModel": {
         "properties": {
@@ -238,6 +377,88 @@
           "path"
         ],
         "title": "OpenProjectRequest",
+        "type": "object"
+      },
+      "PriorModel": {
+        "description": "One `M<index>` model of a PRIOR file; every field but `index` and `name` is null when the library could not\ndescribe the model (for example the `x` depth attribute is missing).",
+        "properties": {
+          "class_names": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Class Names"
+          },
+          "depth_max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depth Max"
+          },
+          "depth_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depth Min"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "is_discrete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Discrete"
+          },
+          "n_layers": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Layers"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "name",
+          "is_discrete",
+          "depth_min",
+          "depth_max",
+          "n_layers",
+          "class_names"
+        ],
+        "title": "PriorModel",
         "type": "object"
       },
       "ProjectSummary": {
@@ -566,6 +787,145 @@
           }
         ],
         "summary": "Project Files",
+        "tags": [
+          "project"
+        ]
+      }
+    },
+    "/api/project/h5": {
+      "get": {
+        "description": "Metadata of an HDF5 file in the open project (file type, attributes, datasets, PRIOR models).\n\nReads no data values. A symlink anywhere on the path is refused; files with HDF5 external links are refused.\nThe first call imports the library and takes seconds. A missing `path` is a constant `422`, an empty one `400`.",
+        "operationId": "project_h5_api_project_h5_get",
+        "parameters": [
+          {
+            "description": "An HDF5 file of the project, relative to its root.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "An HDF5 file of the project, relative to its root.",
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/H5Inspection"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "const": "missing or invalid token",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file has the HDF5 signature but could not be read (or has external links)."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not an HDF5 file."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed request (constant body; the request is never echoed)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The INTEGRATE library cannot be imported."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Project H5",
         "tags": [
           "project"
         ]

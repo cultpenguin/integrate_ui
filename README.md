@@ -175,6 +175,27 @@ A listing returns name, kind (`file`, `dir` or `other`; a symbolic link is `othe
 modification time, the manifest role and whether the name ends in `.h5` or `.hdf5` (no file is read). It stops at
 5000 entries (`truncated: true`). Errors have fixed texts, for example `404 {"detail": "no project is open"}`.
 
+## Inspecting HDF5 files
+
+With a project open, `GET /api/project/h5?path=<project-relative file>` returns the metadata of an HDF5 file: its type
+as the library classifies it (`DATA`, `PRIOR`, `POST`, `FORWARD` or `UNKNOWN`), the root attributes, every dataset with
+its shape, dtype and attributes, and, for a `PRIOR` file, the model parameters (name, discrete or not, depth range,
+number of layers, class names). It reads metadata only, never data values, and no data statistics are computed. The file
+type, attributes and names come from the library's `hdf5_info` and `get_prior_model_info`; shape, dtype and per-dataset
+attributes come from a small `h5py` walk because the library does not return them (the response's `source` field says which is which;
+see `docs/parity/upstream-requests.md`). There is no web UI for this yet.
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$URL/api/project/h5?path=prior/DAUGAARD_CMP_PRIOR_N1000.h5"
+```
+
+Limits: at most 2000 datasets (then `truncated: true`), at most 100 attributes per object, attribute values are reduced
+to JSON-safe forms (long arrays are summarised by shape and dtype), files that contain HDF5 external links are refused,
+and the HDF5 signature must be at offset 0 of the file. Symbolic links on the path are refused. The first call is slow
+(seconds) because it imports the library. Errors have fixed texts: `400 invalid path`, `403 permission denied`,
+`404 not found` or `no project is open`, `409 unreadable HDF5 file` (valid signature, but it could not be read, or it has
+external links), `415 not an HDF5 file`, `422 invalid request` (no `path` given), `503 library unavailable`.
+
 ## More
 
 - Working agreement for contributors and AI agents: [AGENT.md](AGENT.md)
