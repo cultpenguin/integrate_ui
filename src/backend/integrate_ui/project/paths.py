@@ -107,6 +107,17 @@ def _segments(relative: str) -> list[str]:
     return segments
 
 
+def validate_relative_path(relative: str) -> list[str]:
+    """Check `relative` with the same text rules as `resolve_inside` (no I/O) and return its segments.
+
+    Raises `InvalidProjectPath`. For code that must validate a project-relative path without a root, such as the
+    keys of the project manifest. `""` and `"."` give `[]`.
+    """
+    if not isinstance(relative, str):
+        raise InvalidProjectPath("path must be a string")
+    return _segments(relative)
+
+
 def _inside(candidate: Path, real_root: Path) -> bool:
     """Is `candidate` the root or below it? Both are fully resolved; compare case-normalised on Windows."""
     return PurePath(os.path.normcase(candidate)).is_relative_to(
