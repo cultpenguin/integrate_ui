@@ -36,6 +36,7 @@ integrate_module = { path = "../integrate_module", editable = true }
 packages = ["src/backend/integrate_ui"]
 
 # Bundles src/web/dist as integrate_ui/web_dist when it exists (tolerates a missing dist); see tools/hatch_build.py.
+# Releases: set INTEGRATE_UI_REQUIRE_WEB_DIST=1 so a wheel built without the UI fails; build with `uv build --wheel`.
 [tool.hatch.build.hooks.custom]
 path = "tools/hatch_build.py"
 
