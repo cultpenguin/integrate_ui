@@ -111,3 +111,23 @@ def test_busy_fixed_port_exits_1_with_one_line_error():
     lines = err.strip().splitlines()
     assert len(lines) == 1
     assert lines[0].startswith(f"error: cannot bind 127.0.0.1:{port}: ")
+
+
+@pytest.mark.parametrize("port", ["70000", "-1", "65536"])
+def test_out_of_range_port_is_a_usage_error(port: str):
+    proc = _spawn_serve(f"--port={port}")
+    out, err = proc.communicate(timeout=30)
+
+    assert proc.returncode == 2
+    assert out == ""
+    assert "Traceback" not in err
+    last = err.strip().splitlines()[-1]
+    assert "port" in last
+    assert "0-65535" in last
+
+
+def test_port_zero_and_max_are_valid():
+    parser = build_parser()
+
+    assert parser.parse_args(["serve", "--port", "0"]).port == 0
+    assert parser.parse_args(["serve", "--port", "65535"]).port == 65535

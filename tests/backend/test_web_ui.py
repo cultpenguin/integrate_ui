@@ -149,3 +149,17 @@ def test_find_web_dist_returns_dir_with_index_or_none():
     found = find_web_dist()
 
     assert found is None or (found / "index.html").is_file()
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["/" + "a" * 5000, "/" + "a" * 300, "/assets/" + "a" * 300, "/x/" + "a" * 300 + "/y"],
+    ids=["5000-chars", "300-char-segment", "300-char-asset", "300-char-inner-segment"],
+)
+def test_very_long_path_is_not_a_server_error(client: TestClient, url: str):
+    response = client.get(url)
+
+    assert response.status_code < 500
+    assert SECRET not in response.text
+    if not url.startswith("/assets/"):
+        assert "UI-SHELL" in response.text

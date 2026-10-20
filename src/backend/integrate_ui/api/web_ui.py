@@ -49,10 +49,10 @@ def _resolve_inside(root: Path, relative: str) -> Path | None:
     """`root/relative` as a real file, or None if it is missing or escapes `root` (symlinks included)."""
     try:
         candidate = (root / relative).resolve()
-    except (ValueError, OSError):
-        return None
-    if candidate.is_relative_to(root) and candidate.is_file():
-        return candidate
+        if candidate.is_relative_to(root) and candidate.is_file():
+            return candidate
+    except (ValueError, OSError):  # NUL byte, name too long, permission, symlink loop ...
+        pass
     return None
 
 
