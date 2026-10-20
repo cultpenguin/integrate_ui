@@ -302,3 +302,25 @@ The CSP gate of the owner decision 2026-10-20 (item 3) is implemented (local com
   fragment flow hands over, so no page in the same tab can read it from storage), or bump the bundle when an upstream 5.x release is packaged for pip. The initializer
   relabels `openapi: 3.1.0` as 3.0.3 in the browser only, so 3.1-only constructs (`const`, `prefixItems`,
   `type: [..., "null"]`) are shown as 3.0 constructs: a display limitation, not a change of the served schema.
+
+## Update 2026-10-21 (owner): the per-launch token is dropped
+
+The owner decided that the UI is a local, single-user tool and the token is overkill. **Superseded by this update:** the
+bearer token, the `INTEGRATE_UI_TOKEN` variable, stdout line 2 (`integrate-ui open: ...#token=`), the web client's token
+handling and the token-exempt docs paths. `/api/docs` and `/api/openapi.json` are public like every other route.
+
+**Kept (cheap, no user-visible cost):** the loopback Host allow-list (DNS rebinding), JSON-only mutating requests (a
+cross-site page cannot send them without a CORS preflight, and the API sends no CORS headers), the security headers
+and CSP, project-rooted paths (`resolve_inside`), constant error bodies, and the refusal of a non-loopback `--host`
+unless `--allow-network` (the message now says the API has no authentication).
+
+**Consequence, stated plainly:** any program running as the same user on the machine can call the API and read files
+under the open folder. That is no more than that program could do directly; the token only ever stopped other web
+pages and other local users, which the host check, the JSON-only rule and the loopback bind cover. Binding to a
+network address (`--allow-network`) now exposes the folder to the network with no authentication: do not do that on
+an untrusted network. The same-origin Swagger residual risk above no longer concerns a token (there is none); its
+remaining effect is that a script bug in the docs page could call the API, which any local program can do anyway.
+
+**Opening a folder:** the open-project route accepts a folder with no `integrate_project.json`, writes nothing to it,
+and there is no "create project" step; the manifest stays optional (file roles later). This does not change the path
+rules.
