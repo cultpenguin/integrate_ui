@@ -22,28 +22,42 @@ function setUrl(url: string) {
 // jsdom's Storage turns a property assignment on an instance into a stored item, so a spy on
 // `localStorage.setItem` itself never fires. Spy on the shared prototype method and tell the two
 // storages apart by the receiver (`mock.contexts`).
+const restorers: (() => void)[] = [];
+
 function spyStorageWrites() {
   const spy = vi.spyOn(Storage.prototype, "setItem");
+  restorers.push(() => spy.mockRestore());
   const writesTo = (storage: Storage) =>
     spy.mock.calls.filter((_call, i) => spy.mock.contexts[i] === storage);
   return {
     local: () => writesTo(globalThis.localStorage),
     session: () => writesTo(globalThis.sessionStorage),
-    restore: () => spy.mockRestore(),
   };
 }
 
 function spyCookieWrites() {
-  return vi.spyOn(Document.prototype, "cookie", "set");
+  const spy = vi.spyOn(Document.prototype, "cookie", "set");
+  restorers.push(() => spy.mockRestore());
+  return spy;
+}
+
+// Property assignment on a Storage (`localStorage["k"] = v`) bypasses setItem in jsdom, so the
+// spies cannot see it; the after-state check does.
+function expectLocalStorageEmpty() {
+  expect(localStorage.length).toBe(0);
+  expect(Object.keys(localStorage)).toEqual([]);
 }
 
 beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
   clearToken();
   resetAuthState();
   setUrl("/");
 });
 
 afterEach(() => {
+  while (restorers.length > 0) restorers.pop()?.();
   clearToken();
   resetAuthState();
   setUrl("/");
@@ -100,10 +114,9 @@ describe("token storage", () => {
     expect(sessionStorage.getItem("integrate_ui_token")).toBe(GOOD);
     expect(writes.session()).toEqual([["integrate_ui_token", GOOD]]);
     expect(writes.local()).toEqual([]);
+    expectLocalStorageEmpty();
     expect(cookie).not.toHaveBeenCalled();
     expect(document.cookie).toBe("");
-    writes.restore();
-    cookie.mockRestore();
   });
 
   it("ignores an invalid token (memory and storage stay untouched)", () => {
@@ -117,7 +130,6 @@ describe("token storage", () => {
     storeToken(GOOD);
     storeToken("bad value");
     expect(getToken()).toBe(GOOD);
-    writes.restore();
   });
 
   it("falls back to memory when sessionStorage throws", () => {
@@ -127,13 +139,15 @@ describe("token storage", () => {
     const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(boom);
     const get = vi.spyOn(Storage.prototype, "getItem").mockImplementation(boom);
     const del = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(boom);
+    restorers.push(() => {
+      set.mockRestore();
+      get.mockRestore();
+      del.mockRestore();
+    });
     storeToken(GOOD);
     expect(getToken()).toBe(GOOD);
     clearToken();
     expect(getToken()).toBeNull();
-    set.mockRestore();
-    get.mockRestore();
-    del.mockRestore();
   });
 
   it("reads a token stored earlier in the tab", () => {
@@ -206,11 +220,10 @@ describe("initToken", () => {
     setUrl(`/#token=${GOOD}`);
     initToken();
     expect(writes.local()).toEqual([]);
+    expectLocalStorageEmpty();
     expect(writes.session()).toEqual([["integrate_ui_token", GOOD]]);
     expect(cookie).not.toHaveBeenCalled();
     expect(document.cookie).toBe("");
-    writes.restore();
-    cookie.mockRestore();
   });
 
   it("leaves Object.prototype alone for hostile parameter names", () => {
@@ -297,9 +310,8 @@ describe("client middleware", () => {
     await api.GET("/api/health");
     expect(writes.local()).toEqual([]);
     expect(writes.session()).toEqual([]);
+    expectLocalStorageEmpty();
     expect(cookie).not.toHaveBeenCalled();
-    writes.restore();
-    cookie.mockRestore();
   });
 
   it.each([403, 500])("a %i keeps the token and does not set the unauthorised state", async (status) => {
