@@ -18,6 +18,7 @@ from integrate_ui.adapter.library import library_info, sanitize_error_text
     [
         "integrate_ui.adapter",
         "integrate_ui.adapter.library",
+        "integrate_ui.adapter.h5",
         "integrate_ui.api.app",
         "integrate_ui.cli",
     ],

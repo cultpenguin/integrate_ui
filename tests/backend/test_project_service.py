@@ -653,3 +653,125 @@ def test_concurrent_opens_leave_a_consistent_state(tmp_path: Path):
     for folder in folders:
         assert json.loads((folder / MANIFEST_NAME).read_text())["name"] == folder.name
         assert sorted(p.name for p in folder.iterdir()) == [MANIFEST_NAME]
+
+
+# --- resolve_file -------------------------------------------------------------------------------------
+
+
+def test_resolve_file_returns_the_real_path(svc: ProjectService, project: Path):
+    assert svc.resolve_file("data/a.h5") == (project / "data" / "a.h5").resolve()
+    assert svc.resolve_file("./data/./a.h5") == (project / "data" / "a.h5").resolve()
+    assert svc.resolve_file(".hidden") == (project / ".hidden").resolve()
+
+
+def test_resolve_file_requires_an_open_project(project: Path):
+    with pytest.raises(NoProjectOpen):
+        ProjectService().resolve_file("data/a.h5")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "",
+        ".",
+        "/etc/passwd",
+        "../x.h5",
+        "data/../../x",
+        "a\\b",
+        "C:/x",
+        "~/x",
+        "data//a.h5",
+        "a\x00b",
+    ],
+)
+def test_resolve_file_refuses_bad_paths(svc: ProjectService, tmp_path: Path, bad: str):
+    with pytest.raises(InvalidProjectPath) as info:
+        svc.resolve_file(bad)
+    _assert_clean(info.value, tmp_path)
+
+
+def test_resolve_file_missing_is_file_not_found(svc: ProjectService, tmp_path: Path):
+    for missing in ("nope.h5", "data/nope.h5", "nodir/nope.h5"):
+        with pytest.raises(FileNotFoundError) as info:
+            svc.resolve_file(missing)
+        _assert_clean(info.value, tmp_path)
+
+
+def test_resolve_file_refuses_a_directory(svc: ProjectService, tmp_path: Path):
+    with pytest.raises(InvalidProjectPath) as info:
+        svc.resolve_file("data/sub")
+    _assert_clean(info.value, tmp_path)
+
+
+@POSIX_ONLY
+def test_resolve_file_refuses_a_fifo(svc: ProjectService, project: Path, tmp_path: Path):
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("no FIFOs here")
+    os.mkfifo(project / "pipe.h5")
+    with pytest.raises(InvalidProjectPath) as info:
+        svc.resolve_file("pipe.h5")
+    _assert_clean(info.value, tmp_path)
+
+
+def test_resolve_file_through_a_file_is_invalid(svc: ProjectService, tmp_path: Path):
+    for through in ("data/a.h5/inner", "prior.H5/x/y"):
+        with pytest.raises(InvalidProjectPath) as info:
+            svc.resolve_file(through)
+        _assert_clean(info.value, tmp_path)
+
+
+def test_resolve_file_refuses_a_symlink_to_a_file_inside(
+    svc: ProjectService, project: Path, tmp_path: Path
+):
+    _symlink(project / "link.h5", project / "data" / "a.h5")
+    with pytest.raises(InvalidProjectPath) as info:
+        svc.resolve_file("link.h5")
+    _assert_clean(info.value, tmp_path)
+
+
+def test_resolve_file_refuses_a_path_through_a_symlinked_directory(
+    svc: ProjectService, project: Path, tmp_path: Path
+):
+    _symlink(project / "dirlink", project / "data", directory=True)
+    with pytest.raises(InvalidProjectPath) as info:
+        svc.resolve_file("dirlink/a.h5")
+    _assert_clean(info.value, tmp_path)
+
+
+def test_resolve_file_refuses_symlinks_leaving_the_project(
+    svc: ProjectService, project: Path, tmp_path: Path
+):
+    outside = tmp_path / "outside.h5"
+    outside.write_bytes(b"x")
+    _symlink(project / "out.h5", outside)
+    _symlink(project / "dangling.h5", tmp_path / "nowhere.h5")
+    for name in ("out.h5", "dangling.h5"):
+        with pytest.raises(InvalidProjectPath) as info:
+            svc.resolve_file(name)
+        _assert_clean(info.value, tmp_path)
+
+
+def test_resolve_file_is_allowed_when_the_root_itself_is_a_symlink(project: Path, tmp_path: Path):
+    link = tmp_path / "rootlink"
+    _symlink(link, project, directory=True)
+    service = ProjectService()
+    service.open(str(link))
+    assert service.resolve_file("data/a.h5") == (project / "data" / "a.h5").resolve()
+
+
+@POSIX_ONLY
+def test_resolve_file_unreadable_parent_is_permission_error(
+    svc: ProjectService, project: Path, tmp_path: Path
+):
+    locked = project / "locked"
+    locked.mkdir()
+    (locked / "x.h5").write_bytes(b"x")
+    locked.chmod(0)
+    try:
+        if os.access(locked, os.R_OK | os.X_OK):
+            pytest.skip("permissions are not enforced here (root?)")
+        with pytest.raises(PermissionError) as info:
+            svc.resolve_file("locked/x.h5")
+        _assert_clean(info.value, tmp_path)
+    finally:
+        locked.chmod(0o700)

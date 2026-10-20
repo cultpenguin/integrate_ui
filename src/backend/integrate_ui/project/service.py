@@ -13,6 +13,7 @@ Rules (ADR-0009, plan "project folder slice 1"):
 """
 
 import os
+import stat
 import threading
 import unicodedata
 from datetime import UTC, datetime
@@ -180,6 +181,41 @@ class ProjectService:
             raise _scrubbed(exc) from None
         entries.sort(key=lambda e: e.name)
         return DirListing(entries=entries, truncated=truncated)
+
+    def resolve_file(self, relative: str) -> Path:
+        """The real path of the regular file `relative` (project-relative) inside the open project.
+
+        Same text rules as every project path (`resolve_inside`), and stricter about links: every component of the
+        path below the project root is checked with `os.lstat` on the UNRESOLVED joined path, and ANY symlink
+        (a final file, a directory on the way, a dangling or an inside-pointing one) is `InvalidProjectPath`. The
+        root itself may be a symlink (it was resolved at `open`). `""` and `"."` are `InvalidProjectPath` (a file is
+        required). Raises `FileNotFoundError` when something on the path is missing, `InvalidProjectPath` when the
+        target exists but is not a regular file (directory, FIFO, socket, device) or lies behind a regular file, and
+        `PermissionError`. No message carries a path.
+
+        The check and the later open are two steps (TOCTOU, see `paths.py`); callers only read, and the adapter
+        opens the final component without following a symlink.
+        """
+        root, _ = self._require()
+        try:
+            resolved = root.resolve(relative)  # InvalidProjectPath / PathOutsideProject
+            segments = validate_relative_path(relative)
+            if not segments:
+                raise InvalidProjectPath("a file path is required")
+            current = root.path
+            info: os.stat_result | None = None
+            for segment in segments:
+                current = current / segment
+                info = os.lstat(current)
+                if stat.S_ISLNK(info.st_mode):
+                    raise InvalidProjectPath("symbolic links are not followed")
+            if info is None or not stat.S_ISREG(info.st_mode):
+                raise InvalidProjectPath("not a regular file")
+        except NotADirectoryError:
+            raise InvalidProjectPath("a parent of the path is not a directory") from None
+        except OSError as exc:
+            raise _scrubbed(exc) from None
+        return resolved
 
     # -- internals ---------------------------------------------------------------------------------------
 
