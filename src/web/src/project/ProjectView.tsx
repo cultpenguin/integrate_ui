@@ -1,4 +1,4 @@
-import FileBrowser from "./FileBrowser";
+import H5Browser from "./H5Browser";
 import H5Inspector from "./H5Inspector";
 import OpenProjectForm from "./OpenProjectForm";
 import { safeText } from "./format";
@@ -23,7 +23,7 @@ export default function ProjectView() {
         <OpenProjectForm
           status={p.openStatus}
           error={p.openError}
-          onOpen={(path, create, name) => void p.openProject(path, create, name)}
+          onOpen={(path) => void p.openProject(path)}
         />
       )}
       {p.project !== null && (
@@ -31,23 +31,22 @@ export default function ProjectView() {
           <header className="project-header">
             <div>
               <h2 className="project-heading">{safeText(p.project.name)}</h2>
-              <p className="project-meta">
-                Folder {safeText(p.project.folder_name)} · {p.project.file_count} registered files
-              </p>
+              {p.project.folder_name !== p.project.name && (
+                <p className="project-meta">Folder {safeText(p.project.folder_name)}</p>
+              )}
             </div>
             <button type="button" className="button" onClick={() => void p.closeProject()}>
               Close project
             </button>
           </header>
           <div className="project-body">
-            <FileBrowser
-              dir={p.dir}
-              listing={p.listing}
-              status={p.listingStatus}
-              error={p.listingError}
+            <H5Browser
+              scan={p.scan}
+              status={p.scanStatus}
+              error={p.scanError}
               selectedFile={p.selectedFile}
-              onOpenDir={p.openDir}
               onSelectFile={p.selectFile}
+              onRescan={p.rescan}
             />
             {p.selectedFile !== null && (
               <section className="inspection" aria-label="Selected file">

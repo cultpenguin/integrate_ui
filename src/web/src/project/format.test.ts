@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { breadcrumbs, formatModified, formatSize, isSafeRelative, joinPath, safeText } from "./format";
+import { folderOf, formatModified, formatSize, isSafeRelative, safeText } from "./format";
 
 describe("formatSize", () => {
   it("formats bytes with binary units", () => {
@@ -50,16 +50,6 @@ describe("safeText", () => {
 });
 
 describe("relative paths", () => {
-  it("joins with a slash and never produces a parent reference", () => {
-    expect(joinPath("", "a")).toBe("a");
-    expect(joinPath("a", "b.h5")).toBe("a/b.h5");
-    expect(joinPath("a", "..")).toBeNull();
-    expect(joinPath("a", ".")).toBeNull();
-    expect(joinPath("a", "")).toBeNull();
-    expect(joinPath("a", "b/c")).toBeNull();
-    expect(joinPath("a", "b\\c")).toBeNull();
-  });
-
   it("accepts only clean project-relative paths", () => {
     expect(isSafeRelative("")).toBe(true);
     expect(isSafeRelative("a/b")).toBe(true);
@@ -71,12 +61,9 @@ describe("relative paths", () => {
     expect(isSafeRelative("a\\b")).toBe(false);
   });
 
-  it("builds breadcrumbs from the root", () => {
-    expect(breadcrumbs("")).toEqual([]);
-    expect(breadcrumbs("a/b/c")).toEqual([
-      { label: "a", path: "a" },
-      { label: "b", path: "a/b" },
-      { label: "c", path: "a/b/c" },
-    ]);
+  it("names the folder of a project-relative file path", () => {
+    expect(folderOf("a.h5")).toBe("");
+    expect(folderOf("sub/a.h5")).toBe("sub");
+    expect(folderOf("sub/deeper/a.h5")).toBe("sub/deeper");
   });
 });

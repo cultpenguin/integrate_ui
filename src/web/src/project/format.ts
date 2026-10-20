@@ -69,25 +69,8 @@ export function isSafeRelative(path: string): boolean {
   return path.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
 }
 
-/** Join a directory and an entry name with `/`; `null` when the name is not a plain file name. */
-export function joinPath(dir: string, name: string): string | null {
-  if (name === "" || name === "." || name === ".." || name.includes("/") || name.includes("\\")) return null;
-  if (name.includes("\u0000")) return null;
-  return dir === "" ? name : `${dir}/${name}`;
-}
-
-export interface Crumb {
-  label: string;
-  path: string;
-}
-
-export function breadcrumbs(dir: string): Crumb[] {
-  if (dir === "") return [];
-  const crumbs: Crumb[] = [];
-  let path = "";
-  for (const label of dir.split("/")) {
-    path = path === "" ? label : `${path}/${label}`;
-    crumbs.push({ label, path });
-  }
-  return crumbs;
+/** The project-relative folder of a project-relative file path (`""` for the project root). */
+export function folderOf(path: string): string {
+  const slash = path.lastIndexOf("/");
+  return slash < 0 ? "" : path.slice(0, slash);
 }

@@ -1,16 +1,15 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearToken, resetAuthState, storeToken } from "../api/token";
 import H5Inspector from "./H5Inspector";
 import ProjectView from "./ProjectView";
 import {
   type Deferred,
   deferred,
-  entry,
   errorResponse,
+  h5file,
   inspection,
   json,
-  listing,
+  scan,
   stubBackend,
   summary,
   type H5Inspection,
@@ -37,16 +36,12 @@ describe("H5Inspector", () => {
   let errorSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
-    resetAuthState();
-    storeToken("insp-test-token-0123456789");
     errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
   });
 
   afterEach(() => {
     expect(errorSpy).not.toHaveBeenCalled();
     errorSpy.mockRestore();
-    clearToken();
-    resetAuthState();
   });
 
   it("shows type, size, source, attributes, datasets and PRIOR models in tables with headers", () => {
@@ -121,27 +116,20 @@ describe("inspector in the project view", () => {
   let errorSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
-    resetAuthState();
-    storeToken("insp-view-token-0123456789");
     errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
   });
 
   afterEach(() => {
     expect(errorSpy).not.toHaveBeenCalled();
     errorSpy.mockRestore();
-    clearToken();
-    resetAuthState();
   });
 
-  const files = [
-    entry({ name: "a.h5", is_h5: true, role: "prior" }),
-    entry({ name: "b.h5", is_h5: true, role: "data" }),
-  ];
+  const files = [h5file({ name: "a.h5", file_type: "PRIOR" }), h5file({ name: "b.h5", file_type: "DATA" })];
 
   it("loads the clicked file, marks it current and focuses the heading", async () => {
     const { calls } = stubBackend({
       "GET /api/project": () => json(summary),
-      "GET /api/project/files": () => json(listing(files)),
+      "GET /api/project/h5-files": () => json(scan(files)),
       "GET /api/project/h5": () => json(prior),
     });
     render(<ProjectView />);
@@ -163,7 +151,7 @@ describe("inspector in the project view", () => {
   ])("shows the mapped text for h5 status %i and no server text", async (status, text) => {
     stubBackend({
       "GET /api/project": () => json(summary),
-      "GET /api/project/files": () => json(listing(files)),
+      "GET /api/project/h5-files": () => json(scan(files)),
       "GET /api/project/h5": () => errorResponse(status),
     });
     const { container } = render(<ProjectView />);
@@ -179,7 +167,7 @@ describe("inspector in the project view", () => {
     const slow: Deferred<Response> = deferred();
     stubBackend({
       "GET /api/project": () => json(summary),
-      "GET /api/project/files": () => json(listing(files)),
+      "GET /api/project/h5-files": () => json(scan(files)),
       "GET /api/project/h5": (c) =>
         c.query.get("path") === "a.h5" ? slow.promise : json(inspection({ file_name: "b-result.h5" })),
     });
@@ -199,7 +187,7 @@ describe("inspector in the project view", () => {
     const slow: Deferred<Response> = deferred();
     stubBackend({
       "GET /api/project": () => json(summary),
-      "GET /api/project/files": () => json(listing(files)),
+      "GET /api/project/h5-files": () => json(scan(files)),
       "GET /api/project/h5": () => slow.promise,
     });
     render(<ProjectView />);

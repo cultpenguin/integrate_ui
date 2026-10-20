@@ -177,13 +177,6 @@ input:focus-visible {
   outline-offset: 0;
 }
 
-.breadcrumb {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1);
-}
-
 .entry-list {
   display: grid;
   gap: var(--space-1);
@@ -302,4 +295,53 @@ input:focus-visible {
   color: var(--color-text-muted);
   font-size: var(--size-text-sm);
   cursor: pointer;
+}
+
+/* HDF5 browser (scan) */
+
+.file-browser-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.file-group {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.file-group-title {
+  margin: 0;
+  padding-left: var(--space-2);
+  border-left: var(--space-1) solid var(--color-border);
+  font-size: var(--size-text-md);
+  font-weight: 600;
+}
+
+.file-group-title.badge--prior {
+  border-left-color: var(--color-kind-prior);
+}
+
+.file-group-title.badge--data {
+  border-left-color: var(--color-kind-data);
+}
+
+.file-group-title.badge--post {
+  border-left-color: var(--color-kind-post);
+}
+
+.file-group-title.badge--forward {
+  border-left-color: var(--color-kind-forward);
+}
+
+.entry-main {
+  display: grid;
+  min-width: 0;
+}
+
+.entry-folder {
+  color: var(--color-text-muted);
+  font-size: var(--size-text-sm);
+  overflow-wrap: anywhere;
 }

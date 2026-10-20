@@ -1,7 +1,7 @@
-// The one place that owns the open project, the folder being browsed and the selected file
+// The one place that owns the open project, its scanned HDF5 files and the selected file
 // (AGENT.md rule 6: no view keeps a private selection). Every request is guarded by a generation
-// counter, so a late answer for a project, folder or file the user already left is dropped, and
-// nothing is set after unmount (R66).
+// counter, so a late answer for a project or file the user already left is dropped, and nothing
+// is set after unmount (R66).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { components } from "../api/generated/schema";
@@ -9,7 +9,7 @@ import { statusMessage, type RequestKind } from "./errors";
 import { isSafeRelative } from "./format";
 
 export type ProjectSummary = components["schemas"]["ProjectSummary"];
-export type DirListing = components["schemas"]["DirListing"];
+export type H5FileList = components["schemas"]["H5FileList"];
 export type H5Inspection = components["schemas"]["H5Inspection"];
 
 export type Status = "idle" | "loading" | "ok" | "error";
@@ -20,36 +20,24 @@ interface State {
   projectError: string | null;
   openStatus: Status;
   openError: string | null;
-  dir: string;
-  listing: DirListing | null;
-  listingStatus: Status;
-  listingError: string | null;
+  scan: H5FileList | null;
+  scanStatus: Status;
+  scanError: string | null;
   selectedFile: string | null;
   inspection: H5Inspection | null;
   inspectionStatus: Status;
   inspectionError: string | null;
 }
 
-const BELOW_PROJECT: Pick<
-  State,
-  | "dir"
-  | "listing"
-  | "listingStatus"
-  | "listingError"
-  | "selectedFile"
-  | "inspection"
-  | "inspectionStatus"
-  | "inspectionError"
-> = {
-  dir: "",
-  listing: null,
-  listingStatus: "idle",
-  listingError: null,
+const BELOW_PROJECT = {
+  scan: null,
+  scanStatus: "idle",
+  scanError: null,
   selectedFile: null,
   inspection: null,
   inspectionStatus: "idle",
   inspectionError: null,
-};
+} as const satisfies Partial<State>;
 
 const INITIAL: State = {
   project: null,
@@ -73,15 +61,10 @@ async function call<T>(run: () => Promise<{ data?: T; response: Response }>): Pr
   }
 }
 
-/** The text to show, or `null` for a 401 (the app shell already asks for the printed link). */
-function failureText(kind: RequestKind, status: number | null): string | null {
-  return status === 401 ? null : statusMessage(kind, status);
-}
-
 export interface ProjectApi extends State {
-  openProject: (path: string, create: boolean, name: string) => Promise<void>;
+  openProject: (path: string) => Promise<void>;
   closeProject: () => Promise<void>;
-  openDir: (relative: string) => void;
+  rescan: () => void;
   selectFile: (relativePath: string | null) => void;
 }
 
@@ -89,37 +72,32 @@ export function useProject(): ProjectApi {
   const [state, setState] = useState<State>(INITIAL);
   const alive = useRef(false);
   // project: initial summary, adoption of a project, close. open: the newest open request.
-  const generation = useRef({ project: 0, open: 0, listing: 0, inspection: 0 });
+  const generation = useRef({ project: 0, open: 0, scan: 0, inspection: 0 });
 
   const isCurrent = useCallback(
     (kind: keyof typeof generation.current, id: number) => alive.current && generation.current[kind] === id,
     [],
   );
 
-  const loadListing = useCallback(
-    (dir: string) => {
-      generation.current.listing += 1;
-      const id = generation.current.listing;
-      setState((s) => ({ ...s, dir, listing: null, listingStatus: "loading", listingError: null }));
-      void call<DirListing>(() =>
-        api.GET("/api/project/files", { params: { query: dir === "" ? {} : { dir } } }),
-      ).then((outcome) => {
-        if (!isCurrent("listing", id)) return;
-        setState((s) =>
-          outcome.ok
-            ? { ...s, listing: outcome.data, listingStatus: "ok", listingError: null }
-            : { ...s, listing: null, listingStatus: "error", listingError: failureText("files", outcome.status) },
-        );
-      });
-    },
-    [isCurrent],
-  );
+  const loadScan = useCallback(() => {
+    generation.current.scan += 1;
+    const id = generation.current.scan;
+    setState((s) => ({ ...s, scanStatus: "loading", scanError: null }));
+    void call<H5FileList>(() => api.GET("/api/project/h5-files")).then((outcome) => {
+      if (!isCurrent("scan", id)) return;
+      setState((s) =>
+        outcome.ok
+          ? { ...s, scan: outcome.data, scanStatus: "ok", scanError: null }
+          : { ...s, scan: null, scanStatus: "error", scanError: statusMessage("scan", outcome.status) },
+      );
+    });
+  }, [isCurrent]);
 
   /** Make `summary` the open project: everything below it starts over, late answers are dropped. */
   const adopt = useCallback(
     (summary: ProjectSummary) => {
       generation.current.project += 1;
-      generation.current.listing += 1;
+      generation.current.scan += 1;
       generation.current.inspection += 1;
       setState((s) => ({
         ...s,
@@ -130,9 +108,9 @@ export function useProject(): ProjectApi {
         openStatus: "ok",
         openError: null,
       }));
-      loadListing("");
+      loadScan();
     },
-    [loadListing],
+    [loadScan],
   );
 
   useEffect(() => {
@@ -147,11 +125,8 @@ export function useProject(): ProjectApi {
       } else if (outcome.status === 404) {
         setState((s) => ({ ...s, project: null, projectStatus: "idle", projectError: null }));
       } else {
-        setState((s) => ({
-          ...s,
-          projectStatus: "error",
-          projectError: failureText("project", outcome.status),
-        }));
+        const kind: RequestKind = "project";
+        setState((s) => ({ ...s, projectStatus: "error", projectError: statusMessage(kind, outcome.status) }));
       }
     });
     const gen = generation.current;
@@ -159,27 +134,22 @@ export function useProject(): ProjectApi {
       alive.current = false;
       gen.project += 1;
       gen.open += 1;
-      gen.listing += 1;
+      gen.scan += 1;
       gen.inspection += 1;
     };
   }, [adopt, isCurrent]);
 
   const openProject = useCallback(
-    async (path: string, create: boolean, name: string) => {
+    async (path: string) => {
       generation.current.open += 1;
       const id = generation.current.open;
       setState((s) => ({ ...s, openStatus: "loading", openError: null }));
-      const trimmed = name.trim();
-      const outcome = await call<ProjectSummary>(() =>
-        api.POST("/api/project/open", {
-          body: { path, create, ...(trimmed === "" ? {} : { name: trimmed }) },
-        }),
-      );
+      const outcome = await call<ProjectSummary>(() => api.POST("/api/project/open", { body: { path } }));
       if (!isCurrent("open", id)) return;
       if (outcome.ok) {
         adopt(outcome.data);
       } else {
-        setState((s) => ({ ...s, openStatus: "error", openError: failureText("open", outcome.status) }));
+        setState((s) => ({ ...s, openStatus: "error", openError: statusMessage("open", outcome.status) }));
       }
     },
     [adopt, isCurrent],
@@ -189,7 +159,7 @@ export function useProject(): ProjectApi {
     const gen = generation.current;
     gen.project += 1;
     gen.open += 1;
-    gen.listing += 1;
+    gen.scan += 1;
     gen.inspection += 1;
     const id = gen.project;
     setState({ ...INITIAL, projectStatus: "idle" });
@@ -198,16 +168,8 @@ export function useProject(): ProjectApi {
       api.POST("/api/project/close", { headers: { "Content-Type": "application/json" } }),
     );
     if (!isCurrent("project", id) || outcome.ok) return;
-    setState((s) => ({ ...s, projectError: failureText("close", outcome.status) }));
+    setState((s) => ({ ...s, projectError: statusMessage("close", outcome.status) }));
   }, [isCurrent]);
-
-  const openDir = useCallback(
-    (relative: string) => {
-      if (!isSafeRelative(relative)) return;
-      loadListing(relative);
-    },
-    [loadListing],
-  );
 
   const selectFile = useCallback(
     (relativePath: string | null) => {
@@ -241,7 +203,7 @@ export function useProject(): ProjectApi {
                   ...s,
                   inspection: null,
                   inspectionStatus: "error",
-                  inspectionError: failureText("h5", outcome.status),
+                  inspectionError: statusMessage("h5", outcome.status),
                 },
           );
         },
@@ -250,5 +212,5 @@ export function useProject(): ProjectApi {
     [isCurrent],
   );
 
-  return { ...state, openProject, closeProject, openDir, selectFile };
+  return { ...state, openProject, closeProject, rescan: loadScan, selectFile };
 }

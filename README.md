@@ -59,8 +59,10 @@ only. The optional `PROJECT_DIR` is resolved against the current directory; if i
 `serve` exits with status 2 and binds nothing.
 
 **Using the UI.** Open a folder by starting `serve` with it, or type its absolute path in the UI. Any existing folder
-opens: there is nothing to create and nothing is written to your folder when you open it. The UI scans the folder (and its subfolders)
-for HDF5 files, sorts them PRIOR, DATA, POST, then the rest, and, for one you pick, shows its type (DATA, PRIOR, POST), size, attributes, datasets with shape and type, and the PRIOR
+opens: there is nothing to create and nothing is written to your folder when you open it. The UI scans the folder (and
+its subfolders) once for HDF5 files and lists them under PRIOR, DATA, POSTERIOR, FORWARD and "Unknown / unreadable"
+(a group with no files is not shown), each with its folder, size and date; **Rescan** scans again and the filter box
+narrows the list by name. Click a file to see its type, size, attributes, datasets with shape and type, and the PRIOR
 model parameters. This is all the UI does so far: no editing, no plots, no jobs. No Node.js is needed to use it, only to
 build it from a source checkout.
 

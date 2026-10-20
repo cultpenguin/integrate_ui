@@ -1,28 +1,27 @@
 import { StrictMode } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearToken, resetAuthState, storeToken } from "../api/token";
 import ProjectView from "./ProjectView";
 import {
   type Deferred,
   deferred,
-  entry,
   errorResponse,
+  h5file,
   inspection,
   json,
-  listing,
+  scan,
   stubBackend,
   summary,
 } from "./testBackend";
 
 const TYPED_PATH = "/home/someone/very-private-project";
 
-function openForm(path = TYPED_PATH) {
-  fireEvent.change(screen.getByRole("textbox", { name: /project folder/i }), { target: { value: path } });
+function typePath(path = TYPED_PATH) {
+  fireEvent.change(screen.getByRole("textbox", { name: /folder/i }), { target: { value: path } });
 }
 
 function submit() {
-  fireEvent.click(screen.getByRole("button", { name: "Open project" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open" }));
 }
 
 function itemFor(name: string): HTMLElement {
@@ -31,97 +30,72 @@ function itemFor(name: string): HTMLElement {
   return item;
 }
 
-const rootEntries = [
-  entry({ name: "raw", kind: "dir", size: null, modified: null }),
-  entry({ name: "results", kind: "dir", size: null, modified: null }),
-  entry({ name: "DATA_a.h5", is_h5: true, role: "data", size: 2048 }),
-  entry({ name: "notes.txt" }),
-  entry({ name: "link-to-elsewhere", kind: "other", size: null, modified: null }),
+const mixed = [
+  h5file({ name: "PRIOR_a.h5", file_type: "PRIOR", size: 2048 }),
+  h5file({ name: "PRIOR_b.h5", path: "sub/PRIOR_b.h5", file_type: "PRIOR" }),
+  h5file({ name: "DATA_a.h5", file_type: "DATA" }),
+  h5file({ name: "POST_a.h5", file_type: "POST" }),
+  h5file({ name: "fake.h5", file_type: "UNKNOWN", error: "not an HDF5 file" }),
 ];
 
 describe("ProjectView", () => {
   let errorSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
-    resetAuthState();
-    storeToken("view-test-token-0123456789");
     errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
   });
 
   afterEach(() => {
     expect(errorSpy).not.toHaveBeenCalled();
     errorSpy.mockRestore();
-    clearToken();
-    resetAuthState();
   });
 
   describe("opening", () => {
-    it("shows the open form when no project is open", async () => {
+    it("shows one folder field, a command line hint and no create or name field", async () => {
       stubBackend({ "GET /api/project": () => errorResponse(404) });
       render(<ProjectView />);
 
-      expect(await screen.findByRole("textbox", { name: /project folder/i })).toBeTruthy();
-      expect(screen.getByRole("checkbox", { name: "Create" })).toBeTruthy();
-      expect(screen.getByRole("textbox", { name: /name/i })).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Open project" })).toBeTruthy();
+      expect(await screen.findByRole("textbox", { name: /folder/i })).toBeTruthy();
+      expect(screen.getAllByRole("textbox")).toHaveLength(1);
+      expect(screen.queryByRole("checkbox")).toBeNull();
+      expect(screen.getByRole("button", { name: "Open" })).toBeTruthy();
+      expect(screen.getByText("integrate-ui serve ./folder")).toBeTruthy();
     });
 
-    it("shows the summary and the root listing when a project is already open", async () => {
-      stubBackend({
+    it("skips the form and scans when serve was started with a folder", async () => {
+      const { calls } = stubBackend({
         "GET /api/project": () => json(summary),
-        "GET /api/project/files": () => json(listing(rootEntries)),
+        "GET /api/project/h5-files": () => json(scan(mixed)),
       });
       render(<ProjectView />);
 
       expect(await screen.findByRole("heading", { name: "Demo project" })).toBeTruthy();
       expect(screen.getByText(/demo-folder/)).toBeTruthy();
-      expect(screen.getByText(/3 registered files/)).toBeTruthy();
-      expect(await screen.findByRole("button", { name: "raw" })).toBeTruthy();
-      expect(screen.queryByRole("textbox", { name: /project folder/i })).toBeNull();
+      expect(await screen.findByRole("button", { name: "PRIOR_a.h5" })).toBeTruthy();
+      expect(screen.queryByRole("textbox", { name: /folder/i })).toBeNull();
+      expect(calls.filter((c) => c.path === "/api/project/h5-files")).toHaveLength(1);
     });
 
-    it("submits path, create and name, and sends no name when it is empty", async () => {
+    it("submits only the path", async () => {
       const { calls } = stubBackend({
         "GET /api/project": () => errorResponse(404),
         "POST /api/project/open": () => json(summary),
-        "GET /api/project/files": () => json(listing([])),
+        "GET /api/project/h5-files": () => json(scan([])),
       });
       render(<ProjectView />);
-      await screen.findByRole("textbox", { name: /project folder/i });
+      await screen.findByRole("textbox", { name: /folder/i });
 
-      openForm();
-      fireEvent.click(screen.getByRole("checkbox", { name: "Create" }));
+      typePath();
       submit();
       await screen.findByRole("heading", { name: "Demo project" });
 
-      const open = calls.find((c) => c.path === "/api/project/open");
-      expect(JSON.parse(open?.body ?? "")).toEqual({ path: TYPED_PATH, create: true });
-    });
-
-    it("sends the name when the project is created with one", async () => {
-      const { calls } = stubBackend({
-        "GET /api/project": () => errorResponse(404),
-        "POST /api/project/open": () => json(summary),
-        "GET /api/project/files": () => json(listing([])),
-      });
-      render(<ProjectView />);
-      await screen.findByRole("textbox", { name: /project folder/i });
-
-      openForm();
-      fireEvent.click(screen.getByRole("checkbox", { name: "Create" }));
-      fireEvent.change(screen.getByRole("textbox", { name: /name/i }), { target: { value: "Field survey" } });
-      submit();
-      await screen.findByRole("heading", { name: "Demo project" });
-
-      const open = calls.find((c) => c.path === "/api/project/open");
-      expect(JSON.parse(open?.body ?? "")).toEqual({ path: TYPED_PATH, create: true, name: "Field survey" });
+      expect(JSON.parse(calls.find((c) => c.path === "/api/project/open")?.body ?? "")).toEqual({ path: TYPED_PATH });
     });
 
     it.each([
       [400, "That path is not valid"],
       [403, "Permission denied"],
       [404, "Not found"],
-      [409, "Not an integrate-ui project (tick Create to make one here)"],
       [422, "Invalid request"],
       [503, "The INTEGRATE library is not available"],
     ])("shows the mapped text for open status %i and no server text", async (status, text) => {
@@ -130,20 +104,19 @@ describe("ProjectView", () => {
         "POST /api/project/open": () => errorResponse(status),
       });
       const { container } = render(<ProjectView />);
-      await screen.findByRole("textbox", { name: /project folder/i });
+      await screen.findByRole("textbox", { name: /folder/i });
 
-      openForm();
+      typePath();
       submit();
 
-      const alert = await screen.findByRole("alert");
-      expect(alert.textContent).toBe(text);
+      expect((await screen.findByRole("alert")).textContent).toBe(text);
       expect(container.innerHTML).not.toContain("server text");
       // The form stays usable after an error.
-      expect((screen.getByRole("button", { name: "Open project" }) as HTMLButtonElement).disabled).toBe(false);
-      expect((screen.getByRole("textbox", { name: /project folder/i }) as HTMLInputElement).value).toBe(TYPED_PATH);
+      expect((screen.getByRole("button", { name: "Open" }) as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByRole("textbox", { name: /folder/i }) as HTMLInputElement).value).toBe(TYPED_PATH);
     });
 
-    it("shows Backend unavailable when the request fails and renders nothing for a 401", async () => {
+    it("shows Backend unavailable when the request fails", async () => {
       stubBackend({
         "GET /api/project": () => errorResponse(404),
         "POST /api/project/open": () => {
@@ -151,14 +124,10 @@ describe("ProjectView", () => {
         },
       });
       render(<ProjectView />);
-      await screen.findByRole("textbox", { name: /project folder/i });
-      openForm();
+      await screen.findByRole("textbox", { name: /folder/i });
+      typePath();
       submit();
       expect((await screen.findByRole("alert")).textContent).toBe("Backend unavailable");
-
-      stubBackend({ "POST /api/project/open": () => json({ detail: "missing or invalid token" }, 401) });
-      submit();
-      await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     });
 
     it("does not submit an empty path and disables the button while the request runs", async () => {
@@ -166,15 +135,15 @@ describe("ProjectView", () => {
       const { calls } = stubBackend({
         "GET /api/project": () => errorResponse(404),
         "POST /api/project/open": () => slow.promise,
-        "GET /api/project/files": () => json(listing([])),
+        "GET /api/project/h5-files": () => json(scan([])),
       });
       render(<ProjectView />);
-      await screen.findByRole("textbox", { name: /project folder/i });
+      await screen.findByRole("textbox", { name: /folder/i });
 
       submit();
       expect(calls.filter((c) => c.path === "/api/project/open")).toHaveLength(0);
 
-      openForm();
+      typePath();
       submit();
       await waitFor(() =>
         expect((screen.getByRole("button", { name: /opening/i }) as HTMLButtonElement).disabled).toBe(true),
@@ -184,16 +153,11 @@ describe("ProjectView", () => {
     });
   });
 
-  describe("file browser", () => {
-    async function openWithRoot(entries = rootEntries) {
+  describe("HDF5 scan", () => {
+    async function openWith(files = mixed, truncated = false) {
       const backend = stubBackend({
         "GET /api/project": () => json(summary),
-        "GET /api/project/files": (c) => {
-          const dir = c.query.get("dir");
-          if (dir === "raw") return json(listing([entry({ name: "line1.h5", is_h5: true, role: "data" })]));
-          if (dir === "raw/deep") return json(listing([entry({ name: "deep.h5", is_h5: true })]));
-          return json(listing(entries));
-        },
+        "GET /api/project/h5-files": () => json(scan(files, truncated)),
         "GET /api/project/h5": () => json(inspection()),
       });
       const view = render(<ProjectView />);
@@ -201,166 +165,125 @@ describe("ProjectView", () => {
       return { ...backend, ...view };
     }
 
-    it("lists directories first, then files, then other entries, keeping API order inside each kind", async () => {
-      await openWithRoot([
-        entry({ name: "a.txt" }),
-        entry({ name: "z-dir", kind: "dir", size: null, modified: null }),
-        entry({ name: "b-link", kind: "other", size: null, modified: null }),
-        entry({ name: "b.txt" }),
-        entry({ name: "a-dir", kind: "dir", size: null, modified: null }),
-      ]);
-      const items = screen.getAllByRole("listitem");
-      const expected = ["z-dir", "a-dir", "a.txt", "b.txt", "b-link"];
-      expect(expected.map((name) => items.findIndex((li) => li.textContent?.startsWith(name)))).toEqual([0, 1, 2, 3, 4]);
+    it("groups files under PRIOR, DATA, POSTERIOR and Unknown / unreadable, in that order", async () => {
+      await openWith();
+      const headings = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+      expect(headings).toEqual(["PRIOR (2)", "DATA (1)", "POSTERIOR (1)", "Unknown / unreadable (1)"]);
     });
 
-    it("shows size, modified date and a role badge for .h5 files", async () => {
-      await openWithRoot();
-      const row = within(itemFor("DATA_a.h5"));
-      expect(row.getByText("HDF5")).toBeTruthy();
-      expect(row.getByText("DATA")).toBeTruthy();
-      expect(row.getByText("2.0 KiB")).toBeTruthy();
-      expect(row.getByText("2026-10-19 08:30 UTC")).toBeTruthy();
-      expect(within(itemFor("notes.txt")).queryByText("HDF5")).toBeNull();
+    it("hides groups without files", async () => {
+      await openWith([h5file({ name: "only.h5", file_type: "FORWARD" })]);
+      const headings = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+      expect(headings).toEqual(["FORWARD (1)"]);
     });
 
-    it("does not make other entries clickable and says they are not followed", async () => {
-      await openWithRoot();
-      expect(screen.queryByRole("button", { name: "link-to-elsewhere" })).toBeNull();
-      expect(within(itemFor("link-to-elsewhere")).getByText("not followed")).toBeTruthy();
+    it("shows name, project-relative folder, size and modified date per row", async () => {
+      await openWith();
+      const root = within(itemFor("PRIOR_a.h5"));
+      expect(root.getByText("(project root)")).toBeTruthy();
+      expect(root.getByText("2.0 KiB")).toBeTruthy();
+      expect(root.getByText("2026-10-19 08:30 UTC")).toBeTruthy();
+      expect(within(itemFor("PRIOR_b.h5")).getByText("sub")).toBeTruthy();
     });
 
-    it("navigates into a folder, shows a breadcrumb and goes back with the root button", async () => {
-      const { calls } = await openWithRoot();
-
-      fireEvent.click(screen.getByRole("button", { name: "raw" }));
-      expect(await screen.findByRole("button", { name: "line1.h5" })).toBeTruthy();
-      const crumbs = screen.getByRole("navigation", { name: /folder path/i });
-      expect(within(crumbs).getByRole("button", { name: "Project root" })).toBeTruthy();
-      expect(within(crumbs).getByRole("button", { name: "raw" })).toBeTruthy();
-      const rawCall = calls.filter((c) => c.path === "/api/project/files").at(-1);
-      expect(rawCall?.query.get("dir")).toBe("raw");
-
-      fireEvent.click(within(crumbs).getByRole("button", { name: "Project root" }));
-      expect(await screen.findByRole("button", { name: "results" })).toBeTruthy();
-      const rootCall = calls.filter((c) => c.path === "/api/project/files").at(-1);
-      expect(rootCall?.query.has("dir")).toBe(false);
+    it("shows an unreadable file with its constant error and no button", async () => {
+      await openWith();
+      expect(screen.queryByRole("button", { name: "fake.h5" })).toBeNull();
+      expect(within(itemFor("fake.h5")).getByText("not an HDF5 file")).toBeTruthy();
     });
 
-    it("joins nested folders with a slash and never sends a parent reference", async () => {
-      const { calls } = await openWithRoot([
-        entry({ name: "raw", kind: "dir", size: null, modified: null }),
-        entry({ name: "..", kind: "dir", size: null, modified: null }),
-      ]);
-      expect(screen.queryByRole("button", { name: ".." })).toBeNull();
+    it("says when the scan stopped early and when nothing was found", async () => {
+      const { unmount } = await openWith(mixed, true);
+      expect(screen.getByText("Scan stopped early (limit reached)")).toBeTruthy();
+      unmount();
 
-      fireEvent.click(screen.getByRole("button", { name: "raw" }));
-      await screen.findByRole("button", { name: "line1.h5" });
-      for (const call of calls) expect(call.url).not.toContain("..");
+      stubBackend({
+        "GET /api/project": () => json(summary),
+        "GET /api/project/h5-files": () => json(scan([])),
+      });
+      render(<ProjectView />);
+      expect(await screen.findByText("No HDF5 files found in this folder")).toBeTruthy();
+      expect(screen.queryByText(/scan stopped early/i)).toBeNull();
     });
 
-    it("marks the selected .h5 file with aria-current and keeps non-HDF5 files out of the buttons", async () => {
-      await openWithRoot();
-      expect(screen.queryByRole("button", { name: "notes.txt" })).toBeNull();
+    it("filters by name", async () => {
+      await openWith();
+      fireEvent.change(screen.getByRole("textbox", { name: "Filter by name" }), { target: { value: "data" } });
+      expect(screen.getAllByRole("listitem")).toHaveLength(1);
+      expect(screen.getByRole("button", { name: "DATA_a.h5" })).toBeTruthy();
 
-      fireEvent.click(screen.getByRole("button", { name: "DATA_a.h5" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Filter by name" }), { target: { value: "zzz" } });
+      expect(screen.getByText("No file matches the filter")).toBeTruthy();
+    });
+
+    it("marks the selected file with aria-current and asks for its project-relative path", async () => {
+      const { calls } = await openWith();
+      fireEvent.click(screen.getByRole("button", { name: "PRIOR_b.h5" }));
       await waitFor(() =>
-        expect(screen.getByRole("button", { name: "DATA_a.h5" }).getAttribute("aria-current")).toBe("true"),
+        expect(screen.getByRole("button", { name: "PRIOR_b.h5" }).getAttribute("aria-current")).toBe("true"),
       );
+      expect(calls.find((c) => c.path === "/api/project/h5")?.query.get("path")).toBe("sub/PRIOR_b.h5");
     });
 
-    it("shows a mapped error when a folder cannot be listed and stays navigable", async () => {
+    it("rescans on demand", async () => {
+      const { calls } = await openWith();
+      fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+      await waitFor(() => expect(calls.filter((c) => c.path === "/api/project/h5-files")).toHaveLength(2));
+      await screen.findAllByRole("listitem");
+    });
+
+    it("shows a mapped error when the scan fails, and a rescan recovers", async () => {
+      let n = 0;
       stubBackend({
         "GET /api/project": () => json(summary),
-        "GET /api/project/files": (c) =>
-          c.query.has("dir") ? errorResponse(403) : json(listing([entry({ name: "locked", kind: "dir" })])),
+        "GET /api/project/h5-files": () => (++n === 1 ? errorResponse(503) : json(scan(mixed))),
       });
-      render(<ProjectView />);
-      fireEvent.click(await screen.findByRole("button", { name: "locked" }));
+      const { container } = render(<ProjectView />);
 
-      expect((await screen.findByRole("alert")).textContent).toBe("Permission denied");
-      fireEvent.click(screen.getByRole("button", { name: "Project root" }));
-      expect(await screen.findByRole("button", { name: "locked" })).toBeTruthy();
+      expect((await screen.findByRole("alert")).textContent).toBe("The INTEGRATE library is not available");
+      expect(container.innerHTML).not.toContain("server text");
+      fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
+      expect(await screen.findByRole("button", { name: "PRIOR_a.h5" })).toBeTruthy();
       expect(screen.queryByRole("alert")).toBeNull();
-    });
-
-    it("says when the server truncated the listing", async () => {
-      stubBackend({
-        "GET /api/project": () => json(summary),
-        "GET /api/project/files": () => json(listing([entry({ name: "a.txt" })], true)),
-      });
-      render(<ProjectView />);
-      expect(await screen.findByText(/list truncated by the server/i)).toBeTruthy();
-    });
-
-    it("drops a late listing for a folder the user already left", async () => {
-      const slow: Deferred<Response> = deferred();
-      stubBackend({
-        "GET /api/project": () => json(summary),
-        "GET /api/project/files": (c) => {
-          const dir = c.query.get("dir");
-          if (dir === "slow") return slow.promise;
-          if (dir === "fast") return json(listing([entry({ name: "fast-file.txt" })]));
-          return json(
-            listing([
-              entry({ name: "slow", kind: "dir", size: null, modified: null }),
-              entry({ name: "fast", kind: "dir", size: null, modified: null }),
-            ]),
-          );
-        },
-      });
-      render(<ProjectView />);
-      fireEvent.click(await screen.findByRole("button", { name: "slow" }));
-      fireEvent.click(screen.getByRole("button", { name: "Project root" }));
-      fireEvent.click(await screen.findByRole("button", { name: "fast" }));
-      expect(await screen.findByText("fast-file.txt")).toBeTruthy();
-
-      slow.resolve(json(listing([entry({ name: "slow-file.txt" })])));
-      await slow.promise;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(screen.queryByText("slow-file.txt")).toBeNull();
-      expect(screen.getByText("fast-file.txt")).toBeTruthy();
     });
   });
 
   describe("closing", () => {
-    it("closes the project and returns to the open form", async () => {
+    it("closes the project, returns to the open form and shows no error", async () => {
       const { calls } = stubBackend({
         "GET /api/project": () => json(summary),
-        "GET /api/project/files": () => json(listing(rootEntries)),
+        "GET /api/project/h5-files": () => json(scan(mixed)),
         "POST /api/project/close": () => json({ closed: true }),
       });
       render(<ProjectView />);
-      await screen.findByRole("button", { name: "raw" });
+      await screen.findByRole("button", { name: "PRIOR_a.h5" });
 
       fireEvent.click(screen.getByRole("button", { name: "Close project" }));
 
-      expect(await screen.findByRole("textbox", { name: /project folder/i })).toBeTruthy();
+      expect(await screen.findByRole("textbox", { name: /folder/i })).toBeTruthy();
       expect(screen.queryByRole("heading", { name: "Demo project" })).toBeNull();
-      expect(screen.queryByRole("button", { name: "raw" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "PRIOR_a.h5" })).toBeNull();
       expect(calls.some((c) => c.method === "POST" && c.path === "/api/project/close")).toBe(true);
-      // The backend answers 415 to a mutating request without a JSON content type (the stub does too).
+      // The stub, like the backend, answers 415 to a mutating request without a JSON content type.
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(screen.queryByRole("alert")).toBeNull();
     });
   });
 
-  describe("no path leaks (Review Focus 7)", () => {
+  describe("no path leaks", () => {
     it("never shows the typed path after open and never sends it again", async () => {
       const { calls } = stubBackend({
         "GET /api/project": () => errorResponse(404),
         "POST /api/project/open": () => json(summary),
-        "GET /api/project/files": () => json(listing(rootEntries)),
+        "GET /api/project/h5-files": () => json(scan(mixed)),
         "GET /api/project/h5": () => json(inspection()),
       });
       const { container } = render(<ProjectView />);
-      await screen.findByRole("textbox", { name: /project folder/i });
-      openForm();
+      await screen.findByRole("textbox", { name: /folder/i });
+      typePath();
       submit();
-      await screen.findByRole("button", { name: "raw" });
-      fireEvent.click(screen.getByRole("button", { name: "raw" }));
-      fireEvent.click(await screen.findByRole("button", { name: "Project root" }));
-      fireEvent.click(await screen.findByRole("button", { name: "DATA_a.h5" }));
+      fireEvent.click(await screen.findByRole("button", { name: "PRIOR_a.h5" }));
+      fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
       await waitFor(() => expect(calls.some((c) => c.path === "/api/project/h5")).toBe(true));
 
       expect(container.innerHTML).not.toContain(TYPED_PATH);
@@ -378,8 +301,8 @@ describe("ProjectView", () => {
     });
   });
 
-  describe("hostile data (Review Focus 3)", () => {
-    it("renders hostile names as inert text", async () => {
+  describe("hostile data", () => {
+    it("renders hostile names and folders as inert text", async () => {
       const hostile = [
         "<img src=x onerror=alert(1)>.h5",
         "__proto__",
@@ -389,13 +312,20 @@ describe("ProjectView", () => {
       ];
       stubBackend({
         "GET /api/project": () => json(summary),
-        "GET /api/project/files": () =>
-          json(listing(hostile.map((name) => entry({ name, is_h5: true, role: "other" })))),
+        "GET /api/project/h5-files": () =>
+          json(
+            scan(
+              hostile.map((name) =>
+                h5file({ name, path: `<b>dir</b>/${name}`, file_type: "DATA" }),
+              ),
+            ),
+          ),
       });
       const { container } = render(<ProjectView />);
 
       expect(await screen.findByRole("button", { name: "<img src=x onerror=alert(1)>.h5" })).toBeTruthy();
       expect(container.querySelector("img")).toBeNull();
+      expect(container.querySelector("b")).toBeNull();
       expect(screen.getByRole("button", { name: "__proto__" })).toBeTruthy();
       expect(screen.getByRole("button", { name: "constructor" })).toBeTruthy();
       expect(screen.getByRole("button", { name: "bell\\u0007.h5" })).toBeTruthy();
@@ -403,39 +333,40 @@ describe("ProjectView", () => {
       expect(container.innerHTML).not.toContain("‮");
     });
 
-    it("sends the real name when a file with an odd name is selected", async () => {
+    it("sends the real project-relative path when a file with an odd name is selected", async () => {
       const { calls } = stubBackend({
         "GET /api/project": () => json(summary),
-        "GET /api/project/files": () => json(listing([entry({ name: "evil‮gnp.h5", is_h5: true })])),
+        "GET /api/project/h5-files": () =>
+          json(scan([h5file({ name: "evil‮gnp.h5", path: "d/evil‮gnp.h5" })])),
         "GET /api/project/h5": () => json(inspection()),
       });
       render(<ProjectView />);
       fireEvent.click(await screen.findByRole("button", { name: "evil\\u202egnp.h5" }));
       await waitFor(() => expect(calls.some((c) => c.path === "/api/project/h5")).toBe(true));
-      expect(calls.find((c) => c.path === "/api/project/h5")?.query.get("path")).toBe("evil‮gnp.h5");
+      expect(calls.find((c) => c.path === "/api/project/h5")?.query.get("path")).toBe("d/evil‮gnp.h5");
     });
 
-    it("cuts a 5000-entry listing to 200 rows with an explicit line and a way to see more", async () => {
-      const many = Array.from({ length: 5000 }, (_, i) => entry({ name: `file-${i}.txt` }));
+    it("cuts a 1000-file scan to 200 rows with an explicit line and a way to see more", async () => {
+      const many = Array.from({ length: 1000 }, (_, i) => h5file({ name: `file-${i}.h5` }));
       stubBackend({
         "GET /api/project": () => json(summary),
-        "GET /api/project/files": () => json(listing(many)),
+        "GET /api/project/h5-files": () => json(scan(many)),
       });
       render(<ProjectView />);
 
-      expect(await screen.findByText("showing first 200 of 5000")).toBeTruthy();
+      expect(await screen.findByText("showing first 200 of 1000")).toBeTruthy();
       expect(screen.getAllByRole("listitem")).toHaveLength(200);
 
       fireEvent.click(screen.getByRole("button", { name: "Show 200 more" }));
       expect(screen.getAllByRole("listitem")).toHaveLength(400);
-      expect(screen.getByText("showing first 400 of 5000")).toBeTruthy();
+      expect(screen.getByText("showing first 400 of 1000")).toBeTruthy();
     });
 
     it("truncates an enormous file name", async () => {
       const long = `${"n".repeat(10_000)}.h5`;
       stubBackend({
         "GET /api/project": () => json(summary),
-        "GET /api/project/files": () => json(listing([entry({ name: long, is_h5: true })])),
+        "GET /api/project/h5-files": () => json(scan([h5file({ name: long })])),
       });
       const { container } = render(<ProjectView />);
       await screen.findByRole("button", { name: /^n{200}\.\.\.\(\+\d+ chars\)$/ });
@@ -447,14 +378,14 @@ describe("ProjectView", () => {
     it("works under StrictMode (double effects) without React warnings", async () => {
       stubBackend({
         "GET /api/project": () => json(summary),
-        "GET /api/project/files": () => json(listing(rootEntries)),
+        "GET /api/project/h5-files": () => json(scan(mixed)),
       });
       render(
         <StrictMode>
           <ProjectView />
         </StrictMode>,
       );
-      expect(await screen.findByRole("button", { name: "raw" })).toBeTruthy();
+      expect(await screen.findByRole("button", { name: "PRIOR_a.h5" })).toBeTruthy();
     });
 
     it("announces loading in a status region", async () => {
@@ -463,7 +394,19 @@ describe("ProjectView", () => {
       render(<ProjectView />);
       expect(screen.getByRole("status").textContent).toMatch(/looking for/i);
       slow.resolve(errorResponse(404));
-      await screen.findByRole("textbox", { name: /project folder/i });
+      await screen.findByRole("textbox", { name: /folder/i });
+    });
+
+    it("announces the scan in a status region", async () => {
+      const slow: Deferred<Response> = deferred();
+      stubBackend({
+        "GET /api/project": () => json(summary),
+        "GET /api/project/h5-files": () => slow.promise,
+      });
+      render(<ProjectView />);
+      expect(await screen.findByText(/scanning the folder/i)).toBeTruthy();
+      slow.resolve(json(scan(mixed)));
+      await screen.findByRole("button", { name: "PRIOR_a.h5" });
     });
   });
 });

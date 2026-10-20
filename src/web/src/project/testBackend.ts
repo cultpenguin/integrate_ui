@@ -4,8 +4,8 @@ import { vi } from "vitest";
 import type { components } from "../api/generated/schema";
 
 export type ProjectSummary = components["schemas"]["ProjectSummary"];
-export type DirEntry = components["schemas"]["DirEntry"];
-export type DirListing = components["schemas"]["DirListing"];
+export type H5File = components["schemas"]["H5File"];
+export type H5FileList = components["schemas"]["H5FileList"];
 export type H5Inspection = components["schemas"]["H5Inspection"];
 
 export interface Recorded {
@@ -14,6 +14,7 @@ export interface Recorded {
   path: string;
   query: URLSearchParams;
   body: string;
+  contentType: string | null;
 }
 
 export type Handler = (call: Recorded) => Response | Promise<Response>;
@@ -52,6 +53,7 @@ export function stubBackend(routes: Record<string, Handler>) {
       path: url.pathname,
       query: url.searchParams,
       body: await request.clone().text(),
+      contentType: request.headers.get("content-type"),
     };
     calls.push(call);
     // Like the real backend (JsonOnlyMutations): a mutating request must declare application/json.
@@ -66,19 +68,24 @@ export function stubBackend(routes: Record<string, Handler>) {
 }
 
 export const summary: ProjectSummary = {
-  created: "2026-10-20T10:00:00Z",
-  file_count: 3,
   folder_name: "demo-folder",
+  has_manifest: false,
   name: "Demo project",
-  schema_version: 1,
 };
 
-export function entry(partial: Partial<DirEntry> & { name: string }): DirEntry {
-  return { is_h5: false, kind: "file", modified: "2026-10-19T08:30:00Z", role: null, size: 1536, ...partial };
+export function h5file(partial: Partial<H5File> & { name: string }): H5File {
+  return {
+    error: null,
+    file_type: "PRIOR",
+    modified: "2026-10-19T08:30:00Z",
+    path: partial.name,
+    size: 1536,
+    ...partial,
+  };
 }
 
-export function listing(entries: DirEntry[], truncated = false): DirListing {
-  return { entries, truncated };
+export function scan(files: H5File[], truncated = false): H5FileList {
+  return { files, scanned_dirs: 1, truncated };
 }
 
 export function inspection(partial: Partial<H5Inspection> = {}): H5Inspection {
