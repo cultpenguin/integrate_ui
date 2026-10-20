@@ -152,6 +152,27 @@ browser runs. The compiled UI does not need Node or npm at run time, so npm is a
 a contributor builds the UI once, and a release ships the compiled files inside the Python package.
 The desktop shell will start `integrate-ui serve --port 0`, see [ADR-0004](docs/decisions/ADR-0004-desktop-shell.md).
 
+## Projects
+
+A project is a folder with an `integrate_project.json` manifest (a name, a creation time and the role of its files).
+The server can have one project open; opening another replaces it. This is a backend-only slice: the routes work,
+the web UI does not use them yet. Opening a folder is the only call that takes an absolute path; every other path
+is relative to the project, and no response contains an absolute path (the summary has the folder's base name only).
+
+```bash
+TOKEN=<the token>; URL=http://127.0.0.1:8000
+# open a folder; "create": true writes integrate_project.json when the folder has none (otherwise 409)
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"path": "/home/me/my-survey", "create": true}' $URL/api/project/open
+curl -H "Authorization: Bearer $TOKEN" $URL/api/project                  # summary of the open project
+curl -H "Authorization: Bearer $TOKEN" "$URL/api/project/files?dir=sub"  # list a folder (empty dir = the root)
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{}' $URL/api/project/close
+```
+
+A listing returns name, kind (`file`, `dir` or `other`; a symbolic link is `other` and never followed), size,
+modification time, the manifest role and whether the name ends in `.h5` or `.hdf5` (no file is read). It stops at
+5000 entries (`truncated: true`). Errors have fixed texts, for example `404 {"detail": "no project is open"}`.
+
 ## More
 
 - Working agreement for contributors and AI agents: [AGENT.md](AGENT.md)

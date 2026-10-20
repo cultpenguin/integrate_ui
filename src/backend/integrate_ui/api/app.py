@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, Security
+from fastapi.exceptions import RequestValidationError
 
 from integrate_ui import __version__
 from integrate_ui.adapter.library import library_info
@@ -14,6 +15,8 @@ from integrate_ui.api.auth import (
     generate_token,
     validate_token,
 )
+from integrate_ui.api.project import invalid_request_handler
+from integrate_ui.api.project import router as project_router
 from integrate_ui.api.schemas import HealthResponse, LibraryInfoModel
 from integrate_ui.api.security import (
     AllowedHostMiddleware,
@@ -22,6 +25,7 @@ from integrate_ui.api.security import (
 )
 from integrate_ui.api.security import allowed_hosts as default_allowed_hosts
 from integrate_ui.api.web_ui import find_web_dist, mount_web_ui
+from integrate_ui.project.service import ProjectService
 
 # The bearer scheme is only documented here; `TokenAuthMiddleware` enforces it (see `api/auth.py`).
 router = APIRouter(
@@ -59,6 +63,9 @@ def health() -> HealthResponse:
             error=info.error,
         ),
     )
+
+
+router.include_router(project_router)
 
 
 def _checked_hosts(allowed_hosts: Sequence[str] | None) -> list[str]:
@@ -101,6 +108,9 @@ def create_app(
     )
     token = generate_token() if token is None else validate_token(token)
     app.state.token = token
+    app.state.project = ProjectService()  # per app: two apps never share the open project
+    # FastAPI's default 422 body echoes the submitted input (for `open`, an absolute path); answer a constant.
+    app.add_exception_handler(RequestValidationError, invalid_request_handler)  # type: ignore[arg-type]
     # `add_middleware` puts the newest outermost, so add in reverse: host check (400), token (401), JSON-only (415).
     app.add_middleware(JsonOnlyMutations)
     app.add_middleware(TokenAuthMiddleware, token=token)

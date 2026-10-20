@@ -21,10 +21,128 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/project": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Project Summary */
+        get: operations["project_summary_api_project_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close Project
+         * @description Close the open project. Idempotent.
+         */
+        post: operations["close_project_api_project_close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Project Files
+         * @description The entries of a project folder (`dir`, project-relative; empty is the root). Never follows symlinks.
+         */
+        get: operations["project_files_api_project_files_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open Project
+         * @description Open (or, with `create`, create) the project in the absolute folder `path`; replaces the open one.
+         */
+        post: operations["open_project_api_project_open_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** CloseResponse */
+        CloseResponse: {
+            /**
+             * Closed
+             * @constant
+             */
+            closed: true;
+        };
+        /** DirEntry */
+        DirEntry: {
+            /** Is H5 */
+            is_h5: boolean;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "file" | "dir" | "other";
+            /** Modified */
+            modified: string | null;
+            /** Name */
+            name: string;
+            /** Role */
+            role: ("data" | "prior" | "prior_data" | "posterior" | "other") | null;
+            /** Size */
+            size: number | null;
+        };
+        /** DirListing */
+        DirListing: {
+            /** Entries */
+            entries: components["schemas"]["DirEntry"][];
+            /** Truncated */
+            truncated: boolean;
+        };
+        /**
+         * ErrorDetail
+         * @description Every error body of the project routes: a constant text, never a path or an echo of the request.
+         */
+        ErrorDetail: {
+            /** Detail */
+            detail: string;
+        };
         /** HealthResponse */
         HealthResponse: {
             /** App Version */
@@ -51,6 +169,34 @@ export interface components {
             status: "ok" | "unavailable";
             /** Version */
             version: string | null;
+        };
+        /**
+         * OpenProjectRequest
+         * @description `path` is the only absolute path the API accepts (ADR-0009); `name` applies to a new project only.
+         */
+        OpenProjectRequest: {
+            /**
+             * Create
+             * @default false
+             */
+            create: boolean;
+            /** Name */
+            name?: string | null;
+            /** Path */
+            path: string;
+        };
+        /** ProjectSummary */
+        ProjectSummary: {
+            /** Created */
+            created: string;
+            /** File Count */
+            file_count: number;
+            /** Folder Name */
+            folder_name: string;
+            /** Name */
+            name: string;
+            /** Schema Version */
+            schema_version: number;
         };
     };
     responses: never;
@@ -89,6 +235,276 @@ export interface operations {
                         /** @constant */
                         detail: "missing or invalid token";
                     };
+                };
+            };
+        };
+    };
+    project_summary_api_project_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSummary"];
+                };
+            };
+            /** @description Missing or invalid bearer token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        detail: "missing or invalid token";
+                    };
+                };
+            };
+            /** @description No project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    close_project_api_project_close_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloseResponse"];
+                };
+            };
+            /** @description Missing or invalid bearer token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        detail: "missing or invalid token";
+                    };
+                };
+            };
+            /** @description Malformed request (constant body; the request is never echoed). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    project_files_api_project_files_get: {
+        parameters: {
+            query?: {
+                /** @description A folder of the project, relative to its root. */
+                dir?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirListing"];
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Missing or invalid bearer token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        detail: "missing or invalid token";
+                    };
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request (constant body; the request is never echoed). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    open_project_api_project_open_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenProjectRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSummary"];
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Missing or invalid bearer token. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        detail: "missing or invalid token";
+                    };
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not an integrate-ui project, or a bad manifest. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request (constant body; the request is never echoed). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
         };
