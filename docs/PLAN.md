@@ -71,7 +71,7 @@ Under A the two deliverables are:
  │ app shell · dock workspace · command palette · modules     │◀──│ native window, file dialogs, tray,       │
  │ viz/ linked views (WebGL/Canvas) · schema-driven forms     │   │ sidecar lifecycle, installers, updates  │
  └───────────────┬───────────────────────────────────────────┘   └─────────────────────────────────────────┘
-                 │ typed client generated from OpenAPI + JSON Schema   (HTTP + WebSocket/SSE, binary arrays)
+                 │ typed client generated from OpenAPI + JSON Schema   (HTTP + progress via fetch streaming (ADR-0009: browsers cannot set Authorization on WebSocket/SSE), binary arrays)
  ┌───────────────▼───────────────────── backend (Python, src/backend) ──────────────────────────────────────┐
  │ api/ (FastAPI) · projects/ (manifest, lineage, staleness) · jobs/ (spawned workers, queue, cancel, events)│
  │ modules/ (ModuleSpec → JSON Schema) · viewdata/ (tiled/decimated binary arrays) · figures/ (tier-1 SVG/PNG)│
@@ -126,7 +126,7 @@ written into outputs (compatible with the library's planned meta-tag work, see i
 
 ### 4.4 Jobs
 Spawned worker processes (spawn, not fork), queue with resource awareness (cores/memory; library has `use_parallel`,
-`timing_compute`), cost/time estimate before launch, streamed progress+logs over WebSocket/SSE, cancel, resume where the
+`timing_compute`), cost/time estimate before launch, streamed progress+logs over fetch streaming (ADR-0009), cancel, resume where the
 library allows, history in the project manifest. Heavy figure work serialized. UI thread never waits on `integrate`.
 
 ### 4.5 Large data
