@@ -120,8 +120,8 @@ dev page needs no `#token=` link. Without the variable on terminal 2 the dev pag
 Because the proxy injects the token, any local *process* that can reach the dev port (5173 by default) gets an
 authenticated gateway to the API as long as the variable is set; this is inherent to proxy injection. Use a
 throwaway token and do not run the dev server alongside untrusted local software. The dev server's own CORS
-handling is switched off (`server.cors: false`), so a page on another local origin cannot use the proxy from the
-browser.
+handling is switched off (`server.cors: false`), so a page on another local origin cannot read responses through the proxy or send JSON
+mutations from the browser.
 
 ### End users
 
