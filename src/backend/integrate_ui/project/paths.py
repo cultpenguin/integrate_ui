@@ -141,7 +141,7 @@ def resolve_inside(root: Path, relative: str) -> Path:
     """
     try:
         real_root = Path(root).resolve(strict=True)
-    except (OSError, RuntimeError) as exc:
+    except (OSError, RuntimeError, ValueError) as exc:  # ValueError: NUL in the root
         raise InvalidProjectPath("the project root is not accessible") from exc
     if not real_root.is_dir():
         raise InvalidProjectPath("the project root is not a directory")
@@ -168,7 +168,7 @@ class ProjectRoot:
     def __init__(self, path: Path) -> None:
         try:
             resolved = Path(path).resolve(strict=True)
-        except (OSError, RuntimeError) as exc:
+        except (OSError, RuntimeError, ValueError) as exc:  # ValueError: NUL in the root
             raise InvalidProjectPath("the project root is not accessible") from exc
         if not resolved.is_dir():
             raise InvalidProjectPath("the project root is not a directory")

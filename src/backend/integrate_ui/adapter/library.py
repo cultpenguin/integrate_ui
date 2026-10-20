@@ -22,40 +22,69 @@ logger = logging.getLogger("integrate_ui.adapter")
 
 MAX_ERROR_CHARS = 300
 
-# Absolute filesystem paths, most specific first. Quoted paths may contain spaces, so a quoted path is replaced
-# as a whole; an unquoted one ends at whitespace (a path with spaces in an unquoted message keeps its tail).
-_PATH_CHARS = r"""[^\s'"()<>]+"""
-_PATH_PATTERNS = (
-    re.compile(r"file://" + _PATH_CHARS),
-    # quoted: '/a b/c', "C:\\a b\\c", '\\\\host\\share\\f'
-    re.compile(r"""(['"])(?:[A-Za-z]:[\\/]|\\\\|/)[^'"]*\1"""),
-    re.compile(r"(?<![\w:])[A-Za-z]:[\\/]" + _PATH_CHARS),  # C:\a\b, C:/a/b
-    re.compile(r"\\\\" + _PATH_CHARS),  # UNC \\host\share
-    re.compile(r"(?<![\w.~:/\\<>])/" + _PATH_CHARS),  # /a/b and //host/share
-    re.compile(r"(?<![\w.~:/\\<>])~[\w.-]*/" + _PATH_CHARS),  # ~/a, ~user/a
+PATH_PLACEHOLDER = "<path>"
+_MAX_LINE_CHARS = 4096  # bounds the work whatever an exception message holds
+
+# Where an absolute path starts: `file://`, a drive (`C:\\`, `C:/`), UNC (`\\\\host`), `/x` (also `//host/share`)
+# and `~/x`, `~user/x`. A `/` that follows a word character, `.`, `:` or another `/` is not a start, so `a/b`,
+# `1/2`, `./x`, `../x` and `https://host/x` stay as they are.
+_PATH_START = re.compile(
+    r"file://"
+    r"|(?<![\w:])[A-Za-z]:[\\/]"
+    r"|\\\\"
+    r"|(?<![\w.~:/\\<>])(?:/(?=\S)|~[\w.-]*/)"
 )
+# A path opened by one of these (right before its start) ends at the matching closer, which is kept. The
+# closer only counts when followed by the end, whitespace or punctuation, so a quote inside a name does not end it.
+_CLOSERS = {
+    "'": re.compile(r"'(?=[\s,;:.)\]}!?]|$)"),
+    '"': re.compile(r'"(?=[\s,;:.)\]}!?]|$)'),
+    "`": re.compile(r"`(?=[\s,;:.)\]}!?]|$)"),
+    "(": re.compile(r"\)(?=[\s,;:.)\]}!?]|$)"),
+    "[": re.compile(r"\](?=[\s,;:.)\]}!?]|$)"),
+    "{": re.compile(r"\}(?=[\s,;:.)\]}!?]|$)"),
+}
+
+
+def _redact_paths(line: str) -> str:
+    out: list[str] = []
+    pos = 0
+    while (match := _PATH_START.search(line, pos)) is not None:
+        start = match.start()
+        out.append(line[pos:start])
+        out.append(PATH_PLACEHOLDER)
+        closer = _CLOSERS.get(line[start - 1]) if start > 0 else None
+        found = closer.search(line, match.end()) if closer else None
+        pos = found.start() if found else len(line)  # no closer: to the end of the line
+    out.append(line[pos:])
+    return "".join(out)
+
+
+def _truncate(message: str) -> str:
+    """At most `MAX_ERROR_CHARS` characters; a `<path>` placeholder is dropped whole rather than cut."""
+    if len(message) <= MAX_ERROR_CHARS:
+        return message
+    cut = MAX_ERROR_CHARS - 1
+    for match in re.finditer(re.escape(PATH_PLACEHOLDER), message):
+        if match.start() < cut < match.end():
+            cut = match.start()
+            break
+    return message[:cut] + "\u2026"
 
 
 def sanitize_error_text(text: str) -> str:
-    """The first line of `text`, with every absolute filesystem path replaced by `<path>`, at most 300 characters.
+    """The first line of `text` with every absolute filesystem path replaced by `<path>`, at most 300 characters.
 
     Used for the `error` that `/api/health` shows: a library error must not tell a client where the library or the
-    user's files live. Covers POSIX and Windows drive paths, UNC paths, `file://` URLs, `~` paths and quoted paths.
-    Limitation: an unquoted path that contains spaces keeps the part after its first space. The full, unsanitised
-    detail is logged (stderr), never returned.
+    user's files live. A path starts at `/x`, `//host`, `X:\\` or `X:/`, `\\\\`, `~/` or `file://`. If a quote,
+    parenthesis, bracket or backtick opens right before it, it ends at the matching closer (kept); otherwise it
+    ends at the end of the line. That over-redacts (`open /a b/c failed` becomes `open <path>`), which is the safe
+    failure: paths with spaces cannot be told apart from prose. URLs and relative forms are left alone. The full,
+    unsanitised detail is logged (stderr), never returned.
     """
     lines = text.strip().splitlines()
-    message = lines[0] if lines else ""
-    for pattern in _PATH_PATTERNS:
-        message = pattern.sub(_replace_path, message)
-    if len(message) > MAX_ERROR_CHARS:
-        message = message[: MAX_ERROR_CHARS - 1] + "\u2026"
-    return message
-
-
-def _replace_path(match: re.Match[str]) -> str:
-    quote = match.group(1) if match.re.groups else ""
-    return f"{quote}<path>{quote}"
+    line = lines[0][:_MAX_LINE_CHARS] if lines else ""
+    return _truncate(_redact_paths(line))
 
 
 @dataclass(frozen=True)

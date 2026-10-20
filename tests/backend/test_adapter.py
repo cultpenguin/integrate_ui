@@ -106,6 +106,87 @@ def test_sanitize_keeps_context_around_the_path():
     assert cleaned == "cannot import name 'x' from 'integrate' (<path>)"
 
 
+# Over-redaction is the safe failure: a path starts at its leading marker and ends at the delimiter that opened
+# it (kept), else at the end of the line. A closing delimiter only counts when followed by end/space/punctuation,
+# so a quote inside a name does not end the path early.
+REDACTIONS = [
+    ("open /home/my user/data file.h5 failed", "open <path>"),
+    ("C:\\Program Files\\x\\y.py", "<path>"),
+    ("c:\\a b\\c d.py", "<path>"),
+    ("'/a b/c'", "'<path>'"),
+    ('"/a b/c" failed', '"<path>" failed'),
+    ("(/home/u/x.py)", "(<path>)"),
+    ("[/a/b]", "[<path>]"),
+    ("{/a/b}", "{<path>}"),
+    ("`/a b/c`", "`<path>`"),
+    (
+        "'/home/a'b/c'",
+        "'<path>'",
+    ),  # the inner quote is followed by "b", so it does not close the path
+    ("'/home/a' b", "'<path>' b"),
+    ("'/home/u/x", "'<path>"),  # never closed: to the end of the line
+    ("HOME=/home/alice", "HOME=<path>"),
+    ("at /a/b:12", "at <path>"),
+    ("failed at /a/b/c.py:12:3", "failed at <path>"),
+    ("see file:///home/u/my dir/x for more", "see <path>"),
+    ("\\\\host\\share\\f g", "<path>"),
+    ("//host/share/f g", "<path>"),
+    ("~/my dir/x", "<path>"),
+    ("~root/x y", "<path>"),
+    ("path=/home/u/x, other=/tmp/y", "path=<path>"),
+    ("from '/home/u/lib/integrate/__init__.py' failed", "from '<path>' failed"),
+]
+
+
+@pytest.mark.parametrize(("message", "expected"), REDACTIONS)
+def test_sanitize_redacts_whole_paths(message: str, expected: str):
+    assert sanitize_error_text(message) == expected
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "./x",
+        "../x/y",
+        "a/b",
+        "1/2",
+        "and / or",
+        "either/or",
+        "see https://example.org/a/b?c=1 now",
+        "ftp://host/path and s3://bucket/key",
+        "ratio 3/4 of x/y",
+        "jax missing",
+    ],
+)
+def test_sanitize_leaves_relative_forms_and_urls_alone(message: str):
+    assert sanitize_error_text(message) == message
+
+
+def test_sanitize_never_cuts_a_placeholder_in_half():
+    cleaned = sanitize_error_text("x" * 296 + " /home/u/y")
+
+    assert cleaned == "x" * 296 + " \u2026"
+    assert len(cleaned) <= 300
+    assert "<" not in cleaned
+
+
+def test_sanitize_truncates_after_replacement_not_before():
+    cleaned = sanitize_error_text("x" * 280 + " '/home/u/" + "y" * 500 + "'")
+
+    assert "/home" not in cleaned and "yyy" not in cleaned
+    assert cleaned == "x" * 280 + " '<path>'"
+
+
+def test_sanitize_is_fast_on_hostile_input():
+    import time
+
+    for text in ("/" * 400_000, "'" * 400_000, "/a " * 130_000, "(/" * 200_000, "C:\\" * 130_000):
+        start = time.perf_counter()
+        cleaned = sanitize_error_text(text)
+        assert time.perf_counter() - start < 1.0
+        assert len(cleaned) <= 300
+
+
 def test_sanitize_keeps_only_the_first_line():
     cleaned = sanitize_error_text("first line\nsecond line /home/u/x\r\nthird")
 

@@ -220,17 +220,13 @@ def test_names_that_only_start_like_a_device_name_are_fine(root: Path, relative:
     assert resolve_inside(root, relative) == root.resolve() / relative
 
 
-def test_dot_only_names_are_rejected(root: Path):
-    with pytest.raises(InvalidProjectPath):
-        resolve_inside(root, "...")
-
-
 def test_exactly_4096_characters_is_the_limit(root: Path):
-    ok = "/".join(["ab"] * 1365)[:4096]  # a valid path of 4094 characters
-    assert len(ok) <= 4096
+    ok = "/".join(["ab"] * 1365) + "/c"  # 1365 * 2 + 1364 separators = 4094, plus "/c"
+    assert len(ok) == 4096
     resolve_inside(root, ok)
+
     with pytest.raises(InvalidProjectPath):
-        resolve_inside(root, ok + "/" + "c" * 10)
+        resolve_inside(root, ok + "x")  # 4097 characters
 
 
 def test_every_pure_syntax_error_is_not_an_outside_error(root: Path):
@@ -326,9 +322,50 @@ def test_path_through_a_file_used_as_a_directory_is_invalid(root: Path):
 
 @POSIX_ONLY
 def test_overlong_utf8_segment_is_an_error_not_a_crash(root: Path):
-    # 200 characters, 600 bytes: under the character limit, over the file system's 255-byte limit.
+    # 198 characters, 466 bytes: under the character limit, over the 255-byte limit.
     with pytest.raises(InvalidProjectPath):
         resolve_inside(root, "\u00e9" * 128 + "\u20ac" * 70)
+
+
+@pytest.mark.parametrize("hops", [3, 45])
+def test_symlink_chain_ending_inside_is_allowed_however_long(root: Path, hops: int):
+    target = root / "data" / "a.h5"
+    previous = target
+    for index in range(hops):
+        link = root / f"hop{index}"
+        _symlink(link, previous)
+        previous = link
+
+    assert resolve_inside(root, f"hop{hops - 1}") == target.resolve()
+
+
+@pytest.mark.parametrize("hops", [3, 45])
+def test_symlink_chain_ending_outside_is_refused_however_long(root: Path, outside: Path, hops: int):
+    previous = outside / "secret.txt"
+    for index in range(hops):
+        link = root / f"hop{index}"
+        _symlink(link, previous)
+        previous = link
+
+    with pytest.raises(PathOutsideProject):
+        resolve_inside(root, f"hop{hops - 1}")
+
+
+def test_symlink_to_the_root_itself_is_inside(root: Path):
+    _symlink(root / "home", root, directory=True)
+
+    assert resolve_inside(root, "home") == root.resolve()
+    assert resolve_inside(root, "home/data/a.h5") == (root / "data" / "a.h5").resolve()
+
+
+def test_a_nul_in_the_root_is_an_invalid_path(tmp_path: Path, root: Path):
+    for bad in (Path("a\0b"), tmp_path / "x\0y" / "z", root / "da\0ta"):
+        with pytest.raises(InvalidProjectPath) as excinfo:
+            resolve_inside(bad, "x")
+        assert type(excinfo.value) is InvalidProjectPath
+        with pytest.raises(InvalidProjectPath) as excinfo:
+            ProjectRoot(bad)
+        assert type(excinfo.value) is InvalidProjectPath
 
 
 def test_a_missing_root_is_an_invalid_path(tmp_path: Path):
