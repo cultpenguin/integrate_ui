@@ -42,8 +42,8 @@ Outcome: adapter, project/lineage, jobs, API + OpenAPI, ModuleSpec -> schema, h5
   - [x] Host allow-list: only `127.0.0.1`, `localhost` and `[::1]` (plus names given with `--allowed-host`); implemented as `AllowedHostMiddleware` (a strict, standalone ASGI middleware; a specific IP-literal `--host` is allowed automatically, a host name never) in `api/security.py`;
   - [x] no CORS (the UI is same-origin: the Vite proxy in development, the served `dist` in production);
   - [x] JSON-only mutating requests: `JsonOnlyMutations` answers 415 to `POST`, `PUT`, `PATCH`, `DELETE` under `/api` unless the Content-Type is `application/json` (so a cross-site form post or no-content-type post is refused, also without a body);
-  - [ ] a per-launch random token for `integrate-ui serve` and for the desktop shell, passed as a printed URL (Jupyter style) and required on every `/api` call; needs an ADR (token protocol, shell launch: ADR-0004) before the first file or job route;
-  - [ ] file access rooted at the open project folder (no arbitrary paths from the client); needs an ADR before the first file or job route;
+  - [ ] a per-launch random token for `integrate-ui serve` and for the desktop shell, passed as a printed URL (Jupyter style) and required on every `/api` call; [ADR-0009](decisions/ADR-0009-local-server-token-and-project-root.md) (Proposed) written; implemented by the token-and-project-root plan;
+  - [ ] file access rooted at the open project folder (no arbitrary paths from the client); [ADR-0009](decisions/ADR-0009-local-server-token-and-project-root.md) (Proposed) written; implemented by the token-and-project-root plan;
   - [x] the absolute library `path` is gone from `GET /api/health` (`LibraryInfoModel`; the adapter's own dataclass keeps it; the `error` text of `/api/health` can still contain one);
   - [x] warn on stderr when `--host` is not loopback (`0.0.0.0` exposes the UI and the API without a token);
   - [x] move FastAPI's `/docs`, `/redoc` and `/openapi.json` to `/api/docs`, `/api/redoc` and `/api/openapi.json` so they never collide with single-page-app routes (`tools/gen_api.py` uses `app.openapi()` and is unaffected);

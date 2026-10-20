@@ -71,6 +71,7 @@ owner's call and has not happened; no URL was changed in Phase 0.
 5. **Repo move to `AUProbGeo`** (transfer, `git remote set-url origin`, URL updates in README, PLAN and this file).
 6. Still open from PLAN section 12: B web scope, C decision cockpit v1 scope, D visual identity, E installers and GA-AEM GPL (working defaults in brackets in the historical section below).
 7. **AGENT.md section 8:** drop the `later (Phase 1)` marker on the `serve` line (`serve` now serves the web app); this needs an ADR (AGENT.md section 9) and was not edited.
+8. **ADR-0009** ([per-launch token and project-rooted paths](decisions/ADR-0009-local-server-token-and-project-root.md)): Proposed; the defaults were chosen by the controller under R45 because you delegated the decision. Accept or amend; implementation proceeds on these defaults (cost if amended: one middleware, one CLI line, one client wrapper). ADR-0004 should absorb its shell consequences when you decide it.
 
 ---
 
