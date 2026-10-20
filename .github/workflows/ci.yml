@@ -1,4 +1,5 @@
-# CI: backend (lint + tests), web (generated types, typecheck, tests, build) and the repo guards.
+# CI: backend (lint + tests), web (generated types, typecheck, tests, build), the repo guards and the
+# wheel (the release wheel must contain the built UI).
 #
 # STATUS: this workflow ran green on the owner's push of 8d9570f (the one CI run on record). Later
 # commits are not CI-run until the owner pushes them. What was exercised locally (see
@@ -34,7 +35,9 @@ concurrency:
 
 jobs:
   backend:
-    runs-on: ubuntu-latest
+    # Every job pins ubuntu-24.04: GitHub migrates `ubuntu-latest` to Ubuntu 26 from 2026-10-19 and the
+    # toolchain here was verified on 24.04. Move all jobs together, on purpose.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
@@ -97,7 +100,7 @@ jobs:
       - run: uv run pytest -W error
 
   web:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
@@ -116,7 +119,7 @@ jobs:
 
   guards:
     # gen_api imports integrate_ui.api.app, so this job needs the same environment as `backend`.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
@@ -168,3 +171,89 @@ jobs:
         run: uv run python tools/check_ownership.py --base "origin/$BASE_REF" --branch "$HEAD_REF"
       - run: uv run python tools/gen_api.py --check
       - run: uv run python tools/gen_design.py --check
+
+  wheel:
+    # The release wheel must carry the built UI, so end users never need Node or npm. `dist/` is
+    # git-ignored, and a plain `uv build` builds the wheel from an sdist that lacks it (a wheel without
+    # the UI that looks fine), so this job builds the UI first and only ever builds the wheel directly
+    # with INTEGRATE_UI_REQUIRE_WEB_DIST=1, which makes tools/hatch_build.py fail loudly when
+    # src/web/dist/index.html is missing.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm --prefix src/web ci
+      - run: npm --prefix src/web run build
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - name: Build the wheel (fails when the built UI is missing)
+        # Built before the pinned-library install below: `uv add` rewrites pyproject.toml in this
+        # ephemeral checkout and the released wheel must come from the committed one.
+        env:
+          INTEGRATE_UI_REQUIRE_WEB_DIST: "1"
+        run: uv build --wheel -o "$RUNNER_TEMP/wheel"
+      - name: Assert the wheel contains the built UI
+        run: |
+          python3 - "$RUNNER_TEMP/wheel" <<'PY'
+          import sys
+          import zipfile
+          from pathlib import Path
+
+          wheels = sorted(Path(sys.argv[1]).glob("*.whl"))
+          if len(wheels) != 1:
+              raise SystemExit(f"expected exactly one wheel in {sys.argv[1]}, found {wheels}")
+          names = set(zipfile.ZipFile(wheels[0]).namelist())
+          assets = sorted(n for n in names if n.startswith("integrate_ui/web_dist/assets/") and not n.endswith("/"))
+          if "integrate_ui/web_dist/index.html" not in names:
+              raise SystemExit(f"{wheels[0].name} has no integrate_ui/web_dist/index.html")
+          if not assets:
+              raise SystemExit(f"{wheels[0].name} has no file under integrate_ui/web_dist/assets/")
+          print(f"{wheels[0].name}: index.html and {len(assets)} asset file(s) under integrate_ui/web_dist/")
+          PY
+      - name: Read and validate the upstream pin
+        run: |
+          set -euo pipefail
+          pin() { sed -n "s/^$1=\([^[:space:]]*\)\$/\1/p" docs/parity/UPSTREAM.md | head -n 1; }
+          sha=$(pin UPSTREAM_SHA)
+          remote=$(pin UPSTREAM_REMOTE)
+          branch=$(pin UPSTREAM_BRANCH)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::UPSTREAM_SHA in docs/parity/UPSTREAM.md must be exactly 40 lowercase hex characters"
+            exit 1
+          }
+          [[ "$remote" =~ ^https://[A-Za-z0-9._/-]+$ ]] || {
+            echo "::error::UPSTREAM_REMOTE in docs/parity/UPSTREAM.md must be a plain https URL"
+            exit 1
+          }
+          [[ "$branch" =~ ^[A-Za-z0-9._/-]+$ ]] || {
+            echo "::error::UPSTREAM_BRANCH in docs/parity/UPSTREAM.md must be a plain branch name"
+            exit 1
+          }
+          printf 'UPSTREAM_SHA=%s\nUPSTREAM_REMOTE=%s\nUPSTREAM_BRANCH=%s\n' \
+            "$sha" "$remote" "$branch" >> "$GITHUB_ENV"
+      - name: Install the project with the library from git at the pinned SHA
+        env:
+          # See the same step in the backend job.
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: submodule.active
+          GIT_CONFIG_VALUE_0: ":(exclude)*"
+        run: |
+          uv add --no-sync "integrate_module @ git+${UPSTREAM_REMOTE}@${UPSTREAM_SHA}"
+          uv sync
+      - name: Wheel tests, with the UI built (a skipped test fails the job)
+        # test_wheel_contains_built_ui skips when src/web/dist/index.html is absent; here the UI was
+        # just built, so any skipped test means the check did not run. The output is shown and then
+        # searched for "skipped" (pipefail keeps a failing pytest failing).
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/wheel-tests.txt"
+          uv run pytest tests/backend/test_wheel_bundle.py -W error -q -rs | tee "$out"
+          if grep -qi skipped "$out"; then
+            echo "::error::a wheel test was skipped; test_wheel_contains_built_ui must run against the built UI"
+            exit 1
+          fi

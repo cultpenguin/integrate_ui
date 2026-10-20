@@ -102,8 +102,8 @@ def test_workflows_parse_as_yaml(path: Path):
         assert job["steps"], name
 
 
-def test_ci_has_three_jobs_and_runs_guards(ci: Workflow):
-    assert set(ci["jobs"]) == {"backend", "web", "guards"}
+def test_ci_has_four_jobs_and_runs_guards(ci: Workflow):
+    assert set(ci["jobs"]) == {"backend", "web", "guards", "wheel"}
 
     guards = "\n".join(runs(ci, "guards"))
     assert "tools/check_boundaries.py" in guards
@@ -147,6 +147,106 @@ def test_ci_web_job_regenerates_the_api_types_and_fails_on_drift(ci: Workflow):
         step for step in steps(ci, "web") if step.get("uses", "").startswith("actions/setup-node")
     )
     assert node["with"]["node-version"] == 22
+
+
+# --- the wheel job: the release wheel must carry the built UI --------------------------------------
+
+
+def step_index(workflow: Workflow, job: str, needle: str) -> int:
+    """Position of the one step of ``job`` whose ``run:`` script contains ``needle``."""
+    return steps(workflow, job).index(step_with(workflow, job, needle))
+
+
+def test_ci_wheel_job_builds_the_ui_before_the_wheel(ci: Workflow):
+    assert "wheel" in ci["jobs"]
+
+    order = [
+        step_index(ci, "wheel", "npm --prefix src/web ci"),
+        step_index(ci, "wheel", "npm --prefix src/web run build"),
+        step_index(ci, "wheel", "uv build --wheel"),
+    ]
+
+    assert order == sorted(order)
+    assert len(set(order)) == 3
+    node = next(
+        step for step in steps(ci, "wheel") if step.get("uses", "").startswith("actions/setup-node")
+    )
+    assert node["with"]["node-version"] == 22
+
+
+def test_ci_wheel_build_requires_the_ui_so_a_missing_dist_fails_instead_of_shipping_without_it(
+    ci: Workflow,
+):
+    build = step_with(ci, "wheel", "uv build --wheel")
+
+    assert str(build["env"]["INTEGRATE_UI_REQUIRE_WEB_DIST"]).lower() in {"1", "true", "yes", "on"}
+    assert "-o " in build["run"]  # the wheel goes to a known directory the next step reads
+
+
+def test_ci_never_runs_a_plain_uv_build(ci: Workflow, weekly: Workflow):
+    # A plain `uv build` builds the wheel from an sdist that lacks the git-ignored dist: a wheel without the UI.
+    lines = [
+        line
+        for workflow in (ci, weekly)
+        for script in runs(workflow)
+        for line in script.splitlines()
+        if re.search(r"\buv\s+build\b", line)
+    ]
+
+    assert lines
+    assert all("--wheel" in line for line in lines), lines
+
+
+def test_ci_wheel_job_asserts_the_wheel_contains_the_ui(ci: Workflow):
+    check = step_with(ci, "wheel", "integrate_ui/web_dist/index.html")["run"]
+
+    assert "integrate_ui/web_dist/assets/" in check
+    assert step_index(ci, "wheel", "integrate_ui/web_dist/index.html") > step_index(
+        ci, "wheel", "uv build --wheel"
+    )
+
+
+def test_ci_wheel_job_runs_the_wheel_tests_after_the_ui_is_built_and_fails_on_a_skip(ci: Workflow):
+    script = step_with(ci, "wheel", "tests/backend/test_wheel_bundle.py")["run"]
+
+    assert "uv run pytest" in script
+    assert "-W error" in script
+    assert "pipefail" in script  # the output is piped through tee: a failing pytest must still fail
+    assert re.search(
+        r"grep -[a-z]*i[a-z]* skipped", script
+    )  # test_wheel_contains_built_ui skips without a dist
+    assert step_index(ci, "wheel", "tests/backend/test_wheel_bundle.py") > step_index(
+        ci, "wheel", "npm --prefix src/web run build"
+    )
+
+
+def test_ci_wheel_job_builds_the_wheel_before_the_pinned_install_rewrites_pyproject(ci: Workflow):
+    # `uv add` edits pyproject.toml in the ephemeral checkout; the released wheel must be built from the committed one.
+    assert step_index(ci, "wheel", "uv build --wheel") < step_index(ci, "wheel", "uv add")
+
+
+def test_ci_wheel_job_installs_the_library_like_the_other_jobs(ci: Workflow):
+    install = step_with(ci, "wheel", "uv add")
+
+    assert install["env"] == step_with(ci, "backend", "uv add")["env"]
+    assert install["run"] == step_with(ci, "backend", "uv add")["run"]
+    assert (
+        step_with(ci, "wheel", "docs/parity/UPSTREAM.md")["run"]
+        == step_with(ci, "backend", "docs/parity/UPSTREAM.md")["run"]
+    )
+
+
+@pytest.mark.parametrize("path", [CI, WEEKLY], ids=lambda path: path.name)
+def test_every_job_runs_on_the_pinned_ubuntu_not_the_floating_latest(path: Path):
+    # `ubuntu-latest` migrates to Ubuntu 26 from 2026-10-19; the toolchain here was verified on 24.04.
+    workflow = load(path)
+
+    assert {name: job["runs-on"] for name, job in workflow["jobs"].items()} == {
+        name: "ubuntu-24.04" for name in workflow["jobs"]
+    }
+    assert "ubuntu-latest" not in "\n".join(
+        line for line in path.read_text(encoding="utf-8").splitlines() if "runs-on" in line
+    )
 
 
 def test_parity_weekly_has_schedule_and_dispatch(weekly: Workflow):
@@ -194,7 +294,7 @@ def test_ci_install_step_disables_submodules_for_the_upstream_git_fetch(ci: Work
     # The upstream repository has a gitlink without a .gitmodules entry (scripts/ga-aem) and an ssh
     # submodule URL, so uv's `git submodule update --init` fails on it. Marking no submodule as
     # active turns that call into a no-op; the library does not need any submodule.
-    for job in ("backend", "guards"):
+    for job in ("backend", "guards", "wheel"):
         env = step_with(ci, job, "uv add")["env"]
         assert env["GIT_CONFIG_COUNT"] == "1"
         assert env["GIT_CONFIG_KEY_0"] == "submodule.active"
@@ -337,11 +437,12 @@ def test_uv_cache_is_off_because_setup_uv_enables_it_by_default_on_hosted_runner
     assert all(step["with"]["enable-cache"] is False for step in setups)
 
 
-# --- the pin-reading step (backend and guards of ci.yml, parity of parity-weekly.yml) -------------
+# --- the pin-reading step (backend, guards and wheel of ci.yml, parity of parity-weekly.yml) -------------
 
 PIN_STEPS = [
     pytest.param(CI, "backend", id="ci-backend"),
     pytest.param(CI, "guards", id="ci-guards"),
+    pytest.param(CI, "wheel", id="ci-wheel"),
     pytest.param(WEEKLY, "parity", id="weekly-parity"),
 ]
 

@@ -33,40 +33,66 @@ git worktree add ../integrate_ui-<topic> -b agent/<role>/<topic>
 
 ## Running the UI
 
-Today (development setup) you start two things: the Python backend and the web UI's dev server.
-You need [uv](https://docs.astral.sh/uv/) and, for the web UI only, Node.js 22 with npm (see below).
+You need [uv](https://docs.astral.sh/uv/). Node.js 22 with npm is needed only to build or change the web UI
+(see "What npm is for" below), never to run a released version.
+
+### From a source checkout (contributors)
 
 First time only:
 
 ```bash
 uv sync                          # Python environment
 npm --prefix src/web ci          # web UI dependencies (downloads once into src/web/node_modules)
+npm --prefix src/web run build   # compiles the UI into src/web/dist (repeat after changing the UI)
 ```
 
-Every time, in two terminals:
+Then one command serves the UI and the API together:
+
+```bash
+uv run integrate-ui serve        # UI and API on http://127.0.0.1:8000
+```
+
+Open http://127.0.0.1:8000. `--port 0` picks a free port and prints it
+(`integrate-ui serving on http://127.0.0.1:<port>`). Without a built `src/web/dist`, `serve` runs the API
+only. The page is still a skeleton: it only shows the library version (for example "integrate 1.0.0").
+To check the backend alone, open http://127.0.0.1:8000/api/health.
+
+### Working on the UI (two terminals)
+
+For live reload while you change the UI, run the backend and the Vite dev server separately:
 
 ```bash
 uv run integrate-ui serve        # terminal 1: backend API on http://127.0.0.1:8000
 npm --prefix src/web run dev     # terminal 2: web UI, prints its address (normally http://localhost:5173)
 ```
 
-Open the address printed by terminal 2 in your browser. The dev server forwards `/api` requests to the
-backend, so both terminals must be running. The page is still a skeleton: it only shows the library
-version (for example "integrate 1.0.0"). To check the backend alone, open
-http://127.0.0.1:8000/api/health.
+Open the address printed by terminal 2. The dev server forwards `/api` requests to the backend, so both
+terminals must be running.
+
+### End users
+
+Released wheels will include the compiled UI, so end users will need neither Node nor npm: install the
+package and run `integrate-ui serve`. No release has been published yet, so this applies once a release
+is published.
+
+### Building a wheel with the UI
+
+```bash
+npm --prefix src/web ci && npm --prefix src/web run build && INTEGRATE_UI_REQUIRE_WEB_DIST=1 uv build --wheel
+```
+
+Do not run a plain `uv build`: it builds the wheel from an sdist, and the sdist does not contain the
+git-ignored `src/web/dist`, so you would get a wheel without the UI that looks fine. With
+`INTEGRATE_UI_REQUIRE_WEB_DIST=1` the wheel build fails loudly when `src/web/dist/index.html` is missing.
+CI runs exactly this build and checks that the wheel contains `integrate_ui/web_dist/index.html`.
 
 ### What npm is for
 
 npm is the package and build tool of Node.js. The web UI is written in TypeScript and React; npm
 downloads its dependencies and compiles that source into plain HTML, JavaScript and CSS files that any
-browser runs. The compiled UI does not need Node or npm at run time.
-
-So npm is a **developer** tool, not something an end user should need. The plan is that a release
-ships the already compiled UI inside the Python package and `integrate-ui serve` serves it, so that
-`integrate-ui serve` is the only command (no Node, no npm, no second terminal). That is **not
-implemented yet**: `serve` currently starts the API only (follow-up recorded in
-[ADR-0004](docs/decisions/ADR-0004-desktop-shell.md)). Until then, the two-terminal workflow above is
-required.
+browser runs. The compiled UI does not need Node or npm at run time, so npm is a **developer** tool:
+a contributor builds the UI once, and a release ships the compiled files inside the Python package
+(see [ADR-0004](docs/decisions/ADR-0004-desktop-shell.md) for the follow-up of the desktop shell).
 
 ## More
 

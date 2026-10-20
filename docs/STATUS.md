@@ -1,6 +1,6 @@
 # STATUS — handoff note
 
-Last updated: 2026-10-20 (ADR-0008 accepted and applied). Read this first when resuming; then `AGENT.md`, `docs/ROADMAP.md` and `docs/PLAN.md`.
+Last updated: 2026-10-20 (ADR-0008 accepted and applied; built UI served and bundled in the wheel, local commits). Read this first when resuming; then `AGENT.md`, `docs/ROADMAP.md` and `docs/PLAN.md`.
 Everything below the line "Historical notes" is older and kept for the record; where it contradicts this top, this top wins.
 
 ## Where we are
@@ -15,7 +15,8 @@ and `41137aa`. The files were formatted in `style(spikes): ruff format`. The loc
 commit made after that is local until the owner pushes it. What exists:
 
 - **Backend skeleton** (`src/backend/integrate_ui`): `adapter.library_info()` (lazy, the only place that imports `integrate`),
-  FastAPI `create_app()`, `GET /api/health`, CLI `integrate-ui serve` (API only; it does not yet serve the web app).
+  FastAPI `create_app()`, `GET /api/health`, CLI `integrate-ui serve`, which now also serves the built web app same-origin
+  (`<package>/web_dist`, else `src/web/dist`) and takes `--port 0` (picks a free port and prints it).
 - **Web skeleton** (`src/web`): Vite, React, strict TypeScript, vitest; a page that shows the library version; generated API types.
 - **Contract and design pipelines:** `tools/gen_api.py` (OpenAPI -> TypeScript types) and `tools/gen_design.py`
   (`docs/design/tokens.json` -> `tokens.css`), both with `--check`.
@@ -23,8 +24,17 @@ commit made after that is local until the owner pushes it. What exists:
 - **Agents and guards:** `.claude/agents/` (nine roles), two slash commands, `tools/check_ownership.py` + `.github/agent-ownership.yml`, `tools/check_boundaries.py`.
 - **CI:** `ci.yml` (backend, web, guards, drift checks) and `parity-weekly.yml` (cron/manual; has not run yet).
 - **Four spikes** under `spikes/` (throwaway evidence, not product code), each ending in an ADR.
-- **How to run it today:** see "Running the UI" in `README.md` (two terminals: `uv run integrate-ui serve` and `npm --prefix src/web run dev`).
-  The target is that end users never need Node or npm (see Phase 1 next steps).
+- **How to run it today:** see "Running the UI" in `README.md`: build the UI once (`npm --prefix src/web run build`), then
+  `uv run integrate-ui serve` serves UI and API on http://127.0.0.1:8000. The two-terminal workflow (`serve` plus
+  `npm --prefix src/web run dev`) stays for working on the UI.
+- **Wheel with the UI:** `tools/hatch_build.py` bundles `src/web/dist` into the wheel as `integrate_ui/web_dist/`;
+  `INTEGRATE_UI_REQUIRE_WEB_DIST=1 uv build --wheel` fails when the dist is missing (never use a plain `uv build`: it builds from an
+  sdist without the git-ignored dist). The new `wheel` job in `ci.yml` builds the UI, builds the wheel that way and asserts
+  `integrate_ui/web_dist/index.html` and an asset are inside; every job of both workflows is pinned to `ubuntu-24.04`.
+  No release has been published, so end users cannot yet install a wheel with the UI.
+- **Pushed vs local:** `origin/main` is `3092fe8` (ADR-0008 apply). Everything after it (the serve-the-UI and wheel commits and
+  the `wheel` job) is local only: not pushed, not run by CI. Only GitHub can prove the `wheel` job (the Node and uv setup, the
+  git install of the library on a runner, the skip check); each of its shell steps was run locally. `actionlint` was not installed here and not run.
 
 Accepted: ADR-0001 (one TypeScript UI, two shells), ADR-0002 (library pinned by git SHA; CI cannot use `uv sync --no-sources`, see its 2026-10-19 update), ADR-0003 (agent definitions), ADR-0008 (AGENT.md sections 3, 4, 8 and the ownership file synced; accepted by the owner 2026-10-20 as written and applied; a test now fails if the AGENT.md Owns cells and `.github/agent-ownership.yml` drift apart).
 
@@ -38,7 +48,7 @@ Accepted: ADR-0001 (one TypeScript UI, two shells), ADR-0002 (library pinned by 
 
 ## Phase 1 next steps (details in `docs/ROADMAP.md`)
 0. core-dev, FIRST (before any file or job route): local-server threat model (Host allowlist, no CORS, JSON-only mutating routes, per-launch token, file access rooted at the project, no absolute path in `/api/health`); see `docs/ROADMAP.md` Phase 1. ADR advisable.
-1. core-dev: `integrate-ui serve` serves the built web app from `src/web/dist`, the wheel bundles the prebuilt UI (CI check that the wheel contains `index.html`), `serve --port 0` prints the bound port. Owner requirement: end users never need Node or npm.
+1. core-dev: done locally (see above): `serve` serves the built UI, the wheel bundles it (CI `wheel` job), `serve --port 0`. Remaining: the AGENT.md section 8 wording (owner decision 7) and two Minor items listed in `docs/ROADMAP.md`. Owner requirement: end users never need Node or npm.
 2. core-dev: project/lineage, jobs, h5 inspector, Tier-1 figure service; array endpoints per ADR-0007 and ModuleSpec fields per ADR-0006, once the owner has picked.
 3. parity-scout: fix the scanner's blind spot for kwargs read in delegate functions; draft two upstream issues (git-install submodule defect; option registry).
 4. qa and core-dev: CI hardening list (ownership file loaded from the base branch, `parity-weekly.yml` split into a scan job and an issue job, weekly issue de-duplication, Dependabot and pinned uv, a CI-only constraints file, timeouts, one pin-reading script, no hard-coded "1.0.0").
@@ -57,6 +67,7 @@ owner's call and has not happened; no URL was changed in Phase 0.
 4. **ADR-0007:** raw typed-array bytes or Arrow IPC for dense arrays.
 5. **Repo move to `AUProbGeo`** (transfer, `git remote set-url origin`, URL updates in README, PLAN and this file).
 6. Still open from PLAN section 12: B web scope, C decision cockpit v1 scope, D visual identity, E installers and GA-AEM GPL (working defaults in brackets in the historical section below).
+7. **AGENT.md section 8:** drop the `later (Phase 1)` marker on the `serve` line (`serve` now serves the web app); this needs an ADR (AGENT.md section 9) and was not edited.
 
 ---
 

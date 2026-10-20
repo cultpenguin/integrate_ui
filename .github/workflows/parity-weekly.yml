@@ -28,7 +28,8 @@ permissions:
 
 jobs:
   parity:
-    runs-on: ubuntu-latest
+    # Pinned: GitHub migrates `ubuntu-latest` to Ubuntu 26 from 2026-10-19 (see the jobs of ci.yml).
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       issues: write
