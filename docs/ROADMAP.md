@@ -48,7 +48,7 @@ Outcome: adapter, project/lineage, jobs, API + OpenAPI, ModuleSpec -> schema, h5
   - [x] warn on stderr when `--host` is not loopback (`0.0.0.0` exposes the UI and the API without a token);
   - [x] move FastAPI's `/docs`, `/redoc` and `/openapi.json` to `/api/docs`, `/api/redoc` and `/api/openapi.json` so they never collide with single-page-app routes (`tools/gen_api.py` uses `app.openapi()` and is unaffected);
   - Part 1 (every `[x]` above) is done locally; part 2 is the token and project-rooted access, after an ADR. The parent item stays open until part 2 is done.
-  - ADR advisable (it changes the API contract and the shell launch protocol, ADR-0004). No existing ADR depends on it.
+  - [ADR-0009](decisions/ADR-0009-local-server-token-and-project-root.md) (Proposed) records the token protocol, the shell launch change (ADR-0004 gets a second stdout line and `INTEGRATE_UI_TOKEN`; it is not edited) and the project-rooted path rule.
 - [ ] Adapter, project folder + `integrate_project.json`, lineage and staleness (AGENT.md rule 8; PLAN section 4.3). No ADR dependency
 - [ ] Jobs: spawned workers, progress, cancel, cost estimate (AGENT.md rule 9; PLAN section 4.4). No ADR dependency
 - [ ] h5 inspector (`hdf5_scan`, `hdf5_info`, `get_prior_model_info`); demo data from the library's `examples/` (never commit more than 1 MB). No ADR dependency (metadata only; bulk arrays would follow ADR-0007)

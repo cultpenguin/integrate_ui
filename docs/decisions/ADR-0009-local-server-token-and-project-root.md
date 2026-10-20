@@ -29,6 +29,10 @@ What is still open, and why it matters now:
 - **No file or job route exists yet**, so nothing sensitive is exposed today. The first route that reads a file or
   starts a job changes that, and the client must never be able to name an arbitrary path (AGENT.md rule 8: the project
   is a folder; the server must stay inside it).
+- A pre-existing gap, unchanged by this ADR: a *host name* given as `--host` is not added to the allow-list
+  automatically (only IP literals are), so the line-1 URL `serve` prints for it answers `400` unless the same name is
+  also passed with `--allowed-host`. Part 2 does not fix this; it is flagged here so nobody takes the printed URL for
+  proof that a name works.
 - `serve` prints one stdout line today, `integrate-ui serving on http://HOST:PORT` (a contract the desktop shell
   relies on, ADR-0004). There is no token, no way to deliver one to the UI, and no path-confinement helper.
 
@@ -41,11 +45,19 @@ Every `/api` call needs a per-launch random bearer token, and every file path a 
 inside the open project folder. There is no switch that turns either off.
 
 **Token generation.**
-- One token per `serve` launch: `secrets.token_urlsafe(32)`, held in memory only, never written to disk, a log, stderr
-  or an error message.
+- One token per `serve` launch: `secrets.token_urlsafe(32)`, held in memory only. Our code never writes it to a file,
+  a log, stderr or an error message (what the user's terminal, shell or process supervisor does with stdout is covered
+  under residuals below).
 - The environment variable `INTEGRATE_UI_TOKEN` fixes the token instead (for development and for the desktop shell).
-  It must be at least 16 characters; a shorter value makes `serve` exit with status 2 and a one-line error that does
-  not print the value. An empty or unset variable means "generate one".
+  A supplied token must use only the characters `[A-Za-z0-9._~-]` (what `token_urlsafe` produces, and safe in a URL
+  fragment without escaping) and be 16 to 128 characters long. Anything else makes `serve` exit with status 2 and a
+  one-line error that states the rule and never contains the value. An empty or unset variable means "generate one".
+- After reading it, `serve` deletes `INTEGRATE_UI_TOKEN` from its own `os.environ`, and worker processes that later
+  jobs spawn get a scrubbed environment without it, so a job (and any library code it runs) never inherits the
+  token.
+- Length is not entropy and there is no rate limiting (follow-up): a short fixed token chosen by a person (for example
+  `aaaaaaaaaaaaaaaa`) is guessable by any local process that tries. The generated token is the recommended default;
+  a fixed one is for development and for the shell, which generates a random one.
 
 **Enforcement.**
 - Every request under `/api`, of every method including `OPTIONS`, needs the header `Authorization: Bearer <token>`.
@@ -61,43 +73,75 @@ inside the open project folder. There is no switch that turns either off.
   every other API route.
 - Middleware order, outermost first: host check (400), token check (401), JSON-only check (415). So a bad `Host`
   without a token is 400; a good `Host`, no token and a bad Content-Type is 401, not 415; a valid token with a bad
-  Content-Type is 415. Non-HTTP scopes (`lifespan`, `websocket`) pass through unchanged, as in the existing
-  middleware.
+  Content-Type is 415.
+- Scopes: only `lifespan` passes through unchanged. A `websocket` scope under `/api` is always rejected by the token
+  middleware (it closes before accepting, which the server answers with HTTP 403), with or without a token. Reason:
+  browsers cannot set `Authorization` on a `WebSocket` or `EventSource`, and the token may not come from a query string
+  or a cookie, so a future `/api` WebSocket would otherwise have to bypass the check. Progress streaming therefore
+  uses `fetch` streaming (chunked or NDJSON responses read with `ReadableStream`), which can send the header; any other
+  transport needs an amendment of this ADR. (For the record: `AllowedHostMiddleware` already checks `websocket` scopes
+  and `JsonOnlyMutations` ignores every non-HTTP scope; the new rule does not depend on either.)
 
 **Delivery to the web UI.**
-- `serve` prints stdout line 1 exactly as today (`integrate-ui serving on http://HOST:PORT`) and then a second stdout
-  line `integrate-ui open: http://HOST:PORT/#token=<token>`, flushed. Line 1 is unchanged byte for byte; warnings stay
-  on stderr. In line 2, HOST is the address this machine reaches the server at: the bound host for a loopback or
+- `serve` prints stdout line 1 exactly as today (`integrate-ui serving on http://HOST:PORT`) and, **only when it
+  generated the token**, a second stdout line `integrate-ui open: http://HOST:PORT/#token=<token>`, flushed. When
+  `INTEGRATE_UI_TOKEN` supplied the token, line 2 is not printed: the caller already has the token, and this keeps a
+  supplied token out of terminal scrollback and out of any log that captures stdout. Line 1 is unchanged byte for
+  byte; warnings stay on stderr. In line 2, HOST is the address this machine reaches the server at: the bound host for a loopback or
   specific IP bind, and the local address of a wildcard bind (`127.0.0.1` for `0.0.0.0` or an empty host, `[::1]` for
   `::`), the same rule as the existing wildcard warning.
-- The token travels in the URL *fragment*, which a browser never sends to the server, to logs, or in a `Referer`.
+- The token travels in the URL *fragment*, which a browser never sends to the server, so it does not reach the
+  server's access log and is not put in a `Referer` header. It is still visible to the user and the browser on the
+  client side (see the residual risks below).
 - The UI reads `location.hash` once at start, keeps the token in `sessionStorage` (per tab, gone when the tab
   closes), removes the fragment with `history.replaceState`, and sends the `Authorization` header on every API call
   through one client wrapper. The token is not rendered in the page and not stored in `localStorage`.
-- A `401` shows the message "Open the link printed by `integrate-ui serve`".
+- A `401` makes the client clear the stored token (it is stale: the server restarted with a new one) and show the
+  message "Open the link printed by `integrate-ui serve`". Opening the `open:` URL again stores its token over the old
+  one.
+- **Residual risks we accept** (the token lives only as long as the server process, which bounds all of them): the URL
+  with its fragment sits in the address bar until `replaceState` has run, and a browser may have written it to its
+  on-disk history, a bookmark, a tab-restore store or a synced profile before that; the `open:` line stays in the
+  terminal's scrollback; if stdout is redirected to a file or a supervisor (`nohup`, systemd/journald, a CI log), line 2
+  is written to disk there; a person looking at the screen can read it. None of these helps an attacker once the
+  server has stopped.
+- **XSS posture.** The token's confidentiality depends on no untrusted script running in the page's origin. Today the
+  UI renders no untrusted HTML (no `innerHTML` or `dangerouslySetInnerHTML` in `src/web/src`), and a later feature that
+  renders library or user text must keep it that way (escape, or sanitise with a reviewed library). No
+  Content-Security-Policy is set yet (follow-up).
+- **The exempt docs page.** `/api/docs` is public, same-origin, and loads Swagger UI from a CDN. If the user opens it in
+  the same tab as the single-page app, a compromised CDN script would run in the origin that holds the
+  `sessionStorage` token. Accepted for now; the mitigations are follow-ups: open the docs in a new tab (a separate
+  `sessionStorage`), self-host the Swagger assets, and a CSP.
 
 **Desktop shell.**
 - The shell generates its own token, passes it to the backend child as `INTEGRATE_UI_TOKEN` in the child's
   environment, and opens its window at `http://127.0.0.1:PORT/#token=<token>` (the same flow, with the shell playing
   the part of the terminal). It parses stdout line 1 for the port exactly as ADR-0004 describes and ignores line 2.
 - Readiness probing: `/api/health` needs the token, so the shell sends it when it waits for the backend.
+- A shell that supplies the token gets no `open:` line (the rule above), which is what it wants.
 
 **Development workflow.**
 - `INTEGRATE_UI_TOKEN=<value> uv run integrate-ui serve` and `INTEGRATE_UI_TOKEN=<value> npm --prefix src/web run dev`.
   The Vite proxy adds the `Authorization` header from the same variable, so the dev page needs no fragment and keeps
   working with `Host: localhost:5173`. Without the variable the dev server still starts, but API calls get 401 until the
-  variable is set (the page shows the 401 message).
+  variable is set (the page shows the 401 message). The recipes put the token on the command line, so it lands in the
+  shell's history; use a throwaway development value, or `export` it once, and never reuse a real secret.
 
 **Project-rooted paths.**
-- The server has at most one open project root: a directory chosen by the user at launch or, later, through a
-  token-protected call. That call is the only place an absolute path is accepted. Every other route takes
-  project-relative paths.
+- The server has at most one open project root, a directory chosen by the user. How it is chosen (a launch option or a
+  token-protected route) is not decided here: the first project route defines it, and that is the only place an
+  absolute path is accepted. Until then no route takes a path at all. Every other route takes project-relative paths.
 - A single function, `resolve_inside(root, relative)` in `integrate_ui/project/paths.py`, turns a client-supplied
-  relative path into a real path. It rejects (with a specific error, never by returning a path): an empty path,
-  absolute paths (POSIX, Windows drive such as `C:\x`, UNC such as `\\host\share`), a leading `~`, NUL bytes,
+  relative path into a real path. The empty path `""` and `"."` return the resolved root itself. It rejects (with a specific
+  error, never by returning a path): absolute paths (POSIX, Windows drive such as `C:\x`, UNC such as `\\host\share`), a leading `~`, NUL bytes,
   backslashes that would act as separators on Windows, any `..` segment, and any path whose fully resolved real path
   (symlinks followed) is not inside the resolved real root. The root itself may be a symlink; it is resolved first.
-  The plan defines the treatment of `.` (the root itself) and tests it.
+- Implementer cautions, to be stated in the code and tests: there is a time-of-check to time-of-use gap between
+  `resolve_inside` and the later `open` (a symlink can be swapped in between), which a single-user local tool accepts
+  and a route that writes should narrow (open then verify, or `O_NOFOLLOW`); Windows has drive-relative paths (`C:x`)
+  and reserved device names (`CON`, `NUL`) that must be rejected; on case-insensitive file systems (default on
+  Windows and macOS) the inside check must compare resolved real paths, not raw strings.
 - Library error text is sanitised before it reaches a response: the `error` field of `/api/health` must contain no
   absolute path, and the full detail goes to stderr through `logging`, without the token.
 
@@ -109,8 +153,9 @@ network" mode. A developer who finds the token inconvenient sets `INTEGRATE_UI_T
 - **Cookie token** (set by the server on first load): a cookie is sent automatically by the browser on every request,
   including cross-site ones, which reintroduces the cross-site problem the token is meant to remove (it would need its
   own CSRF defence), and it needs a trusted first request to set it.
-- **Token in the query string:** it ends up in the server access log, browser history, `Referer` headers and
-  screenshots; the fragment avoids all four.
+- **Token in the query string:** it ends up in the server access log, `Referer` headers, and every proxy or log that
+  sees the request line, and it is sent with every request; the fragment is not sent to the server at all (it is still
+  visible client-side, see the residual risks).
 - **`--no-token` flag:** a flag that disables authentication will be used and forgotten, and then every other control
   assumes a protection that is absent; a fixed `INTEGRATE_UI_TOKEN` already covers development.
 - **Per-request signed URLs:** needs a signing key, expiry and clock handling, and changes every client call; the
@@ -126,19 +171,31 @@ network" mode. A developer who finds the token inconvenient sets `INTEGRATE_UI_T
 
 ## Threat model
 
-1. **DNS rebinding:** stopped by the host allow-list (part 1); the token adds a second wall, because a rebinding page
-   cannot read the fragment of a URL it was never given.
+1. **DNS rebinding:** stopped by the host allow-list (part 1); the token adds a second wall, because the rebinding page
+   has no token and cannot obtain one (it is never in a response body, only in a URL the user opened and in the tab's
+   own storage).
 2. **Cross-site requests from a page in the user's browser:** stopped by no CORS, JSON-only mutating calls (part 1),
    and the token, which such a page does not have and cannot send as a simple request.
 3. **A malicious local web app on another loopback port:** a different port is a different origin, so it cannot read
    our UI or its `sessionStorage`; without the token its requests get 401. The port is not a security boundary: the
-   token is.
-4. **Another local user or process (not the launching user):** needs the token; it is never on disk, in a log or in
-   `ps` arguments (the web flow prints it only to the launching terminal, and the shell passes it in the environment).
-   Out of scope: a process that can read the terminal output or the shell's child environment, which in practice is
-   the same user.
+   token is. A local program that binds the default port 8000 *before* the user starts `serve` can impersonate the
+   server (the user's browser would then send the token to it); `serve` fails with a bind error when the port is
+   taken, which is the visible signal, and `--port 0` avoids a predictable port.
+4. **Another local user or process (not the launching user):** needs the token; our code never writes it to disk, a log
+   or `ps` arguments (the web flow prints it only to the launching terminal's stdout, and the shell passes it in the
+   environment, which on Linux only the same user and root can read).
 5. **A same-user attacker:** out of scope. The same user can read `/proc/<pid>/environ` and process memory, read the
    user's own project files directly, and attach a debugger; no control inside the server helps against that.
+
+Also out of scope, stated so nobody assumes otherwise: browser extensions with access to the page or its URL, malware
+running as the user, shoulder-surfing, terminal or supervisor logging of stdout (a residual risk above), and the
+browser's own history. There is no rate limiting, so a weak fixed token can be guessed (see the token rules).
+
+**Network exposure.** The token travels in cleartext over HTTP, and the `open:` line puts it in a URL. A non-loopback
+`--host` therefore stays unsupported and at risk: anyone on the path can read the token, so the token does not make a
+network bind safe. The existing stderr warning ("exposes the UI and the API to the network without authentication")
+becomes false and Task 2 must reword it to say that the API needs a token but the token is sent unencrypted (use a
+TLS-terminating proxy or an SSH tunnel and keep the server on loopback).
 
 ## Consequences
 
@@ -149,7 +206,7 @@ network" mode. A developer who finds the token inconvenient sets `INTEGRATE_UI_T
   the child-lifetime consequences are unchanged. Its note that "the JS bridge is callable by whatever page the window
   shows" matters more now: the page holds the token.
 - **Web client** (`src/web`): one wrapper reads the fragment, stores the token in `sessionStorage`, strips the
-  fragment, and adds the header to every call; a 401 shows the "open the link" message. Opening the bare URL, or a
+  fragment, and adds the header to every call; a 401 clears the stored token and shows the "open the link" message. Opening the bare URL, or a
   second tab on it, has no token and shows that message; the user pastes the `open:` link again. A page reload keeps
   working (the token is in `sessionStorage`).
 - **Dev workflow:** two terminals as before, with the same `INTEGRATE_UI_TOKEN` value in both; the README and the
@@ -160,11 +217,15 @@ network" mode. A developer who finds the token inconvenient sets `INTEGRATE_UI_T
   readiness wait, CI smoke steps, scripts) must send the token.
 - **Every later file route** takes project-relative paths and calls `resolve_inside`; code that opens a client-named
   path any other way is a defect.
-- Stdout is now a contract of two lines; anything that parses it must read line 1 for the port and may read line 2 for
-  the token.
-- **Follow-ups, explicitly not done now:** a route to open a project (the only place an absolute path is accepted;
-  until it exists the root is chosen at launch), session expiry, token rotation or revocation, per-route scopes
-  (read-only versus job-starting tokens), and rate limiting of failed attempts.
+- Stdout is now a contract of one or two lines: line 1 always (the port), line 2 only when `serve` generated the token.
+  Anything that parses it reads line 1 for the port and treats line 2 as optional.
+- Progress streaming for jobs must use `fetch` streaming; WebSocket and `EventSource` are not available under `/api`
+  without amending this ADR (the lines of `docs/PLAN.md` that mention WebSocket or SSE for progress are to be read with that rule; PLAN.md is
+  not edited here).
+- **Follow-ups, explicitly not done now:** a route to open a project (the only place an absolute path is accepted; it
+  also decides how the root is chosen), session expiry, token rotation or revocation, per-route scopes (read-only
+  versus job-starting tokens), rate limiting of failed attempts, a Content-Security-Policy, self-hosting the Swagger
+  assets (or opening the docs in a new tab), and the pre-existing hostname `--host` gap noted under Context.
 
 ## Status
 
