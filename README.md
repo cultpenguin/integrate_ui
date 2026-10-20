@@ -91,7 +91,8 @@ The server answers only to loopback host names (`127.0.0.1`, `localhost`, `[::1]
 `--allow-network`: it exposes the UI and API to the network, and although the API needs the launch token, over
 plain HTTP the token is sent in clear text, so this is unsupported and at risk (use an SSH tunnel or a TLS
 proxy and keep the server on loopback). With the flag, `serve` prints a warning. A specific IP address or a host
-name typed to `--host` is allowed as a `Host` automatically, so the printed URL works; `--host 0.0.0.0` (or
+name typed to `--host` is allowed as a `Host` automatically, so the printed URL works (a typed name is trusted as a
+`Host`: keep the name under your own DNS; the token still protects the API); `--host 0.0.0.0` (or
 `::`) is reached locally at `http://127.0.0.1:<port>`, and other machines need `--allowed-host` for the name or
 IP they use. An invalid `--host` (a port, a path, spaces, a trailing dot) is a usage error. A reverse proxy in front of the server exposes the
 API and the token path to its network just as a non-loopback `--host` does, and no warning is printed in that

@@ -169,3 +169,17 @@ Proposed, 2026-10-19. Becomes Accepted when someone runs the manual check above 
 folder dialog returns the chosen path and no `serve_ui.py` process remains after the title-bar close.
 The Windows and macOS checks can follow before the first installer, and a failure on either reopens
 this decision.
+
+## Update 2026-10-20 (token)
+
+[ADR-0009](ADR-0009-local-server-token-and-project-root.md) (Accepted) puts a per-launch bearer token on every `/api`
+call. This section only records what the shell must therefore do; Status is unchanged (Proposed).
+
+- The shell generates its own token (`secrets.token_urlsafe(32)` or equivalent; characters `[A-Za-z0-9._~-]`, 16 to 128
+  long) and passes it to the backend child as `INTEGRATE_UI_TOKEN` in the child's environment.
+- It reads stdout line 1 (`integrate-ui serving on http://HOST:PORT`) for the port, as before, and opens the window at
+  `http://127.0.0.1:PORT/#token=<token>`.
+- It sends `Authorization: Bearer <token>` on the readiness probe of `/api/health` (an unauthenticated poll gets 401).
+- It ignores stdout line 2 (`serve` prints it only when it generated the token, so a shell that supplies one never sees
+  it) and the uvicorn access log, and must keep draining the child's stdout so the pipe never fills.
+- It uses loopback only and never passes `--allow-network`.

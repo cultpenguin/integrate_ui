@@ -1,9 +1,9 @@
 # ADR-0009: Per-launch API token and project-rooted file paths
 
-Proposed 2026-10-20. The owner delegated this decision (they said "carry on" with no further input), so the defaults
-below were chosen by the controller under ruling R45 and implementation proceeds on them. The owner may amend or
-reject any of them; the cost if they do is the rework of one middleware, one CLI line and one client wrapper. This ADR
-does not edit AGENT.md or any other ADR; where it touches ADR-0004 it says so under Consequences.
+Accepted 2026-10-20 (the owner accepted it as written). History: it was drafted as Proposed on 2026-10-20 under ruling
+R45, when the owner had delegated the decision, and implemented on those defaults; the owner then accepted it and added
+the follow-up decisions listed under "Owner decisions of 2026-10-20". This ADR does not edit AGENT.md or any other ADR;
+where it touches ADR-0004 it says so under Consequences.
 
 ## Context
 
@@ -12,14 +12,14 @@ Part 1 of the local-server threat model (`docs/ROADMAP.md`, Phase 1, first item)
 `src/backend/integrate_ui/api/security.py`:
 
 - **Host allow-list** (`AllowedHostMiddleware`): only `127.0.0.1`, `localhost`, `[::1]`, a specific IP-literal
-  `--host`, and names given with `--allowed-host` are served; anything else gets `400 Invalid host header`. This stops
-  DNS rebinding.
+  `--host`, a host name typed to `--host` (since 2026-10-20) and names given with `--allowed-host` are served;
+  anything else gets `400 Invalid host header`. This stops DNS rebinding.
 - **No CORS middleware.** The UI is same-origin (the built app served by `serve`, or the Vite proxy in development), so
   no cross-origin caller is legitimate and none gets a CORS answer.
 - **JSON-only mutating calls** (`JsonOnlyMutations`): `POST`, `PUT`, `PATCH` and `DELETE` under `/api` answer `415`
   unless the Content-Type is `application/json`, so a cross-site form post or a request with no Content-Type is refused.
 - `/api/health` no longer exposes the library's absolute path; the docs live at `/api/docs`, `/api/redoc` and
-  `/api/openapi.json`; a non-loopback `--host` warns on stderr.
+  `/api/openapi.json`; a non-loopback `--host` warns on stderr (since 2026-10-20 it is also refused without `--allow-network`).
 
 What is still open, and why it matters now:
 
@@ -29,10 +29,9 @@ What is still open, and why it matters now:
 - **No file or job route exists yet**, so nothing sensitive is exposed today. The first route that reads a file or
   starts a job changes that, and the client must never be able to name an arbitrary path (AGENT.md rule 8: the project
   is a folder; the server must stay inside it).
-- A pre-existing gap, unchanged by this ADR: a *host name* given as `--host` is not added to the allow-list
-  automatically (only IP literals are), so the line-1 URL `serve` prints for it answers `400` unless the same name is
-  also passed with `--allowed-host`. Part 2 does not fix this; it is flagged here so nobody takes the printed URL for
-  proof that a name works.
+- A gap that existed when this ADR was drafted, now closed (see "Owner decisions of 2026-10-20"): a *host name* given
+  as `--host` was not added to the allow-list automatically (only IP literals were), so the line-1 URL `serve` printed
+  for it answered `400` unless the same name was also passed with `--allowed-host`.
 - `serve` prints one stdout line today, `integrate-ui serving on http://HOST:PORT` (a contract the desktop shell
   relies on, ADR-0004). There is no token, no way to deliver one to the UI, and no path-confinement helper.
 
@@ -196,14 +195,17 @@ browser's own history. There is no rate limiting, so a weak fixed token can be g
 
 **Network exposure.** The token travels in cleartext over HTTP, and the `open:` line puts it in a URL. A non-loopback
 `--host` therefore stays unsupported and at risk: anyone on the path can read the token, so the token does not make a
-network bind safe. The stderr warning was reworded (`cli.py`): "warning: serving on <host> exposes the UI and the API to the
-network; every API call needs the launch token, but over plain HTTP it is sent in clear text (unsupported, at risk);
-..." followed by how to reach it locally and which `--allowed-host` to give. Use a TLS-terminating proxy or an SSH tunnel
-and keep the server on loopback.
+network bind safe. Since the owner's decision of 2026-10-20 a non-loopback `--host` (anything but `127.0.0.0/8`, `::1`
+or `localhost`, including the wildcards and an empty value) is **refused** unless `--allow-network` is also given:
+`serve` prints `error: refusing to bind <host>: ...; pass --allow-network to allow it` on stderr, exits with status 2
+and binds nothing. With the flag it still prints the stderr warning (`cli.py`): "warning: serving on <host> exposes the
+UI and the API to the network; every API call needs the launch token, but over plain HTTP it is sent in clear text
+(unsupported, at risk); ..." followed by how to reach it locally and which `--allowed-host` to give. Use a
+TLS-terminating proxy or an SSH tunnel and keep the server on loopback.
 
 ## Consequences
 
-- **ADR-0004 (desktop shell, Proposed) is not edited here.** It gains a second stdout line after line 1 (which it must
+- **ADR-0004 (desktop shell, Proposed) is not decided here;** it carries an "Update 2026-10-20 (token)" section that records the shell side. It gains a second stdout line after line 1 (which it must
   ignore), a token generated by the shell and passed as `INTEGRATE_UI_TOKEN` in the backend child's environment, a
   window URL with `#token=...`, and a readiness probe that sends the token (a plain unauthenticated
   `/api/health` poll now gets 401). The owner should fold this into ADR-0004 when deciding it; line 1, `--port 0` and
@@ -239,13 +241,29 @@ and keep the server on loopback.
   rule in this range).
 - **Follow-ups, explicitly not done now:** a route to open a project (the only place an absolute path is accepted; it
   also decides how the root is chosen), session expiry, token rotation or revocation, per-route scopes (read-only
-  versus job-starting tokens), rate limiting of failed attempts, a Content-Security-Policy, self-hosting the Swagger
-  assets (or opening the docs in a new tab), and the pre-existing hostname `--host` gap noted under Context.
+  versus job-starting tokens), rate limiting of failed attempts, and a Content-Security-Policy with self-hosted
+  Swagger assets (not optional: it is a gate before the first route that returns user data, see "Owner decisions of
+  2026-10-20"). The hostname `--host` gap is closed.
+
+## Owner decisions of 2026-10-20
+
+The owner accepted this ADR as written and decided the three open follow-ups:
+
+1. **Network bind needs an explicit flag.** A non-loopback `--host` is refused (exit 2, nothing bound) unless
+   `--allow-network` is given; with the flag the stderr warning is still printed. The token travels in clear text over
+   plain HTTP, so even then the bind is unsupported and at risk.
+2. **A typed host name is allowed automatically.** With `--allow-network`, a host name given to `--host` is added to the
+   `Host` allow-list (as a specific IP address already was), so the URL `serve` prints for it answers; wildcard binds
+   (`0.0.0.0`, `::`, empty) allow only loopback plus `--allowed-host`, and are reached locally at `127.0.0.1` or `[::1]`.
+   DNS rebinding: a typed name is trusted as a `Host`; keep the name under your own DNS; the token still protects the
+   API.
+3. **CSP and self-hosted API-docs assets are a gate.** A Content-Security-Policy and self-hosted Swagger/ReDoc assets
+   (the docs page loads scripts from a CDN today) must be done before the first route that returns user data, that is
+   before the h5 inspector. `docs/ROADMAP.md` carries the gate.
 
 ## Status
 
-Proposed, 2026-10-20. Defaults chosen by the controller under R45 because the owner delegated the decision; the
-implementation follows `docs/superpowers/plans/2026-10-20-token-and-project-root.md` on these defaults. Becomes
-Accepted when the owner accepts it or amends it; if amended, the plan's middleware, the CLI line and the web client
-wrapper are the pieces to rework. It does not supersede any ADR; ADR-0004 should absorb the shell consequences when it
-is decided.
+Accepted, 2026-10-20 (the owner accepted it as written). It was drafted under R45 and implemented per
+`docs/superpowers/plans/2026-10-20-token-and-project-root.md`; the owner's follow-up decisions are recorded above. It
+does not supersede any ADR; ADR-0004 should absorb the shell consequences when it is decided (it carries an "Update
+2026-10-20 (token)" section meanwhile).
