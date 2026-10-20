@@ -1,11 +1,12 @@
 """The built web app is served same-origin; API routes keep priority and the contract is unchanged."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from integrate_ui.api import web_ui
-from integrate_ui.api.app import create_app
 from integrate_ui.api.web_ui import find_web_dist
 
 SECRET = "TOP-SECRET-OUTSIDE-DIST"
@@ -23,8 +24,10 @@ def dist(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def client(dist: Path) -> TestClient:
-    return TestClient(create_app(web_dist=dist), base_url="http://localhost")
+def client(
+    dist: Path, make_app: Callable[..., FastAPI], make_client: Callable[..., TestClient]
+) -> TestClient:
+    return make_client(make_app(web_dist=dist))
 
 
 def test_root_serves_index_no_cache(client: TestClient):
@@ -119,8 +122,10 @@ def test_symlink_pointing_outside_dist_is_not_followed(client: TestClient, dist:
         assert SECRET not in client.get(url).text, url
 
 
-def test_missing_dist_gives_503_message_and_api_works(tmp_path: Path):
-    client = TestClient(create_app(web_dist=tmp_path / "missing"), base_url="http://localhost")
+def test_missing_dist_gives_503_message_and_api_works(
+    tmp_path: Path, make_app: Callable[..., FastAPI], make_client: Callable[..., TestClient]
+):
+    client = make_client(make_app(web_dist=tmp_path / "missing"))
 
     response = client.get("/")
     assert response.status_code == 503
@@ -131,9 +136,11 @@ def test_missing_dist_gives_503_message_and_api_works(tmp_path: Path):
     assert client.get("/api/nope").status_code == 404
 
 
-def test_dist_without_index_is_not_built(tmp_path: Path):
+def test_dist_without_index_is_not_built(
+    tmp_path: Path, make_app: Callable[..., FastAPI], make_client: Callable[..., TestClient]
+):
     (tmp_path / "assets").mkdir()
-    client = TestClient(create_app(web_dist=tmp_path), base_url="http://localhost")
+    client = make_client(make_app(web_dist=tmp_path))
 
     assert client.get("/").status_code == 503
     assert client.get("/api/health").status_code == 200

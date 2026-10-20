@@ -1,6 +1,7 @@
 """The local server answers only to loopback Host headers, sends no CORS headers, keeps docs under /api."""
 
 import asyncio
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -20,17 +21,17 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 
 @pytest.fixture
-def app(tmp_path: Path) -> FastAPI:
+def app(tmp_path: Path, make_app: Callable[..., FastAPI]) -> FastAPI:
     root = tmp_path / "dist"
     (root / "assets").mkdir(parents=True)
     (root / "index.html").write_text("<html>UI-SHELL</html>")
     (root / "assets" / "x.js").write_text("console.log(1)")
-    return create_app(web_dist=root)
+    return make_app(web_dist=root)
 
 
 @pytest.fixture
-def client(app: FastAPI) -> TestClient:
-    return TestClient(app, base_url="http://localhost")
+def client(app: FastAPI, make_client: Callable[..., TestClient]) -> TestClient:
+    return make_client(app)
 
 
 PATHS = ["/", "/api/health", "/assets/x.js", "/explore/map"]
@@ -104,8 +105,12 @@ def test_bad_forwarded_host_does_not_reject_a_good_host(client: TestClient):
     assert response.status_code == 200
 
 
+def _authorised(app: FastAPI, headers: list[tuple[bytes, bytes]]) -> list[tuple[bytes, bytes]]:
+    return [*headers, (b"authorization", f"Bearer {app.state.token}".encode())]
+
+
 def _raw_get(app: FastAPI, headers: list[tuple[bytes, bytes]]) -> int:
-    """Call the ASGI app directly, so the Host header can be missing or repeated."""
+    """Call the ASGI app directly (with the test token), so the Host header can be missing or repeated."""
     scope = {
         "type": "http",
         "asgi": {"version": "3.0"},
@@ -116,7 +121,7 @@ def _raw_get(app: FastAPI, headers: list[tuple[bytes, bytes]]) -> int:
         "raw_path": b"/api/health",
         "query_string": b"",
         "root_path": "",
-        "headers": headers,
+        "headers": _authorised(app, headers),
         "client": ("127.0.0.1", 1),
         "server": ("127.0.0.1", 8000),
     }
@@ -152,8 +157,13 @@ def test_rejection_body_does_not_echo_the_host(client: TestClient):
     assert response.text == "Invalid host header"
 
 
-def test_extra_allowed_host_is_accepted_and_others_still_are_not(tmp_path: Path):
-    client = TestClient(create_app(web_dist=tmp_path, allowed_hosts=allowed_hosts(["Lab.Example"])))
+def test_extra_allowed_host_is_accepted_and_others_still_are_not(
+    tmp_path: Path, make_app: Callable[..., FastAPI], make_client: Callable[..., TestClient]
+):
+    client = make_client(
+        make_app(web_dist=tmp_path, allowed_hosts=allowed_hosts(["Lab.Example"])),
+        "http://testserver",
+    )
 
     assert client.get("/api/health", headers={"host": "lab.example:8000"}).status_code == 200
     assert client.get("/api/health", headers={"host": "LAB.EXAMPLE"}).status_code == 200
@@ -162,15 +172,23 @@ def test_extra_allowed_host_is_accepted_and_others_still_are_not(tmp_path: Path)
     assert client.get("/api/health", headers={"host": "www.lab.example"}).status_code == 400
 
 
-def test_allowed_hosts_argument_is_used_verbatim(tmp_path: Path):
-    client = TestClient(create_app(web_dist=tmp_path, allowed_hosts=["only.example"]))
+def test_allowed_hosts_argument_is_used_verbatim(
+    tmp_path: Path, make_app: Callable[..., FastAPI], make_client: Callable[..., TestClient]
+):
+    client = make_client(
+        make_app(web_dist=tmp_path, allowed_hosts=["only.example"]), "http://testserver"
+    )
 
     assert client.get("/api/health", headers={"host": "only.example"}).status_code == 200
     assert client.get("/api/health", headers={"host": "localhost"}).status_code == 400
 
 
-def test_www_variant_of_an_allowed_host_is_not_redirected(tmp_path: Path):
-    client = TestClient(create_app(web_dist=tmp_path, allowed_hosts=["www.lab.example"]))
+def test_www_variant_of_an_allowed_host_is_not_redirected(
+    tmp_path: Path, make_app: Callable[..., FastAPI], make_client: Callable[..., TestClient]
+):
+    client = make_client(
+        make_app(web_dist=tmp_path, allowed_hosts=["www.lab.example"]), "http://testserver"
+    )
 
     response = client.get("/api/health", headers={"host": "lab.example"}, follow_redirects=False)
 
@@ -182,9 +200,11 @@ def test_wildcard_is_never_taken_from_the_allow_list_helper():
         allowed_hosts(["*"])
 
 
-def test_create_app_normalizes_programmatic_allowed_hosts(tmp_path: Path):
-    app = create_app(web_dist=tmp_path, allowed_hosts=["::1", "Lab.Example", "192.168.1.5"])
-    client = TestClient(app)
+def test_create_app_normalizes_programmatic_allowed_hosts(
+    tmp_path: Path, make_app: Callable[..., FastAPI], make_client: Callable[..., TestClient]
+):
+    app = make_app(web_dist=tmp_path, allowed_hosts=["::1", "Lab.Example", "192.168.1.5"])
+    client = make_client(app, "http://testserver")
 
     for host in ["[::1]:9", "lab.example", "LAB.EXAMPLE:80", "192.168.1.5"]:
         assert client.get("/api/health", headers={"host": host}).status_code == 200, host
@@ -410,9 +430,9 @@ NOT_JSON = [
 
 
 @pytest.fixture
-def probe_app(tmp_path: Path) -> FastAPI:
+def probe_app(tmp_path: Path, make_app: Callable[..., FastAPI]) -> FastAPI:
     """A product app plus test-only routes: the product app itself gets no mutating route."""
-    app = create_app(web_dist=tmp_path)
+    app = make_app(web_dist=tmp_path)
 
     async def ran() -> dict[str, bool]:
         return {"ran": True}
@@ -429,8 +449,8 @@ def probe_app(tmp_path: Path) -> FastAPI:
 
 
 @pytest.fixture
-def probe(probe_app: FastAPI) -> TestClient:
-    return TestClient(probe_app, base_url="http://localhost")
+def probe(probe_app: FastAPI, make_client: Callable[..., TestClient]) -> TestClient:
+    return make_client(probe_app)
 
 
 def _raw(
@@ -447,7 +467,7 @@ def _raw(
         "raw_path": path.encode(),
         "query_string": b"",
         "root_path": "",
-        "headers": headers,
+        "headers": _authorised(app, headers),
         "client": ("127.0.0.1", 1),
         "server": ("127.0.0.1", 8000),
     }

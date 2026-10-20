@@ -1,5 +1,6 @@
 """`integrate-ui serve` starts the local server, bound to loopback unless told otherwise."""
 
+import os
 import re
 import socket
 import subprocess
@@ -8,7 +9,18 @@ import sys
 import pytest
 import uvicorn
 from fastapi import FastAPI
+from integrate_ui.api.auth import validate_token
 from integrate_ui.cli import build_parser, main
+
+TOKEN_VAR = "INTEGRATE_UI_TOKEN"
+FIXED_TOKEN = "fixed-dev-token-0123456789"
+OPEN_LINE = re.compile(r"integrate-ui open: http://(.+):(\d+)/#token=([A-Za-z0-9._~-]+)\n")
+
+
+@pytest.fixture(autouse=True)
+def _no_inherited_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests start without `INTEGRATE_UI_TOKEN` (also in the child processes they spawn)."""
+    monkeypatch.delenv(TOKEN_VAR, raising=False)
 
 
 def test_serve_defaults_to_loopback():
@@ -42,7 +54,9 @@ def test_serve_hands_bound_socket_to_uvicorn(served, capsys: pytest.CaptureFixtu
     assert isinstance(config.app, FastAPI)
     port = sockets[0][1]
     assert port != 0
-    assert capsys.readouterr().out == f"integrate-ui serving on http://127.0.0.1:{port}\n"
+    line1, line2 = capsys.readouterr().out.splitlines(keepends=True)
+    assert line1 == f"integrate-ui serving on http://127.0.0.1:{port}\n"
+    assert line2 == f"integrate-ui open: http://127.0.0.1:{port}/#token={config.app.state.token}\n"
 
 
 def test_serve_defaults_reach_uvicorn(served, capsys: pytest.CaptureFixture[str]):
@@ -53,12 +67,12 @@ def test_serve_defaults_reach_uvicorn(served, capsys: pytest.CaptureFixture[str]
 
     assert main(["serve", "--port", str(free_port)]) == 0
 
-    assert (
-        capsys.readouterr().out.strip() == f"integrate-ui serving on http://127.0.0.1:{free_port}"
+    assert capsys.readouterr().out.splitlines()[0] == (
+        f"integrate-ui serving on http://127.0.0.1:{free_port}"
     )
 
 
-def _spawn_serve(*args: str) -> subprocess.Popen[str]:
+def _spawn_serve(*args: str, env: dict[str, str] | None = None) -> subprocess.Popen[str]:
     return subprocess.Popen(
         [
             sys.executable,
@@ -70,17 +84,21 @@ def _spawn_serve(*args: str) -> subprocess.Popen[str]:
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        env=env,
     )
 
 
 def test_port_zero_prints_real_port_and_serves():
     import threading
+    import urllib.error
     import urllib.request
 
     proc = _spawn_serve("--port", "0")
     try:
         first: list[str] = []
-        reader = threading.Thread(target=lambda: first.append(proc.stdout.readline()))
+        reader = threading.Thread(
+            target=lambda: first.extend([proc.stdout.readline(), proc.stdout.readline()])
+        )
         reader.start()
         reader.join(20)
         assert first, "no line printed within 20 s"
@@ -88,7 +106,18 @@ def test_port_zero_prints_real_port_and_serves():
         assert match, first[0]
         port = int(match.group(1))
         assert port > 0
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=20) as resp:
+        opened = OPEN_LINE.fullmatch(first[1])
+        assert opened, "no open: line"
+        assert (opened.group(1), int(opened.group(2))) == ("127.0.0.1", port)
+        url = f"http://127.0.0.1:{port}/api/health"
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(url, timeout=20)
+        assert denied.value.code == 401
+        denied.value.close()
+        request = urllib.request.Request(
+            url, headers={"Authorization": f"Bearer {opened.group(3)}"}
+        )
+        with urllib.request.urlopen(request, timeout=20) as resp:
             assert resp.status == 200
     finally:
         proc.terminate()
@@ -150,7 +179,8 @@ def test_failing_app_construction_prints_no_serving_line(
 # --- loopback hardening -------------------------------------------------------------------------
 
 WARNING = (
-    "warning: serving on {host} exposes the UI and the API to the network without authentication; "
+    "warning: serving on {host} exposes the UI and the API to the network; every API call needs the "
+    "launch token, but over plain HTTP it is sent in clear text (unsupported, at risk); "
     "use --allowed-host to name the host names you expect\n"
 )
 
@@ -167,10 +197,15 @@ def fake_bind(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("integrate_ui.cli._bind", bind)
 
 
+def _auth(config: uvicorn.Config) -> dict[str, str]:
+    return {"authorization": f"Bearer {config.app.state.token}"}
+
+
 def _answers(config: uvicorn.Config, host: str) -> int:
     from fastapi.testclient import TestClient
 
-    return TestClient(config.app).get("/api/health", headers={"host": host}).status_code
+    headers = {"host": host, **_auth(config)}
+    return TestClient(config.app).get("/api/health", headers=headers).status_code
 
 
 @pytest.mark.parametrize(
@@ -199,10 +234,14 @@ def test_specific_ip_host_is_reachable_at_its_printed_url(
 
     ((config, sockets),) = served
     captured = capsys.readouterr()
-    assert captured.out == f"integrate-ui serving on http://{shown}:{sockets[0][1]}\n"
+    port = sockets[0][1]
+    assert captured.out == (
+        f"integrate-ui serving on http://{shown}:{port}\n"
+        f"integrate-ui open: http://{shown}:{port}/#token={config.app.state.token}\n"
+    )
     assert captured.err == WARNING.format(
         host=bind_host
-    )  # still exactly the one, unchanged warning
+    )  # still exactly the one warning (reworded for the token)
     for host in good_hosts:
         assert _answers(config, host) == 200, host
     for host in [*bad_hosts, "evil.example"]:
@@ -221,9 +260,12 @@ def test_wildcard_bind_warns_once_with_the_local_url_and_the_lan_hint(
     ((config, sockets),) = served
     port = sockets[0][1]
     captured = capsys.readouterr()
+    shown = "[::]" if ":" in bind_host else bind_host
+    line1, line2 = captured.out.splitlines()
+    assert line1 == f"integrate-ui serving on http://{shown}:{port}"
+    # the open: line names the address this machine reaches, never the wildcard
     assert (
-        captured.out
-        == f"integrate-ui serving on http://{'[::]' if ':' in bind_host else bind_host}:{port}\n"
+        line2 == f"integrate-ui open: {local_url.format(port=port)}/#token={config.app.state.token}"
     )
     lines = captured.err.splitlines()
     assert len(lines) == 1
@@ -242,7 +284,11 @@ def test_hostname_host_is_never_auto_allowed(served, fake_bind, capsys: pytest.C
     ((config, sockets),) = served
     captured = capsys.readouterr()
     assert captured.err == WARNING.format(host="lab.example")
-    assert captured.out == f"integrate-ui serving on http://lab.example:{sockets[0][1]}\n"
+    port = sockets[0][1]
+    assert captured.out == (
+        f"integrate-ui serving on http://lab.example:{port}\n"
+        f"integrate-ui open: http://lab.example:{port}/#token={config.app.state.token}\n"
+    )
     assert _answers(config, "lab.example") == 400
     assert _answers(config, "localhost") == 200
 
@@ -286,7 +332,7 @@ def test_allowed_hosts_reach_the_app(served, monkeypatch: pytest.MonkeyPatch):
     )
 
     ((config, _),) = served
-    client = TestClient(config.app)
+    client = TestClient(config.app, headers=_auth(config))
     for host, status in [
         ("lab.example:8000", 200),
         ("box", 200),
@@ -305,7 +351,7 @@ def test_loopback_bind_host_outside_the_default_list_is_allowed(served):
         pytest.skip("cannot bind 127.0.0.2")
 
     ((config, _),) = served
-    client = TestClient(config.app)
+    client = TestClient(config.app, headers=_auth(config))
     assert client.get("/api/health", headers={"host": "127.0.0.2:9"}).status_code == 200
     assert client.get("/api/health", headers={"host": "evil.example"}).status_code == 400
 
@@ -329,3 +375,226 @@ def test_bad_allowed_host_is_a_usage_error(value: str):
     assert out == ""
     assert "Traceback" not in err
     assert "--allowed-host" in err.strip().splitlines()[-1]
+
+
+# --- per-launch token ---------------------------------------------------------------------------
+
+
+def _read_all(capsys: pytest.CaptureFixture[str]) -> tuple[str, str]:
+    captured = capsys.readouterr()
+    return captured.out, captured.err
+
+
+def test_generated_token_is_printed_on_line_2_only(served, capsys: pytest.CaptureFixture[str]):
+    assert main(["serve", "--host", "127.0.0.1", "--port", "0"]) == 0
+
+    ((config, sockets),) = served
+    out, err = _read_all(capsys)
+    port = sockets[0][1]
+    assert out.splitlines(keepends=True)[0] == f"integrate-ui serving on http://127.0.0.1:{port}\n"
+    match = OPEN_LINE.fullmatch(out.splitlines(keepends=True)[1])
+    assert match
+    assert (match.group(1), int(match.group(2))) == ("127.0.0.1", port)
+    token = match.group(3)
+    assert token == config.app.state.token
+    assert validate_token(token) == token
+    assert len(out.splitlines()) == 2
+    assert err == ""  # the token never goes to stderr (and a loopback bind prints no warning)
+    assert token not in err
+    assert TOKEN_VAR not in os.environ
+
+
+def test_each_launch_generates_a_different_token(served, capsys: pytest.CaptureFixture[str]):
+    assert main(["serve", "--port", "0"]) == 0
+    assert main(["serve", "--port", "0"]) == 0
+
+    (first, _), (second, _) = served
+    assert first.app.state.token != second.app.state.token
+
+
+@pytest.mark.parametrize(
+    ("bind_host", "shown"),
+    [("127.0.0.1", "127.0.0.1"), ("localhost", "localhost"), ("::1", "[::1]")],
+)
+def test_line_2_uses_the_same_host_as_line_1(
+    bind_host: str, shown: str, served, capsys: pytest.CaptureFixture[str]
+):
+    try:
+        assert main(["serve", "--host", bind_host, "--port", "0"]) == 0
+    except OSError:
+        pytest.skip(f"cannot bind {bind_host}")
+
+    line1, line2 = capsys.readouterr().out.splitlines()
+    assert line1.removeprefix("integrate-ui serving on http://") == line2.split("/#token=")[
+        0
+    ].removeprefix("integrate-ui open: http://")
+    assert line1.startswith(f"integrate-ui serving on http://{shown}:")
+
+
+def test_a_supplied_token_is_used_and_never_printed(
+    served, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.setenv(TOKEN_VAR, FIXED_TOKEN)
+
+    assert main(["serve", "--port", "0"]) == 0
+
+    ((config, sockets),) = served
+    out, err = _read_all(capsys)
+    assert out == f"integrate-ui serving on http://127.0.0.1:{sockets[0][1]}\n"  # no line 2
+    assert "open:" not in out
+    assert FIXED_TOKEN not in out + err
+    assert config.app.state.token == FIXED_TOKEN
+
+
+def test_a_supplied_token_is_not_printed_on_a_non_loopback_bind_either(
+    served, fake_bind, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.setenv(TOKEN_VAR, FIXED_TOKEN)
+
+    assert main(["serve", "--host", "0.0.0.0", "--port", "0"]) == 0
+
+    out, err = _read_all(capsys)
+    assert len(out.splitlines()) == 1
+    assert FIXED_TOKEN not in out + err
+
+
+def test_the_variable_is_removed_from_the_environment_once_read(
+    served, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv(TOKEN_VAR, FIXED_TOKEN)
+
+    assert main(["serve", "--port", "0"]) == 0
+
+    assert TOKEN_VAR not in os.environ
+    # a child process spawned afterwards does not inherit it
+    child = subprocess.run(
+        [sys.executable, "-c", f"import os; print(os.environ.get({TOKEN_VAR!r}, 'absent'))"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert child.stdout.strip() == "absent"
+
+
+def test_the_variable_is_removed_even_when_it_is_rejected(served, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv(TOKEN_VAR, "short")
+
+    assert main(["serve", "--port", "0"]) == 2
+
+    assert TOKEN_VAR not in os.environ
+
+
+@pytest.mark.parametrize(
+    ("value", "ok"),
+    [
+        ("a" * 15, False),
+        ("a" * 16, True),
+        ("a" * 128, True),
+        ("a" * 129, False),
+        ("a" * 15 + "#", False),
+        ("a" * 15 + "&", False),
+        ("a" * 15 + "%", False),
+        ("a" * 15 + "+", False),
+        ("a" * 15 + " ", False),
+        ("a" * 15 + "é", False),
+        ("a" * 15 + "日", False),
+        ("AZaz09._~-AZaz09._~-", True),
+    ],
+    ids=lambda v: "ok" if v is True else "rejected" if v is False else f"len{len(v)}",
+)
+def test_env_token_charset_and_length(
+    value: str,
+    ok: bool,
+    served,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    monkeypatch.setenv(TOKEN_VAR, value)
+
+    status = main(["serve", "--port", "0"])
+
+    out, err = _read_all(capsys)
+    if ok:
+        assert status == 0
+        assert served[0][0].app.state.token == value
+        assert value not in out + err
+        return
+    assert status == 2
+    assert served == []  # never serves
+    assert out == ""
+    assert value not in err
+    lines = err.splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith("error: INTEGRATE_UI_TOKEN")
+    assert "Traceback" not in err
+
+
+def test_empty_env_token_means_generate_one(
+    served, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.setenv(TOKEN_VAR, "")
+
+    assert main(["serve", "--port", "0"]) == 0
+
+    out, _ = _read_all(capsys)
+    assert OPEN_LINE.fullmatch(out.splitlines(keepends=True)[1])
+    assert TOKEN_VAR not in os.environ
+
+
+def test_invalid_env_token_exits_2_in_a_real_process_without_echoing_it():
+    bad = "bad token with spaces #&%+ and é"
+    proc = _spawn_serve("--port", "0", env={**os.environ, TOKEN_VAR: bad})
+    out, err = proc.communicate(timeout=30)
+
+    assert proc.returncode == 2
+    assert out == ""
+    assert "Traceback" not in err
+    assert len(err.strip().splitlines()) == 1
+    assert "bad token" not in err
+    assert "é" not in err
+
+
+def test_a_supplied_token_works_in_a_real_process_and_is_not_printed():
+    import threading
+    import urllib.error
+    import urllib.request
+
+    proc = _spawn_serve("--port", "0", env={**os.environ, TOKEN_VAR: FIXED_TOKEN})
+    try:
+        first: list[str] = []
+        reader = threading.Thread(target=lambda: first.append(proc.stdout.readline()))
+        reader.start()
+        reader.join(20)
+        match = re.fullmatch(r"integrate-ui serving on http://127\.0\.0\.1:(\d+)\n", first[0])
+        assert match
+        url = f"http://127.0.0.1:{match.group(1)}/api/health"
+        with pytest.raises(urllib.error.HTTPError) as denied:
+            urllib.request.urlopen(url, timeout=20)
+        assert denied.value.code == 401
+        denied.value.close()
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {FIXED_TOKEN}"})
+        with urllib.request.urlopen(request, timeout=20) as resp:
+            assert resp.status == 200
+    finally:
+        proc.terminate()
+        out, err = proc.communicate(timeout=20)
+    assert FIXED_TOKEN not in out + err
+    assert "open:" not in out
+
+
+@pytest.mark.parametrize("bind_host", ["192.168.1.5", "0.0.0.0", "lab.example"])
+def test_the_non_loopback_warning_no_longer_says_unauthenticated(
+    bind_host: str, served, fake_bind, capsys: pytest.CaptureFixture[str]
+):
+    assert main(["serve", "--host", bind_host, "--port", "0"]) == 0
+
+    out, err = _read_all(capsys)
+    lines = err.splitlines()
+    assert len(lines) == 1  # one line, once
+    warning = lines[0]
+    assert "without authentication" not in warning
+    assert "launch token" in warning
+    assert "plain HTTP" in warning and "clear text" in warning
+    assert "--allowed-host" in warning
+    assert served[0][0].app.state.token not in err
+    assert out.splitlines()[0].startswith("integrate-ui serving on http://")

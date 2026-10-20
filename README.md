@@ -52,18 +52,44 @@ Then one command serves the UI and the API together:
 uv run integrate-ui serve        # UI and API on http://127.0.0.1:8000
 ```
 
-Open http://127.0.0.1:8000. `--port 0` picks a free port and prints it
+Open the link on the `open:` line (see the token below). `--port 0` picks a free port and prints it
 (`integrate-ui serving on http://127.0.0.1:<port>`). Without a built `src/web/dist`, `serve` runs the API
 only. The page is still a skeleton: it only shows the library version (for example "integrate 1.0.0").
-To check the backend alone, open http://127.0.0.1:8000/api/health.
+
+**The launch token.** Every `serve` launch makes a random token, and every `/api` call must send it as
+`Authorization: Bearer <token>` (otherwise `401`). Only the API docs (`GET /api/docs`, `/api/redoc`,
+`/api/openapi.json`) and the UI files are public. `serve` prints a second line with the link to open:
+
+```text
+integrate-ui serving on http://127.0.0.1:8000
+integrate-ui open: http://127.0.0.1:8000/#token=<token>
+```
+
+The token is in the URL fragment, which the browser never sends to the server. The token is kept in memory
+only and changes with every launch. The web page does not send it yet (that is the next change), so for now
+the page only shows an error; to use the API directly:
+
+```bash
+curl -H "Authorization: Bearer <token>" http://127.0.0.1:8000/api/health
+```
+
+For development you can fix the token with `INTEGRATE_UI_TOKEN` (16 to 128 characters from `A-Z a-z 0-9 . _ ~ -`;
+anything else exits with status 2). `serve` then prints no `open:` line (you already know the token) and removes
+the variable from its own environment. Use a throwaway value: it lands in your shell history.
+
+```bash
+INTEGRATE_UI_TOKEN=dev-token-0123456789 uv run integrate-ui serve
+```
 
 The server answers only to loopback host names (`127.0.0.1`, `localhost`, `[::1]`); a request with any other
 `Host` header gets `400`. Behind a proxy or on a lab machine, name the host you expect with
 `--allowed-host NAME` (repeatable; a bare host name or IP, no port). `--host` other than a loopback address
-exposes the UI and API to the network without authentication, and prints a warning; `--host 0.0.0.0` is
-reached locally at `http://127.0.0.1:<port>`, and other machines need `--allowed-host` for the name or IP they
-use. A reverse proxy exposes the unauthenticated API just as a non-loopback `--host` does, and no warning is
-printed in that case; serving under a path prefix (`root_path`) is not supported. The API documentation is
+exposes the UI and API to the network and prints a warning: the API needs the launch token, but over plain
+HTTP the token is sent in clear text, so this is unsupported and at risk (use an SSH tunnel or a TLS proxy and
+keep the server on loopback). `--host 0.0.0.0` is reached locally at `http://127.0.0.1:<port>`, and other
+machines need `--allowed-host` for the name or IP they use. A reverse proxy in front of the server exposes the
+API and the token path to its network just as a non-loopback `--host` does, and no warning is printed in that
+case; serving under a path prefix (`root_path`) is not supported. The API documentation is
 at http://127.0.0.1:8000/api/docs.
 
 ### Working on the UI (two terminals)
@@ -76,7 +102,8 @@ npm --prefix src/web run dev     # terminal 2: web UI, prints its address (norma
 ```
 
 Open the address printed by terminal 2. The dev server forwards `/api` requests to the backend, so both
-terminals must be running.
+terminals must be running. The dev server does not add the launch token yet (the next change wires it to the same
+`INTEGRATE_UI_TOKEN` variable), so until then API calls from the dev page get `401`.
 
 ### End users
 

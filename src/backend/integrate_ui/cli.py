@@ -2,12 +2,14 @@
 
 import argparse
 import ipaddress
+import os
 import socket
 import sys
 
 import uvicorn
 
 from integrate_ui.api.app import create_app
+from integrate_ui.api.auth import TOKEN_ENV_VAR, generate_token, validate_token
 from integrate_ui.api.security import allowed_hosts, is_loopback, normalize_allowed_host
 
 DEFAULT_HOST = "127.0.0.1"
@@ -100,7 +102,25 @@ def _bound_ip_host(host: str) -> str | None:
         return None
 
 
+def _launch_token() -> tuple[str, bool]:
+    """`(token, generated)`: the validated `INTEGRATE_UI_TOKEN`, or a fresh random one.
+
+    The variable is removed from this process's environment as soon as it is read, so nothing spawned
+    later (job workers, the library) inherits it. An empty variable means "generate one". A bad value
+    raises `ValueError` whose message never contains it.
+    """
+    supplied = os.environ.pop(TOKEN_ENV_VAR, "")
+    if supplied == "":
+        return generate_token(), True
+    return validate_token(supplied), False
+
+
 def _serve(host: str, port: int, extra_hosts: list[str]) -> int:
+    try:
+        token, generated = _launch_token()
+    except ValueError as error:
+        print(f"error: {TOKEN_ENV_VAR}: {error}", file=sys.stderr)
+        return 2
     try:
         sock = _bind(host, port)
     except OSError as error:
@@ -116,9 +136,9 @@ def _serve(host: str, port: int, extra_hosts: list[str]) -> int:
         if own is not None and own.lower() not in names:
             names.append(own.lower())
         # create the app before the "serving" line: a failing app never announces a server
-        app = create_app(allowed_hosts=names)
+        app = create_app(allowed_hosts=names, token=token)
+        local_url = _wildcard_local_url(host, bound)
         if not is_loopback(host):
-            local_url = _wildcard_local_url(host, bound)
             advice = (
                 f"use it locally at {local_url}; LAN clients need --allowed-host <this machine's "
                 "IP or name>"
@@ -126,12 +146,16 @@ def _serve(host: str, port: int, extra_hosts: list[str]) -> int:
                 else "use --allowed-host to name the host names you expect"
             )
             print(
-                f"warning: serving on {host} exposes the UI and the API to the network without "
-                f"authentication; {advice}",
+                f"warning: serving on {host} exposes the UI and the API to the network; every API "
+                "call needs the launch token, but over plain HTTP it is sent in clear text "
+                f"(unsupported, at risk); {advice}",
                 file=sys.stderr,
                 flush=True,
             )
+        base = local_url or f"http://{shown}:{bound}"
         print(f"integrate-ui serving on http://{shown}:{bound}", flush=True)
+        if generated:
+            print(f"integrate-ui open: {base}/#token={token}", flush=True)
         config = uvicorn.Config(app, host=host, port=bound)
         uvicorn.Server(config).run(sockets=[sock])
     return 0
