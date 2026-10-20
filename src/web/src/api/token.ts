@@ -9,6 +9,7 @@ export type AuthState = "unknown" | "unauthorised";
 
 let memoryToken: string | null = null;
 let authState: AuthState = "unknown";
+let generation = 0;
 const listeners = new Set<() => void>();
 
 function isValidToken(value: string): boolean {
@@ -43,15 +44,22 @@ export function storeToken(token: string): void {
   } catch {
     // Private mode or blocked storage: the in-memory copy keeps this tab working.
   }
-  setAuthState("unknown");
+  generation += 1;
+  authState = "unknown";
+  notify();
 }
 
 export function clearToken(): void {
+  const hadToken = getToken() !== null;
   memoryToken = null;
   try {
     globalThis.sessionStorage.removeItem(STORAGE_KEY);
   } catch {
     // Nothing stored that we could remove.
+  }
+  if (hadToken) {
+    generation += 1;
+    notify();
   }
 }
 
@@ -61,17 +69,53 @@ export function clearFragment(): void {
   globalThis.history.replaceState(globalThis.history.state, "", pathname + search);
 }
 
-/** Call once at startup, before the first render. */
-export function initToken(): void {
+// Read, validate and store a token from the fragment, then remove the fragment (an invalid or
+// unrelated fragment is removed too, so garbage never lingers in the address bar).
+// A future hash router must read its own route before this runs.
+function consumeFragment(): void {
   const token = readTokenFromLocation();
   if (token !== null) storeToken(token);
   if (globalThis.location.hash !== "") clearFragment();
 }
 
+let unwatch: (() => void) | null = null;
+
+/** Handle a new link opened in a tab that is already open (a same-document `hashchange`). */
+export function watchTokenFragment(): () => void {
+  if (unwatch === null) {
+    const handler = () => consumeFragment();
+    globalThis.addEventListener("hashchange", handler);
+    unwatch = () => {
+      globalThis.removeEventListener("hashchange", handler);
+      unwatch = null;
+    };
+  }
+  return unwatch;
+}
+
+export function stopWatchingTokenFragment(): void {
+  unwatch?.();
+}
+
+/** Call once at startup, before the first render. */
+export function initToken(): void {
+  consumeFragment();
+  watchTokenFragment();
+}
+
+function notify(): void {
+  for (const listener of [...listeners]) listener();
+}
+
 function setAuthState(next: AuthState): void {
   if (authState === next) return;
   authState = next;
-  for (const listener of [...listeners]) listener();
+  notify();
+}
+
+/** Changes whenever a token is stored or an existing token is cleared. */
+export function getTokenGeneration(): number {
+  return generation;
 }
 
 export function getAuthState(): AuthState {

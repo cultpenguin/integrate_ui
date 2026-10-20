@@ -20,11 +20,17 @@ function devProxyHeaders(): Record<string, string> {
 
 export default defineConfig({
   plugins: [react()],
+  // Vite installs its CORS middleware before the proxy, and its default answers preflights and adds
+  // allow-origin for any loopback origin. With the token injected by the proxy that would let any page
+  // on another local origin use the token. `cors: false` passes preflights through to the backend,
+  // which has no CORS (ADR-0009).
   server: {
+    cors: false,
     proxy: {
       "/api": { target: "http://127.0.0.1:8000", headers: devProxyHeaders() },
     },
   },
+  preview: { cors: false },
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],

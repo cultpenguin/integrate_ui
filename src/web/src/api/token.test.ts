@@ -5,12 +5,15 @@ import {
   clearToken,
   getAuthState,
   getToken,
+  getTokenGeneration,
   initToken,
   markUnauthorised,
   readTokenFromLocation,
   resetAuthState,
+  stopWatchingTokenFragment,
   storeToken,
   subscribeAuth,
+  watchTokenFragment,
 } from "./token";
 
 const GOOD = "abcdef0123456789-._~XYZ";
@@ -57,6 +60,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  stopWatchingTokenFragment();
   while (restorers.length > 0) restorers.pop()?.();
   clearToken();
   resetAuthState();
@@ -336,5 +340,97 @@ describe("client middleware", () => {
     expect(getAuthState()).toBe("unauthorised");
     storeToken(GOOD);
     expect(getAuthState()).toBe("unknown");
+  });
+});
+
+function fireHashChange() {
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+}
+
+describe("hashchange (a link opened in a tab that is already open)", () => {
+  it("stores a valid token, clears the fragment and resets the unauthorised state", () => {
+    initToken();
+    markUnauthorised();
+    setUrl(`/p?q=1#token=${GOOD}`);
+    fireHashChange();
+    expect(getToken()).toBe(GOOD);
+    expect(location.hash).toBe("");
+    expect(location.pathname + location.search).toBe("/p?q=1");
+    expect(getAuthState()).toBe("unknown");
+  });
+
+  it("clears an invalid fragment and keeps the stored token", () => {
+    storeToken(GOOD);
+    initToken();
+    setUrl("/#token=short");
+    fireHashChange();
+    expect(getToken()).toBe(GOOD);
+    expect(location.hash).toBe("");
+  });
+
+  it("a second valid token replaces the first", () => {
+    initToken();
+    const second = "second-token-0123456789";
+    setUrl(`/#token=${GOOD}`);
+    fireHashChange();
+    setUrl(`/#token=${second}`);
+    fireHashChange();
+    expect(getToken()).toBe(second);
+    expect(location.hash).toBe("");
+  });
+
+  it("registers the listener once however often init runs", () => {
+    const add = vi.spyOn(window, "addEventListener");
+    initToken();
+    initToken();
+    watchTokenFragment();
+    const hashListeners = add.mock.calls.filter(([type]) => type === "hashchange");
+    expect(hashListeners).toHaveLength(1);
+    add.mockRestore();
+  });
+
+  it("stops handling after the listener is removed, and can be registered again", () => {
+    const stop = watchTokenFragment();
+    stop();
+    setUrl(`/#token=${GOOD}`);
+    fireHashChange();
+    expect(getToken()).toBeNull();
+    watchTokenFragment();
+    fireHashChange();
+    expect(getToken()).toBe(GOOD);
+  });
+
+  it("never writes localStorage or a cookie", () => {
+    const writes = spyStorageWrites();
+    const cookie = spyCookieWrites();
+    initToken();
+    setUrl(`/#token=${GOOD}`);
+    fireHashChange();
+    expect(writes.local()).toEqual([]);
+    expectLocalStorageEmpty();
+    expect(writes.session()).toEqual([["integrate_ui_token", GOOD]]);
+    expect(cookie).not.toHaveBeenCalled();
+  });
+});
+
+describe("token generation", () => {
+  it("increments when a token is stored or an existing token is cleared, not otherwise", () => {
+    const start = getTokenGeneration();
+    storeToken(GOOD);
+    expect(getTokenGeneration()).toBe(start + 1);
+    storeToken("short");
+    expect(getTokenGeneration()).toBe(start + 1);
+    clearToken();
+    expect(getTokenGeneration()).toBe(start + 2);
+    clearToken();
+    expect(getTokenGeneration()).toBe(start + 2);
+  });
+
+  it("notifies subscribers", () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeAuth(listener);
+    storeToken(GOOD);
+    expect(listener).toHaveBeenCalled();
+    unsubscribe();
   });
 });

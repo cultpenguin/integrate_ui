@@ -1,7 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
-import { clearToken, resetAuthState, storeToken } from "./api/token";
+import { clearToken, initToken, resetAuthState, stopWatchingTokenFragment, storeToken } from "./api/token";
 
 const TOKEN = "app-test-token-0123456789";
 
@@ -32,6 +32,8 @@ describe("App", () => {
   });
 
   afterEach(() => {
+    stopWatchingTokenFragment();
+    history.replaceState(null, "", "/");
     clearToken();
     resetAuthState();
   });
@@ -111,5 +113,45 @@ describe("App", () => {
 
     await screen.findByText("integrate 1.0.0");
     expect(container.innerHTML).not.toContain(TOKEN);
+  });
+
+  it("recovers without a reload when a new link is opened in the same tab", async () => {
+    clearToken();
+    const fetchMock = vi.fn(async (request: Request) => {
+      const authorised = request.headers.get("authorization") === `Bearer ${TOKEN}`;
+      return new Response(
+        JSON.stringify(
+          authorised ? { status: "ok", app_version: "0.0.0", library } : { detail: "missing or invalid token" },
+        ),
+        { status: authorised ? 200 : 401, headers: { "content-type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    initToken();
+
+    const { container } = render(<App />);
+    expect(await screen.findByText(/open the link printed by/i)).toBeTruthy();
+
+    history.replaceState(null, "", `/#token=${TOKEN}`);
+    await act(async () => {
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+
+    expect(await screen.findByText("integrate 1.0.0")).toBeTruthy();
+    expect(screen.queryByText(/open the link printed by/i)).toBeNull();
+    expect(screen.queryByText(/backend unavailable/i)).toBeNull();
+    expect(location.hash).toBe("");
+    expect(container.innerHTML).not.toContain(TOKEN);
+    expect(fetchMock.mock.calls.at(-1)?.[0].headers.get("authorization")).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it("does not loop when the backend keeps refusing", async () => {
+    const fetchMock = mockHealth({ detail: "missing or invalid token" }, 401);
+
+    render(<App />);
+    await screen.findByText(/open the link printed by/i);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(2);
   });
 });

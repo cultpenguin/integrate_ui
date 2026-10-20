@@ -62,7 +62,7 @@ inside the open project folder. There is no switch that turns either off.
 **Enforcement.**
 - Every request under `/api`, of every method including `OPTIONS`, needs the header `Authorization: Bearer <token>`.
   The scheme is case-insensitive; there must be exactly one `Authorization` header, exactly one space, and a non-empty
-  token. The comparison is `hmac.compare_digest` on the encoded values.
+  token. The SHA-256 digests of the presented and the real token are compared with `hmac.compare_digest`.
 - Failure answers `401`, JSON body `{"detail": "missing or invalid token"}`, header `WWW-Authenticate: Bearer`. The
   body never echoes what the client sent.
 - Exempt, exactly these three `GET` paths: `/api/docs`, `/api/redoc`, `/api/openapi.json` (the schema is public and
@@ -93,12 +93,15 @@ inside the open project folder. There is no switch that turns either off.
 - The token travels in the URL *fragment*, which a browser never sends to the server, so it does not reach the
   server's access log and is not put in a `Referer` header. It is still visible to the user and the browser on the
   client side (see the residual risks below).
-- The UI reads `location.hash` once at start, keeps the token in `sessionStorage` (per tab, gone when the tab
+- The UI reads `location.hash` at start and on every `hashchange`, keeps the token in `sessionStorage` (per tab, gone when the tab
   closes), removes the fragment with `history.replaceState`, and sends the `Authorization` header on every API call
   through one client wrapper. The token is not rendered in the page and not stored in `localStorage`.
 - A `401` makes the client clear the stored token (it is stale: the server restarted with a new one) and show the
   message "Open the link printed by `integrate-ui serve`". Opening the `open:` URL again stores its token over the old
-  one.
+  one, also in a tab that is already open: the new URL differs from the current one only in its fragment, so the
+  browser does not reload; the `hashchange` listener runs the same steps as at start (read, validate, store, remove the
+  fragment) and the page fetches again, so it recovers without a reload. An invalid or unrelated fragment is removed
+  and the stored token is kept.
 - **Residual risks we accept** (the token lives only as long as the server process, which bounds all of them): the URL
   with its fragment sits in the address bar until `replaceState` has run, and a browser may have written it to its
   on-disk history, a bookmark, a tab-restore store or a synced profile before that; the `open:` line stays in the
@@ -193,9 +196,10 @@ browser's own history. There is no rate limiting, so a weak fixed token can be g
 
 **Network exposure.** The token travels in cleartext over HTTP, and the `open:` line puts it in a URL. A non-loopback
 `--host` therefore stays unsupported and at risk: anyone on the path can read the token, so the token does not make a
-network bind safe. The existing stderr warning ("exposes the UI and the API to the network without authentication")
-becomes false and Task 2 must reword it to say that the API needs a token but the token is sent unencrypted (use a
-TLS-terminating proxy or an SSH tunnel and keep the server on loopback).
+network bind safe. The stderr warning was reworded (`cli.py`): "warning: serving on <host> exposes the UI and the API to the
+network; every API call needs the launch token, but over plain HTTP it is sent in clear text (unsupported, at risk);
+..." followed by how to reach it locally and which `--allowed-host` to give. Use a TLS-terminating proxy or an SSH tunnel
+and keep the server on loopback.
 
 ## Consequences
 
@@ -216,12 +220,23 @@ TLS-terminating proxy or an SSH tunnel and keep the server on loopback).
 - **`/api/health` is protected too.** Liveness checks that used to call it unauthenticated (the desktop shell's
   readiness wait, CI smoke steps, scripts) must send the token.
 - **Every later file route** takes project-relative paths and calls `resolve_inside`; code that opens a client-named
-  path any other way is a defect.
+  path any other way is a defect. The first file route must:
+  1. call `resolve_inside` / `ProjectRoot.resolve` and nothing else to turn a client path into a file system path;
+  2. map `InvalidProjectPath` and `PathOutsideProject` to `400` (or `404`) with a constant body, and
+     `FileNotFoundError`, `IsADirectoryError` and `PermissionError` to `404` or `403` without any path, never to a `500`;
+  3. return and echo only project-relative paths, never the resolved path or the root;
+  4. pass every library or h5py exception text that reaches a response through `sanitize_error_text` (today it is wired
+     only to `/api/health`; h5py and library errors routinely contain the absolute path);
+  5. cap response sizes and stream large reads;
+  6. for writes, open without following a final symlink where possible (`O_NOFOLLOW`, or open then `fstat` and
+     re-resolve), because the check and the open are separate steps;
+  7. keep the open-project route the only place an absolute path is accepted: it must still refuse a non-directory and
+     never echo the path.
 - Stdout is now a contract of one or two lines: line 1 always (the port), line 2 only when `serve` generated the token.
   Anything that parses it reads line 1 for the port and treats line 2 as optional.
 - Progress streaming for jobs must use `fetch` streaming; WebSocket and `EventSource` are not available under `/api`
-  without amending this ADR (the lines of `docs/PLAN.md` that mention WebSocket or SSE for progress are to be read with that rule; PLAN.md is
-  not edited here).
+  without amending this ADR (the lines of `docs/PLAN.md` that mention WebSocket or SSE for progress, lines 74 and 129, were aligned with that
+  rule in this range).
 - **Follow-ups, explicitly not done now:** a route to open a project (the only place an absolute path is accepted; it
   also decides how the root is chosen), session expiry, token rotation or revocation, per-route scopes (read-only
   versus job-starting tokens), rate limiting of failed attempts, a Content-Security-Policy, self-hosting the Swagger

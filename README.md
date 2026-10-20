@@ -69,7 +69,8 @@ The token is in the URL fragment, which the browser never sends to the server. T
 only and it changes with every launch. The page reads it from the link, keeps it in `sessionStorage` (this tab
 only, gone when the tab closes), removes it from the address bar and sends it with every API call, so reloading
 the page works. Opening the bare address (or a new tab or browser) shows "Open the link printed by
-`integrate-ui serve`". To use the API directly:
+`integrate-ui serve`"; pasting the link into a tab that is already open also works (no reload needed).
+To use the API directly:
 
 ```bash
 curl -H "Authorization: Bearer <token>" http://127.0.0.1:8000/api/health
@@ -115,6 +116,12 @@ INTEGRATE_UI_TOKEN=dev-token-0123456789 npm --prefix src/web run dev     # termi
 The dev server's proxy adds `Authorization: Bearer <token>` to every `/api` request from that variable, so the
 dev page needs no `#token=` link. Without the variable on terminal 2 the dev page shows "Open the link printed by
 `integrate-ui serve`". A value outside the allowed form stops the dev server at start without printing it.
+
+Because the proxy injects the token, any local *process* that can reach the dev port (5173 by default) gets an
+authenticated gateway to the API as long as the variable is set; this is inherent to proxy injection. Use a
+throwaway token and do not run the dev server alongside untrusted local software. The dev server's own CORS
+handling is switched off (`server.cors: false`), so a page on another local origin cannot use the proxy from the
+browser.
 
 ### End users
 

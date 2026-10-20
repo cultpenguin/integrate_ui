@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { api } from "./api/client";
-import { getAuthState, subscribeAuth } from "./api/token";
+import { getAuthState, getTokenGeneration, subscribeAuth } from "./api/token";
 import type { components } from "./api/generated/schema";
 import "./styles/tokens.css";
 import "./styles/app.css";
@@ -26,9 +26,13 @@ function LibraryStatus({ library }: { library: Health["library"] }) {
 export default function App() {
   const [state, setState] = useState<State>({ phase: "loading" });
   const auth = useSyncExternalStore(subscribeAuth, getAuthState);
+  const generation = useSyncExternalStore(subscribeAuth, getTokenGeneration);
 
+  // Runs again whenever the token changes (a new link opened in this tab), so the page recovers
+  // from a 401 without a reload.
   useEffect(() => {
     let active = true;
+    setState({ phase: "loading" });
     api
       .GET("/api/health")
       .then(({ data }) => {
@@ -40,7 +44,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [generation]);
 
   return (
     <main className="app">
