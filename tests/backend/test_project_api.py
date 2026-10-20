@@ -1,4 +1,4 @@
-"""HTTP tests for the project routes: open a project folder, summary, list files, close (ADR-0009 checklist).
+"""HTTP tests for the project routes: open a folder, summary, close (ADR-0009 checklist); the scan is in test_scan.py.
 
 For the whole module an autouse fixture records every response made through `TestClient` and fails the test if
 any body or header contains the test's temporary directory (or the names of its parents): the server must never
@@ -16,7 +16,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from integrate_ui.api.app import create_app
-from integrate_ui.project.service import MAX_ENTRIES, ProjectService
+from integrate_ui.project.service import ProjectService
 
 MakeClient = Callable[..., TestClient]
 MakeApp = Callable[..., FastAPI]
@@ -24,7 +24,7 @@ MakeApp = Callable[..., FastAPI]
 ROUTES = [
     ("POST", "/api/project/open"),
     ("GET", "/api/project"),
-    ("GET", "/api/project/files"),
+    ("GET", "/api/project/h5-files"),
     ("POST", "/api/project/close"),
 ]
 
@@ -200,8 +200,7 @@ def test_open_twice_replaces_the_open_project(client: TestClient, project: Path,
     assert client.post("/api/project/open", json=open_body(str(other))).status_code == 200
     summary = client.get("/api/project").json()
     assert summary["folder_name"] == "other"
-    names = [e["name"] for e in client.get("/api/project/files").json()["entries"]]
-    assert names == []
+    assert client.get("/api/project/h5-files").json()["files"] == []
 
 
 def test_a_failed_open_keeps_the_open_project(
@@ -322,7 +321,7 @@ def test_close_is_idempotent(opened: TestClient):
     assert opened.post("/api/project/close", json={}).json() == {"closed": True}
     assert opened.post("/api/project/close", json={}).json() == {"closed": True}
     assert opened.get("/api/project").status_code == 404
-    assert opened.get("/api/project/files").status_code == 404
+    assert opened.get("/api/project/h5-files").status_code == 404
 
 
 def test_close_without_any_project(client: TestClient):
@@ -337,178 +336,6 @@ def test_close_with_an_empty_body_is_accepted(opened: TestClient):
     )
     assert response.status_code == 200
     assert response.json() == {"closed": True}
-
-
-# -- files --------------------------------------------------------------------------------------------
-
-
-def test_files_before_open_is_404(client: TestClient):
-    response = client.get("/api/project/files")
-    assert response.status_code == 404
-    assert response.json() == {"detail": "no project is open"}
-
-
-def test_files_lists_the_root_with_roles_and_h5_flags(opened: TestClient):
-    body = opened.get("/api/project/files").json()
-    assert body["truncated"] is False
-    entries = {e["name"]: e for e in body["entries"]}
-    assert [e["name"] for e in body["entries"]] == sorted(entries)
-    assert set(entries) == {
-        ".hidden",
-        "UP.HDF5",
-        "a.txt",
-        "data.h5",
-        "integrate_project.json",
-        "out_dir",
-        "out_file",
-        "sub",
-    }
-    assert entries["data.h5"] == {
-        "name": "data.h5",
-        "kind": "file",
-        "size": 0,
-        "modified": entries["data.h5"]["modified"],
-        "role": "data",
-        "is_h5": True,
-    }
-    assert entries["data.h5"]["modified"].endswith("+00:00")
-    assert entries["UP.HDF5"]["is_h5"] is True
-    assert entries["UP.HDF5"]["role"] is None
-    assert entries["a.txt"]["role"] == "other"
-    assert entries["a.txt"]["size"] == 5
-    assert entries["a.txt"]["is_h5"] is False
-    assert entries["sub"]["kind"] == "dir"
-    assert entries["sub"]["size"] is None
-    assert entries["sub"]["role"] is None
-    assert entries["integrate_project.json"]["kind"] == "file"
-    assert entries[".hidden"]["kind"] == "file"
-    for link in ("out_file", "out_dir"):
-        assert entries[link]["kind"] == "other"
-        assert entries[link]["size"] is None
-        assert entries[link]["role"] is None
-        assert entries[link]["is_h5"] is False
-
-
-@pytest.mark.parametrize("dir_value", ["", ".", "./"])
-def test_files_root_variants(opened: TestClient, dir_value: str):
-    response = opened.get("/api/project/files", params={"dir": dir_value})
-    assert response.status_code == 200
-    assert "data.h5" in [e["name"] for e in response.json()["entries"]]
-
-
-def test_files_in_a_subdirectory_uses_project_relative_roles(opened: TestClient):
-    response = opened.get("/api/project/files", params={"dir": "sub"})
-    assert response.status_code == 200
-    entries = {e["name"]: e for e in response.json()["entries"]}
-    assert set(entries) == {"inner.txt", "post.hdf5"}
-    assert entries["post.hdf5"]["role"] == "posterior"
-    assert entries["post.hdf5"]["is_h5"] is True
-    assert entries["inner.txt"]["role"] is None
-    assert opened.get("/api/project/files", params={"dir": "sub/"}).status_code == 200
-
-
-@pytest.mark.parametrize(
-    "dir_value",
-    [
-        "..",
-        "sub/../..",
-        "../x",
-        "/",
-        "/etc",
-        "a//b",
-        "sub//",
-        "sub\\inner",
-        "C:\\x",
-        "C:x",
-        "~",
-        "~/x",
-        "CON",
-        "sub/nul.txt",
-        "...",
-        "a.txt",  # a file used as a directory
-        "sub/inner.txt",
-        "out_dir",  # a symlink to a directory outside the project
-        "out_file",  # a symlink to a file outside the project
-        "x" * 300,
-    ],
-)
-def test_files_bad_dirs_are_400(opened: TestClient, dir_value: str):
-    response = opened.get("/api/project/files", params={"dir": dir_value})
-    assert response.status_code == 400, dir_value
-    assert response.json() == {"detail": "invalid path"}
-
-
-@pytest.mark.parametrize("raw", ["%00", "a%00b", "%2e%2e", "%2e%2e%2fx", "%5c", "sub%5c..", "%0a"])
-def test_files_encoded_bad_dirs_are_400(opened: TestClient, raw: str):
-    response = opened.get(f"/api/project/files?dir={raw}")
-    assert response.status_code == 400
-    assert response.json() == {"detail": "invalid path"}
-
-
-def test_files_missing_directory_is_404(opened: TestClient):
-    response = opened.get("/api/project/files", params={"dir": "nope"})
-    assert response.status_code == 404
-    assert response.json() == {"detail": "not found"}
-
-
-def test_files_of_an_unreadable_directory_is_403(opened: TestClient, project: Path):
-    if os.geteuid() == 0:
-        pytest.skip("root ignores permissions")
-    (project / "locked").mkdir()
-    (project / "locked").chmod(0o000)
-    try:
-        response = opened.get("/api/project/files", params={"dir": "locked"})
-    finally:
-        (project / "locked").chmod(0o755)
-    assert response.status_code == 403
-    assert response.json() == {"detail": "permission denied"}
-
-
-def test_files_truncates_a_huge_directory(opened: TestClient, project: Path):
-    big = project / "big"
-    big.mkdir()
-    for index in range(MAX_ENTRIES + 1):
-        (big / f"f{index:05d}.txt").touch()
-    body = opened.get("/api/project/files", params={"dir": "big"}).json()
-    assert body["truncated"] is True
-    assert len(body["entries"]) == MAX_ENTRIES
-    names = [e["name"] for e in body["entries"]]
-    assert names == sorted(names)
-
-
-def test_files_exactly_at_the_cap_is_not_truncated(opened: TestClient, project: Path):
-    exact = project / "exact"
-    exact.mkdir()
-    for index in range(MAX_ENTRIES):
-        (exact / f"f{index:05d}").touch()
-    body = opened.get("/api/project/files", params={"dir": "exact"}).json()
-    assert body["truncated"] is False
-    assert len(body["entries"]) == MAX_ENTRIES
-
-
-def test_files_with_odd_names_never_500(opened: TestClient, project: Path):
-    odd = project / "odd"
-    odd.mkdir()
-    (odd / "tab\there").write_text("x")
-    (odd / "new\nline").write_text("x")
-    (odd / "é ü.h5").write_text("x")
-    (odd / ("l" * 200)).write_text("x")
-    with open(os.path.join(os.fsencode(odd), b"bad-\xff-byte"), "wb") as handle:
-        handle.write(b"x")
-    response = opened.get("/api/project/files", params={"dir": "odd"})
-    assert response.status_code == 200
-    names = [e["name"] for e in response.json()["entries"]]
-    assert len(names) == 5
-    assert all("\n" not in n and "\t" not in n and "\xff" not in n for n in names)
-    assert "é ü.h5" in names
-
-
-def test_files_with_a_symlink_loop_is_400(opened: TestClient, project: Path):
-    (project / "loop").symlink_to("loop")
-    assert opened.get("/api/project/files", params={"dir": "loop"}).status_code == 400
-    # and the listing of the parent still works and shows it as `other`
-    entries = {e["name"]: e for e in opened.get("/api/project/files").json()["entries"]}
-    assert entries["loop"]["kind"] == "other"
 
 
 # -- errors that are not the client's fault -------------------------------------------------------------
@@ -528,13 +355,13 @@ def test_an_unexpected_error_is_a_constant_500_and_is_logged(
 
     monkeypatch.setattr(ProjectService, "open", boom)
     monkeypatch.setattr(ProjectService, "summary", boom)
-    monkeypatch.setattr(ProjectService, "list_dir", boom)
+    monkeypatch.setattr(ProjectService, "root", boom)
     client = make_client(app)
     with caplog.at_level("ERROR", logger="integrate_ui.api"):
         responses = [
             client.post("/api/project/open", json=open_body(str(tmp_path))),
             client.get("/api/project"),
-            client.get("/api/project/files"),
+            client.get("/api/project/h5-files"),
         ]
     for response in responses:
         assert response.status_code == 500
@@ -568,7 +395,7 @@ def test_two_apps_do_not_share_the_open_project(
     assert first.post("/api/project/open", json=open_body(str(project))).status_code == 200
     assert first.get("/api/project").status_code == 200
     assert second.get("/api/project").status_code == 404
-    assert second.get("/api/project/files").status_code == 404
+    assert second.get("/api/project/h5-files").status_code == 404
 
 
 def test_the_service_is_per_app_and_starts_closed(make_app: MakeApp):
@@ -585,12 +412,13 @@ def test_openapi_documents_the_routes_models_and_errors():
     paths = schema["paths"]
     assert set(paths["/api/project/open"]) == {"post"}
     assert set(paths["/api/project"]) == {"get"}
-    assert set(paths["/api/project/files"]) == {"get"}
+    assert "/api/project/files" not in paths
+    assert set(paths["/api/project/h5-files"]) == {"get"}
     assert set(paths["/api/project/close"]) == {"post"}
     expected = {
         ("/api/project/open", "post"): {"200", "400", "403", "404", "422", "500"},
         ("/api/project", "get"): {"200", "404", "500"},
-        ("/api/project/files", "get"): {"200", "400", "403", "404", "422", "500"},
+        ("/api/project/h5-files", "get"): {"200", "404", "500", "503"},
         ("/api/project/close", "post"): {"200", "422", "500"},
     }
     for (path, method), codes in expected.items():
@@ -604,8 +432,8 @@ def test_openapi_documents_the_routes_models_and_errors():
     components = schema["components"]["schemas"]
     for name in (
         "ProjectSummary",
-        "DirListing",
-        "DirEntry",
+        "H5FileList",
+        "H5File",
         "OpenProjectRequest",
         "CloseResponse",
         "ErrorDetail",

@@ -59,8 +59,8 @@ only. The optional `PROJECT_DIR` is resolved against the current directory; if i
 `serve` exits with status 2 and binds nothing.
 
 **Using the UI.** Open a folder by starting `serve` with it, or type its absolute path in the UI. Any existing folder
-opens: there is nothing to create and nothing is written to your folder when you open it. The UI shows the folder's HDF5
-files and, for one you pick, its type (DATA, PRIOR, POST), size, attributes, datasets with shape and type, and the PRIOR
+opens: there is nothing to create and nothing is written to your folder when you open it. The UI scans the folder (and its subfolders)
+for HDF5 files, sorts them PRIOR, DATA, POST, then the rest, and, for one you pick, shows its type (DATA, PRIOR, POST), size, attributes, datasets with shape and type, and the PRIOR
 model parameters. This is all the UI does so far: no editing, no plots, no jobs. No Node.js is needed to use it, only to
 build it from a source checkout.
 
@@ -139,13 +139,19 @@ summary has the folder's base name only).
 URL=http://127.0.0.1:8000
 curl -X POST -H "Content-Type: application/json" -d '{"path": "/home/me/my-survey"}' $URL/api/project/open
 curl $URL/api/project                   # {"name", "folder_name", "has_manifest"} of the open project
-curl "$URL/api/project/files?dir=sub"   # list a folder (empty dir = the root)
+curl $URL/api/project/h5-files          # every HDF5 file of the project, classified (see below)
 curl -X POST -H "Content-Type: application/json" -d '{}' $URL/api/project/close
 ```
 
-A listing returns name, kind (`file`, `dir` or `other`; a symbolic link is `other` and never followed), size,
-modification time, the manifest role (when there is a manifest) and whether the name ends in `.h5` or `.hdf5` (no file
-is read). It stops at 5000 entries (`truncated: true`). Errors have fixed texts, for example
+`GET /api/project/h5-files` scans the open folder for HDF5 files and classifies each one, so nothing has to be
+browsed by hand. It lists only files ending in `.h5` or `.hdf5` (any case), looking at most 8 folder levels down; it
+never follows symbolic links, skips names that start with a dot, and takes no parameter. Each entry has the
+project-relative `path` (with `/`), `name`, `size`, `modified`, the library's `file_type` (`PRIOR`, `DATA`, `POST`,
+`FORWARD` or `UNKNOWN`) and an `error`. A file that cannot be read is `UNKNOWN` with `error` set to
+`not an HDF5 file` or `unreadable HDF5 file`; the library's own message is never returned. The list is sorted by type
+(PRIOR, DATA, POST, FORWARD, UNKNOWN), then path. It stops at 1000 files, 20000 folder entries or about 10 seconds
+(`truncated: true`; which files are kept is then up to the file system's order). The first call imports the
+library and takes seconds; classification only reads the file's metadata. Errors have fixed texts, for example
 `404 {"detail": "no project is open"}`.
 
 ## Inspecting HDF5 files

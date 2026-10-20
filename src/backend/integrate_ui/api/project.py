@@ -1,4 +1,4 @@
-"""The project routes: open a folder as the project, its summary, list its files, close it.
+"""The project routes: open a folder as the project, its summary, scan it for HDF5 files, close it.
 
 They follow the ADR-0009 checklist for the first file route:
 
@@ -30,16 +30,14 @@ from integrate_ui.adapter.h5 import (
     LibraryUnavailable,
     NotHdf5,
     UnreadableHdf5,
+    classify_h5,
     inspect_h5,
+    prepare_classification,
 )
 from integrate_ui.api.schemas import CloseResponse, ErrorDetail, OpenProjectRequest
 from integrate_ui.project.paths import InvalidProjectPath
-from integrate_ui.project.service import (
-    DirListing,
-    NoProjectOpen,
-    ProjectService,
-    ProjectSummary,
-)
+from integrate_ui.project.scan import H5FileList, scan_h5_files
+from integrate_ui.project.service import NoProjectOpen, ProjectService, ProjectSummary
 
 log = logging.getLogger("integrate_ui.api")
 
@@ -118,17 +116,22 @@ def project_summary(service: Service) -> ProjectSummary:
 
 
 @router.get(
-    "/files",
-    response_model=DirListing,
-    responses={**_PATH_ERRORS, **_INVALID_REQUEST},
+    "/h5-files",
+    response_model=H5FileList,
+    responses={
+        **_error(404, "No project is open."),
+        **_error(503, "The INTEGRATE library cannot be imported."),
+    },
 )
-def project_files(
-    service: Service,
-    dir: Annotated[str, Query(description="A folder of the project, relative to its root.")] = "",
-) -> DirListing:
-    """The entries of a project folder (`dir`, project-relative; empty is the root). Never follows symlinks."""
+def project_h5_files(service: Service) -> H5FileList:
+    """Scan the open project for HDF5 files (`.h5`, `.hdf5`) and classify each as the library does.
+
+    Recursive (8 levels), never follows symlinks, skips names starting with a dot, and stops at 1000 files,
+    20000 directory entries or about 10 s (`truncated`). A file that cannot be read is `UNKNOWN` with an `error`.
+    The first call loads the library and takes seconds. Sorted PRIOR, DATA, POST, FORWARD, UNKNOWN, then path.
+    """
     with _mapped():
-        return service.list_dir(dir)
+        return scan_h5_files(service.root(), classify_h5, prepare=prepare_classification)
 
 
 @router.get(

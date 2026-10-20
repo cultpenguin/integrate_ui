@@ -30,6 +30,8 @@ Rules kept here:
   `getlink=True` before it is opened. Upstream limitation: a dangling soft link makes the library's analysis of an
   UNKNOWN file fail (`UnreadableHdf5`), and so does a non-UTF-8 byte-string attribute on the root group or in an
   UNKNOWN file.
+- `classify_h5` is the light variant for the folder scan: the same guards (signature first, external-link refusal,
+  lock, captured output, constant errors) but it returns only the library's `file_type`; no dataset walk.
 - Caps: `MAX_SCAN_OBJECTS` objects in the link pre-scan (more: refused), `MAX_DATASETS` datasets (then `truncated`), `MAX_DEPTH` path components (deeper datasets are skipped and
   set `truncated`), `MAX_ATTRS` attributes per object, `MAX_MODELS` prior models. No recursion anywhere.
 """
@@ -45,8 +47,9 @@ import re
 import stat
 import threading
 import unicodedata
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 from pydantic import BaseModel
 from typing_extensions import TypeAliasType
@@ -62,6 +65,9 @@ MAX_TEXT_CHARS = 500
 MAX_NAME_CHARS = 255
 MAX_ARRAY_ELEMENTS = 64
 MAX_NESTING = 8
+
+FileType = Literal["DATA", "PRIOR", "POST", "FORWARD", "UNKNOWN"]
+_T = TypeVar("_T")
 
 HDF5_SIGNATURE = b"\x89HDF\r\n\x1a\n"
 
@@ -116,7 +122,7 @@ class PriorModel(BaseModel):
 
 class H5Inspection(BaseModel):
     file_name: str
-    file_type: Literal["DATA", "PRIOR", "POST", "FORWARD", "UNKNOWN"]
+    file_type: FileType
     size_bytes: int
     root_attributes: dict[str, JsonValue]
     datasets: list[H5Dataset]
@@ -391,8 +397,8 @@ def _prior_model(module: Any, path: Path, index: int) -> PriorModel:
         )
 
 
-def _read(path: Path, size: int) -> H5Inspection:
-    """The library and h5py work. Runs under the lock with stdout and stderr redirected."""
+def _library_info(path: Path) -> tuple[Any, dict[str, Any], FileType]:
+    """`(h5py, hdf5_info result, file type)` once the file has no external link. Runs under the lock."""
     import h5py
 
     if _has_external_link(h5py, path):
@@ -402,9 +408,21 @@ def _read(path: Path, size: int) -> H5Inspection:
     info = io_module.hdf5_info(str(path), verbose=False, load_data=False)
     if info is None:
         raise UnreadableHdf5("unreadable HDF5 file")
-    file_type = info.get("file_type")
-    if file_type not in ("DATA", "PRIOR", "POST", "FORWARD"):
-        file_type = "UNKNOWN"
+    raw_type = info.get("file_type")
+    file_type: FileType = (
+        raw_type if raw_type in ("DATA", "PRIOR", "POST", "FORWARD") else "UNKNOWN"
+    )
+    return h5py, info, file_type
+
+
+def _classify(path: Path, size: int) -> FileType:
+    """Only the library's file type (the scan needs nothing else)."""
+    return _library_info(path)[2]
+
+
+def _read(path: Path, size: int) -> H5Inspection:
+    """The library and h5py work. Runs under the lock with stdout and stderr redirected."""
+    h5py, info, file_type = _library_info(path)
     names = [str(n) for n in info.get("datasets", [])]
     root_attributes = {
         _clean_name(key): json_safe(value)
@@ -435,23 +453,19 @@ def _read(path: Path, size: int) -> H5Inspection:
     )
 
 
-def inspect_h5(path: Path) -> H5Inspection:
-    """Inspect the HDF5 file at `path` (metadata only).
-
-    Raises `LibraryUnavailable`, `NotHdf5` (not a regular file with the signature at offset 0), `UnreadableHdf5`
-    (signature valid, h5py or the library failed), and `FileNotFoundError`/`PermissionError` with constant
-    messages. See the module docstring for what is read from where and why nothing leaks.
-    """
+def _guarded(path: Path, work: Callable[[Path, int], _T]) -> _T:
+    """Run `work(path, size)` behind every guard of this module (see the docstring): library available, regular
+    file with the HDF5 signature, one lock, captured output, constant errors, detail to the log."""
     if library_info().status != "ok":
         raise LibraryUnavailable("library unavailable")
     size = _check_signature(path)
     out, err = io.StringIO(), io.StringIO()
     failure: Exception | None = None
-    result: H5Inspection | None = None
+    result: _T | None = None
     with _LOCK:
         try:
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                result = _read(path, size)
+                result = work(path, size)
         except UnreadableHdf5 as exc:
             failure = exc
         except Exception as exc:  # noqa: BLE001 - library, h5py or file errors: constant message out, detail to the log
@@ -470,3 +484,33 @@ def inspect_h5(path: Path) -> H5Inspection:
         raise UnreadableHdf5("unreadable HDF5 file") from None
     assert result is not None
     return result
+
+
+def inspect_h5(path: Path) -> H5Inspection:
+    """Inspect the HDF5 file at `path` (metadata only).
+
+    Raises `LibraryUnavailable`, `NotHdf5` (not a regular file with the signature at offset 0), `UnreadableHdf5`
+    (signature valid, h5py or the library failed), and `FileNotFoundError`/`PermissionError` with constant
+    messages. See the module docstring for what is read from where and why nothing leaks.
+    """
+    return _guarded(path, _read)
+
+
+def classify_h5(path: Path) -> FileType:
+    """The library's `file_type` of the HDF5 file at `path` and nothing else; same guards and errors as `inspect_h5`."""
+    return _guarded(path, _classify)
+
+
+def prepare_classification() -> None:
+    """Import the library now (seconds on the first call), so a caller can start its clock after the import.
+
+    Raises `LibraryUnavailable`.
+    """
+    if library_info().status != "ok":
+        raise LibraryUnavailable("library unavailable")
+    with (
+        _LOCK,
+        contextlib.redirect_stdout(io.StringIO()),
+        contextlib.redirect_stderr(io.StringIO()),
+    ):
+        importlib.import_module("integrate.integrate_io")

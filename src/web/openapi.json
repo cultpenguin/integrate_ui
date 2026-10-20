@@ -15,98 +15,6 @@
         "title": "CloseResponse",
         "type": "object"
       },
-      "DirEntry": {
-        "properties": {
-          "is_h5": {
-            "title": "Is H5",
-            "type": "boolean"
-          },
-          "kind": {
-            "enum": [
-              "file",
-              "dir",
-              "other"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "modified": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Modified"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "role": {
-            "anyOf": [
-              {
-                "enum": [
-                  "data",
-                  "prior",
-                  "prior_data",
-                  "posterior",
-                  "other"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Role"
-          },
-          "size": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Size"
-          }
-        },
-        "required": [
-          "name",
-          "kind",
-          "size",
-          "modified",
-          "role",
-          "is_h5"
-        ],
-        "title": "DirEntry",
-        "type": "object"
-      },
-      "DirListing": {
-        "properties": {
-          "entries": {
-            "items": {
-              "$ref": "#/components/schemas/DirEntry"
-            },
-            "title": "Entries",
-            "type": "array"
-          },
-          "truncated": {
-            "title": "Truncated",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "entries",
-          "truncated"
-        ],
-        "title": "DirListing",
-        "type": "object"
-      },
       "ErrorDetail": {
         "description": "Every error body of the project routes: a constant text, never a path or an echo of the request.",
         "properties": {
@@ -153,6 +61,95 @@
           "attributes"
         ],
         "title": "H5Dataset",
+        "type": "object"
+      },
+      "H5File": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "enum": [
+                  "not an HDF5 file",
+                  "unreadable HDF5 file"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "file_type": {
+            "enum": [
+              "DATA",
+              "PRIOR",
+              "POST",
+              "FORWARD",
+              "UNKNOWN"
+            ],
+            "title": "File Type",
+            "type": "string"
+          },
+          "modified": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "name",
+          "size",
+          "modified",
+          "file_type",
+          "error"
+        ],
+        "title": "H5File",
+        "type": "object"
+      },
+      "H5FileList": {
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/H5File"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "scanned_dirs": {
+            "title": "Scanned Dirs",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "files",
+          "truncated",
+          "scanned_dirs"
+        ],
+        "title": "H5FileList",
         "type": "object"
       },
       "H5Inspection": {
@@ -577,92 +574,6 @@
         ]
       }
     },
-    "/api/project/files": {
-      "get": {
-        "description": "The entries of a project folder (`dir`, project-relative; empty is the root). Never follows symlinks.",
-        "operationId": "project_files_api_project_files_get",
-        "parameters": [
-          {
-            "description": "A folder of the project, relative to its root.",
-            "in": "query",
-            "name": "dir",
-            "required": false,
-            "schema": {
-              "default": "",
-              "description": "A folder of the project, relative to its root.",
-              "title": "Dir",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DirListing"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorDetail"
-                }
-              }
-            },
-            "description": "The path is invalid, not absolute where it must be, or leaves the project."
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorDetail"
-                }
-              }
-            },
-            "description": "The operating system denied access."
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorDetail"
-                }
-              }
-            },
-            "description": "Not found, or no project is open."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorDetail"
-                }
-              }
-            },
-            "description": "Malformed request (constant body; the request is never echoed)."
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorDetail"
-                }
-              }
-            },
-            "description": "Unexpected server error (constant body; the detail is in the server log)."
-          }
-        },
-        "summary": "Project Files",
-        "tags": [
-          "project"
-        ]
-      }
-    },
     "/api/project/h5": {
       "get": {
         "description": "Metadata of an HDF5 file in the open project (file type, attributes, datasets, PRIOR models).\n\nReads no data values. A symlink anywhere on the path is refused; files with HDF5 external links are refused.\nThe first call imports the library and takes seconds. A missing `path` is a constant `422`, an empty one `400`.",
@@ -773,6 +684,58 @@
           }
         },
         "summary": "Project H5",
+        "tags": [
+          "project"
+        ]
+      }
+    },
+    "/api/project/h5-files": {
+      "get": {
+        "description": "Scan the open project for HDF5 files (`.h5`, `.hdf5`) and classify each as the library does.\n\nRecursive (8 levels), never follows symlinks, skips names starting with a dot, and stops at 1000 files,\n20000 directory entries or about 10 s (`truncated`). A file that cannot be read is `UNKNOWN` with an `error`.\nThe first call loads the library and takes seconds. Sorted PRIOR, DATA, POST, FORWARD, UNKNOWN, then path.",
+        "operationId": "project_h5_files_api_project_h5_files_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/H5FileList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "No project is open."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The INTEGRATE library cannot be imported."
+          }
+        },
+        "summary": "Project H5 Files",
         "tags": [
           "project"
         ]

@@ -1,25 +1,20 @@
-"""`ProjectService`: open/close a folder as the project and list its files (no HTTP, no file contents).
+"""`ProjectService`: open/close a folder as the project and resolve its files (no HTTP, no file contents).
 
 Real files and real symlinks in `tmp_path`; where the OS refuses a symlink the test skips. Every error raised by
 the service must be free of paths (constant messages): `_assert_clean` checks `str(exc)`.
 """
 
-import builtins
-import io
 import json
 import os
 import threading
 from pathlib import Path
 
 import pytest
-from integrate_ui.project import service as service_module
 from integrate_ui.project.manifest import (
     MANIFEST_NAME,
 )
-from integrate_ui.project.paths import InvalidProjectPath, PathOutsideProject
+from integrate_ui.project.paths import InvalidProjectPath
 from integrate_ui.project.service import (
-    MAX_ENTRIES,
-    DirListing,
     NoProjectOpen,
     ProjectService,
 )
@@ -66,10 +61,6 @@ def svc(project: Path) -> ProjectService:
     return service
 
 
-def _names(listing: DirListing) -> list[str]:
-    return [entry.name for entry in listing.entries]
-
-
 # --- open ---------------------------------------------------------------------------------------------
 
 
@@ -84,21 +75,13 @@ def test_open_existing_project(project: Path):
     assert current is not None and current[0].path == project.resolve()
 
 
-def test_summary_before_open_raises(tmp_path: Path):
+def test_summary_and_root_before_open_raise():
     service = ProjectService()
     assert service.current() is None
     with pytest.raises(NoProjectOpen):
         service.summary()
     with pytest.raises(NoProjectOpen):
-        service.list_dir("")
-
-
-def test_close_is_idempotent(svc: ProjectService):
-    svc.close()
-    svc.close()
-    assert svc.current() is None
-    with pytest.raises(NoProjectOpen):
-        svc.summary()
+        service.root()
 
 
 def test_a_folder_without_a_manifest_opens_and_nothing_is_written(tmp_path: Path):
@@ -109,8 +92,28 @@ def test_a_folder_without_a_manifest_opens_and_nothing_is_written(tmp_path: Path
     summary = service.open(str(folder))
     assert (summary.name, summary.folder_name, summary.has_manifest) == ("plain", "plain", False)
     assert sorted(p.name for p in folder.iterdir()) == ["a.h5"]
-    assert _names(service.list_dir("")) == ["a.h5"]
-    assert {e.role for e in service.list_dir("").entries} == {None}
+    assert service.root().path == folder.resolve()
+
+
+def test_open_a_symlink_to_a_directory_opens_the_real_directory(project: Path, tmp_path: Path):
+    link = tmp_path / "shortcut-name"
+    _symlink(link, project, directory=True)
+    summary = ProjectService().open(str(link))
+    assert summary.folder_name == "proj"  # the real directory's base name, not the link's
+    assert "shortcut-name" not in summary.model_dump_json()
+
+
+def test_manifest_is_not_reread_after_open(svc: ProjectService, project: Path):
+    (project / MANIFEST_NAME).write_text("{broken")
+    assert svc.summary().name == "Demo"
+
+
+def test_close_is_idempotent(svc: ProjectService):
+    svc.close()
+    svc.close()
+    assert svc.current() is None
+    with pytest.raises(NoProjectOpen):
+        svc.summary()
 
 
 @POSIX_ONLY
@@ -188,16 +191,6 @@ def test_open_a_symlink_to_a_file_is_invalid(project: Path, tmp_path: Path):
     _assert_clean(info.value, tmp_path)
 
 
-def test_open_a_symlink_to_a_directory_opens_the_real_directory(project: Path, tmp_path: Path):
-    link = tmp_path / "shortcut-name"
-    _symlink(link, project, directory=True)
-    service = ProjectService()
-    summary = service.open(str(link))
-    assert summary.folder_name == "proj"  # the real directory's base name, not the link's
-    assert "shortcut-name" not in summary.model_dump_json()
-    assert "data" in _names(service.list_dir(""))
-
-
 def test_open_a_dangling_symlink_is_file_not_found(tmp_path: Path):
     link = tmp_path / "dangling"
     _symlink(link, tmp_path / "nowhere", directory=True)
@@ -269,279 +262,6 @@ def test_a_directory_or_a_symlink_named_like_the_manifest_is_no_manifest(tmp_pat
 
 
 # --- list_dir -----------------------------------------------------------------------------------------
-
-
-def test_list_root_sorted_with_kinds_roles_and_h5(svc: ProjectService):
-    listing = svc.list_dir("")
-    assert listing.truncated is False
-    assert _names(listing) == sorted(_names(listing))
-    by_name = {entry.name: entry for entry in listing.entries}
-    assert set(by_name) == {".hidden", MANIFEST_NAME, "data", "prior.H5"}
-    assert by_name["data"].kind == "dir" and by_name["data"].size is None
-    assert by_name[".hidden"].kind == "file" and by_name[".hidden"].is_h5 is False
-    assert by_name[MANIFEST_NAME].kind == "file" and by_name[MANIFEST_NAME].role is None
-    assert by_name["prior.H5"].role == "prior" and by_name["prior.H5"].is_h5 is True
-    assert by_name["prior.H5"].size == 1
-    modified = by_name["prior.H5"].modified
-    assert modified is not None and modified.endswith("+00:00")
-    assert svc.list_dir(".") == listing
-
-
-def test_list_subdirectory_applies_roles_by_relative_path(svc: ProjectService):
-    by_name = {entry.name: entry for entry in svc.list_dir("data").entries}
-    assert by_name["a.h5"].role == "data" and by_name["a.h5"].is_h5
-    assert by_name["b.txt"].role is None and not by_name["b.txt"].is_h5
-    assert by_name["sub"].kind == "dir"
-    assert svc.list_dir("data/") == svc.list_dir("data")
-
-
-def test_is_h5_extensions_case_insensitive(project: Path):
-    for name in ("x.h5", "x.HDF5", "x.Hdf5", "x.hdf", "x.h5.bak", "h5"):
-        (project / name).write_bytes(b"")
-    service = ProjectService()
-    service.open(str(project))
-    flags = {e.name: e.is_h5 for e in service.list_dir("").entries}
-    assert [n for n, v in flags.items() if v] == sorted(["x.h5", "x.HDF5", "x.Hdf5", "prior.H5"])
-
-
-def test_list_dir_never_opens_a_file(svc: ProjectService, monkeypatch: pytest.MonkeyPatch):
-    calls: list[object] = []
-    real_open, real_io_open, real_os_open = builtins.open, io.open, os.open
-
-    def spy(real):
-        def inner(*args, **kwargs):
-            calls.append(args[:1])
-            return real(*args, **kwargs)
-
-        return inner
-
-    monkeypatch.setattr(builtins, "open", spy(real_open))
-    monkeypatch.setattr(io, "open", spy(real_io_open))
-    monkeypatch.setattr(os, "open", spy(real_os_open))
-    svc.list_dir("")
-    svc.list_dir("data")
-    assert calls == []
-
-
-@pytest.mark.parametrize(
-    "bad",
-    [
-        "..",
-        "../x",
-        "data/../..",
-        "/",
-        "/etc",
-        "a//b",
-        "data\\sub",
-        "a\x00b",
-        "NUL",
-        "data/CON.h5",
-        "C:\\x",
-        "~",
-        "...",
-    ],
-)
-def test_list_dir_refuses_bad_paths(svc: ProjectService, tmp_path: Path, bad: str):
-    with pytest.raises(InvalidProjectPath) as info:
-        svc.list_dir(bad)
-    _assert_clean(info.value, tmp_path)
-
-
-def test_list_dir_missing_is_file_not_found(svc: ProjectService, tmp_path: Path):
-    with pytest.raises(FileNotFoundError) as info:
-        svc.list_dir("nope")
-    _assert_clean(info.value, tmp_path)
-
-
-def test_list_dir_on_a_file_is_not_a_directory(svc: ProjectService, tmp_path: Path):
-    with pytest.raises(NotADirectoryError) as info:
-        svc.list_dir("prior.H5")
-    _assert_clean(info.value, tmp_path)
-    with pytest.raises((NotADirectoryError, InvalidProjectPath)) as info2:
-        svc.list_dir("prior.H5/child")
-    _assert_clean(info2.value, tmp_path)
-
-
-def test_symlink_to_outside_is_listed_as_other_and_refused_as_dir(
-    project: Path, tmp_path: Path, svc: ProjectService
-):
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "secret.txt").write_text("s")
-    _symlink(project / "link", outside, directory=True)
-    _symlink(project / "filelink", outside / "secret.txt")
-    by_name = {e.name: e for e in svc.list_dir("").entries}
-    assert (
-        by_name["link"].kind == "other"
-        and by_name["link"].size is None
-        and not by_name["link"].is_h5
-    )
-    assert by_name["filelink"].kind == "other"
-    with pytest.raises(PathOutsideProject) as info:
-        svc.list_dir("link")
-    _assert_clean(info.value, tmp_path)
-
-
-def test_symlinked_h5_is_other_and_has_no_role(project: Path, tmp_path: Path):
-    _symlink(project / "linked.h5", project / "prior.H5")
-    service = ProjectService()
-    service.open(str(project))
-    entry = next(e for e in service.list_dir("").entries if e.name == "linked.h5")
-    assert entry.kind == "other" and entry.role is None and entry.size is None
-
-
-def test_symlink_to_a_directory_inside_is_not_listed_into(
-    project: Path, tmp_path: Path, svc: ProjectService
-):
-    _symlink(project / "alias", project / "data", directory=True)
-    entry = next(e for e in svc.list_dir("").entries if e.name == "alias")
-    assert entry.kind == "other"
-    with pytest.raises(InvalidProjectPath) as info:
-        svc.list_dir("alias")
-    _assert_clean(info.value, tmp_path)
-    with pytest.raises(InvalidProjectPath):
-        svc.list_dir("alias/sub")
-
-
-def test_symlink_loop(project: Path, tmp_path: Path, svc: ProjectService):
-    _symlink(project / "loop-a", project / "loop-b", directory=True)
-    _symlink(project / "loop-b", project / "loop-a", directory=True)
-    kinds = {e.name: e.kind for e in svc.list_dir("").entries}
-    assert kinds["loop-a"] == kinds["loop-b"] == "other"
-    with pytest.raises(InvalidProjectPath) as info:
-        svc.list_dir("loop-a")
-    _assert_clean(info.value, tmp_path)
-
-
-def test_a_big_directory_is_truncated_and_cheap(
-    project: Path, svc: ProjectService, monkeypatch: pytest.MonkeyPatch
-):
-    big = project / "big"
-    big.mkdir()
-    for index in range(6000):
-        (big / f"f{index:05d}.h5").touch()
-    stats = {"count": 0}
-    real_stat, real_lstat = os.stat, os.lstat
-
-    def counting(real):
-        def inner(*args, **kwargs):
-            stats["count"] += 1
-            return real(*args, **kwargs)
-
-        return inner
-
-    monkeypatch.setattr(os, "stat", counting(real_stat))
-    monkeypatch.setattr(os, "lstat", counting(real_lstat))
-    listing = svc.list_dir("big")
-    assert len(listing.entries) == MAX_ENTRIES == 5000
-    assert listing.truncated is True
-    assert _names(listing) == sorted(_names(listing))
-    assert stats["count"] <= MAX_ENTRIES + 20
-
-
-def test_exactly_the_cap_is_not_truncated(project: Path, svc: ProjectService):
-    exact = project / "exact"
-    exact.mkdir()
-    for index in range(MAX_ENTRIES):
-        (exact / f"f{index}").touch()
-    listing = svc.list_dir("exact")
-    assert len(listing.entries) == MAX_ENTRIES and listing.truncated is False
-
-
-def test_empty_directory(project: Path, svc: ProjectService):
-    (project / "empty").mkdir()
-    assert svc.list_dir("empty") == DirListing(entries=[], truncated=False)
-
-
-@POSIX_ONLY
-def test_weird_names_are_json_safe(project: Path, svc: ProjectService):
-    weird = project / "weird"
-    weird.mkdir()
-    raw_dir = os.fsencode(weird)
-    for raw in (b"bad-\xff\xfe.h5", b"ctrl-\x01-\x1b.txt", b"new\nline", b"tab\tname", b"del-\x7f"):
-        with open(raw_dir + b"/" + raw, "wb"):
-            pass
-    long_name = "l" * 255
-    (weird / long_name).touch()
-    listing = svc.list_dir("weird")
-    assert len(listing.entries) == 6
-    text = listing.model_dump_json()  # never raises on surrogates
-    text.encode("utf-8")
-    for entry in listing.entries:
-        assert all(ord(ch) >= 32 and ord(ch) != 127 for ch in entry.name)
-        entry.name.encode("utf-8")
-    names = _names(listing)
-    assert "bad-\ufffd\ufffd.h5" in names
-    assert long_name in names
-    assert any(e.is_h5 for e in listing.entries if e.name.startswith("bad-"))
-
-
-def test_an_entry_that_vanishes_between_scandir_and_stat_is_skipped(
-    project: Path, svc: ProjectService, monkeypatch: pytest.MonkeyPatch
-):
-    real_scandir = os.scandir
-
-    class Ghost:
-        name = "ghost.h5"
-
-        def is_symlink(self) -> bool:
-            return False
-
-        def is_dir(self, *, follow_symlinks: bool = True) -> bool:
-            return False
-
-        def is_file(self, *, follow_symlinks: bool = True) -> bool:
-            return True
-
-        def stat(self, *, follow_symlinks: bool = True):
-            raise FileNotFoundError(2, "gone", "/secret/place/ghost.h5")
-
-    class Wrapped:
-        def __init__(self, inner):
-            self.inner = inner
-
-        def __enter__(self):
-            self.inner.__enter__()
-            return self
-
-        def __exit__(self, *exc):
-            return self.inner.__exit__(*exc)
-
-        def __iter__(self):
-            yield Ghost()
-            yield from self.inner
-
-    monkeypatch.setattr(service_module.os, "scandir", lambda p: Wrapped(real_scandir(p)))
-    names = _names(svc.list_dir(""))
-    assert "ghost.h5" not in names
-    assert "data" in names
-
-
-def test_roles_follow_manifest_keys_only_for_files(project: Path):
-    manifest = {**MANIFEST, "files": {"data": "data", "data/a.h5": "posterior"}}
-    (project / MANIFEST_NAME).write_text(json.dumps(manifest))
-    service = ProjectService()
-    service.open(str(project))
-    top = {e.name: e for e in service.list_dir("").entries}
-    assert top["data"].role is None  # a directory never gets a role
-    assert {e.name: e.role for e in service.list_dir("data").entries}["a.h5"] == "posterior"
-
-
-def test_manifest_is_not_reread_after_open(svc: ProjectService, project: Path):
-    (project / MANIFEST_NAME).write_text("{broken")
-    assert svc.summary().name == "Demo"
-    assert svc.list_dir("data")  # still works with the manifest loaded at open
-
-
-def test_list_dir_after_the_root_disappears_is_a_clean_error(
-    svc: ProjectService, project: Path, tmp_path: Path
-):
-    import shutil
-
-    shutil.rmtree(project)
-    with pytest.raises((InvalidProjectPath, FileNotFoundError)) as info:
-        svc.list_dir("")
-    _assert_clean(info.value, tmp_path)
 
 
 # --- state and threads --------------------------------------------------------------------------------

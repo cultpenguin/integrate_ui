@@ -58,26 +58,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/project/files": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Project Files
-         * @description The entries of a project folder (`dir`, project-relative; empty is the root). Never follows symlinks.
-         */
-        get: operations["project_files_api_project_files_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/project/h5": {
         parameters: {
             query?: never;
@@ -93,6 +73,30 @@ export interface paths {
          *     The first call imports the library and takes seconds. A missing `path` is a constant `422`, an empty one `400`.
          */
         get: operations["project_h5_api_project_h5_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/h5-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Project H5 Files
+         * @description Scan the open project for HDF5 files (`.h5`, `.hdf5`) and classify each as the library does.
+         *
+         *     Recursive (8 levels), never follows symlinks, skips names starting with a dot, and stops at 1000 files,
+         *     20000 directory entries or about 10 s (`truncated`). A file that cannot be read is `UNKNOWN` with an `error`.
+         *     The first call loads the library and takes seconds. Sorted PRIOR, DATA, POST, FORWARD, UNKNOWN, then path.
+         */
+        get: operations["project_h5_files_api_project_h5_files_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -133,31 +137,6 @@ export interface components {
              */
             closed: true;
         };
-        /** DirEntry */
-        DirEntry: {
-            /** Is H5 */
-            is_h5: boolean;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "file" | "dir" | "other";
-            /** Modified */
-            modified: string | null;
-            /** Name */
-            name: string;
-            /** Role */
-            role: ("data" | "prior" | "prior_data" | "posterior" | "other") | null;
-            /** Size */
-            size: number | null;
-        };
-        /** DirListing */
-        DirListing: {
-            /** Entries */
-            entries: components["schemas"]["DirEntry"][];
-            /** Truncated */
-            truncated: boolean;
-        };
         /**
          * ErrorDetail
          * @description Every error body of the project routes: a constant text, never a path or an echo of the request.
@@ -178,6 +157,33 @@ export interface components {
             name: string;
             /** Shape */
             shape: number[];
+        };
+        /** H5File */
+        H5File: {
+            /** Error */
+            error: ("not an HDF5 file" | "unreadable HDF5 file") | null;
+            /**
+             * File Type
+             * @enum {string}
+             */
+            file_type: "DATA" | "PRIOR" | "POST" | "FORWARD" | "UNKNOWN";
+            /** Modified */
+            modified: string | null;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Size */
+            size: number;
+        };
+        /** H5FileList */
+        H5FileList: {
+            /** Files */
+            files: components["schemas"]["H5File"][];
+            /** Scanned Dirs */
+            scanned_dirs: number;
+            /** Truncated */
+            truncated: boolean;
         };
         /** H5Inspection */
         H5Inspection: {
@@ -378,74 +384,6 @@ export interface operations {
             };
         };
     };
-    project_files_api_project_files_get: {
-        parameters: {
-            query?: {
-                /** @description A folder of the project, relative to its root. */
-                dir?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DirListing"];
-                };
-            };
-            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorDetail"];
-                };
-            };
-            /** @description The operating system denied access. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorDetail"];
-                };
-            };
-            /** @description Not found, or no project is open. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorDetail"];
-                };
-            };
-            /** @description Malformed request (constant body; the request is never echoed). */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorDetail"];
-                };
-            };
-            /** @description Unexpected server error (constant body; the detail is in the server log). */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorDetail"];
-                };
-            };
-        };
-    };
     project_h5_api_project_h5_get: {
         parameters: {
             query: {
@@ -514,6 +452,53 @@ export interface operations {
             };
             /** @description Malformed request (constant body; the request is never echoed). */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The INTEGRATE library cannot be imported. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    project_h5_files_api_project_h5_files_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["H5FileList"];
+                };
+            };
+            /** @description No project is open. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
