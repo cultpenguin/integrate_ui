@@ -16,7 +16,7 @@ dependencies = [
     "uvicorn[standard]",
     "pydantic>=2",
     "integrate_module>=1.0.0",
-    "swagger-ui-bundle",
+    "swagger-ui-bundle>=1.1,<2",
 ]
 
 [project.scripts]

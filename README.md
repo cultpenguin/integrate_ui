@@ -98,7 +98,8 @@ IP they use. An invalid `--host` (a port, a path, spaces, a trailing dot) is a u
 API and the token path to its network just as a non-loopback `--host` does, and no warning is printed in that
 case; serving under a path prefix (`root_path`) is not supported. The API documentation is
 at http://127.0.0.1:8000/api/docs; it works offline (the Swagger UI files come from the `swagger-ui-bundle`
-package and are served by the app itself; there is no ReDoc page).
+package and are served by the app itself; there is no ReDoc page). Open it in a NEW tab or window, not in the tab that
+holds the web app: the bundled Swagger UI is an old release (4.15.5) and shares the web app's origin (see ADR-0009).
 
 ### Working on the UI (two terminals)
 

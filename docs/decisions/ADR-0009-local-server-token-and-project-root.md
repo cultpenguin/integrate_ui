@@ -289,5 +289,16 @@ The CSP gate of the owner decision 2026-10-20 (item 3) is implemented (local com
   spelling or method still needs the token.
 - **No `style-src` exception was needed:** the built UI and the Swagger page rendered in headless Chromium under
   `style-src 'self'` with no CSP violation. `script-src` stays `'self'` everywhere.
-- **The residual risk named in "Consequences" (an exempt docs page loading a CDN script that could read a token held in
-  `sessionStorage`) is satisfied:** no page loads anything from another origin, and the CSP forbids it.
+- **The CDN part of the residual risk named in "Consequences" is closed:** no page loads anything from another origin,
+  and the CSP forbids it. **A same-origin part remains, stated honestly:** `/api/docs` is exempt from the token and
+  shares its origin with the web app, and the bundled Swagger UI (4.15.5, from 2022) is old: its sanitiser and spec
+  rendering have had later-fixed injection bugs and there is no fix in the 4.x line. If the docs page is opened in the
+  SAME TAB as the web app, a script-execution bug in it could read the token from `sessionStorage` (the tab shares
+  it) and call the API from the same origin, which the CSP does not stop. Mitigating facts: the page loads only the
+  app's own `/api/openapi.json` (no `?url=` or `configUrl` handling in this version), the schema is not user data,
+  `script-src 'self'` and `connect-src 'self'` stop exfiltration to other origins, and `Cross-Origin-Opener-Policy:
+  same-origin` isolates windows opened from other origins. Hence the advice to open the docs in a NEW tab or window
+  (README). Follow-ups: move the web app's token out of `sessionStorage` (for example an in-memory token that the
+  fragment flow hands over, so no page in the same tab can read it from storage), or bump the bundle when an upstream 5.x release is packaged for pip. The initializer
+  relabels `openapi: 3.1.0` as 3.0.3 in the browser only, so 3.1-only constructs (`const`, `prefixItems`,
+  `type: [..., "null"]`) are shown as 3.0 constructs: a display limitation, not a change of the served schema.
