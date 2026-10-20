@@ -1,4 +1,4 @@
-"""`ProjectService`: open/create/close a project folder and list its files (no HTTP, no file contents).
+"""`ProjectService`: open/close a folder as the project and list its files (no HTTP, no file contents).
 
 Real files and real symlinks in `tmp_path`; where the OS refuses a symlink the test skips. Every error raised by
 the service must be free of paths (constant messages): `_assert_clean` checks `str(exc)`.
@@ -12,20 +12,15 @@ import threading
 from pathlib import Path
 
 import pytest
-from integrate_ui import __version__
 from integrate_ui.project import service as service_module
 from integrate_ui.project.manifest import (
     MANIFEST_NAME,
-    ManifestError,
-    ManifestTooNew,
-    ProjectManifest,
 )
 from integrate_ui.project.paths import InvalidProjectPath, PathOutsideProject
 from integrate_ui.project.service import (
     MAX_ENTRIES,
     DirListing,
     NoProjectOpen,
-    NotAProject,
     ProjectService,
 )
 
@@ -83,9 +78,7 @@ def test_open_existing_project(project: Path):
     summary = service.open(str(project))
     assert summary.name == "Demo"
     assert summary.folder_name == "proj"
-    assert summary.schema_version == 1
-    assert summary.created == MANIFEST["created"]
-    assert summary.file_count == 2
+    assert summary.has_manifest is True
     assert service.summary() == summary
     current = service.current()
     assert current is not None and current[0].path == project.resolve()
@@ -108,66 +101,24 @@ def test_close_is_idempotent(svc: ProjectService):
         svc.summary()
 
 
-def test_folder_without_manifest_is_not_a_project(tmp_path: Path):
+def test_a_folder_without_a_manifest_opens_and_nothing_is_written(tmp_path: Path):
     folder = tmp_path / "plain"
     folder.mkdir()
+    (folder / "a.h5").write_bytes(b"x")
     service = ProjectService()
-    with pytest.raises(NotAProject) as info:
-        service.open(str(folder))
-    _assert_clean(info.value, tmp_path)
-    assert service.current() is None
-    assert not (folder / MANIFEST_NAME).exists()
-
-
-def test_create_writes_a_manifest(tmp_path: Path):
-    folder = tmp_path / "My Survey"
-    folder.mkdir()
-    service = ProjectService()
-    summary = service.open(str(folder), create=True)
-    assert summary.name == "My Survey"
-    assert summary.file_count == 0
-    written = json.loads((folder / MANIFEST_NAME).read_text())
-    assert written["app_version"] == __version__
-    assert written["schema_version"] == 1
-    assert written["created"] == summary.created
-    assert summary.created.endswith("+00:00")
-
-
-def test_create_with_explicit_name(tmp_path: Path):
-    folder = tmp_path / "f"
-    folder.mkdir()
-    assert ProjectService().open(str(folder), create=True, name="Given").name == "Given"
-
-
-@pytest.mark.parametrize("bad", ["", "a\nb", "x" * 201])
-def test_create_with_invalid_name_is_refused_cleanly(tmp_path: Path, bad: str):
-    folder = tmp_path / "f"
-    folder.mkdir()
-    service = ProjectService()
-    with pytest.raises(ManifestError) as info:
-        service.open(str(folder), create=True, name=bad)
-    _assert_clean(info.value, tmp_path)
-    assert not (folder / MANIFEST_NAME).exists()
-    assert service.current() is None
-
-
-def test_create_with_a_folder_name_that_breaks_the_name_rules_uses_project(tmp_path: Path):
-    folder = tmp_path / ("n" * 250)  # within the 255-byte limit, over the 200-character name limit
-    folder.mkdir()
-    assert ProjectService().open(str(folder), create=True).name == "project"
+    summary = service.open(str(folder))
+    assert (summary.name, summary.folder_name, summary.has_manifest) == ("plain", "plain", False)
+    assert sorted(p.name for p in folder.iterdir()) == ["a.h5"]
+    assert _names(service.list_dir("")) == ["a.h5"]
+    assert {e.role for e in service.list_dir("").entries} == {None}
 
 
 @POSIX_ONLY
-def test_create_with_a_control_character_in_the_folder_name(tmp_path: Path):
+def test_a_folder_name_with_a_control_character_is_cleaned_in_the_summary(tmp_path: Path):
     folder = tmp_path / "a\nb"
     folder.mkdir()
-    assert ProjectService().open(str(folder), create=True).name == "project"
-
-
-def test_create_does_not_overwrite_an_existing_manifest(project: Path):
-    summary = ProjectService().open(str(project), create=True, name="Other")
-    assert summary.name == "Demo"
-    assert json.loads((project / MANIFEST_NAME).read_text()) == MANIFEST
+    summary = ProjectService().open(str(folder))
+    assert summary.name == summary.folder_name == "a\ufffdb"
 
 
 def test_open_twice_replaces_the_project(project: Path, tmp_path: Path):
@@ -175,15 +126,13 @@ def test_open_twice_replaces_the_project(project: Path, tmp_path: Path):
     other.mkdir()
     service = ProjectService()
     service.open(str(project))
-    assert service.open(str(other), create=True).folder_name == "other"
+    assert service.open(str(other)).folder_name == "other"
     assert service.summary().folder_name == "other"
 
 
 def test_failed_open_keeps_the_previous_project(svc: ProjectService, tmp_path: Path):
-    plain = tmp_path / "plain"
-    plain.mkdir()
-    with pytest.raises(NotAProject):
-        svc.open(str(plain))
+    with pytest.raises(FileNotFoundError):
+        svc.open(str(tmp_path / "missing"))
     assert svc.summary().name == "Demo"
 
 
@@ -268,9 +217,6 @@ def test_open_an_unreadable_directory_is_a_clean_permission_error(tmp_path: Path
         with pytest.raises(PermissionError) as info:
             service.open(str(folder))
         _assert_clean(info.value, tmp_path)
-        with pytest.raises(PermissionError) as info2:
-            service.open(str(folder), create=True)
-        _assert_clean(info2.value, tmp_path)
     finally:
         folder.chmod(0o755)
 
@@ -281,17 +227,19 @@ def test_open_a_very_long_path_is_invalid_not_a_crash(tmp_path: Path):
     _assert_clean(info.value, tmp_path)
 
 
-def test_open_root_directory_is_allowed_to_resolve():
-    # "/" has no manifest: it is not a project, and nothing is written without create.
-    root = Path(os.path.abspath(os.sep))
-    with pytest.raises((NotAProject, PermissionError, ManifestError)):
-        ProjectService().open(str(root))
+def test_open_root_directory_is_allowed():
+    # "/" has no manifest: it opens like any folder, and nothing is written.
+    try:
+        summary = ProjectService().open(os.path.abspath(os.sep))
+    except PermissionError:
+        pytest.skip("cannot open the file system root")
+    assert summary.has_manifest is False
 
 
-# --- manifest problems surface as manifest errors, never with a path -------------------------------------
+# --- an unusable manifest never blocks browsing ------------------------------------------------------
 
 
-def test_manifest_problems_at_open(tmp_path: Path):
+def test_manifest_problems_mean_no_manifest_not_an_error(tmp_path: Path):
     cases: dict[str, str] = {
         "bad_json": "{nope",
         "too_new": json.dumps({**MANIFEST, "schema_version": 2}),
@@ -302,32 +250,21 @@ def test_manifest_problems_at_open(tmp_path: Path):
         folder = tmp_path / name
         folder.mkdir()
         (folder / MANIFEST_NAME).write_text(text)
-        service = ProjectService()
-        expected = ManifestTooNew if name == "too_new" else ManifestError
-        with pytest.raises(expected) as info:
-            service.open(str(folder))
-        _assert_clean(info.value, tmp_path)
-        assert service.current() is None
+        summary = ProjectService().open(str(folder))
+        assert (summary.name, summary.has_manifest) == (name, False)
+        assert (folder / MANIFEST_NAME).read_text() == text  # never rewritten
 
 
-def test_open_with_a_directory_named_like_the_manifest(tmp_path: Path):
+def test_a_directory_or_a_symlink_named_like_the_manifest_is_no_manifest(tmp_path: Path):
     folder = tmp_path / "f"
     (folder / MANIFEST_NAME).mkdir(parents=True)
-    for create in (False, True):
-        with pytest.raises(ManifestError) as info:
-            ProjectService().open(str(folder), create=create)
-        _assert_clean(info.value, tmp_path)
-
-
-def test_open_with_a_symlinked_manifest_is_refused_even_with_create(tmp_path: Path):
-    folder = tmp_path / "f"
-    folder.mkdir()
+    assert ProjectService().open(str(folder)).has_manifest is False
+    other = tmp_path / "g"
+    other.mkdir()
     target = tmp_path / "real.json"
     target.write_text(json.dumps(MANIFEST))
-    _symlink(folder / MANIFEST_NAME, target)
-    for create in (False, True):
-        with pytest.raises(ManifestError):
-            ProjectService().open(str(folder), create=create)
+    _symlink(other / MANIFEST_NAME, target)
+    assert ProjectService().open(str(other)).has_manifest is False
     assert target.read_text() == json.dumps(MANIFEST)
 
 
@@ -635,7 +572,7 @@ def test_concurrent_opens_leave_a_consistent_state(tmp_path: Path):
         try:
             barrier.wait()
             for _ in range(10):
-                service.open(str(folder), create=True, name=folder.name)
+                service.open(str(folder))
         except BaseException as exc:  # noqa: BLE001
             errors.append(exc)
 
@@ -648,11 +585,10 @@ def test_concurrent_opens_leave_a_consistent_state(tmp_path: Path):
     current = service.current()
     assert current is not None
     root, manifest = current
-    assert isinstance(manifest, ProjectManifest)
-    assert manifest.name == root.path.name == service.summary().folder_name
+    assert manifest is None
+    assert root.path.name == service.summary().folder_name
     for folder in folders:
-        assert json.loads((folder / MANIFEST_NAME).read_text())["name"] == folder.name
-        assert sorted(p.name for p in folder.iterdir()) == [MANIFEST_NAME]
+        assert list(folder.iterdir()) == []
 
 
 # --- resolve_file -------------------------------------------------------------------------------------

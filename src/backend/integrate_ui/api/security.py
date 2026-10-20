@@ -1,6 +1,6 @@
 """Request guards for the local server (host allow-list, JSON-only mutations). This module never imports `integrate`.
 
-The server is a local tool; `api/auth.py` adds the per-launch bearer token. A web page open in the user's browser can make the
+The server is a local, single-user tool with no authentication. A web page open in the user's browser can make the
 browser send requests to `127.0.0.1`; a rebinding attacker can even make those requests carry the
 attacker's own `Host`. Accepting only loopback `Host` values (plus names the user lists with
 `--allowed-host`) stops that. There is deliberately no CORS middleware: the UI is served same-origin

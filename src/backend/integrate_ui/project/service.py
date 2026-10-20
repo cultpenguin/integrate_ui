@@ -1,4 +1,4 @@
-"""`ProjectService`: the one open project (a folder with `integrate_project.json`) and directory listings.
+"""`ProjectService`: the one open project (any folder) and directory listings.
 
 Rules (ADR-0009, plan "project folder slice 1"):
 
@@ -9,7 +9,10 @@ Rules (ADR-0009, plan "project folder slice 1"):
 - `list_dir` never follows a symlink (a symlink is listed as `other`, a symlinked directory is not listed
   into), never reads file contents, and stops after `MAX_ENTRIES` entries (`truncated`). Which entries survive
   the cap is the file system's scan order, not alphabetical; the returned entries are sorted by name.
-- The manifest is read at `open` only. A failed `open` keeps the previously open project.
+- Opening a folder writes nothing to it. `integrate_project.json` is optional: it is read at `open` when it is
+  there and valid (file roles come from it); when it is absent, unreadable, invalid or too new the project simply
+  has no manifest (`has_manifest` is false) and browsing works the same, without roles. A failed `open` keeps
+  the previously open project.
 """
 
 import os
@@ -22,15 +25,11 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from integrate_ui import __version__
 from integrate_ui.project.manifest import (
     FileRole,
     ManifestError,
-    ManifestNotFound,
     ProjectManifest,
     read_manifest,
-    valid_project_name,
-    write_manifest,
 )
 from integrate_ui.project.paths import (
     MAX_PATH_CHARS,
@@ -40,12 +39,7 @@ from integrate_ui.project.paths import (
 )
 
 MAX_ENTRIES = 5000
-DEFAULT_NAME = "project"
 _H5_SUFFIXES = (".h5", ".hdf5")
-
-
-class NotAProject(Exception):
-    """The folder has no `integrate_project.json` and `create` was not requested."""
 
 
 class NoProjectOpen(Exception):
@@ -55,9 +49,7 @@ class NoProjectOpen(Exception):
 class ProjectSummary(BaseModel):
     name: str
     folder_name: str
-    schema_version: int
-    created: str
-    file_count: int
+    has_manifest: bool
 
 
 class DirEntry(BaseModel):
@@ -109,8 +101,12 @@ def _check_open_path(path: object) -> str:
     return path
 
 
-def _default_name(root: ProjectRoot) -> str:
-    return root.path.name if valid_project_name(root.path.name) else DEFAULT_NAME
+def _optional_manifest(root: ProjectRoot) -> ProjectManifest | None:
+    """The valid manifest of the folder, else `None` (absent, unreadable, malformed or too new: never an error)."""
+    try:
+        return read_manifest(root)
+    except (ManifestError, OSError):
+        return None
 
 
 class ProjectService:
@@ -118,31 +114,17 @@ class ProjectService:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._state: tuple[ProjectRoot, ProjectManifest] | None = None
+        self._state: tuple[ProjectRoot, ProjectManifest | None] | None = None
 
-    def open(self, path: str, create: bool = False, name: str | None = None) -> ProjectSummary:
+    def open(self, path: str) -> ProjectSummary:
         text = _check_open_path(path)
         with self._lock:
             if not os.path.exists(text):
                 raise FileNotFoundError("not found")
             root = ProjectRoot(Path(text))  # InvalidProjectPath: not a directory, not accessible
-            try:
-                try:
-                    manifest = read_manifest(root)
-                except ManifestNotFound:
-                    if not create:
-                        raise NotAProject("not an integrate-ui project") from None
-                    chosen = _default_name(root) if name is None else name
-                    if not valid_project_name(chosen):
-                        raise ManifestError("invalid project name") from None
-                    manifest = ProjectManifest(
-                        name=chosen,
-                        created=datetime.now(UTC).isoformat(timespec="seconds"),
-                        app_version=__version__,
-                    )
-                    write_manifest(root, manifest)
-            except OSError as exc:
-                raise _scrubbed(exc) from None
+            if not os.access(root.path, os.R_OK | os.X_OK):
+                raise PermissionError("permission denied")
+            manifest = _optional_manifest(root)
             self._state = (root, manifest)
             return self._summary(root, manifest)
 
@@ -150,7 +132,7 @@ class ProjectService:
         with self._lock:
             self._state = None
 
-    def current(self) -> tuple[ProjectRoot, ProjectManifest] | None:
+    def current(self) -> tuple[ProjectRoot, ProjectManifest | None] | None:
         with self._lock:
             return self._state
 
@@ -219,24 +201,25 @@ class ProjectService:
 
     # -- internals ---------------------------------------------------------------------------------------
 
-    def _require(self) -> tuple[ProjectRoot, ProjectManifest]:
+    def _require(self) -> tuple[ProjectRoot, ProjectManifest | None]:
         with self._lock:
             if self._state is None:
                 raise NoProjectOpen("no project is open")
             return self._state
 
     @staticmethod
-    def _summary(root: ProjectRoot, manifest: ProjectManifest) -> ProjectSummary:
+    def _summary(root: ProjectRoot, manifest: ProjectManifest | None) -> ProjectSummary:
+        folder_name = _clean_text(root.path.name) or "root"
         return ProjectSummary(
-            name=manifest.name,
-            folder_name=_clean_text(root.path.name) or "root",
-            schema_version=manifest.schema_version,
-            created=manifest.created,
-            file_count=len(manifest.files),
+            name=folder_name if manifest is None else manifest.name,
+            folder_name=folder_name,
+            has_manifest=manifest is not None,
         )
 
     @staticmethod
-    def _entry(item: os.DirEntry[str], prefix: str, manifest: ProjectManifest) -> DirEntry | None:
+    def _entry(
+        item: os.DirEntry[str], prefix: str, manifest: ProjectManifest | None
+    ) -> DirEntry | None:
         raw_name = item.name
         try:
             if item.is_symlink():
@@ -252,7 +235,7 @@ class ProjectService:
             return None  # vanished between scandir and stat
         name = _clean_text(raw_name)
         role: FileRole | None = None
-        if kind == "file":
+        if kind == "file" and manifest is not None:
             role = manifest.files.get(f"{prefix}/{raw_name}" if prefix else raw_name)
         return DirEntry(
             name=name,

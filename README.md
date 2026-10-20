@@ -49,61 +49,40 @@ npm --prefix src/web run build   # compiles the UI into src/web/dist (repeat aft
 Then one command serves the UI and the API together:
 
 ```bash
-uv run integrate-ui serve        # UI and API on http://127.0.0.1:8000
+uv run integrate-ui serve                  # UI and API on http://127.0.0.1:8000
+uv run integrate-ui serve ./my-survey      # the same, with that folder already open as the project
 ```
 
-Open the link on the `open:` line (see the token below). `--port 0` picks a free port and prints it
+Open `http://127.0.0.1:8000` in a browser. `--port 0` picks a free port and prints it
 (`integrate-ui serving on http://127.0.0.1:<port>`). Without a built `src/web/dist`, `serve` runs the API
-only.
+only. The optional `PROJECT_DIR` is resolved against the current directory; if it is not an existing folder,
+`serve` exits with status 2 and binds nothing.
 
-**Using the UI (slice 1).** The page shows the library version and a project form. Type the absolute path of a
-project folder (tick **Create** to make a new project in a folder that is not one yet, with an optional name) and
-press **Open project**. The folder is listed; click a folder name to go in (the path above the list takes you back)
-and click an `.h5` file to see its type (DATA, PRIOR, POST), size, attributes, datasets with shape and type, and the
-PRIOR model parameters. **Close project** returns to the form. This is all the UI does so far: no editing, no
-plots, no jobs. The typed path is sent once and not shown or stored again. No Node.js is needed to use it, only to
+**Using the UI.** Open a folder by starting `serve` with it, or type its absolute path in the UI. Any existing folder
+opens: there is nothing to create and nothing is written to your folder when you open it. The UI shows the folder's HDF5
+files and, for one you pick, its type (DATA, PRIOR, POST), size, attributes, datasets with shape and type, and the PRIOR
+model parameters. This is all the UI does so far: no editing, no plots, no jobs. No Node.js is needed to use it, only to
 build it from a source checkout.
 
-**The launch token.** Every `serve` launch makes a random token, and every `/api` call must send it as
-`Authorization: Bearer <token>` (otherwise `401`). Only the API docs (`GET /api/docs`,
-`/api/openapi.json`) and the UI files are public. `serve` prints a second line with the link to open:
-
-```text
-integrate-ui serving on http://127.0.0.1:8000
-integrate-ui open: http://127.0.0.1:8000/#token=<token>
-```
-
-The token is in the URL fragment, which the browser never sends to the server. The server keeps it in memory
-only and it changes with every launch. The page reads it from the link, keeps it in `sessionStorage` (this tab
-only, gone when the tab closes), removes it from the address bar and sends it with every API call, so reloading
-the page works. Opening the bare address (or a new tab or browser) shows "Open the link printed by
-`integrate-ui serve`"; pasting the link into a tab that is already open also works (no reload needed).
-To use the API directly:
+**No login.** The UI is a local, single-user tool: the API has no authentication, and the protection is that the
+server only listens on loopback and only answers to loopback `Host` names (below). Any program running as you on this
+machine can call the API, exactly as it can read your files. To use the API directly:
 
 ```bash
-curl -H "Authorization: Bearer <token>" http://127.0.0.1:8000/api/health
-```
-
-For development you can fix the token with `INTEGRATE_UI_TOKEN` (16 to 128 characters from `A-Z a-z 0-9 . _ ~ -`;
-anything else exits with status 2). `serve` then prints no `open:` line (you already know the token) and removes
-the variable from its own environment. Use a throwaway value: it lands in your shell history.
-
-```bash
-INTEGRATE_UI_TOKEN=dev-token-0123456789 uv run integrate-ui serve
+curl http://127.0.0.1:8000/api/health
 ```
 
 The server answers only to loopback host names (`127.0.0.1`, `localhost`, `[::1]`); a request with any other
 `Host` header gets `400`. Behind a proxy or on a lab machine, name the host you expect with
 `--allowed-host NAME` (repeatable; a bare host name or IP, no port). A `--host` that is not loopback
 (`127.0.0.0/8`, `::1`, `localhost`) is refused (exit status 2, nothing is bound) unless you also pass
-`--allow-network`: it exposes the UI and API to the network, and although the API needs the launch token, over
-plain HTTP the token is sent in clear text, so this is unsupported and at risk (use an SSH tunnel or a TLS
-proxy and keep the server on loopback). With the flag, `serve` prints a warning. A specific IP address or a host
+`--allow-network`: it exposes the UI and API to the network, and the API has no authentication and plain HTTP is not
+encrypted, so this is unsupported and at risk (use an SSH tunnel or a TLS proxy and keep the server on loopback). With the flag, `serve` prints a warning. A specific IP address or a host
 name typed to `--host` is allowed as a `Host` automatically, so the printed URL works (a typed name is trusted as a
-`Host`: keep the name under your own DNS; the token still protects the API); `--host 0.0.0.0` (or
+`Host`: keep the name under your own DNS); `--host 0.0.0.0` (or
 `::`) is reached locally at `http://127.0.0.1:<port>`, and other machines need `--allowed-host` for the name or
 IP they use. An invalid `--host` (a port, a path, spaces, a trailing dot) is a usage error. A reverse proxy in front of the server exposes the
-API and the token path to its network just as a non-loopback `--host` does, and no warning is printed in that
+API to its network just as a non-loopback `--host` does, and no warning is printed in that
 case; serving under a path prefix (`root_path`) is not supported. The API documentation is
 at http://127.0.0.1:8000/api/docs; it works offline (the Swagger UI files come from the `swagger-ui-bundle`
 package and are served by the app itself; there is no ReDoc page). Open it in a NEW tab or window, not in the tab that
@@ -119,23 +98,8 @@ npm --prefix src/web run dev     # terminal 2: web UI, prints its address (norma
 ```
 
 Open the address printed by terminal 2. The dev server forwards `/api` requests to the backend, so both
-terminals must be running. The backend needs the launch token, so give both terminals the same throwaway value
-(16 to 128 characters from `A-Z a-z 0-9 . _ ~ -`):
-
-```bash
-INTEGRATE_UI_TOKEN=dev-token-0123456789 uv run integrate-ui serve        # terminal 1
-INTEGRATE_UI_TOKEN=dev-token-0123456789 npm --prefix src/web run dev     # terminal 2
-```
-
-The dev server's proxy adds `Authorization: Bearer <token>` to every `/api` request from that variable, so the
-dev page needs no `#token=` link. Without the variable on terminal 2 the dev page shows "Open the link printed by
-`integrate-ui serve`". A value outside the allowed form stops the dev server at start without printing it.
-
-Because the proxy injects the token, any local *process* that can reach the dev port (5173 by default) gets an
-authenticated gateway to the API as long as the variable is set; this is inherent to proxy injection. Use a
-throwaway token and do not run the dev server alongside untrusted local software. The dev server's own CORS
-handling is switched off (`server.cors: false`), so a page on another local origin cannot read responses through the proxy or send JSON
-mutations from the browser.
+terminals must be running. The dev server's own CORS handling is switched off (`server.cors: false`), so a page on
+another local origin cannot read responses through the proxy or send JSON mutations from the browser.
 
 ### End users
 
@@ -164,24 +128,25 @@ The desktop shell will start `integrate-ui serve --port 0`, see [ADR-0004](docs/
 
 ## Projects
 
-A project is a folder with an `integrate_project.json` manifest (a name, a creation time and the role of its files).
-The server can have one project open; opening another replaces it. This is a backend-only slice: the routes work,
-the web UI does not use them yet. Opening a folder is the only call that takes an absolute path; every other path
-is relative to the project, and no response contains an absolute path (the summary has the folder's base name only).
+Any existing folder can be opened as the project: no manifest is needed and nothing is written to the folder on open.
+The server has one project open at a time; opening another replaces it. If the folder has an `integrate_project.json`
+and it is valid, it is read (it will hold the role of files later); a missing, unreadable, invalid or too-new manifest
+does not block browsing, the project just has none (`has_manifest: false`). Opening a folder is the only call that
+takes an absolute path; every other path is relative to the project, and no response contains an absolute path (the
+summary has the folder's base name only).
 
 ```bash
-TOKEN=<the token>; URL=http://127.0.0.1:8000
-# open a folder; "create": true writes integrate_project.json when the folder has none (otherwise 409)
-curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"path": "/home/me/my-survey", "create": true}' $URL/api/project/open
-curl -H "Authorization: Bearer $TOKEN" $URL/api/project                  # summary of the open project
-curl -H "Authorization: Bearer $TOKEN" "$URL/api/project/files?dir=sub"  # list a folder (empty dir = the root)
-curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{}' $URL/api/project/close
+URL=http://127.0.0.1:8000
+curl -X POST -H "Content-Type: application/json" -d '{"path": "/home/me/my-survey"}' $URL/api/project/open
+curl $URL/api/project                   # {"name", "folder_name", "has_manifest"} of the open project
+curl "$URL/api/project/files?dir=sub"   # list a folder (empty dir = the root)
+curl -X POST -H "Content-Type: application/json" -d '{}' $URL/api/project/close
 ```
 
 A listing returns name, kind (`file`, `dir` or `other`; a symbolic link is `other` and never followed), size,
-modification time, the manifest role and whether the name ends in `.h5` or `.hdf5` (no file is read). It stops at
-5000 entries (`truncated: true`). Errors have fixed texts, for example `404 {"detail": "no project is open"}`.
+modification time, the manifest role (when there is a manifest) and whether the name ends in `.h5` or `.hdf5` (no file
+is read). It stops at 5000 entries (`truncated: true`). Errors have fixed texts, for example
+`404 {"detail": "no project is open"}`.
 
 ## Inspecting HDF5 files
 
@@ -194,7 +159,7 @@ attributes come from a small `h5py` walk because the library does not return the
 see `docs/parity/upstream-requests.md`). There is no web UI for this yet.
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" "$URL/api/project/h5?path=prior/DAUGAARD_CMP_PRIOR_N1000.h5"
+curl "$URL/api/project/h5?path=prior/DAUGAARD_CMP_PRIOR_N1000.h5"
 ```
 
 Limits: at most 2000 datasets (then `truncated: true`), at most 100 attributes per object, attribute values are reduced

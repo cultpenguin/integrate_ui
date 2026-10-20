@@ -299,46 +299,30 @@ def test_an_unexpected_error_is_a_constant_500(
     assert any("boom" in str(record.exc_info) for record in caplog.records)
 
 
-# -- token, host, headers -----------------------------------------------------------------------------
+# -- host ---------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("verb", ["GET", "HEAD", "OPTIONS", "POST", "PUT", "DELETE"])
-def test_the_token_is_required(make_app: MakeApp, make_client: MakeClient, verb: str):
-    anonymous = make_client(make_app(), authorised=False)
-    response = anonymous.request(verb, f"{URL}?path=data.h5")
-    assert response.status_code == 401
-    assert response.headers["www-authenticate"] == "Bearer"
-    for name in SECURITY_HEADER_NAMES:
-        assert name in response.headers
-
-
-def test_a_wrong_token_is_401(make_app: MakeApp, make_client: MakeClient):
-    client = make_client(make_app())
-    response = client.get(URL, params={"path": "x"}, headers={"authorization": "Bearer nope" * 3})
-    assert response.status_code == 401
-
-
-def test_the_host_check_comes_first(make_app: MakeApp, make_client: MakeClient):
-    for client in (make_client(make_app()), make_client(make_app(), authorised=False)):
-        response = client.get(URL, params={"path": "x"}, headers={"host": "evil.example"})
-        assert response.status_code == 400
+def test_a_foreign_host_is_400(make_app: MakeApp, make_client: MakeClient):
+    response = make_client(make_app()).get(
+        URL, params={"path": "x"}, headers={"host": "evil.example"}
+    )
+    assert response.status_code == 400
 
 
 # -- the contract --------------------------------------------------------------------------------------
 
 
 def test_openapi_documents_the_route():
-    schema = create_app(token="test-token-0123456789abcdef").openapi()
+    schema = create_app().openapi()
     operation = schema["paths"][URL]["get"]
-    assert {"BearerAuth": []} in operation["security"]
+    assert "security" not in operation
     assert operation["tags"] == ["project"]
     parameter = next(p for p in operation["parameters"] if p["name"] == "path")
     assert parameter["required"] is True
-    for code in ("400", "401", "403", "404", "409", "415", "422", "500", "503"):
+    for code in ("400", "403", "404", "409", "415", "422", "500", "503"):
         assert code in operation["responses"], code
-        if code != "401":
-            ref = operation["responses"][code]["content"]["application/json"]["schema"]["$ref"]
-            assert ref.endswith("/ErrorDetail")
+        ref = operation["responses"][code]["content"]["application/json"]["schema"]["$ref"]
+        assert ref.endswith("/ErrorDetail")
     ok = operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
     assert ok.endswith("/H5Inspection")
     components = schema["components"]["schemas"]

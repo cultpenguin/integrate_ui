@@ -1,6 +1,6 @@
 """Security headers and a strict Content-Security-Policy on every HTTP response. Never imports `integrate`.
 
-`SecurityHeadersMiddleware` is the outermost layer of the app, so the host check (400), the token check (401),
+`SecurityHeadersMiddleware` is the outermost layer of the app, so the host check (400),
 the JSON-only guard (415), routing errors (404) and the 503 "not built" page all carry the same headers.
 The headers are SET, not merged: any header of the same name an inner layer produced is removed first, so no
 inner response can weaken the policy and no header is ever emitted twice.

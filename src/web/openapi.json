@@ -350,24 +350,8 @@
       },
       "OpenProjectRequest": {
         "additionalProperties": false,
-        "description": "`path` is the only absolute path the API accepts (ADR-0009); `name` applies to a new project only.",
+        "description": "`path` is the only absolute path the API accepts (ADR-0009): any existing folder opens.",
         "properties": {
-          "create": {
-            "default": false,
-            "title": "Create",
-            "type": "boolean"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
           "path": {
             "title": "Path",
             "type": "string"
@@ -463,43 +447,26 @@
       },
       "ProjectSummary": {
         "properties": {
-          "created": {
-            "title": "Created",
-            "type": "string"
-          },
-          "file_count": {
-            "title": "File Count",
-            "type": "integer"
-          },
           "folder_name": {
             "title": "Folder Name",
             "type": "string"
           },
+          "has_manifest": {
+            "title": "Has Manifest",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
-          },
-          "schema_version": {
-            "title": "Schema Version",
-            "type": "integer"
           }
         },
         "required": [
           "name",
           "folder_name",
-          "schema_version",
-          "created",
-          "file_count"
+          "has_manifest"
         ],
         "title": "ProjectSummary",
         "type": "object"
-      }
-    },
-    "securitySchemes": {
-      "BearerAuth": {
-        "description": "The per-launch token printed by `integrate-ui serve`.",
-        "scheme": "bearer",
-        "type": "http"
       }
     }
   },
@@ -522,32 +489,8 @@
               }
             },
             "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "detail": {
-                      "const": "missing or invalid token",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "detail"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Missing or invalid bearer token."
           }
         },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
         "summary": "Health"
       }
     },
@@ -564,25 +507,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "detail": {
-                      "const": "missing or invalid token",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "detail"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Missing or invalid bearer token."
           },
           "404": {
             "content": {
@@ -605,11 +529,6 @@
             "description": "Unexpected server error (constant body; the detail is in the server log)."
           }
         },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
         "summary": "Project Summary",
         "tags": [
           "project"
@@ -630,25 +549,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "detail": {
-                      "const": "missing or invalid token",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "detail"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Missing or invalid bearer token."
           },
           "422": {
             "content": {
@@ -671,11 +571,6 @@
             "description": "Unexpected server error (constant body; the detail is in the server log)."
           }
         },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
         "summary": "Close Project",
         "tags": [
           "project"
@@ -721,25 +616,6 @@
             },
             "description": "The path is invalid, not absolute where it must be, or leaves the project."
           },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "detail": {
-                      "const": "missing or invalid token",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "detail"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Missing or invalid bearer token."
-          },
           "403": {
             "content": {
               "application/json": {
@@ -781,11 +657,6 @@
             "description": "Unexpected server error (constant body; the detail is in the server log)."
           }
         },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
         "summary": "Project Files",
         "tags": [
           "project"
@@ -829,25 +700,6 @@
               }
             },
             "description": "The path is invalid, not absolute where it must be, or leaves the project."
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "detail": {
-                      "const": "missing or invalid token",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "detail"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Missing or invalid bearer token."
           },
           "403": {
             "content": {
@@ -920,11 +772,6 @@
             "description": "The INTEGRATE library cannot be imported."
           }
         },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
         "summary": "Project H5",
         "tags": [
           "project"
@@ -933,7 +780,7 @@
     },
     "/api/project/open": {
       "post": {
-        "description": "Open (or, with `create`, create) the project in the absolute folder `path`; replaces the open one.",
+        "description": "Open the existing folder `path` (absolute) as the project; replaces the open one. Writes nothing to it.",
         "operationId": "open_project_api_project_open_post",
         "requestBody": {
           "content": {
@@ -966,25 +813,6 @@
             },
             "description": "The path is invalid, not absolute where it must be, or leaves the project."
           },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "detail": {
-                      "const": "missing or invalid token",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "detail"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Missing or invalid bearer token."
-          },
           "403": {
             "content": {
               "application/json": {
@@ -1004,16 +832,6 @@
               }
             },
             "description": "Not found, or no project is open."
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorDetail"
-                }
-              }
-            },
-            "description": "Not an integrate-ui project, or a bad manifest."
           },
           "422": {
             "content": {
@@ -1036,11 +854,6 @@
             "description": "Unexpected server error (constant body; the detail is in the server log)."
           }
         },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
         "summary": "Open Project",
         "tags": [
           "project"

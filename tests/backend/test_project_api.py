@@ -106,36 +106,13 @@ def open_body(path: object, **extra: object) -> dict[str, object]:
     return {"path": path, **extra}
 
 
-# -- token, host, content type ----------------------------------------------------------------------------
+# -- host, content type ----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(("method", "path"), ROUTES)
-@pytest.mark.parametrize("verb", ["GET", "POST", "HEAD", "OPTIONS", "PUT", "PATCH", "DELETE"])
-def test_every_method_needs_the_token(
-    make_app: MakeApp, make_client: MakeClient, method: str, path: str, verb: str
-):
-    anonymous = make_client(make_app(), authorised=False)
-    response = anonymous.request(verb, path)
-    assert response.status_code == 401
-    assert response.headers["www-authenticate"] == "Bearer"
-    if verb != "HEAD":
-        assert response.json() == {"detail": "missing or invalid token"}
-
-
-@pytest.mark.parametrize(("method", "path"), ROUTES)
-def test_a_wrong_token_is_401(make_app: MakeApp, make_client: MakeClient, method: str, path: str):
-    client = make_client(make_app())
-    response = client.request(
-        method, path, headers={"authorization": "Bearer wrong-token-0123456789"}
-    )
-    assert response.status_code == 401
-
-
-@pytest.mark.parametrize(("method", "path"), ROUTES)
-def test_host_check_comes_first(make_app: MakeApp, make_client: MakeClient, method: str, path: str):
-    for client in (make_client(make_app()), make_client(make_app(), authorised=False)):
-        response = client.request(method, path, headers={"host": "evil.example"})
-        assert response.status_code == 400
+def test_a_foreign_host_is_400(client: TestClient, method: str, path: str):
+    response = client.request(method, path, headers={"host": "evil.example"})
+    assert response.status_code == 400
 
 
 @pytest.mark.parametrize("path", ["/api/project/open", "/api/project/close"])
@@ -157,46 +134,28 @@ def test_posts_need_json(client: TestClient, path: str):
 # -- open ----------------------------------------------------------------------------------------------
 
 
-def test_open_create_writes_a_manifest_and_reports_the_summary(client: TestClient, folder: Path):
-    response = client.post("/api/project/open", json=open_body(str(folder), create=True))
+def test_open_a_plain_folder_writes_nothing_and_reports_the_summary(
+    client: TestClient, folder: Path
+):
+    (folder / "a.h5").write_bytes(b"")
+    response = client.post("/api/project/open", json=open_body(str(folder)))
     assert response.status_code == 200
-    body = response.json()
-    assert body["name"] == "proj"
-    assert body["folder_name"] == "proj"
-    assert body["schema_version"] == 1
-    assert body["file_count"] == 0
-    assert set(body) == {"name", "folder_name", "schema_version", "created", "file_count"}
-    assert (folder / "integrate_project.json").is_file()
+    assert response.json() == {"name": "proj", "folder_name": "proj", "has_manifest": False}
+    assert [p.name for p in folder.iterdir()] == ["a.h5"]
 
 
-def test_open_create_with_a_name(client: TestClient, folder: Path):
-    response = client.post(
-        "/api/project/open", json=open_body(str(folder), create=True, name="Mine")
-    )
-    assert response.status_code == 200
-    assert response.json()["name"] == "Mine"
-    assert response.json()["folder_name"] == "proj"
-
-
-def test_open_existing_project(client: TestClient, project: Path):
+def test_open_a_folder_with_a_manifest(client: TestClient, project: Path):
+    before = (project / "integrate_project.json").read_bytes()
     response = client.post("/api/project/open", json=open_body(str(project)))
     assert response.status_code == 200
-    assert response.json()["name"] == "demo"
-    assert response.json()["file_count"] == 3
-
-
-def test_open_existing_project_with_create_does_not_overwrite(client: TestClient, project: Path):
-    before = (project / "integrate_project.json").read_bytes()
-    response = client.post("/api/project/open", json=open_body(str(project), create=True, name="X"))
-    assert response.status_code == 200
-    assert response.json()["name"] == "demo"
+    assert response.json() == {"name": "demo", "folder_name": "proj", "has_manifest": True}
     assert (project / "integrate_project.json").read_bytes() == before
 
 
-def test_open_a_folder_without_manifest_is_409(client: TestClient, folder: Path):
-    response = client.post("/api/project/open", json=open_body(str(folder)))
-    assert response.status_code == 409
-    assert response.json() == {"detail": "not an integrate-ui project"}
+@pytest.mark.parametrize("extra", [{"create": True}, {"name": "Mine"}])
+def test_create_and_name_are_no_longer_accepted(client: TestClient, folder: Path, extra: dict):
+    response = client.post("/api/project/open", json=open_body(str(folder), **extra))
+    assert response.status_code == 422
     assert not (folder / "integrate_project.json").exists()
 
 
@@ -227,7 +186,7 @@ def test_open_bad_paths_are_400(client: TestClient, path: str):
 def test_open_without_permission_is_403(client: TestClient, folder: Path):
     folder.chmod(0o000)
     try:
-        response = client.post("/api/project/open", json=open_body(str(folder), create=True))
+        response = client.post("/api/project/open", json=open_body(str(folder)))
     finally:
         folder.chmod(0o755)
     assert response.status_code == 403
@@ -238,13 +197,11 @@ def test_open_twice_replaces_the_open_project(client: TestClient, project: Path,
     other = tmp_path / "other"
     other.mkdir()
     assert client.post("/api/project/open", json=open_body(str(project))).json()["name"] == "demo"
-    assert (
-        client.post("/api/project/open", json=open_body(str(other), create=True)).status_code == 200
-    )
+    assert client.post("/api/project/open", json=open_body(str(other))).status_code == 200
     summary = client.get("/api/project").json()
     assert summary["folder_name"] == "other"
     names = [e["name"] for e in client.get("/api/project/files").json()["entries"]]
-    assert names == ["integrate_project.json"]
+    assert names == []
 
 
 def test_a_failed_open_keeps_the_open_project(
@@ -265,43 +222,45 @@ def test_open_through_a_symlink_names_the_real_directory(
     assert response.json()["folder_name"] == "proj"
 
 
-# -- manifest problems --------------------------------------------------------------------------------
+# -- an unusable manifest never blocks opening --------------------------------------------------------
 
 
 @pytest.mark.parametrize(
     "text",
     ["not json", "[]", "{}", '{"name": 5}', json.dumps({"schema_version": 1, "extra": 1})],
 )
-def test_a_bad_manifest_is_409(client: TestClient, folder: Path, text: str):
+def test_a_bad_manifest_opens_without_one(client: TestClient, folder: Path, text: str):
     (folder / "integrate_project.json").write_text(text)
     response = client.post("/api/project/open", json=open_body(str(folder)))
-    assert response.status_code == 409
-    assert response.json() == {"detail": "invalid project manifest"}
+    assert response.status_code == 200
+    assert response.json() == {"name": "proj", "folder_name": "proj", "has_manifest": False}
+    assert (folder / "integrate_project.json").read_text() == text
 
 
-def test_a_newer_manifest_is_409(client: TestClient, folder: Path):
+def test_a_newer_manifest_opens_without_one(client: TestClient, folder: Path):
     write_manifest(folder)
     data = json.loads((folder / "integrate_project.json").read_text())
     data["schema_version"] = 2
     (folder / "integrate_project.json").write_text(json.dumps(data))
     response = client.post("/api/project/open", json=open_body(str(folder)))
-    assert response.status_code == 409
-    assert response.json() == {"detail": "project manifest is newer than this app"}
+    assert response.status_code == 200
+    assert response.json()["has_manifest"] is False
 
 
-def test_a_symlinked_manifest_is_409(client: TestClient, folder: Path, tmp_path: Path):
+def test_a_symlinked_or_directory_manifest_opens_without_one(
+    client: TestClient, folder: Path, tmp_path: Path
+):
     write_manifest(tmp_path)
     (folder / "integrate_project.json").symlink_to(tmp_path / "integrate_project.json")
-    response = client.post("/api/project/open", json=open_body(str(folder)))
-    assert response.status_code == 409
-    assert response.json() == {"detail": "invalid project manifest"}
-
-
-def test_a_directory_named_like_the_manifest_is_409(client: TestClient, folder: Path):
-    (folder / "integrate_project.json").mkdir()
-    response = client.post("/api/project/open", json=open_body(str(folder), create=True))
-    assert response.status_code == 409
-    assert response.json() == {"detail": "invalid project manifest"}
+    assert (
+        client.post("/api/project/open", json=open_body(str(folder))).json()["has_manifest"]
+        is False
+    )
+    other = tmp_path / "other"
+    (other / "integrate_project.json").mkdir(parents=True)
+    assert (
+        client.post("/api/project/open", json=open_body(str(other))).json()["has_manifest"] is False
+    )
 
 
 # -- 422: constant, never an echo ----------------------------------------------------------------------
@@ -314,9 +273,6 @@ def test_a_directory_named_like_the_manifest_is_409(client: TestClient, folder: 
         {"path": 5},
         {"path": None},
         {"path": "/secret/dir/x", "create": "yes"},
-        {"path": "/secret/dir/x", "name": ["a"]},
-        {"path": "/secret/dir/x", "name": "bad\x00name"},
-        {"path": "/secret/dir/x", "name": ""},
         {"path": "/secret/dir/x", "unknown": 1},
         [],
         "just text",
@@ -625,24 +581,24 @@ def test_the_service_is_per_app_and_starts_closed(make_app: MakeApp):
 
 
 def test_openapi_documents_the_routes_models_and_errors():
-    schema = create_app(token="test-token-0123456789abcdef").openapi()
+    schema = create_app().openapi()
     paths = schema["paths"]
     assert set(paths["/api/project/open"]) == {"post"}
     assert set(paths["/api/project"]) == {"get"}
     assert set(paths["/api/project/files"]) == {"get"}
     assert set(paths["/api/project/close"]) == {"post"}
     expected = {
-        ("/api/project/open", "post"): {"200", "400", "401", "403", "404", "409", "422", "500"},
-        ("/api/project", "get"): {"200", "401", "404", "500"},
-        ("/api/project/files", "get"): {"200", "400", "401", "403", "404", "422", "500"},
-        ("/api/project/close", "post"): {"200", "401", "422", "500"},
+        ("/api/project/open", "post"): {"200", "400", "403", "404", "422", "500"},
+        ("/api/project", "get"): {"200", "404", "500"},
+        ("/api/project/files", "get"): {"200", "400", "403", "404", "422", "500"},
+        ("/api/project/close", "post"): {"200", "422", "500"},
     }
     for (path, method), codes in expected.items():
         operation = paths[path][method]
         assert codes <= set(operation["responses"]), (path, method)
-        assert {"BearerAuth": []} in operation["security"]
+        assert "security" not in operation
         assert operation["tags"] == ["project"]
-        for code in codes - {"200", "401"}:
+        for code in codes - {"200"}:
             ref = operation["responses"][code]["content"]["application/json"]["schema"]["$ref"]
             assert ref.endswith("/ErrorDetail")
     components = schema["components"]["schemas"]
@@ -656,6 +612,14 @@ def test_openapi_documents_the_routes_models_and_errors():
     ):
         assert name in components
     assert set(components["ErrorDetail"]["properties"]) == {"detail"}
+    assert "securitySchemes" not in schema["components"]
+    assert "401" not in json.dumps(schema)
+    assert set(components["ProjectSummary"]["properties"]) == {
+        "name",
+        "folder_name",
+        "has_manifest",
+    }
+    assert set(components["OpenProjectRequest"]["properties"]) == {"path"}
     text = json.dumps(schema)
     assert str(Path.home()) not in text
     assert "/home/" not in text

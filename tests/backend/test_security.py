@@ -105,12 +105,8 @@ def test_bad_forwarded_host_does_not_reject_a_good_host(client: TestClient):
     assert response.status_code == 200
 
 
-def _authorised(app: FastAPI, headers: list[tuple[bytes, bytes]]) -> list[tuple[bytes, bytes]]:
-    return [*headers, (b"authorization", f"Bearer {app.state.token}".encode())]
-
-
 def _raw_get(app: FastAPI, headers: list[tuple[bytes, bytes]]) -> int:
-    """Call the ASGI app directly (with the test token), so the Host header can be missing or repeated."""
+    """Call the ASGI app directly so the Host header can be missing or repeated."""
     scope = {
         "type": "http",
         "asgi": {"version": "3.0"},
@@ -121,7 +117,7 @@ def _raw_get(app: FastAPI, headers: list[tuple[bytes, bytes]]) -> int:
         "raw_path": b"/api/health",
         "query_string": b"",
         "root_path": "",
-        "headers": _authorised(app, headers),
+        "headers": headers,
         "client": ("127.0.0.1", 1),
         "server": ("127.0.0.1", 8000),
     }
@@ -466,7 +462,7 @@ def _raw(
         "raw_path": path.encode(),
         "query_string": b"",
         "root_path": "",
-        "headers": _authorised(app, headers),
+        "headers": headers,
         "client": ("127.0.0.1", 1),
         "server": ("127.0.0.1", 8000),
     }

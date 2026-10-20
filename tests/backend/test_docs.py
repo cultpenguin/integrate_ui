@@ -36,11 +36,6 @@ def client(app: FastAPI, make_client: Callable[..., TestClient]) -> TestClient:
     return make_client(app)
 
 
-@pytest.fixture
-def anonymous(app: FastAPI, make_client: Callable[..., TestClient]) -> TestClient:
-    return make_client(app, authorised=False)
-
-
 def has_security_headers(response) -> bool:
     return all(
         response.headers.get_list(name.decode()) == [value.decode()]
@@ -51,16 +46,11 @@ def has_security_headers(response) -> bool:
 # --- the page -----------------------------------------------------------------------------------
 
 
-def test_docs_page_is_public_html(anonymous: TestClient, client: TestClient):
-    for c in (anonymous, client):
-        response = c.get("/api/docs")
-        assert response.status_code == 200
-        assert response.headers["content-type"].startswith("text/html")
-        assert has_security_headers(response)
-
-
-def test_docs_page_is_get_only_exempt(anonymous: TestClient):
-    assert anonymous.head("/api/docs").status_code == 401
+def test_docs_page_is_html(client: TestClient):
+    response = client.get("/api/docs")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert has_security_headers(response)
 
 
 def test_docs_page_references_only_same_origin_assets(client: TestClient):
@@ -98,8 +88,7 @@ def test_openapi_schema_does_not_list_the_docs_routes(client: TestClient):
     assert not [p for p in paths if p.startswith(("/docs", "/api/docs", "/api/redoc"))]
 
 
-def test_redoc_is_gone(anonymous: TestClient, client: TestClient):
-    assert anonymous.get("/api/redoc").status_code == 401
+def test_redoc_is_gone(client: TestClient):
     assert client.get("/api/redoc").status_code == 404
 
 
@@ -112,8 +101,8 @@ def test_oauth_redirect_page_is_not_served(client: TestClient):
 
 
 @pytest.mark.parametrize("name", ASSETS)
-def test_assets_are_served_with_the_right_type_and_cache(anonymous: TestClient, name: str):
-    response = anonymous.get(f"/docs-assets/{name}")
+def test_assets_are_served_with_the_right_type_and_cache(client: TestClient, name: str):
+    response = client.get(f"/docs-assets/{name}")
     assert response.status_code == 200
     assert response.content
     kind = response.headers["content-type"]
@@ -123,7 +112,7 @@ def test_assets_are_served_with_the_right_type_and_cache(anonymous: TestClient, 
         assert kind.startswith(JS_TYPES)
     assert response.headers["cache-control"] == "public, max-age=3600"
     assert has_security_headers(response)
-    head = anonymous.head(f"/docs-assets/{name}")
+    head = client.head(f"/docs-assets/{name}")
     assert head.status_code == 200
     assert head.content == b""
     assert has_security_headers(head)

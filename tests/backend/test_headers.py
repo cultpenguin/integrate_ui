@@ -77,7 +77,6 @@ CASES = [
     ("GET", "/assets/x.js", {}, 200),
     ("GET", "/assets/missing.js", {}, 404),
     ("GET", "/api/health", {}, 200),
-    ("GET", "/api/health", {"headers": {"authorization": "Bearer wrong-token-0123456789"}}, 401),
     ("POST", "/api/health", {"content": "x", "headers": {"content-type": "text/plain"}}, 415),
     ("GET", "/api/nope", {}, 404),
     ("GET", "/api/docs", {}, 200),
@@ -94,12 +93,6 @@ def test_every_response_carries_the_headers(
 ):
     response = client.request(method, path, **kwargs)
     assert response.status_code == status
-    assert_security_headers(raw_headers(response))
-
-
-def test_unauthenticated_401_carries_the_headers(make_client, app: FastAPI):
-    response = make_client(app, authorised=False).get("/api/health")
-    assert response.status_code == 401
     assert_security_headers(raw_headers(response))
 
 
@@ -265,7 +258,6 @@ def test_app_is_wrapped_outermost(app: FastAPI):
     client = TestClient(
         app,
         base_url="http://localhost",
-        headers={"authorization": f"Bearer {app.state.token}"},
         raise_server_exceptions=False,
     )
     response = client.get("/api/boom")

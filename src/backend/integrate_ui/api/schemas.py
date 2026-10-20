@@ -2,9 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator
-
-from integrate_ui.project.manifest import valid_project_name
+from pydantic import BaseModel, ConfigDict
 
 
 class LibraryInfoModel(BaseModel):
@@ -28,20 +26,11 @@ class ErrorDetail(BaseModel):
 
 
 class OpenProjectRequest(BaseModel):
-    """`path` is the only absolute path the API accepts (ADR-0009); `name` applies to a new project only."""
+    """`path` is the only absolute path the API accepts (ADR-0009): any existing folder opens."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
     path: str
-    create: bool = False
-    name: str | None = None
-
-    @field_validator("name")
-    @classmethod
-    def _valid_name(cls, value: str | None) -> str | None:
-        if value is not None and not valid_project_name(value):
-            raise ValueError("invalid project name")
-        return value
 
 
 class CloseResponse(BaseModel):

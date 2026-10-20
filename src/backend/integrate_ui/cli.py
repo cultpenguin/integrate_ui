@@ -1,4 +1,4 @@
-"""Command line entry point: `integrate-ui serve [--host 127.0.0.1] [--port 8000]`."""
+"""Command line entry point: `integrate-ui serve [PROJECT_DIR] [--host 127.0.0.1] [--port 8000]`."""
 
 import argparse
 import ipaddress
@@ -9,7 +9,6 @@ import sys
 import uvicorn
 
 from integrate_ui.api.app import create_app
-from integrate_ui.api.auth import TOKEN_ENV_VAR, generate_token, validate_token
 from integrate_ui.api.security import allowed_hosts, is_loopback, normalize_allowed_host
 
 DEFAULT_HOST = "127.0.0.1"
@@ -58,6 +57,13 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     serve = commands.add_parser("serve", help="start the local web server")
     serve.add_argument(
+        "project_dir",
+        nargs="?",
+        metavar="PROJECT_DIR",
+        help="folder to open as the project at startup (relative paths resolve against the "
+        "current directory); without it, open one from the UI",
+    )
+    serve.add_argument(
         "--host",
         type=_host,
         default=DEFAULT_HOST,
@@ -82,7 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--allow-network",
         action="store_true",
         help="allow --host to be a non-loopback address or name: this exposes the UI and the API "
-        "to the network, and the token travels in clear text over plain HTTP",
+        "to the network, and the API has no authentication",
     )
     return parser
 
@@ -132,31 +138,40 @@ def _own_host(host: str) -> str | None:
         return None
 
 
-def _launch_token() -> tuple[str, bool]:
-    """`(token, generated)`: the validated `INTEGRATE_UI_TOKEN`, or a fresh random one.
+def _project_dir(text: str | None) -> str | None:
+    """The absolute folder for `PROJECT_DIR` (against the current directory), `None` if none was given.
 
-    The variable is removed from this process's environment as soon as it is read, so nothing spawned
-    later (job workers, the library) inherits it. An empty variable means "generate one". A bad value
-    raises `ValueError` whose message never contains it.
+    Raises `ValueError` (constant message, the value is not echoed) when it is not an existing, readable folder.
     """
-    supplied = os.environ.pop(TOKEN_ENV_VAR, "")
-    if supplied == "":
-        return generate_token(), True
-    return validate_token(supplied), False
-
-
-def _serve(host: str, port: int, extra_hosts: list[str], allow_network: bool = False) -> int:
+    if text is None:
+        return None
     try:
-        token, generated = _launch_token()  # first: an early exit never leaves the variable behind
+        path = os.path.abspath(text)
+        if not os.path.isdir(path) or not os.access(path, os.R_OK | os.X_OK):
+            raise ValueError
+    except (ValueError, OSError):  # includes a NUL character
+        raise ValueError("PROJECT_DIR is not an existing readable directory") from None
+    return path
+
+
+def _serve(
+    host: str,
+    port: int,
+    extra_hosts: list[str],
+    allow_network: bool = False,
+    project_dir: str | None = None,
+) -> int:
+    try:
+        project = _project_dir(project_dir)  # before any bind: a bad folder binds nothing
     except ValueError as error:
-        print(f"error: {TOKEN_ENV_VAR}: {error}", file=sys.stderr)
+        print(f"error: {error}", file=sys.stderr)
         return 2
     if not is_loopback(host) and not allow_network:
         # `host` was validated by `_host`: no control characters, safe to show
         shown = host or '""'
         print(
             f"error: refusing to bind {shown}: this exposes the UI and the API "
-            "(token in clear text) to the network; pass --allow-network to allow it",
+            "(no authentication) to the network; pass --allow-network to allow it",
             file=sys.stderr,
         )
         return 2
@@ -175,7 +190,16 @@ def _serve(host: str, port: int, extra_hosts: list[str], allow_network: bool = F
         if own is not None and own.lower() not in names:
             names.append(own.lower())
         # create the app before the "serving" line: a failing app never announces a server
-        app = create_app(allowed_hosts=names, token=token)
+        app = create_app(allowed_hosts=names)
+        if project is not None:
+            try:
+                app.state.project.open(project)
+            except (
+                OSError,
+                ValueError,
+            ):  # InvalidProjectPath is a ValueError; messages carry no path
+                print("error: PROJECT_DIR cannot be opened", file=sys.stderr)
+                return 2
         local_url = _wildcard_local_url(host, bound)
         if not is_loopback(host):
             advice = (
@@ -185,16 +209,12 @@ def _serve(host: str, port: int, extra_hosts: list[str], allow_network: bool = F
                 else "use --allowed-host to name the host names you expect"
             )
             print(
-                f"warning: serving on {host} exposes the UI and the API to the network; every API "
-                "call needs the launch token, but over plain HTTP it is sent in clear text "
-                f"(unsupported, at risk); {advice}",
+                f"warning: serving on {host} exposes the UI and the API to the network; the API "
+                f"has no authentication and plain HTTP is not encrypted (unsupported, at risk); {advice}",
                 file=sys.stderr,
                 flush=True,
             )
-        base = local_url or f"http://{shown}:{bound}"
         print(f"integrate-ui serving on http://{shown}:{bound}", flush=True)
-        if generated:
-            print(f"integrate-ui open: {base}/#token={token}", flush=True)
         config = uvicorn.Config(app, host=host, port=bound)
         uvicorn.Server(config).run(sockets=[sock])
     return 0
@@ -203,5 +223,5 @@ def _serve(host: str, port: int, extra_hosts: list[str], allow_network: bool = F
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "serve":
-        return _serve(args.host, args.port, args.allowed_host, args.allow_network)
+        return _serve(args.host, args.port, args.allowed_host, args.allow_network, args.project_dir)
     return 0

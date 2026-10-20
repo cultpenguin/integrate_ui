@@ -1,11 +1,11 @@
-"""The project routes: open a project folder, its summary, list its files, close it.
+"""The project routes: open a folder as the project, its summary, list its files, close it.
 
 They follow the ADR-0009 checklist for the first file route:
 
 - the open-project route is the only place an absolute path is accepted (`POST /api/project/open`, field
   `path`); every other path is project-relative and goes through `ProjectRoot.resolve`;
-- the token, host and JSON-only checks are the app's middlewares and cover every `/api` route; this router sits
-  under `/api` (see `api/app.py`) and documents the bearer scheme there;
+- the host and JSON-only checks are the app's middlewares and cover every `/api` route; this router sits
+  under `/api` (see `api/app.py`); the API has no authentication (local single-user tool);
 - error bodies are constant (`ErrorDetail`): they never contain a path, an exception message or an echo of the
   request, and an unexpected exception is a constant `500` with the full detail in the `integrate_ui.api` log;
 - no response carries an absolute path (`ProjectSummary.folder_name` is a base name).
@@ -33,12 +33,10 @@ from integrate_ui.adapter.h5 import (
     inspect_h5,
 )
 from integrate_ui.api.schemas import CloseResponse, ErrorDetail, OpenProjectRequest
-from integrate_ui.project.manifest import ManifestError, ManifestTooNew
 from integrate_ui.project.paths import InvalidProjectPath
 from integrate_ui.project.service import (
     DirListing,
     NoProjectOpen,
-    NotAProject,
     ProjectService,
     ProjectSummary,
 )
@@ -47,7 +45,6 @@ log = logging.getLogger("integrate_ui.api")
 
 INVALID_REQUEST_DETAIL = "invalid request"
 
-# Order matters: `ManifestTooNew` is a `ManifestError`, `NoProjectOpen` and the others are unrelated.
 _ERRORS: tuple[tuple[type[BaseException], int, str], ...] = (
     (InvalidProjectPath, 400, "invalid path"),  # includes PathOutsideProject
     (NotADirectoryError, 400, "invalid path"),  # a file given as `dir`
@@ -57,9 +54,6 @@ _ERRORS: tuple[tuple[type[BaseException], int, str], ...] = (
     (NotHdf5, 415, "not an HDF5 file"),
     (UnreadableHdf5, 409, "unreadable HDF5 file"),
     (LibraryUnavailable, 503, "library unavailable"),
-    (NotAProject, 409, "not an integrate-ui project"),
-    (ManifestTooNew, 409, "project manifest is newer than this app"),
-    (ManifestError, 409, "invalid project manifest"),
 )
 
 
@@ -109,16 +103,12 @@ def _mapped() -> Iterator[None]:
 @router.post(
     "/open",
     response_model=ProjectSummary,
-    responses={
-        **_PATH_ERRORS,
-        **_INVALID_REQUEST,
-        **_error(409, "Not an integrate-ui project, or a bad manifest."),
-    },
+    responses={**_PATH_ERRORS, **_INVALID_REQUEST},
 )
 def open_project(body: OpenProjectRequest, service: Service) -> ProjectSummary:
-    """Open (or, with `create`, create) the project in the absolute folder `path`; replaces the open one."""
+    """Open the existing folder `path` (absolute) as the project; replaces the open one. Writes nothing to it."""
     with _mapped():
-        return service.open(body.path, create=body.create, name=body.name)
+        return service.open(body.path)
 
 
 @router.get("", response_model=ProjectSummary, responses=_error(404, "No project is open."))
