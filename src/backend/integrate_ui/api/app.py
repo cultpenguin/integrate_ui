@@ -10,6 +10,7 @@ from integrate_ui import __version__
 from integrate_ui.adapter.library import library_info
 from integrate_ui.adapter.render import FigureRenderer
 from integrate_ui.api.docs_page import mount_docs
+from integrate_ui.api.explore import router as explore_router
 from integrate_ui.api.fs import router as fs_router
 from integrate_ui.api.headers import SecurityHeadersMiddleware, server_error_handler
 from integrate_ui.api.project import invalid_request_handler
@@ -45,6 +46,7 @@ def health() -> HealthResponse:
 
 
 router.include_router(project_router)
+router.include_router(explore_router)
 router.include_router(fs_router)
 
 

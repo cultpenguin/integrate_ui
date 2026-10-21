@@ -15,6 +15,38 @@
         "title": "CloseResponse",
         "type": "object"
       },
+      "DepthAxis": {
+        "properties": {
+          "source": {
+            "enum": [
+              "prior",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "z": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Z"
+          }
+        },
+        "required": [
+          "z",
+          "source"
+        ],
+        "title": "DepthAxis",
+        "type": "object"
+      },
       "DirEntry": {
         "properties": {
           "name": {
@@ -87,6 +119,139 @@
           "detail"
         ],
         "title": "ErrorDetail",
+        "type": "object"
+      },
+      "ExploreModel": {
+        "properties": {
+          "depth": {
+            "$ref": "#/components/schemas/DepthAxis"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "n_layers": {
+            "title": "N Layers",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "stats": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Stats",
+            "type": "array"
+          }
+        },
+        "required": [
+          "index",
+          "name",
+          "n_layers",
+          "stats",
+          "depth"
+        ],
+        "title": "ExploreModel",
+        "type": "object"
+      },
+      "ExploreSummary": {
+        "properties": {
+          "extent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Extent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "f5_prior_found": {
+            "title": "F5 Prior Found",
+            "type": "boolean"
+          },
+          "has_geometry": {
+            "title": "Has Geometry",
+            "type": "boolean"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/LineCount"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "lines_truncated": {
+            "title": "Lines Truncated",
+            "type": "boolean"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ExploreModel"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "n_soundings": {
+            "title": "N Soundings",
+            "type": "integer"
+          },
+          "scalars": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scalars",
+            "type": "array"
+          }
+        },
+        "required": [
+          "n_soundings",
+          "has_geometry",
+          "extent",
+          "lines",
+          "lines_truncated",
+          "scalars",
+          "models",
+          "f5_prior_found"
+        ],
+        "title": "ExploreSummary",
+        "type": "object"
+      },
+      "Extent": {
+        "properties": {
+          "xmax": {
+            "title": "Xmax",
+            "type": "number"
+          },
+          "xmin": {
+            "title": "Xmin",
+            "type": "number"
+          },
+          "ymax": {
+            "title": "Ymax",
+            "type": "number"
+          },
+          "ymin": {
+            "title": "Ymin",
+            "type": "number"
+          }
+        },
+        "required": [
+          "xmin",
+          "xmax",
+          "ymin",
+          "ymax"
+        ],
+        "title": "Extent",
         "type": "object"
       },
       "H5Dataset": {
@@ -403,6 +568,24 @@
           "error"
         ],
         "title": "LibraryInfoModel",
+        "type": "object"
+      },
+      "LineCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "count"
+        ],
+        "title": "LineCount",
         "type": "object"
       },
       "OpenProjectRequest": {
@@ -747,6 +930,485 @@
         "summary": "Close Project",
         "tags": [
           "project"
+        ]
+      }
+    },
+    "/api/project/explore/map": {
+      "get": {
+        "description": "One value per sounding at its coordinates: a scalar (`scalar=`), or a statistic at a layer\n(`model=&stat=&layer=`); exactly one of the two forms, else a constant `422`.\n\nRaw little-endian float32, shape `[4, M]` (rows `x, y, value, line_id`), `X-Array-Meta` as documented. Above\n200,000 soundings the server takes every `stride`-th sounding; point `i` is sounding `i * stride` of the file.\nNaN marks a missing value. Colours (`lut`, `clim`, `log`) are the library's for this kind of data.",
+        "operationId": "explore_map_route_api_project_explore_map_get",
+        "parameters": [
+          {
+            "description": "A POST (posterior) HDF5 file of the project, relative to its root.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "A POST (posterior) HDF5 file of the project, relative to its root.",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A per-sounding scalar of the summary's `scalars` (map only).",
+            "in": "query",
+            "name": "scalar",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A per-sounding scalar of the summary's `scalars` (map only).",
+              "title": "Scalar"
+            }
+          },
+          {
+            "description": "The model `/M{model}` (the library's 1-based index).",
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 99,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The model `/M{model}` (the library's 1-based index).",
+              "title": "Model"
+            }
+          },
+          {
+            "description": "A statistic of the model, e.g. `Median`.",
+            "in": "query",
+            "name": "stat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A statistic of the model, e.g. `Median`.",
+              "title": "Stat"
+            }
+          },
+          {
+            "description": "0-based layer of the model (map only).",
+            "in": "query",
+            "name": "layer",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100000,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "0-based layer of the model (map only).",
+              "title": "Layer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Float32 `[4, M]`: x, y, value, line_id.",
+            "headers": {
+              "X-Array-Meta": {
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap), label, colour_source, plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values). Never a path.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not a posterior with the needed arrays (or the requested scalar, model, statistic, layer or line is not in it), or it could not be read."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not an HDF5 file."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed request (constant body; the request is never echoed)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The INTEGRATE library cannot be imported."
+          }
+        },
+        "summary": "Explore Map Route",
+        "tags": [
+          "explore"
+        ]
+      }
+    },
+    "/api/project/explore/section": {
+      "get": {
+        "description": "The soundings of one line, in file order, with all layers of one statistic.\n\nRaw little-endian float32, shape `[n, 3 + L]`: `distance` (m, cumulative euclidean), `elevation` (m, NaN when\nabsent), `sounding_index` (index into the file), then the `L` layer values. At most 20,000 soundings and 1,000\nlayers (else `409`). `X-Array-Meta` carries `z` (layer depths from the PRIOR, or null) and the colours.",
+        "operationId": "explore_section_route_api_project_explore_section_get",
+        "parameters": [
+          {
+            "description": "A POST (posterior) HDF5 file of the project, relative to its root.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "A POST (posterior) HDF5 file of the project, relative to its root.",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A line id of the summary.",
+            "in": "query",
+            "name": "line",
+            "required": true,
+            "schema": {
+              "description": "A line id of the summary.",
+              "maximum": 2000000000,
+              "minimum": 0,
+              "title": "Line",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The model `/M{model}`.",
+            "in": "query",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "description": "The model `/M{model}`.",
+              "maximum": 99,
+              "minimum": 1,
+              "title": "Model",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "A statistic of the model, e.g. `Median`.",
+            "in": "query",
+            "name": "stat",
+            "required": true,
+            "schema": {
+              "description": "A statistic of the model, e.g. `Median`.",
+              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$",
+              "title": "Stat",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Float32 `[n, 3 + L]`: distance, elevation, sounding_index, then L layer values.",
+            "headers": {
+              "X-Array-Meta": {
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap), label, colour_source, plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values). Never a path.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not a posterior with the needed arrays (or the requested scalar, model, statistic, layer or line is not in it), or it could not be read."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not an HDF5 file."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed request (constant body; the request is never echoed)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The INTEGRATE library cannot be imported."
+          }
+        },
+        "summary": "Explore Section Route",
+        "tags": [
+          "explore"
+        ]
+      }
+    },
+    "/api/project/explore/summary": {
+      "get": {
+        "description": "Structure of a posterior for the explore views: size, extent, lines, scalars, models, depths.\n\nReads coordinates and line numbers only (never a statistics array). `models[].depth` comes from the PRIOR named\nby the file's `f5_prior` when it is a regular file inside the project, else `source` is `none`.",
+        "operationId": "explore_summary_route_api_project_explore_summary_get",
+        "parameters": [
+          {
+            "description": "A POST (posterior) HDF5 file of the project, relative to its root.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "A POST (posterior) HDF5 file of the project, relative to its root.",
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExploreSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not a posterior with the needed arrays (or the requested scalar, model, statistic, layer or line is not in it), or it could not be read."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not an HDF5 file."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed request (constant body; the request is never echoed)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The INTEGRATE library cannot be imported."
+          }
+        },
+        "summary": "Explore Summary Route",
+        "tags": [
+          "explore"
         ]
       }
     },

@@ -81,6 +81,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/project/explore/map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Explore Map Route
+         * @description One value per sounding at its coordinates: a scalar (`scalar=`), or a statistic at a layer
+         *     (`model=&stat=&layer=`); exactly one of the two forms, else a constant `422`.
+         *
+         *     Raw little-endian float32, shape `[4, M]` (rows `x, y, value, line_id`), `X-Array-Meta` as documented. Above
+         *     200,000 soundings the server takes every `stride`-th sounding; point `i` is sounding `i * stride` of the file.
+         *     NaN marks a missing value. Colours (`lut`, `clim`, `log`) are the library's for this kind of data.
+         */
+        get: operations["explore_map_route_api_project_explore_map_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/explore/section": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Explore Section Route
+         * @description The soundings of one line, in file order, with all layers of one statistic.
+         *
+         *     Raw little-endian float32, shape `[n, 3 + L]`: `distance` (m, cumulative euclidean), `elevation` (m, NaN when
+         *     absent), `sounding_index` (index into the file), then the `L` layer values. At most 20,000 soundings and 1,000
+         *     layers (else `409`). `X-Array-Meta` carries `z` (layer depths from the PRIOR, or null) and the colours.
+         */
+        get: operations["explore_section_route_api_project_explore_section_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/explore/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Explore Summary Route
+         * @description Structure of a posterior for the explore views: size, extent, lines, scalars, models, depths.
+         *
+         *     Reads coordinates and line numbers only (never a statistics array). `models[].depth` comes from the PRIOR named
+         *     by the file's `f5_prior` when it is a regular file inside the project, else `source` is `none`.
+         */
+        get: operations["explore_summary_route_api_project_explore_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/project/figure": {
         parameters: {
             query?: never;
@@ -189,6 +261,16 @@ export interface components {
              */
             closed: true;
         };
+        /** DepthAxis */
+        DepthAxis: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "prior" | "none";
+            /** Z */
+            z: number[] | null;
+        };
         /** DirEntry */
         DirEntry: {
             /** Name */
@@ -217,6 +299,47 @@ export interface components {
         ErrorDetail: {
             /** Detail */
             detail: string;
+        };
+        /** ExploreModel */
+        ExploreModel: {
+            depth: components["schemas"]["DepthAxis"];
+            /** Index */
+            index: number;
+            /** N Layers */
+            n_layers: number;
+            /** Name */
+            name: string | null;
+            /** Stats */
+            stats: string[];
+        };
+        /** ExploreSummary */
+        ExploreSummary: {
+            extent: components["schemas"]["Extent"] | null;
+            /** F5 Prior Found */
+            f5_prior_found: boolean;
+            /** Has Geometry */
+            has_geometry: boolean;
+            /** Lines */
+            lines: components["schemas"]["LineCount"][];
+            /** Lines Truncated */
+            lines_truncated: boolean;
+            /** Models */
+            models: components["schemas"]["ExploreModel"][];
+            /** N Soundings */
+            n_soundings: number;
+            /** Scalars */
+            scalars: string[];
+        };
+        /** Extent */
+        Extent: {
+            /** Xmax */
+            xmax: number;
+            /** Xmin */
+            xmin: number;
+            /** Ymax */
+            ymax: number;
+            /** Ymin */
+            ymin: number;
         };
         /** H5Dataset */
         H5Dataset: {
@@ -313,6 +436,13 @@ export interface components {
             status: "ok" | "unavailable";
             /** Version */
             version: string | null;
+        };
+        /** LineCount */
+        LineCount: {
+            /** Count */
+            count: number;
+            /** Id */
+            id: number;
         };
         /**
          * OpenProjectRequest
@@ -525,6 +655,309 @@ export interface operations {
             };
             /** @description Unexpected server error (constant body; the detail is in the server log). */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    explore_map_route_api_project_explore_map_get: {
+        parameters: {
+            query: {
+                /** @description A POST (posterior) HDF5 file of the project, relative to its root. */
+                path: string;
+                /** @description A per-sounding scalar of the summary's `scalars` (map only). */
+                scalar?: string | null;
+                /** @description The model `/M{model}` (the library's 1-based index). */
+                model?: number | null;
+                /** @description A statistic of the model, e.g. `Median`. */
+                stat?: string | null;
+                /** @description 0-based layer of the model (map only). */
+                layer?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Float32 `[4, M]`: x, y, value, line_id. */
+            200: {
+                headers: {
+                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap), label, colour_source, plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values). Never a path. */
+                    "X-Array-Meta"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file is not a posterior with the needed arrays (or the requested scalar, model, statistic, layer or line is not in it), or it could not be read. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file is not an HDF5 file. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request (constant body; the request is never echoed). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The INTEGRATE library cannot be imported. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    explore_section_route_api_project_explore_section_get: {
+        parameters: {
+            query: {
+                /** @description A POST (posterior) HDF5 file of the project, relative to its root. */
+                path: string;
+                /** @description A line id of the summary. */
+                line: number;
+                /** @description The model `/M{model}`. */
+                model: number;
+                /** @description A statistic of the model, e.g. `Median`. */
+                stat: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Float32 `[n, 3 + L]`: distance, elevation, sounding_index, then L layer values. */
+            200: {
+                headers: {
+                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap), label, colour_source, plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values). Never a path. */
+                    "X-Array-Meta"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file is not a posterior with the needed arrays (or the requested scalar, model, statistic, layer or line is not in it), or it could not be read. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file is not an HDF5 file. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request (constant body; the request is never echoed). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The INTEGRATE library cannot be imported. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    explore_summary_route_api_project_explore_summary_get: {
+        parameters: {
+            query: {
+                /** @description A POST (posterior) HDF5 file of the project, relative to its root. */
+                path: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExploreSummary"];
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file is not a posterior with the needed arrays (or the requested scalar, model, statistic, layer or line is not in it), or it could not be read. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file is not an HDF5 file. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request (constant body; the request is never echoed). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The INTEGRATE library cannot be imported. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
