@@ -187,6 +187,8 @@ last 8 figures are cached. The response header `X-Library-Call` names the exact 
 the codes of the inspector plus `409 figure could not be rendered`, `415 no figure for this file type` (FORWARD,
 unknown) and `504 figure timed out`. A POST file needs its DATA file, named relative to the POST file, inside the project.
 
+`GET /api/project/python?action=inspect|figure|scan&path=<file>` (plus `model`, `data_key`, `sounding` for a figure) returns `{code, library_call}`: a runnable Python script that makes the same library call as the app, with no absolute path (set `project_dir` in it).
+
 ## More
 
 - Working agreement for contributors and AI agents: [AGENT.md](AGENT.md)

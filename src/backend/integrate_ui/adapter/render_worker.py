@@ -28,6 +28,7 @@ Exit status: 0 figure written, 2 anything else (the parent shows a constant mess
 import os
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -36,13 +37,7 @@ DPI = 100
 # Up to this many `..` in a relative reference stay inside the private directory.
 WORK_DEPTH = 4
 
-# (library call as shown to the user, function that makes the figure). The text is constant and carries no path.
 KINDS = ("PRIOR", "DATA", "POST")
-CALLS: dict[str, str] = {
-    "PRIOR": "integrate_plot.plot_prior_stats(f_prior_h5=<file>, hardcopy=False); first figure, PNG at dpi<=100",
-    "DATA": "integrate_plot.plot_data(f_data_h5=<file>, hardcopy=False); first figure, PNG at dpi<=100",
-    "POST": "integrate_plot.plot_T_EV(f_post_h5=<file>, hardcopy=False); first figure, PNG at dpi<=100",
-}
 # Optional selectors: the only values that ever reach the library call. They arrive as ONE argv value, `name=value`
 # pairs joined by commas. `im` is the library's own 1-based model number (`Mkey = 'M%d' % im`), so im=1 is /M1;
 # `Dkey` names the data group; `sounding` is a 0-based index into the sounding axis N of /D{i}/d_obs.
@@ -57,20 +52,79 @@ SELECTORS: dict[str, dict[str, re.Pattern[str]]] = {
 _ORDER = ("im", "Dkey", "sounding")
 
 
-def _call_part(name: str, value: str) -> str:
-    if name == "sounding":
-        return f"i_plot=range(max(0, {value}-{HALF_WINDOW}), min(N, {value}+{HALF_WINDOW + 1}))"
-    return f"{name}={value}"
+@dataclass(frozen=True)
+class SoundingWindow:
+    """The `i_plot` of `plot_data` for one sounding: a window of soundings in the `d_obs` of group `data_key`."""
+
+    sounding: int
+    data_key: str = "D1"
+
+    def source(self) -> str:
+        """Python source of the window, with `N` the sounding count of `/{data_key}/d_obs`."""
+        s = self.sounding
+        return f"range(max(0, {s}-{HALF_WINDOW}), min(N, {s}+{HALF_WINDOW + 1}))"
+
+    def resolve(self, count: int) -> list[int]:
+        """The window for a file with `count` soundings; RenderError if the sounding is not in it."""
+        if self.sounding >= count:
+            raise RenderError("sounding out of range")
+        window = list(
+            range(max(0, self.sounding - HALF_WINDOW), min(count, self.sounding + HALF_WINDOW + 1))
+        )
+        if len(window) < 2:  # the library draws empty panels for one index
+            raise RenderError("too few soundings")
+        return window
+
+
+@dataclass(frozen=True)
+class CallSpec:
+    """THE library figure call: used by the worker (to call), the `X-Library-Call` header and the Python export."""
+
+    function: str  # in `integrate.integrate_plot`
+    file_argument: str  # the library's name of the first parameter (text only; the file is passed positionally)
+    kwargs: tuple[tuple[str, int | str | bool | SoundingWindow], ...]
+
+    def kwarg_source(self, name: str) -> str:
+        """Python source of one keyword value (what the export writes)."""
+        value = dict(self.kwargs)[name]
+        return value.source() if isinstance(value, SoundingWindow) else repr(value)
+
+    def text(self) -> str:
+        """The constant `X-Library-Call` text (no path)."""
+        parts = [f"{self.file_argument}=<file>"]
+        for name, value in self.kwargs:
+            shown = value.source() if isinstance(value, SoundingWindow) else value
+            parts.append(f"{name}={shown}")
+        return f"integrate_plot.{self.function}({', '.join(parts)}); first figure, PNG at dpi<=100"
+
+
+_FUNCTIONS = {
+    "PRIOR": ("plot_prior_stats", "f_prior_h5"),
+    "DATA": ("plot_data", "f_data_h5"),
+    "POST": ("plot_T_EV", "f_post_h5"),
+}
+
+
+def call_spec(kind: str, selector: str | None) -> CallSpec:
+    """The library call of `kind` with the validated selectors; RenderError if the selector is not valid."""
+    if kind not in _FUNCTIONS:
+        raise RenderError("unknown kind")
+    function, argument = _FUNCTIONS[kind]
+    chosen = parse_selector(kind, selector)
+    kwargs: list[tuple[str, int | str | bool | SoundingWindow]] = []
+    if "im" in chosen:
+        kwargs.append(("im", int(chosen["im"])))
+    if "Dkey" in chosen:
+        kwargs.append(("Dkey", chosen["Dkey"]))
+    if "sounding" in chosen:
+        kwargs.append(("i_plot", SoundingWindow(int(chosen["sounding"]), chosen.get("Dkey", "D1"))))
+    kwargs.append(("hardcopy", False))
+    return CallSpec(function, argument, tuple(kwargs))
 
 
 def call_text(kind: str, selector: str | None) -> str:
     """The constant `X-Library-Call` text, with the validated selectors (`im=2`, `Dkey=D2`, `i_plot=...`) inserted."""
-    text = CALLS[kind]
-    chosen = parse_selector(kind, selector)
-    if not chosen:
-        return text
-    parts = ", ".join(_call_part(name, chosen[name]) for name in _ORDER if name in chosen)
-    return text.replace("hardcopy=False", f"{parts}, hardcopy=False")
+    return call_spec(kind, selector).text()
 
 
 def parse_selector(kind: str, selector: str | None) -> dict[str, str]:
@@ -131,42 +185,25 @@ def link_references(post: Path, root: Path, cwd: Path) -> None:
             os.symlink(target, link)
 
 
-def _sounding_window(file: str, dkey: str, sounding: int) -> list[int]:
-    """The `i_plot` of `plot_data` for `sounding`; RenderError if it is not in the file's sounding axis."""
-    import h5py
-
-    with h5py.File(file, "r") as handle:
-        count = int(handle[dkey]["d_obs"].shape[0])
-    if sounding >= count:
-        raise RenderError("sounding out of range")
-    window = list(range(max(0, sounding - HALF_WINDOW), min(count, sounding + HALF_WINDOW + 1)))
-    if len(window) < 2:  # the library draws empty panels for one index
-        raise RenderError("too few soundings")
-    return window
-
-
 def _draw(kind: str, file: str, selector: dict[str, str] | None = None) -> None:
-    """Call the library with `file` (a bare name in the working directory)."""
+    """Call the library with `file` (a bare name in the working directory), exactly as `call_spec` says."""
     from integrate import integrate_plot
 
-    chosen: dict[str, Any] = {}
-    for name, value in (selector or {}).items():
-        if name == "im":
-            chosen[name] = int(value)
-        elif name == "Dkey":
-            chosen[name] = value
-    if selector and "sounding" in selector:
-        chosen["i_plot"] = _sounding_window(
-            file, chosen.get("Dkey", "D1"), int(selector["sounding"])
-        )
-    if kind == "PRIOR":
-        integrate_plot.plot_prior_stats(file, hardcopy=False, **chosen)
-    elif kind == "DATA":
-        integrate_plot.plot_data(file, hardcopy=False, **chosen)
-    elif kind == "POST":
-        integrate_plot.plot_T_EV(file, hardcopy=False)
-    else:
-        raise RenderError("unknown kind")
+    spec = call_spec(kind, ",".join(f"{k}={v}" for k, v in (selector or {}).items()) or None)
+    kwargs: dict[str, Any] = {}
+    for name, value in spec.kwargs:
+        if isinstance(value, SoundingWindow):
+            import h5py
+
+            with h5py.File(file, "r") as handle:
+                count = int(handle[value.data_key]["d_obs"].shape[0])
+            kwargs[name] = value.resolve(count)
+        else:
+            kwargs[name] = value
+    getattr(integrate_plot, spec.function)(file, **kwargs)
+
+
+CALLS: dict[str, str] = {kind: call_text(kind, None) for kind in KINDS}
 
 
 def main(argv: list[str]) -> int:

@@ -12,6 +12,7 @@ They follow the ADR-0009 checklist for the first file route:
 
 - `GET /api/project/figure` classifies the file (threadpool) and has the library render its figure in a worker
   process (`adapter/render.py`), answering `image/png` with the constant header `X-Library-Call`.
+- `GET /api/project/python` returns the runnable Python behind an inspect, scan or figure action (`adapter/pyexport.py`).
 - `GET /api/project/h5` runs the (synchronous, metadata-only) adapter in the threadpool and maps its typed errors to
   constant bodies; the adapter, not this module, imports `integrate`.
 
@@ -37,6 +38,7 @@ from integrate_ui.adapter.h5 import (
     inspect_h5,
     prepare_classification,
 )
+from integrate_ui.adapter.pyexport import Action, NotApplicable, PythonExport, build_export
 from integrate_ui.adapter.render import FigureFailed, FigureRenderer, FigureTimeout, NoFigure
 from integrate_ui.api.schemas import CloseResponse, ErrorDetail, OpenProjectRequest
 from integrate_ui.project.paths import InvalidProjectPath
@@ -47,6 +49,11 @@ log = logging.getLogger("integrate_ui.api")
 
 INVALID_REQUEST_DETAIL = "invalid request"
 
+
+class MissingPath(Exception):
+    """`inspect` and `figure` need `path`."""
+
+
 _ERRORS: tuple[tuple[type[BaseException], int, str], ...] = (
     (InvalidProjectPath, 400, "invalid path"),  # includes PathOutsideProject
     (NotADirectoryError, 400, "invalid path"),  # a file given as `dir`
@@ -56,6 +63,8 @@ _ERRORS: tuple[tuple[type[BaseException], int, str], ...] = (
     (NotHdf5, 415, "not an HDF5 file"),
     (UnreadableHdf5, 409, "unreadable HDF5 file"),
     (LibraryUnavailable, 503, "library unavailable"),
+    (MissingPath, 422, INVALID_REQUEST_DETAIL),
+    (NotApplicable, 409, "does not apply to this action"),
     (NoFigure, 415, "no figure for this file type"),
     (FigureFailed, 409, "figure could not be rendered"),
     (FigureTimeout, 504, "figure timed out"),
@@ -175,6 +184,35 @@ def get_renderer(request: Request) -> FigureRenderer:
     return renderer
 
 
+ModelQuery = Annotated[
+    int | None,
+    Query(
+        ge=1,
+        le=99,
+        description="PRIOR only: the model `/M{model}` to plot (the library's 1-based `im`).",
+    ),
+]
+DataKeyQuery = Annotated[
+    str | None,
+    Query(
+        pattern=r"^D[0-9]{1,3}$",
+        max_length=4,
+        description="DATA only: the data group `/D{i}` to plot (the library's `Dkey`), e.g. `D2`.",
+    ),
+]
+SoundingQuery = Annotated[
+    int | None,
+    Query(
+        ge=0,
+        le=10_000_000,
+        description=(
+            "DATA only: 0-based index into the sounding axis N of `/D{i}` (its `shape[0]`). The library "
+            "draws a window of up to 51 soundings centered on it (`i_plot`); N or more is 409."
+        ),
+    ),
+]
+
+
 @router.get(
     "/figure",
     response_class=Response,
@@ -202,33 +240,9 @@ async def project_figure(
     service: Service,
     renderer: Annotated[FigureRenderer, Depends(get_renderer)],
     path: Annotated[str, Query(description="An HDF5 file of the project, relative to its root.")],
-    model: Annotated[
-        int | None,
-        Query(
-            ge=1,
-            le=99,
-            description="PRIOR only: the model `/M{model}` to plot (the library's 1-based `im`).",
-        ),
-    ] = None,
-    data_key: Annotated[
-        str | None,
-        Query(
-            pattern=r"^D[0-9]{1,3}$",
-            max_length=4,
-            description="DATA only: the data group `/D{i}` to plot (the library's `Dkey`), e.g. `D2`.",
-        ),
-    ] = None,
-    sounding: Annotated[
-        int | None,
-        Query(
-            ge=0,
-            le=10_000_000,
-            description=(
-                "DATA only: 0-based index into the sounding axis N of `/D{i}` (its `shape[0]`). The library "
-                "draws a window of up to 51 soundings centered on it (`i_plot`); N or more is 409."
-            ),
-        ),
-    ] = None,
+    model: ModelQuery = None,
+    data_key: DataKeyQuery = None,
+    sounding: SoundingQuery = None,
 ) -> Response:
     """The library's figure of an HDF5 file: PRIOR `plot_prior_stats`, DATA `plot_data`, POST `plot_T_EV`.
 
@@ -259,6 +273,52 @@ async def project_figure(
         media_type="image/png",
         headers={FIGURE_CALL_HEADER: figure.call, "Cache-Control": "no-store"},
     )
+
+
+@router.get(
+    "/python",
+    response_model=PythonExport,
+    responses={
+        **_PATH_ERRORS,
+        **_INVALID_REQUEST,
+        **_error(
+            409, "The file is unreadable, or the path or selector does not apply to the action."
+        ),
+        **_error(415, "Not an HDF5 file, or the library has no figure for this file type."),
+        **_error(503, "The INTEGRATE library cannot be imported."),
+    },
+)
+async def project_python(
+    service: Service,
+    action: Annotated[Action, Query(description="`inspect` or `figure` (need `path`), or `scan`.")],
+    path: Annotated[
+        str | None,
+        Query(description="An HDF5 file of the project, relative to its root (not for `scan`)."),
+    ] = None,
+    model: ModelQuery = None,
+    data_key: DataKeyQuery = None,
+    sounding: SoundingQuery = None,
+) -> PythonExport:
+    """The runnable Python script that does what the app does for `action`, with the library (rule 10).
+
+    The script makes exactly the library call, with the parameters, of the `h5`, `figure` or `h5-files` routes (one
+    shared call description) and holds no absolute path: the user sets `project_dir`. `library_call` is the constant
+    text of the call. The same path rules and constant errors as `h5` and `figure` apply; `inspect` and `figure`
+    need `path` (missing is `422`), `scan` takes no `path` or selector (`409`), and a selector the file type lacks is `409`.
+    """
+    with _mapped():
+        relative: str | None = (
+            path if action == "scan" else None
+        )  # a path is refused by the adapter
+        file_type = None
+        if action != "scan":
+            if path is None:
+                raise MissingPath
+            root = service.root()
+            file = service.resolve_file(path)
+            file_type = await run_in_threadpool(classify_h5, file)
+            relative = file.relative_to(root.path).as_posix()
+        return build_export(action, relative, file_type, model, data_key, sounding)
 
 
 @router.post("/close", response_model=CloseResponse, responses=_INVALID_REQUEST)

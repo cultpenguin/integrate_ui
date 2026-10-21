@@ -98,7 +98,7 @@ def _log_last_line(log: Path) -> None:
         logger.warning("figure worker output (last line): %s", sanitize_error_text(tail[-1]))
 
 
-def _selector(
+def figure_selector(
     kind: str, model: int | None, data_key: str | None, sounding: int | None
 ) -> str | None:
     """The worker's selector argument (`name=value`, comma-joined) from the validated query values.
@@ -147,7 +147,7 @@ class FigureRenderer:
         """
         if kind not in KINDS:
             raise NoFigure("no figure for this file type")
-        selector = _selector(kind, model, data_key, sounding)
+        selector = figure_selector(kind, model, data_key, sounding)
         info = os.stat(file)
         key = (relative, info.st_size, info.st_mtime_ns, kind, selector or "")
         cached = self._cache.get(key)

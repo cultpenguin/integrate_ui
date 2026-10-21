@@ -81,6 +81,8 @@ logger = logging.getLogger("integrate_ui.adapter")
 
 _LOCK = threading.Lock()
 _MODEL_NAME = re.compile(r"M(0|[1-9][0-9]{0,8})")
+# The keyword arguments of the one `hdf5_info` call (shared with the Python export, `adapter/pyexport.py`).
+INFO_KWARGS: dict[str, bool] = {"verbose": False, "load_data": False}
 
 # A recursive JSON value: the OpenAPI schema is a self-referencing `JsonValue` component.
 JsonValue = TypeAliasType(
@@ -405,7 +407,7 @@ def _library_info(path: Path) -> tuple[Any, dict[str, Any], FileType]:
         logger.warning("an HDF5 file with an external link (or too many objects) was refused")
         raise UnreadableHdf5("unreadable HDF5 file")
     io_module = importlib.import_module("integrate.integrate_io")
-    info = io_module.hdf5_info(str(path), verbose=False, load_data=False)
+    info = io_module.hdf5_info(str(path), **INFO_KWARGS)
     if info is None:
         raise UnreadableHdf5("unreadable HDF5 file")
     raw_type = info.get("file_type")
