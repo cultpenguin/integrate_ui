@@ -61,3 +61,21 @@ walk and make the failure handling simpler.
   call fail for that model (we report that model with nulls and keep the others).
 - Minimal change: `'z': ds.attrs['x'].astype(float) if 'x' in ds.attrs else None` (or `np.arange(ds.shape[-1] + 1)`),
   documented in the docstring.
+
+## 6. Figures: a read-only, no-side-effect mode and a single-sounding data view (DRAFT, found while building the figure route)
+
+Observed against the pinned library while rendering figures for the UI (nothing was changed upstream):
+
+- `plot_prior_stats` and `plot_post_stats` default to `hardcopy=True`, which writes image files next to the input
+  file. We always pass `hardcopy=False` and run the renderer in a private working directory.
+- `plot_profile` computes and WRITES statistics (`/M1`, ...) into the POST file. For a POST file without those groups
+  we therefore use the read-only `plot_T_EV` instead; `plot_post_stats` draws nothing when the groups are missing.
+  Request: a read-only option for `plot_profile` (compute in memory) or a documented "no write" guarantee.
+- `plot_prior_stats` prints the absolute input path into the figure title. We pass a bare file name via a symlink in
+  a private directory to avoid showing server paths. Request: a `title=` argument or titles that use the base name.
+- `plot_data` has no single-sounding view: `i_plot=[k]` draws empty panels. The UI shows a window of up to 51
+  soundings (`i_plot=range(s-25, s+26)`). Request: a single-sounding plot of `d_obs` +/- `d_std` against gate or
+  time (and the same for prior and posterior predictions), reachable from the same function.
+- Without selectors, `plot_prior_stats` draws every model and `plot_data` every `/D{i}`; the UI returns only the
+  first figure. Request: a way to get the `Figure` objects back (return value) instead of relying on the current
+  matplotlib figure.
