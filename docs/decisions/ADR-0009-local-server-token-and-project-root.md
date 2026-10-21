@@ -324,3 +324,22 @@ remaining effect is that a script bug in the docs page could call the API, which
 **Opening a folder:** the open-project route accepts a folder with no `integrate_project.json`, writes nothing to it,
 and there is no "create project" step; the manifest stays optional (file roles later). This does not change the path
 rules.
+
+## Update 2026-10-21 (owner request): a folder chooser lists local directories
+
+The owner wants a button to choose the working folder instead of typing its path. A browser cannot give a page the
+absolute path of a native folder, so the UI shows an in-page folder browser backed by `GET /api/fs/dirs?path=`.
+
+- **A second place that returns an absolute path (deliberate exception).** The route returns the real absolute path of
+  the directory being browsed, its parent and a few "places" (home, root or drives), and the names of the
+  sub-directories (directories only: never file names, sizes, times or contents; at most 2000 entries, hidden
+  directories only on request). It is the only route besides `POST /api/project/open` that accepts an absolute path,
+  and the only one whose success body contains one. Error bodies stay constant and path-free. Everything else about the
+  project routes is unchanged (project-rooted files, no absolute path in their responses).
+- **Why this is acceptable:** the server is loopback-only and unauthenticated by owner decision (see the update above);
+  any local program could list directories itself. The route reveals directory names only.
+- **Safety switch:** the route answers a constant 404 when the server is started with `--allow-network` on a
+  non-loopback host (`cli.browse_filesystem_enabled`). A network-exposed server must never offer a browsable
+  filesystem to unauthenticated clients. `--allow-network` with a loopback host keeps the route on. Known gap, left as
+  is: extra `--allowed-host` names do not switch it off (it is still a loopback bind).
+- **Not tested on Windows** (hidden attribute, drive letters via `os.listdrives()` on Python 3.12+).
