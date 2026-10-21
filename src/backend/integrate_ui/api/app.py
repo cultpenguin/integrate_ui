@@ -10,6 +10,7 @@ from integrate_ui import __version__
 from integrate_ui.adapter.library import library_info
 from integrate_ui.adapter.render import FigureRenderer
 from integrate_ui.api.docs_page import mount_docs
+from integrate_ui.api.fs import router as fs_router
 from integrate_ui.api.headers import SecurityHeadersMiddleware, server_error_handler
 from integrate_ui.api.project import invalid_request_handler
 from integrate_ui.api.project import router as project_router
@@ -44,6 +45,7 @@ def health() -> HealthResponse:
 
 
 router.include_router(project_router)
+router.include_router(fs_router)
 
 
 def _checked_hosts(allowed_hosts: Sequence[str] | None) -> list[str]:
@@ -62,6 +64,7 @@ def _checked_hosts(allowed_hosts: Sequence[str] | None) -> list[str]:
 def create_app(
     web_dist: Path | None = None,
     allowed_hosts: Sequence[str] | None = None,
+    browse_filesystem: bool = True,
 ) -> FastAPI:
     """Build the app. `web_dist` is the built UI directory; `None` looks for the bundled or repo build.
 
@@ -69,6 +72,7 @@ def create_app(
     validated here; `ValueError` otherwise); `None` means loopback only. No CORS
     middleware is installed on purpose: the UI is same-origin, so cross-origin callers get nothing.
     The API has no authentication: it is a local single-user tool, protected by the loopback `Host` allow-list.
+    `browse_filesystem` turns `GET /api/fs/dirs` (the folder browser, see `api/fs.py`) on; off, it answers `404`.
     Mutating `/api` requests must be `application/json` (see `JsonOnlyMutations`).
     Every HTTP response, errors included, carries the security headers and CSP (see `SecurityHeadersMiddleware`).
     The API docs live under `/api` so that every other path belongs to the web app; the Swagger page is
@@ -84,6 +88,7 @@ def create_app(
     )
     app.state.project = ProjectService()  # per app: two apps never share the open project
     app.state.figures = FigureRenderer()  # per app: the figure cache and the render limit
+    app.state.browse_filesystem = browse_filesystem
     # FastAPI's default 422 body echoes the submitted input (for `open`, an absolute path); answer a constant.
     app.add_exception_handler(RequestValidationError, invalid_request_handler)  # type: ignore[arg-type]
     app.add_exception_handler(

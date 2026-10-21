@@ -4,6 +4,29 @@
  */
 
 export interface paths {
+    "/api/fs/dirs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fs Dirs
+         * @description Sub-directories of `path` by name, sorted case-insensitively, at most 2000 (`truncated` beyond).
+         *
+         *     Symlinks to directories are listed. Unreadable entries and names that are not valid UTF-8 are skipped.
+         *     `path` is resolved (`..`, symlinks) and the real directory is returned. Only on a loopback bind.
+         */
+        get: operations["fs_dirs_api_fs_dirs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -191,6 +214,27 @@ export interface components {
              */
             closed: true;
         };
+        /** DirEntry */
+        DirEntry: {
+            /** Name */
+            name: string;
+        };
+        /**
+         * DirListing
+         * @description The directory being browsed (real, absolute), its parent (`None` at a root), its sub-folders and shortcuts.
+         */
+        DirListing: {
+            /** Entries */
+            entries: components["schemas"]["DirEntry"][];
+            /** Parent */
+            parent: string | null;
+            /** Path */
+            path: string;
+            /** Places */
+            places: components["schemas"]["Place"][];
+            /** Truncated */
+            truncated: boolean;
+        };
         /**
          * ErrorDetail
          * @description Every error body of the project routes: a constant text, never a path or an echo of the request.
@@ -303,6 +347,13 @@ export interface components {
             /** Path */
             path: string;
         };
+        /** Place */
+        Place: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+        };
         /**
          * PriorModel
          * @description One `M<index>` model of a PRIOR file; every field but `index` and `name` is null when the library could not
@@ -352,6 +403,76 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    fs_dirs_api_fs_dirs_get: {
+        parameters: {
+            query?: {
+                /** @description An absolute directory; empty or missing means the home folder. */
+                path?: string;
+                /** @description Also list names starting with a dot. */
+                hidden?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirListing"];
+                };
+            };
+            /** @description Relative, too long, containing NUL, or not a directory. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description No such directory, or folder browsing is off (non-loopback bind). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request (constant body). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
     health_api_health_get: {
         parameters: {
             query?: never;

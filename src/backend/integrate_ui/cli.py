@@ -154,6 +154,11 @@ def _project_dir(text: str | None) -> str | None:
     return path
 
 
+def browse_filesystem_enabled(host: str, allow_network: bool) -> bool:
+    """The folder browser (`/api/fs/dirs`) lists local folders, so it is off when the server is exposed to the network."""
+    return is_loopback(host) or not allow_network
+
+
 def _serve(
     host: str,
     port: int,
@@ -190,7 +195,9 @@ def _serve(
         if own is not None and own.lower() not in names:
             names.append(own.lower())
         # create the app before the "serving" line: a failing app never announces a server
-        app = create_app(allowed_hosts=names)
+        app = create_app(
+            allowed_hosts=names, browse_filesystem=browse_filesystem_enabled(host, allow_network)
+        )
         if project is not None:
             try:
                 app.state.project.open(project)

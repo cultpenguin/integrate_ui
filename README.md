@@ -157,6 +157,8 @@ project-relative `path` (with `/`), `name`, `size`, `modified`, the library's `f
 library and takes seconds; classification only reads the file's metadata. Errors have fixed texts, for example
 `404 {"detail": "no project is open"}`.
 
+`GET /api/fs/dirs?path=<absolute folder>&hidden=false` lists the sub-folders (names only, at most 2000) of a local folder, or of your home folder when `path` is empty, so the UI can offer a folder chooser instead of a typed path; it is the one route that returns an absolute path (the folder being browsed). It exists only when the server is bound to loopback: `--allow-network` on a non-loopback host turns it off (`404`).
+
 ## Inspecting HDF5 files
 
 With a project open, `GET /api/project/h5?path=<project-relative file>` returns the metadata of an HDF5 file: its type
