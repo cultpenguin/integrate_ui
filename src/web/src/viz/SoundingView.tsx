@@ -21,12 +21,12 @@ import { formatTick } from "./ticks";
 import { readTokens, useThemeVersion, type VizTokens } from "./tokens";
 import "./viz.css";
 
-export const SOUNDING_MARGIN = { left: 58, right: 12, top: 8, bottom: 38 } as const;
+export const SOUNDING_MARGIN = { left: 72, right: 12, top: 8, bottom: 38 } as const;
 /** Realizations stroked per path: one state change per batch, and overlap between batches still shows density. */
 export const LINES_PER_BATCH = 50;
 const BAND_K = 2; // plot_data_prior_post draws d_obs +- 2 * d_std
-/** The brief numbers the data from 1; the library's own axis is 0-based (`Data #`). */
-export const DATA_NUMBER_BASE = 1;
+/** The library plots `plot_data_prior_post` against the 0-based index (`Data #`): the Tier-1 comparison wins (owner decision). */
+export const DATA_NUMBER_BASE = 0;
 
 export interface SoundingViewProps {
   data: SoundingData | null;
@@ -209,11 +209,11 @@ export function drawDataPanel(ctx: CanvasRenderingContext2D, w: number, h: numbe
   clipTo(ctx, f);
   const buf = new Float64Array(4 * g + 4);
   if (hasBand) {
-    ctx.fillStyle = t.accent;
+    ctx.fillStyle = t.series;
     ctx.globalAlpha = 0.2;
     fillRings(ctx, lineBandRings(d.dObs as Float32Array, d.dStd as Float32Array, BAND_K, xPx, yScale));
     ctx.globalAlpha = 1;
-    ctx.strokeStyle = t.accent; // dashed edges: the band is not colour only
+    ctx.strokeStyle = t.series; // dashed edges: the band is not colour only
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 3]);
     for (const edge of [upper as Float64Array, lower as Float64Array]) {
@@ -232,12 +232,12 @@ export function drawDataPanel(ctx: CanvasRenderingContext2D, w: number, h: numbe
     ctx.globalAlpha = 1;
   }
   if (d.dObs !== null) {
-    ctx.strokeStyle = t.accent;
+    ctx.strokeStyle = t.series;
     ctx.lineWidth = 2.5;
     ctx.beginPath();
     appendPath(ctx, buf, lineVertices(d.dObs, 0, g, xPx, yScale, buf));
     ctx.stroke();
-    ctx.fillStyle = t.accent;
+    ctx.fillStyle = t.series;
     for (let i = 0; i < g; i++) {
       const py = yScale.px(d.dObs[i] as number);
       if (!Number.isNaN(py)) ctx.fillRect((xPx[i] as number) - 2, py - 2, 4, 4);
@@ -276,11 +276,11 @@ export function drawModelPanel(ctx: CanvasRenderingContext2D, w: number, h: numb
   clipTo(ctx, f);
   const buf = new Float64Array(6 * nl + 4);
   if (stats && pm !== null) {
-    ctx.fillStyle = t.accent;
+    ctx.fillStyle = t.series;
     ctx.globalAlpha = 0.2;
     fillRings(ctx, stepBandRings(d.postMedian as Float32Array, d.postStd as Float32Array, edgePx, xScale));
     ctx.globalAlpha = 1;
-    ctx.strokeStyle = t.accent;
+    ctx.strokeStyle = t.series;
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 3]);
     for (const edge of [pm.lo, pm.hi]) {
@@ -299,7 +299,7 @@ export function drawModelPanel(ctx: CanvasRenderingContext2D, w: number, h: numb
     ctx.globalAlpha = 1;
   }
   if (stats) {
-    ctx.strokeStyle = t.accent;
+    ctx.strokeStyle = t.series;
     ctx.lineWidth = 2.5;
     ctx.beginPath();
     appendPath(ctx, buf, stepVertices(d.postMedian as Float32Array, 0, nl, edgePx, xScale, buf));

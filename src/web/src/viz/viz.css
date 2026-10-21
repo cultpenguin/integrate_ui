@@ -155,7 +155,7 @@
   height: 0;
   margin-right: var(--space-1);
   vertical-align: middle;
-  border-top: 2px solid var(--color-accent);
+  border-top: 2px solid var(--color-kind-data);
 }
 
 .viz-swatch--obs,
@@ -170,6 +170,6 @@
 
 .viz-swatch--band {
   height: var(--space-2);
-  border: 1px dashed var(--color-accent);
-  background: color-mix(in srgb, var(--color-accent) 20%, transparent);
+  border: 1px dashed var(--color-kind-data);
+  background: color-mix(in srgb, var(--color-kind-data) 20%, transparent);
 }

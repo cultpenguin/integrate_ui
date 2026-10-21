@@ -57,12 +57,12 @@ describe("SoundingView", () => {
   });
 
   it("uses the data numbers from DATA_NUMBER_BASE and layer numbers when z is missing", async () => {
-    expect(DATA_NUMBER_BASE).toBe(1);
+    expect(DATA_NUMBER_BASE).toBe(0);
     render(<SoundingView data={makeSounding({ ...SPEC, z: null })} log={false} />);
     await act(async () => undefined);
     expect(texts()).toContain("layer");
     expect(texts()).toContain("model value");
-    expect(texts()).toContain("3"); // data number 3 of 3 gates
+    expect(texts()).toContain("2"); // 0-based data number: the last of 3 gates
   });
 
   it("strokes realizations in batches, not one stroke per line", async () => {

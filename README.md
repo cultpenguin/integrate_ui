@@ -70,8 +70,12 @@ Depth layer slider) or by a scalar such as EV, CHI2 or T. Click a dot to choose 
 beside the map shows the line (depth against distance, same colours) with the focus marked, and a click in the section or the
 Left and Right keys move the focus. Drag and wheel pan and zoom the map. Colours and limits come from the library through the
 server. A file without statistics says so and shows only the scalar map; a file without coordinates shows only the library
-figure, which for every POSTERIOR file sits below the map under "Library figure" and is drawn only when you open it. Not in
-this slice: lasso or region selection, discrete models, a single-sounding plot, QC and a draggable layout.
+figure, which for every POSTERIOR file sits below the map under "Library figure" and is drawn only when you open it. Below them, the **Sounding** panel shows the focused sounding itself: the observed data
+with a band of two standard deviations and the predicted data of 100 accepted realizations (data number on the x axis, as in
+the library's own `plot_data_prior_post`), and the accepted models as step profiles over depth with the posterior median and
+a band of one standard deviation. Arrow keys on the section step through soundings (one request for the one you stop on). If
+the DATA or PRIOR file named in the posterior is not in the project, the panel says so. Not in this slice: lasso or region
+selection, discrete models, QC and a draggable layout.
 This is all the UI does so far: no editing, no plot options, no jobs. No Node.js is needed to use it, only to
 build it from a source checkout.
 

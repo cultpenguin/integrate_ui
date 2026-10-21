@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { Colorbar, MapView, SectionView, setLine } from "../viz";
+import { Colorbar, MapView, SectionView, SoundingView, setLine } from "../viz";
 import { safeText } from "./format";
 import type { ExploreApi } from "./useExplore";
 
@@ -128,9 +128,47 @@ export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
               </div>
             )}
           </div>
+          <SoundingBlock explore={explore} />
         </>
       )}
     </section>
+  );
+}
+
+/** The data and the model realizations of the focus sounding (keyed on the one selection's focus). */
+function SoundingBlock({ explore }: { explore: ExploreApi }) {
+  const { focus, sounding, section, map, colour } = explore;
+  const models = (explore.summary.data?.models.length ?? 0) > 0;
+  if (!models) return null;
+  const log = section.data?.meta.log ?? (colour?.mode === "stat" ? map.data?.meta.log : undefined) ?? true;
+  const meta = sounding.data?.meta;
+  return (
+    <div className="explore-sounding">
+      <h4 className="inspection-subheading">Sounding</h4>
+      {focus === null ? (
+        <p className="hint">Click a dot on the map or a sounding in the section to see its data and models.</p>
+      ) : (
+        <>
+          <SoundingView
+            data={sounding.data}
+            loading={sounding.status === "loading"}
+            error={sounding.error}
+            log={log}
+            title={`Sounding #${focus}`}
+          />
+          {meta !== undefined && !meta.dataFound && (
+            <p className="hint">
+              The DATA file named in this posterior was not found in the project: observed and predicted data are not shown.
+            </p>
+          )}
+          {meta !== undefined && !meta.priorFound && (
+            <p className="hint">
+              The PRIOR file named in this posterior was not found in the project: predicted data and model realizations are not shown.
+            </p>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 

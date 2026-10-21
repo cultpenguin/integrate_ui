@@ -8,6 +8,7 @@ import {
   clear,
   fetchMap,
   fetchSection,
+  fetchSounding,
   fetchSummary,
   getSelection,
   isAbort,
@@ -16,6 +17,7 @@ import {
   type ExploreSummary,
   type MapArray,
   type SectionArray,
+  type SoundingData,
 } from "../viz";
 import { statusMessage } from "./errors";
 import type { Status } from "./useProject";
@@ -27,6 +29,9 @@ export interface Loaded<T> {
 }
 
 const MAP_DELAY_MS = 80;
+/** Arrow-key stepping through soundings: only the one the user stops on is fetched. */
+const SOUNDING_DELAY_MS = 120;
+const SOUNDING_REALIZATIONS = 100;
 const IDLE = { status: "idle", data: null, error: null } as const;
 const LOADING = { status: "loading", data: null, error: null } as const;
 
@@ -45,19 +50,21 @@ export interface ExploreApi {
   setColour: (patch: Partial<Colour>) => void;
   map: Loaded<MapArray>;
   section: Loaded<SectionArray>;
+  /** The data and models of the focus sounding; the previous one stays while the next loads. */
+  sounding: Loaded<SoundingData>;
   line: number | null;
   focus: number | null;
   /** The summary says there is something to explore (geometry plus a model or a scalar). */
   available: boolean;
 }
 
-export function exploreText(error: unknown): string {
+export function exploreText(error: unknown, kind: "explore" | "sounding" = "explore"): string {
   if (error instanceof ArrayError) {
-    if (error.kind === "status") return statusMessage("explore", error.status);
-    if (error.kind === "network") return statusMessage("explore", null);
+    if (error.kind === "status") return statusMessage(kind, error.status);
+    if (error.kind === "network") return statusMessage(kind, null);
     return "The array data could not be read";
   }
-  return statusMessage("explore", null);
+  return statusMessage(kind, null);
 }
 
 function initialColour(summary: ExploreSummary): Colour | null {
@@ -77,11 +84,13 @@ export function useExplore(path: string | null): ExploreApi {
   const [colour, setColourState] = useState<Colour | null>(null);
   const [map, setMap] = useState<Loaded<MapArray>>(IDLE);
   const [section, setSection] = useState<Loaded<SectionArray>>(IDLE);
+  const [sounding, setSounding] = useState<Loaded<SoundingData>>(IDLE);
 
   useEffect(() => {
     setColourState(null);
     setMap(IDLE);
     setSection(IDLE);
+    setSounding(IDLE);
     if (path === null) {
       setSummary(IDLE);
       return;
@@ -159,6 +168,35 @@ export function useExplore(path: string | null): ExploreApi {
     return () => controller.abort();
   }, [path, summaryData, hasModels, line, model, stat]);
 
+  const focus = selection.focus;
+  const soundingModel = model ?? 1;
+  const exploring = summaryData !== null && summaryData.has_geometry;
+
+  useEffect(() => {
+    if (path === null || !exploring || focus === null) {
+      setSounding(IDLE);
+      return;
+    }
+    const controller = new AbortController();
+    setSounding((s) => ({ status: "loading", data: s.data, error: null }));
+    const timer = setTimeout(() => {
+      fetchSounding(path, { index: focus, nr: SOUNDING_REALIZATIONS, model: soundingModel }, controller.signal).then(
+        (data) => {
+          if (!controller.signal.aborted) setSounding({ status: "ok", data, error: null });
+        },
+        (error: unknown) => {
+          if (!isAbort(error) && !controller.signal.aborted) {
+            setSounding((s) => ({ status: "error", data: s.data, error: exploreText(error, "sounding") }));
+          }
+        },
+      );
+    }, SOUNDING_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [path, exploring, focus, soundingModel]);
+
   const available =
     summaryData !== null && summaryData.has_geometry && (summaryData.models.length > 0 || summaryData.scalars.length > 0);
 
@@ -168,8 +206,9 @@ export function useExplore(path: string | null): ExploreApi {
     setColour: (patch) => setColourState((c) => (c === null ? c : { ...c, ...patch })),
     map,
     section,
+    sounding,
     line,
-    focus: selection.focus,
+    focus,
     available,
   };
 }

@@ -10,6 +10,8 @@ export interface VizTokens {
   surface: string;
   surfaceRaised: string;
   accent: string;
+  /** The data/model series colour of the sounding view: legible on both themes (the accent is not on dark). */
+  series: string;
   font: string;
   fontSizePx: number;
 }
@@ -28,6 +30,7 @@ export function readTokens(): VizTokens {
     surface: get("--color-surface", "Canvas"),
     surfaceRaised: get("--color-surface-raised", "Canvas"),
     accent: get("--color-accent", "Highlight"),
+    series: get("--color-kind-data", "Highlight"),
     font: get("--font-sans", "sans-serif"),
     fontSizePx: Number.isFinite(size) && size > 0 ? size : 12,
   };

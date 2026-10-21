@@ -42,8 +42,15 @@ describe("statusMessage (R67)", () => {
     expect(statusMessage("explore", null)).toBe("Backend unavailable");
   });
 
+  it("maps the statuses of the sounding route", () => {
+    expect(statusMessage("sounding", 409)).toBe("This sounding is not available (no such sounding, or the arrays are missing)");
+    expect(statusMessage("sounding", 422)).toBe("Invalid request");
+    expect(statusMessage("sounding", 503)).toBe("The INTEGRATE library is not available");
+    expect(statusMessage("sounding", null)).toBe("Backend unavailable");
+  });
+
   it("maps a network failure to Backend unavailable", () => {
-    for (const kind of ["open", "project", "scan", "h5", "figure", "explore", "close"] as const) {
+    for (const kind of ["open", "project", "scan", "h5", "figure", "explore", "sounding", "close"] as const) {
       expect(statusMessage(kind, null)).toBe("Backend unavailable");
     }
   });

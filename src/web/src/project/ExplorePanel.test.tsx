@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clear, getSelection, setFocus } from "../viz";
+import { arrayResponse, soundingParts } from "../viz/testUtils";
 import ProjectView from "./ProjectView";
 import {
   type Deferred,
@@ -27,6 +28,21 @@ vi.mock("../viz", async (importOriginal) => {
     ),
     SectionView: ({ section }: { section: { meta: { label: string; line: number } } }) => (
       <div role="img" aria-label={`section: ${section.meta.label}`}>{`section line ${section.meta.line}`}</div>
+    ),
+    SoundingView: ({
+      data,
+      loading,
+      error,
+      title,
+    }: {
+      data: { meta: { index: number } } | null;
+      loading?: boolean;
+      error?: string | null;
+      title?: string;
+    }) => (
+      <div role="group" aria-label={title} aria-busy={loading ? "true" : "false"}>
+        {`sounding view: ${data === null ? "no data" : `data of #${data.meta.index}`}${loading ? " (updating)" : ""}${error ? ` error: ${error}` : ""}`}
+      </div>
     ),
     Colorbar: ({ meta }: { meta: { label: string } }) => <div>{`colourbar ${meta.label}`}</div>,
   };
@@ -105,6 +121,25 @@ const exploreSummary = {
   ],
 };
 
+function soundingResponse(index: number, withData = true): Response {
+  const { meta, body } = soundingParts({
+    dObs: withData ? [1, 2, 3] : null,
+    dStd: withData ? [0.1, 0.1, 0.1] : null,
+    dPred: [
+      [1, 2, 3],
+      [1.1, 2.1, 3.1],
+    ],
+    models: [
+      [1, 2, 3, 4],
+      [2, 3, 4, 5],
+    ],
+    median: [1, 2, 3, 4],
+    std: [0.1, 0.1, 0.1, 0.1],
+    z: [0, 5, 10, 15],
+  });
+  return arrayResponse({ ...meta, index }, body);
+}
+
 const files = [
   h5file({ name: "post.h5", file_type: "POST" }),
   h5file({ name: "other.h5", file_type: "POST" }),
@@ -121,6 +156,7 @@ function open(overrides: Record<string, Handler> = {}) {
       mapResponse(c.query.get("scalar") ?? `${c.query.get("stat")} L${c.query.get("layer")} M${c.query.get("model")}`),
     "GET /api/project/explore/section": (c) =>
       sectionResponse(`${c.query.get("stat")} M${c.query.get("model")}`, Number(c.query.get("line"))),
+    "GET /api/project/explore/sounding": (c) => soundingResponse(Number(c.query.get("index"))),
     "GET /api/project/figure": () => pngResponse("call"),
     ...overrides,
   });
@@ -357,6 +393,139 @@ describe("ExplorePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close project" }));
     await screen.findByRole("textbox", { name: /folder path/i });
     expect(getSelection()).toEqual({ line: null, focus: null });
+  });
+
+  describe("sounding block", () => {
+    async function openFocused() {
+      const backend = open();
+      render(<ProjectView />);
+      await select();
+      await screen.findByRole("img", { name: "map: Median L10 M1" });
+      return backend;
+    }
+
+    it("explains what to do when nothing is focused and fetches nothing", async () => {
+      const { calls } = await openFocused();
+      expect(screen.getByText("Click a dot on the map or a sounding in the section to see its data and models.")).toBeTruthy();
+      expect(urls(calls, "sounding")).toEqual([]);
+    });
+
+    it("fetches the focus sounding (index, nr 100, current model) and shows its view", async () => {
+      const { calls } = await openFocused();
+      act(() => setFocus(3, 200));
+      expect(await screen.findByRole("group", { name: "Sounding #3" })).toBeTruthy();
+      await screen.findByText("sounding view: data of #3");
+      expect(urls(calls, "sounding")).toEqual(["path=post.h5&index=3&nr=100&model=1"]);
+    });
+
+    it("steps quickly through soundings with one request for the one the user stops on", async () => {
+      const { calls } = await openFocused();
+      act(() => {
+        setFocus(1, 100);
+        setFocus(2, 100);
+        setFocus(4, 200);
+      });
+      await screen.findByText("sounding view: data of #4");
+      expect(urls(calls, "sounding")).toEqual(["path=post.h5&index=4&nr=100&model=1"]);
+    });
+
+    it("keeps the previous sounding visible, marked as updating, until the next arrives", async () => {
+      const slow: Deferred<Response> = deferred();
+      const { calls } = open({
+        "GET /api/project/explore/sounding": (c) =>
+          c.query.get("index") === "2" ? slow.promise : soundingResponse(Number(c.query.get("index"))),
+      });
+      render(<ProjectView />);
+      await select();
+      await screen.findByRole("img", { name: "map: Median L10 M1" });
+      act(() => setFocus(1, 100));
+      await screen.findByText("sounding view: data of #1");
+
+      act(() => setFocus(2, 100));
+      expect(await screen.findByText("sounding view: data of #1 (updating)")).toBeTruthy();
+      await waitFor(() => expect(urls(calls, "sounding")).toHaveLength(2));
+      slow.resolve(soundingResponse(2));
+      await screen.findByText("sounding view: data of #2");
+    });
+
+    it("drops a late sounding for a focus the user already left", async () => {
+      const slow: Deferred<Response> = deferred();
+      const { calls } = open({
+        "GET /api/project/explore/sounding": (c) =>
+          c.query.get("index") === "1" ? slow.promise : soundingResponse(Number(c.query.get("index"))),
+      });
+      render(<ProjectView />);
+      await select();
+      await screen.findByRole("img", { name: "map: Median L10 M1" });
+      act(() => setFocus(1, 100));
+      await waitFor(() => expect(urls(calls, "sounding")).toHaveLength(1)); // the debounce passed, the slow request runs
+      act(() => setFocus(2, 100));
+      await screen.findByText("sounding view: data of #2");
+
+      await act(async () => {
+        slow.resolve(soundingResponse(1));
+        await slow.promise;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(screen.queryByText(/data of #1/)).toBeNull();
+      expect(screen.getByText("sounding view: data of #2")).toBeTruthy();
+    });
+
+    it.each([
+      [409, "This sounding is not available (no such sounding, or the arrays are missing)"],
+      [422, "Invalid request"],
+      [503, "The INTEGRATE library is not available"],
+    ])("maps sounding status %i to constant text without server text", async (status, text) => {
+      open({ "GET /api/project/explore/sounding": () => errorResponse(status) });
+      const { container } = render(<ProjectView />);
+      await select();
+      await screen.findByRole("img", { name: "map: Median L10 M1" });
+      act(() => setFocus(1, 100));
+      expect(await screen.findByText(`sounding view: no data error: ${text}`)).toBeTruthy();
+      expect(container.innerHTML).not.toContain("server text");
+    });
+
+    it("maps a network failure", async () => {
+      open({
+        "GET /api/project/explore/sounding": () => {
+          throw new TypeError("connection refused");
+        },
+      });
+      render(<ProjectView />);
+      await select();
+      await screen.findByRole("img", { name: "map: Median L10 M1" });
+      act(() => setFocus(1, 100));
+      expect(await screen.findByText("sounding view: no data error: Backend unavailable")).toBeTruthy();
+    });
+
+    it("says when the DATA file named in the posterior was not found", async () => {
+      open({ "GET /api/project/explore/sounding": (c) => soundingResponse(Number(c.query.get("index")), false) });
+      render(<ProjectView />);
+      await select();
+      await screen.findByRole("img", { name: "map: Median L10 M1" });
+      act(() => setFocus(1, 100));
+      expect(
+        await screen.findByText(
+          "The DATA file named in this posterior was not found in the project: observed and predicted data are not shown.",
+        ),
+      ).toBeTruthy();
+    });
+
+    it("fetches again with the other model when the model changes", async () => {
+      const { calls } = await openFocused();
+      act(() => setFocus(3, 200));
+      await screen.findByText("sounding view: data of #3");
+      fireEvent.change(screen.getByRole("combobox", { name: "Model" }), { target: { value: "2" } });
+      await waitFor(() => expect(urls(calls, "sounding")).toContain("path=post.h5&index=3&nr=100&model=2"));
+    });
+
+    it("goes back to the hint when the selection is cleared", async () => {
+      await openFocused();
+      act(() => setFocus(3, 200));
+      await screen.findByText("sounding view: data of #3");
+      act(() => clear());
+      expect(await screen.findByText(/Click a dot on the map or a sounding in the section/)).toBeTruthy();
+    });
   });
 });
 
