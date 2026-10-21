@@ -85,6 +85,21 @@ and the minimum, median, maximum and mean of the coloured quantity, and draws a 
 them (the bins are in a table; a discrete model shows soundings per class). "Select by value range" selects every sounding whose
 value lies in a range. The section marks the soundings of its line that are in the region. The region stays while you change
 the depth layer or the statistic, and is dropped when you open another file. Not in this slice: QC and a draggable layout.
+
+**Decision.** A POSTERIOR file has two tabs, Explore and Decision. In Decision you ask a geological question: for example "the
+probability that Till is more than 5 m thick between 0 and 40 m" (one to three conditions combined with AND; for a discrete model you
+tick classes by name, for a continuous model you give a value comparison and a threshold; thickness is cumulative or the first
+continuous occurrence, with a depth window and an optional "not"). The question is written out in words above the Run button. The
+UI first asks the server for a cost estimate and starts by itself when the upper bound is within 10 s, else you confirm with "Run
+anyway". The run is a job with a progress bar ("N of M soundings") and a Cancel button; the result is a probability map. Click a
+sounding on it, choose a cut-off (and an optional maximum area) and "Find the coherent area" grows a connected region of high
+probability around the seed (drawn as an outline), or use your own lasso or box region. "Run volume" gives the volume of the target
+material in the region as the 5th, 50th and 95th percentile of the posterior realizations, with the mean thickness. "Save to
+comparison" keeps the answer in a table of this session (in this browser tab only, nothing is written into your project or on the
+server) and every record can be exported as JSON or Markdown with the question, the numbers, the exact library calls and the
+file names (no folder paths). Everything is computed by the INTEGRATE library in worker processes; if the server was started with
+`--allow-network` on a non-loopback address, jobs are switched off and the tab says so. Not in this slice: questions in natural
+language, hypothesis probabilities, saving results into the project, comparing several regions on one map.
 This is all the UI does so far: no editing, no plot options, no jobs. No Node.js is needed to use it, only to
 build it from a source checkout.
 

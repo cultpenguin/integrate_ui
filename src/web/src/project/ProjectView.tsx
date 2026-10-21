@@ -1,10 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import DecisionPanel from "./decision/DecisionPanel";
+import { useRecords } from "./decision/useDecision";
 import ExplorePanel from "./ExplorePanel";
 import H5Browser from "./H5Browser";
 import FigureOptions from "./FigureOptions";
 import FigureSection from "./FigureSection";
 import H5Inspector from "./H5Inspector";
 import OpenProjectForm from "./OpenProjectForm";
+import PostTabs from "./PostTabs";
 import { safeText } from "./format";
 import { useExplore } from "./useExplore";
 import { useFigure } from "./useFigure";
@@ -15,6 +18,13 @@ export default function ProjectView() {
   const fileType = p.scan?.files.find((f) => f.path === p.selectedFile)?.file_type;
   const isPost = fileType === "POST";
   const explore = useExplore(isPost ? p.selectedFile : null);
+  // The saved decisions of this session live here (browser memory only); closing the project drops them.
+  const decisionRecords = useRecords();
+  const clearRecords = decisionRecords.clearAll;
+  const hasProject = p.project !== null;
+  useEffect(() => {
+    if (!hasProject) clearRecords();
+  }, [hasProject, clearRecords]);
   // The library figure of a POST file is the Tier-1 reference below the Explore panel: it is rendered
   // (seconds, a worker process) only when the user opens it, or when there is nothing to explore.
   const [figureOpened, setFigureOpened] = useState<string | null>(null);
@@ -37,7 +47,11 @@ export default function ProjectView() {
   const plainFigure = <FigureSection figure={figure} fileName={fileName} options={options} />;
   const figureSection = isPost ? (
     <>
-      <ExplorePanel explore={explore} />
+      <PostTabs
+        path={p.selectedFile ?? ""}
+        explore={<ExplorePanel explore={explore} />}
+        decision={<DecisionPanel key={p.selectedFile ?? ""} path={p.selectedFile ?? ""} summary={explore.summary.data} recordsApi={decisionRecords} />}
+      />
       <details
         className="figure-reference"
         open={figureOpen}

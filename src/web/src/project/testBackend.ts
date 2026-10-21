@@ -51,6 +51,18 @@ export function pngResponse(call: string | null = FIGURE_CALL): Response {
   return new Response(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), { status: 200, headers });
 }
 
+/** Routes written as `GET /api/jobs/:id` match one path segment. */
+function patternHandler(routes: Record<string, Handler>, method: string, pathname: string): Handler | undefined {
+  for (const [key, handler] of Object.entries(routes)) {
+    if (!key.includes(":")) continue;
+    const [m, pattern] = key.split(" ");
+    if (m !== method || pattern === undefined) continue;
+    const re = new RegExp("^" + pattern.replace(/:[a-z_]+/g, "[^/]+") + "$");
+    if (re.test(pathname)) return handler;
+  }
+  return undefined;
+}
+
 export function stubBackend(overrides: Record<string, Handler>) {
   // Tests that do not look at the figure get a successful one.
   const routes: Record<string, Handler> = { "GET /api/project/figure": () => pngResponse(), ...overrides };
@@ -72,7 +84,7 @@ export function stubBackend(overrides: Record<string, Handler>) {
     if (request.method !== "GET" && !(request.headers.get("content-type") ?? "").startsWith("application/json")) {
       return json({ detail: "JSON only" }, 415);
     }
-    const handler = routes[`${request.method} ${url.pathname}`];
+    const handler = routes[`${request.method} ${url.pathname}`] ?? patternHandler(routes, request.method, url.pathname);
     return handler ? handler(call) : json({ detail: "no route in test" }, 500);
   });
   vi.stubGlobal("fetch", fetchMock);

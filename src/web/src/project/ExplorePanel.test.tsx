@@ -734,6 +734,25 @@ describe("ExplorePanel", () => {
       expect(getSelection().region).toBeUndefined();
     });
   });
+
+
+  describe("tabs", () => {
+    it("shows Explore and Decision tabs above the library figure for a POST file, Explore first, and no tabs for others", async () => {
+      open();
+      render(<ProjectView />);
+      await select();
+      const tabs = await screen.findByRole("tablist", { name: "View of this posterior" });
+      expect(screen.getByRole("tab", { name: "Explore" }).getAttribute("aria-selected")).toBe("true");
+      const figure = screen.getByText("Library figure (Tier 1 reference)").closest("details") as HTMLDetailsElement;
+      expect(tabs.compareDocumentPosition(figure) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("tab", { name: "Decision" }));
+      expect(await screen.findByRole("region", { name: "Decision" })).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "prior.h5" }));
+      await waitFor(() => expect(screen.queryByRole("tablist", { name: "View of this posterior" })).toBeNull());
+    });
+  });
 });
 
 function cleanup2() {

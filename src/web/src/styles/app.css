@@ -562,3 +562,163 @@ input:focus-visible {
   flex-basis: 100%;
   margin: 0;
 }
+
+/* Tabs of a POSTERIOR file */
+
+.tablist {
+  display: flex;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.tab {
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tab[aria-selected="true"] {
+  border-color: var(--color-border);
+  background: var(--color-surface-raised);
+  font-weight: 700;
+}
+
+.tabpanel {
+  display: grid;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+}
+
+.tabpanel[hidden] {
+  display: none;
+}
+
+/* Decision */
+
+.decision,
+.decision-step {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.decision-step {
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+}
+
+.question-form {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.constraint,
+.constraint-classes,
+.region-mode,
+.region-seed {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.constraint legend,
+.constraint-classes legend,
+.region-mode legend,
+.region-seed legend {
+  padding: 0 var(--space-1);
+  font-weight: 600;
+}
+
+.class-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.field-error {
+  color: var(--color-danger);
+  font-size: var(--size-text-sm);
+}
+
+.question-sentence {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.job-progress {
+  flex: 1 1 12rem;
+  min-width: 8rem;
+  accent-color: var(--color-accent);
+}
+
+.decision-summary {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.region-controls {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.comparison-table td,
+.comparison-table th {
+  vertical-align: top;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.decision textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.decision input[type="text"] {
+  width: 7rem;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font: inherit;
+}

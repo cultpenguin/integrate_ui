@@ -1,0 +1,223 @@
+// One job of the decision view (query, region or volume) as a small state machine:
+//   idle -> estimating -> (confirm) -> starting -> active -> done | failed | expired
+// The cost estimate comes first (AGENT.md rule 9): a run whose upper bound is within AUTO_SECONDS starts
+// by itself, a longer one waits for "Run anyway". Polling is every POLL_MS with a stale guard; a job
+// that is cancelled, replaced or left behind is deleted (best effort, with the JSON content type the
+// server demands on every mutating request).
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "../../api/client";
+import type { components } from "../../api/generated/schema";
+import { JOBS_DISABLED, JOB_FAILURE, RESULT_EXPIRED, statusMessage } from "../errors";
+
+export type JobStatus = components["schemas"]["JobStatus"];
+export type JobEstimate = components["schemas"]["JobEstimate"];
+export type JobBody =
+  | components["schemas"]["QueryJobRequest"]
+  | components["schemas"]["RegionJobRequest"]
+  | components["schemas"]["VolumeJobRequest"];
+
+export const POLL_MS = 500;
+/** The polling interval in use (tests shorten it). */
+export const pollConfig = { ms: POLL_MS };
+/** Jobs whose estimated upper bound is at most this many seconds start without asking. */
+export const AUTO_SECONDS = 10;
+
+export type SlotPhase = "idle" | "estimating" | "confirm" | "starting" | "active" | "done" | "failed" | "refused" | "expired";
+
+export interface SlotState {
+  phase: SlotPhase;
+  estimate: JobEstimate | null;
+  status: JobStatus | null;
+  /** A constant text for `failed`, `refused` and `expired`. */
+  message: string | null;
+  /** The server answered 404 to the estimate: jobs are switched off. */
+  disabled: boolean;
+}
+
+const IDLE: SlotState = { phase: "idle", estimate: null, status: null, message: null, disabled: false };
+
+export interface JobSlot extends SlotState {
+  /** Estimate the cost, then start (or ask first). */
+  begin: (body: JobBody) => void;
+  /** Start the job that waits for confirmation ("Run anyway"). */
+  confirm: () => void;
+  cancel: () => void;
+  /** Back to idle; a job that exists is deleted. */
+  reset: () => void;
+}
+
+const TERMINAL = new Set(["done", "failed", "cancelled"]);
+
+async function deleteJob(id: string, twice: boolean): Promise<void> {
+  const call = async (): Promise<void> => {
+    try {
+      await api.DELETE("/api/jobs/{job_id}", { params: { path: { job_id: id } }, headers: { "Content-Type": "application/json" } });
+    } catch {
+      // Best effort: the server also removes jobs when the project closes.
+    }
+  };
+  await call();
+  // The first DELETE of a running job cancels it; the second one removes it and its files.
+  if (twice) await call();
+}
+
+export function useJobSlot(): JobSlot & { jobId: string | null; dispose: () => void } {
+  const [state, setState] = useState<SlotState>(IDLE);
+  const alive = useRef(true);
+  const generation = useRef(0);
+  const bodyRef = useRef<JobBody | null>(null);
+  const jobRef = useRef<{ id: string; terminal: boolean } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const stopPolling = useCallback(() => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+  }, []);
+
+  const set = useCallback((g: number, patch: Partial<SlotState>) => {
+    if (alive.current && generation.current === g) setState((s) => ({ ...s, ...patch }));
+  }, []);
+
+  // Only a job that is still queued or running is deleted (that cancels it): a finished one is cheap, the
+  // server keeps at most eight and removes them all when the project closes.
+  const removeJob = useCallback(() => {
+    const job = jobRef.current;
+    jobRef.current = null;
+    if (job !== null && !job.terminal) void deleteJob(job.id, true);
+  }, []);
+
+  const poll = useCallback(
+    (id: string, g: number) => {
+      void (async () => {
+        let status: JobStatus | undefined;
+        let failure: number | null = null;
+        try {
+          const r = await api.GET("/api/jobs/{job_id}", { params: { path: { job_id: id } } });
+          if (r.response.ok && r.data !== undefined) status = r.data;
+          else failure = r.response.ok ? null : r.response.status;
+        } catch {
+          failure = null;
+        }
+        if (!alive.current || generation.current !== g) return;
+        if (status === undefined) {
+          stopPolling();
+          jobRef.current = null;
+          if (failure === 404) set(g, { phase: "expired", message: RESULT_EXPIRED });
+          else set(g, { phase: "failed", message: statusMessage("job", failure) });
+          return;
+        }
+        if (jobRef.current !== null) jobRef.current.terminal = TERMINAL.has(status.state);
+        if (status.state === "done") {
+          set(g, { phase: "done", status, message: null });
+        } else if (status.state === "failed" || status.state === "cancelled") {
+          const code = status.error_code ?? "library_error";
+          set(g, { phase: "failed", status, message: JOB_FAILURE[code] ?? JOB_FAILURE.library_error ?? "The run failed" });
+        } else {
+          set(g, { phase: "active", status });
+          timer.current = setTimeout(() => poll(id, g), pollConfig.ms);
+        }
+      })();
+    },
+    [set, stopPolling],
+  );
+
+  const start = useCallback(
+    (body: JobBody, g: number) => {
+      set(g, { phase: "starting", message: null });
+      void (async () => {
+        let status: JobStatus | undefined;
+        let failure: number | null = null;
+        try {
+          const r = await api.POST("/api/jobs", { body });
+          if (r.response.ok && r.data !== undefined) status = r.data;
+          else failure = r.response.ok ? null : r.response.status;
+        } catch {
+          failure = null;
+        }
+        if (!alive.current || generation.current !== g) {
+          // The user moved on while the request was in flight: do not leave the job behind.
+          if (status !== undefined) void deleteJob(status.id, true);
+          return;
+        }
+        if (status === undefined) {
+          if (failure === 404) set(g, { phase: "refused", disabled: true, message: JOBS_DISABLED });
+          else set(g, { phase: "refused", message: statusMessage("job", failure) });
+          return;
+        }
+        jobRef.current = { id: status.id, terminal: false };
+        set(g, { phase: "active", status });
+        poll(status.id, g);
+      })();
+    },
+    [poll, set],
+  );
+
+  const begin = useCallback(
+    (body: JobBody) => {
+      stopPolling();
+      removeJob();
+      generation.current += 1;
+      const g = generation.current;
+      bodyRef.current = body;
+      setState({ ...IDLE, phase: "estimating" });
+      void (async () => {
+        let estimate: JobEstimate | undefined;
+        let failure: number | null = null;
+        try {
+          const r = await api.POST("/api/jobs/estimate", { body });
+          if (r.response.ok && r.data !== undefined) estimate = r.data;
+          else failure = r.response.ok ? null : r.response.status;
+        } catch {
+          failure = null;
+        }
+        if (!alive.current || generation.current !== g) return;
+        if (estimate === undefined) {
+          if (failure === 404) set(g, { phase: "refused", disabled: true, message: JOBS_DISABLED });
+          else set(g, { phase: "refused", message: statusMessage("job", failure) });
+          return;
+        }
+        set(g, { estimate });
+        if (estimate.seconds_max <= AUTO_SECONDS) start(body, g);
+        else set(g, { phase: "confirm" });
+      })();
+    },
+    [removeJob, set, start, stopPolling],
+  );
+
+  const confirm = useCallback(() => {
+    const body = bodyRef.current;
+    if (body !== null) start(body, generation.current);
+  }, [start]);
+
+  const cancel = useCallback(() => {
+    const job = jobRef.current;
+    stopPolling();
+    generation.current += 1;
+    if (job !== null) {
+      jobRef.current = null;
+      void deleteJob(job.id, !job.terminal);
+    }
+    setState((s) => ({ ...s, phase: "failed", message: JOB_FAILURE.cancelled ?? "Cancelled" }));
+  }, [stopPolling]);
+
+  const reset = useCallback(() => {
+    stopPolling();
+    generation.current += 1;
+    removeJob();
+    setState(IDLE);
+  }, [removeJob, stopPolling]);
+
+  const dispose = useCallback(() => {
+    alive.current = false;
+    stopPolling();
+    generation.current += 1;
+    removeJob();
+  }, [removeJob, stopPolling]);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => dispose();
+  }, [dispose]);
+
+  return { ...state, begin, confirm, cancel, reset, dispose, jobId: state.status?.id ?? null };
+}

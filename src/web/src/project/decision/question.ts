@@ -1,0 +1,233 @@
+// The question of the decision view: the form model, its validation (mirroring the backend limits), the
+// plain-language sentence, and the request bodies. Types come from the generated schema only.
+import type { components } from "../../api/generated/schema";
+import type { ExploreSummary } from "../../viz";
+import { safeText } from "../format";
+
+export type QueryConstraint = components["schemas"]["QueryConstraint"];
+export type QuerySpec = components["schemas"]["QuerySpec"];
+export type QueryMetric = components["schemas"]["QueryMetric"];
+export type SummaryModel = ExploreSummary["models"][number];
+
+export const MAX_CONSTRAINTS = 3;
+export const MAX_CLASSES = 64;
+
+export type ThicknessMode = "cumulative" | "first_occurrence";
+export type ThicknessComparison = ">" | ">=" | "<" | "<=";
+
+/** One constraint as the user edits it: numbers are kept as text until they are validated. */
+export interface ConstraintForm {
+  model: number;
+  classIds: number[];
+  valueComparison: "<" | ">";
+  valueThreshold: string;
+  thicknessMode: ThicknessMode;
+  thicknessComparison: ThicknessComparison;
+  thicknessThreshold: string;
+  depthMin: string;
+  depthMax: string;
+  negate: boolean;
+}
+
+export interface QuestionForm {
+  constraints: ConstraintForm[];
+}
+
+export function blankConstraint(model: SummaryModel | undefined): ConstraintForm {
+  return {
+    model: model?.index ?? 1,
+    classIds: model !== undefined && model.is_discrete && model.class_ids[0] !== undefined ? [model.class_ids[0]] : [],
+    valueComparison: "<",
+    valueThreshold: "",
+    thicknessMode: "cumulative",
+    thicknessComparison: ">",
+    thicknessThreshold: "5",
+    depthMin: "0",
+    depthMax: "",
+    negate: false,
+  };
+}
+
+export function initialForm(models: readonly SummaryModel[]): QuestionForm {
+  return { constraints: [blankConstraint(models[0])] };
+}
+
+export const modelOf = (models: readonly SummaryModel[], index: number): SummaryModel | undefined =>
+  models.find((m) => m.index === index);
+
+export function modelLabel(model: SummaryModel | undefined, index: number): string {
+  if (model === undefined) return `M${index}`;
+  return model.name === null || model.name === "" ? `M${model.index}` : `M${model.index} ${safeText(model.name, 60)}`;
+}
+
+export function className(model: SummaryModel | undefined, id: number): string {
+  const i = model?.class_ids.indexOf(id) ?? -1;
+  const name = i >= 0 ? model?.class_names[i] : undefined;
+  return name === undefined || name === "" ? `class ${id}` : safeText(name, 60);
+}
+
+// ---- parsing ----------------------------------------------------------------------------------------
+
+function parseNumber(text: string): number | null {
+  const t = text.trim();
+  if (t === "") return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : Number.NaN;
+}
+
+export type FieldErrors = Partial<Record<"classes" | "valueThreshold" | "thicknessThreshold" | "depthMin" | "depthMax", string>>;
+
+/** Messages mirror the backend limits (thickness 0..1e5 m, depths 0..1e5 m with min <= max, value +-1e12). */
+export function validateConstraint(c: ConstraintForm, model: SummaryModel | undefined): FieldErrors {
+  const errors: FieldErrors = {};
+  if (model === undefined) {
+    errors.classes = "Choose a model of this file";
+    return errors;
+  }
+  if (model.is_discrete) {
+    if (c.classIds.length < 1) errors.classes = "Choose at least one class";
+    else if (c.classIds.length > MAX_CLASSES) errors.classes = `Choose at most ${MAX_CLASSES} classes`;
+  } else {
+    const v = parseNumber(c.valueThreshold);
+    if (v === null) errors.valueThreshold = "Enter a value";
+    else if (Number.isNaN(v)) errors.valueThreshold = "The value must be a number";
+    else if (Math.abs(v) > 1e12) errors.valueThreshold = "The value must be between -1e12 and 1e12";
+  }
+  const t = parseNumber(c.thicknessThreshold);
+  if (t === null) errors.thicknessThreshold = "Enter a thickness in metres";
+  else if (Number.isNaN(t)) errors.thicknessThreshold = "The thickness must be a number";
+  else if (t < 0 || t > 1e5) errors.thicknessThreshold = "The thickness must be between 0 and 100000 m";
+  const lo = parseNumber(c.depthMin);
+  const hi = parseNumber(c.depthMax);
+  if (lo !== null && (Number.isNaN(lo) || lo < 0 || lo > 1e5)) errors.depthMin = "The top depth must be between 0 and 100000 m";
+  if (hi !== null && (Number.isNaN(hi) || hi < 0 || hi > 1e5)) errors.depthMax = "The bottom depth must be between 0 and 100000 m";
+  if (errors.depthMin === undefined && errors.depthMax === undefined && lo !== null && hi !== null && lo > hi) {
+    errors.depthMax = "The bottom depth must not be above the top depth";
+  }
+  return errors;
+}
+
+export function validateForm(form: QuestionForm, models: readonly SummaryModel[]): FieldErrors[] {
+  return form.constraints.map((c) => validateConstraint(c, modelOf(models, c.model)));
+}
+
+export const isValid = (errors: readonly FieldErrors[]): boolean => errors.every((e) => Object.keys(e).length === 0);
+
+// ---- request bodies ---------------------------------------------------------------------------------
+
+function depthFields(c: ConstraintForm): { depth_min?: number; depth_max?: number } {
+  const lo = parseNumber(c.depthMin);
+  const hi = parseNumber(c.depthMax);
+  return { ...(lo === null ? {} : { depth_min: lo }), ...(hi === null ? {} : { depth_max: hi }) };
+}
+
+/** A valid constraint form as the typed request constraint. Call only after `validateConstraint` found no error. */
+export function toConstraint(c: ConstraintForm, model: SummaryModel | undefined): QueryConstraint {
+  const discrete = model?.is_discrete === true;
+  return {
+    im: c.model,
+    ...(discrete
+      ? { classes: [...c.classIds].sort((a, b) => a - b) }
+      : { value_comparison: c.valueComparison, value_threshold: parseNumber(c.valueThreshold) ?? 0 }),
+    thickness_mode: c.thicknessMode,
+    thickness_comparison: c.thicknessComparison,
+    thickness_threshold: parseNumber(c.thicknessThreshold) ?? 0,
+    ...depthFields(c),
+    negate: c.negate,
+  };
+}
+
+export function toQuery(form: QuestionForm, models: readonly SummaryModel[]): QuerySpec {
+  return { constraints: form.constraints.map((c) => toConstraint(c, modelOf(models, c.model))) };
+}
+
+/** The percentile metric of the volume job: the FIRST constraint without its comparison fields (R78). */
+export function toMetric(form: QuestionForm, models: readonly SummaryModel[]): QueryMetric | null {
+  const c = form.constraints[0];
+  if (c === undefined) return null;
+  const model = modelOf(models, c.model);
+  const discrete = model?.is_discrete === true;
+  return {
+    im: c.model,
+    ...(discrete
+      ? { classes: [...c.classIds].sort((a, b) => a - b) }
+      : { value_comparison: c.valueComparison, value_threshold: parseNumber(c.valueThreshold) ?? 0 }),
+    thickness_mode: c.thicknessMode,
+    ...depthFields(c),
+  };
+}
+
+// ---- sentences --------------------------------------------------------------------------------------
+
+const num = (text: string): string => String(Number(text.trim()));
+
+function what(c: ConstraintForm, model: SummaryModel | undefined): string {
+  if (model?.is_discrete === true) return c.classIds.map((id) => className(model, id)).join(" or ");
+  return `${modelLabel(model, c.model)} ${c.valueComparison} ${num(c.valueThreshold === "" ? "0" : c.valueThreshold)}`;
+}
+
+function depthText(c: ConstraintForm): string {
+  const lo = parseNumber(c.depthMin);
+  const hi = parseNumber(c.depthMax);
+  if (lo !== null && hi !== null) return ` between ${num(c.depthMin)} and ${num(c.depthMax)} m`;
+  if (hi !== null) return ` down to ${num(c.depthMax)} m`;
+  if (lo !== null) return ` from ${num(c.depthMin)} m`;
+  return "";
+}
+
+const modeText = (m: ThicknessMode): string => (m === "cumulative" ? "cumulative thickness" : "first-occurrence thickness");
+
+/** `Till cumulative thickness > 5 m between 0 and 40 m`, one per constraint, joined by AND. */
+export function constraintSentence(c: ConstraintForm, model: SummaryModel | undefined): string {
+  const t = parseNumber(c.thicknessThreshold);
+  const thickness = t === null || Number.isNaN(t) ? "?" : String(t);
+  const core = `${what(c, model)} ${modeText(c.thicknessMode)} ${c.thicknessComparison} ${thickness} m${depthText(c)}`;
+  return c.negate ? `not (${core})` : core;
+}
+
+export function questionSentence(form: QuestionForm, models: readonly SummaryModel[]): string {
+  const parts = form.constraints.map((c) => constraintSentence(c, modelOf(models, c.model)));
+  return `P(${parts.join(" AND ")})`;
+}
+
+/** What the volume is the volume of: the first constraint's material, without its comparison. */
+export function metricSentence(form: QuestionForm, models: readonly SummaryModel[]): string {
+  const c = form.constraints[0];
+  if (c === undefined) return "";
+  const model = modelOf(models, c.model);
+  const material = model?.is_discrete === true ? what(c, model) : `${modelLabel(model, c.model)} ${c.valueComparison} ${num(c.valueThreshold === "" ? "0" : c.valueThreshold)}`;
+  return `${material} (${modeText(c.thicknessMode)})${depthText(c)}`;
+}
+
+// ---- units ------------------------------------------------------------------------------------------
+
+function sig(v: number): string {
+  return String(Number(v.toPrecision(3)));
+}
+
+/** `850 m³`, `12.4 thousand m³`, `3.2 million m³`. */
+export function formatVolume(m3: number): string {
+  if (!Number.isFinite(m3)) return "-";
+  const a = Math.abs(m3);
+  if (a < 1e3) return `${sig(m3)} m³`;
+  if (a < 1e6) return `${sig(m3 / 1e3)} thousand m³`;
+  if (a < 1e9) return `${sig(m3 / 1e6)} million m³`;
+  return `${sig(m3 / 1e9)} billion m³`;
+}
+
+/** `850 m²`, `3.2 ha`, `1.4 km²`. */
+export function formatArea(m2: number): string {
+  if (!Number.isFinite(m2)) return "-";
+  if (m2 < 1e4) return `${sig(m2)} m²`;
+  if (m2 < 1e6) return `${sig(m2 / 1e4)} ha`;
+  return `${sig(m2 / 1e6)} km²`;
+}
+
+export type AreaUnit = "ha" | "km2";
+export const areaToM2 = (value: number, unit: AreaUnit): number => value * (unit === "ha" ? 1e4 : 1e6);
+
+export function formatSeconds(s: number): string {
+  if (s < 1) return "under a second";
+  if (s < 90) return `${Math.round(s)} s`;
+  return `${Math.round(s / 60)} min`;
+}

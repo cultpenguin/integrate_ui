@@ -1,7 +1,19 @@
 // Error text is chosen by the UI from the HTTP status (R67). The API bodies are constant and carry
 // nothing useful, so no response body and no exception text is ever shown.
 
-export type RequestKind = "open" | "project" | "scan" | "h5" | "figure" | "browse" | "explore" | "sounding" | "close";
+export const JOBS_DISABLED = "Jobs are disabled on this server";
+export const RESULT_EXPIRED = "This result expired: run the question again";
+
+/** Constant texts for a finished job that did not succeed (`JobStatus.error_code`). */
+export const JOB_FAILURE: Record<string, string> = {
+  library_error: "The library could not answer this question",
+  timed_out: "The run took too long and was stopped",
+  out_of_memory: "The run needed more memory than this machine allows",
+  cancelled: "The run was cancelled",
+  seed_not_usable: "That sounding cannot be used as a seed (edge of the survey): choose another",
+};
+
+export type RequestKind = "open" | "project" | "scan" | "h5" | "figure" | "browse" | "explore" | "sounding" | "job" | "decision" | "close";
 
 /** `status` is the HTTP status, or `null` when no response arrived (network failure). */
 export function statusMessage(kind: RequestKind, status: number | null): string {
@@ -12,17 +24,23 @@ export function statusMessage(kind: RequestKind, status: number | null): string 
     case 403:
       return "Permission denied";
     case 404:
+      if (kind === "job") return JOBS_DISABLED;
+      if (kind === "decision") return RESULT_EXPIRED;
       return kind === "project" || kind === "scan" ? "No project is open" : "Not found";
     case 409:
       if (kind === "h5") return "The file cannot be read as HDF5";
       if (kind === "figure") return "The figure could not be rendered (missing or incompatible files)";
       if (kind === "explore") return "This file has no posterior statistics (or the needed arrays)";
+      if (kind === "job") return "This question cannot be run on this file (the posterior or the PRIOR lacks what it needs, the prior model is too large for a query on this machine, or the files changed)";
+      if (kind === "decision") return "The results are not finished or do not belong together";
       if (kind === "sounding") return "This sounding is not available (no such sounding, or the arrays are missing)";
       return `Unexpected response (HTTP ${status})`;
     case 415:
       return kind === "figure" ? "No figure for this file type" : "Not an HDF5 file";
     case 422:
-      return "Invalid request";
+      return kind === "job" ? "The question is not valid" : "Invalid request";
+    case 429:
+      return "Too many jobs are running or kept: wait for one to finish or cancel one";
     case 500:
       return "The backend reported an error";
     case 504:
