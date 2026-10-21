@@ -67,7 +67,11 @@ export interface paths {
         };
         /**
          * Project Figure
-         * @description The library's figure of an HDF5 file: PRIOR `plot_prior_stats`, DATA `plot_data`, POST `plot_post_stats`.
+         * @description The library's figure of an HDF5 file: PRIOR `plot_prior_stats`, DATA `plot_data`, POST `plot_T_EV`.
+         *
+         *     Optional `model` (PRIOR) or `data_key` (DATA) choose what the library plots; without them it plots its
+         *     default (PRIOR: every model, only the first figure is returned; DATA: every `/D{i}`, first figure). A malformed
+         *     value is a constant `422`; a valid one that does not apply to the file type or does not exist is `409`.
          *
          *     Drawn by the library in a worker process (never in the server), as a PNG of at most 20 MB, and cached for
          *     re-selection. Only the first figure of the call is returned. `X-Library-Call` names the call. The library
@@ -414,6 +418,10 @@ export interface operations {
             query: {
                 /** @description An HDF5 file of the project, relative to its root. */
                 path: string;
+                /** @description PRIOR only: the model `/M{model}` to plot (the library's 1-based `im`). */
+                model?: number | null;
+                /** @description DATA only: the data group `/D{i}` to plot (the library's `Dkey`), e.g. `D2`. */
+                data_key?: string | null;
             };
             header?: never;
             path?: never;

@@ -169,7 +169,9 @@ class Fake:
         self.mode = "ok"
         monkeypatch.setattr(render, "worker_argv", self.argv)
 
-    def argv(self, kind: str, file: Path, out: Path, root: Path) -> list[str]:
+    def argv(
+        self, kind: str, file: Path, out: Path, root: Path, selector: str | None = None
+    ) -> list[str]:
         return [
             sys.executable,
             str(self.script),
@@ -179,6 +181,7 @@ class Fake:
             str(file),
             str(out),
             str(root),
+            *([selector] if selector else []),
         ]
 
     @property
@@ -194,6 +197,10 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fake:
 
 def figure(client: TestClient, path: str) -> httpx.Response:
     return client.get(URL, params={"path": path})
+
+
+def figure_with(client: TestClient, path: str, **selectors: object) -> httpx.Response:
+    return client.get(URL, params={"path": path, **selectors})
 
 
 def png_size(data: bytes) -> tuple[int, int]:
@@ -527,3 +534,134 @@ def test_the_library_is_given_a_bare_name_not_the_path(
     assert given == ["secret_folder_name.h5"]
     width, height = png_size(out.read_bytes())
     assert max(width, height) <= render_worker.MAX_PIXELS + 50  # tight bbox padding
+
+
+# -- selectors: model (PRIOR) and data_key (DATA) ------------------------------------------------------
+
+
+def test_a_selector_reaches_the_worker_as_one_argv_value_and_the_header(
+    opened: TestClient, fake: Fake
+):
+    fake.mode = "record"
+    response = figure_with(opened, "prior.h5", model=2)
+    assert response.status_code == 200
+    recorded = json.loads(Path(f"{fake.record}.json").read_text())
+    assert (
+        recorded["argv"][-1] == "im=2" and len(recorded["argv"]) == 7
+    )  # mode record kind file out root sel
+    assert "im=2, hardcopy=False" in response.headers["x-library-call"]
+    response = figure_with(opened, "data.h5", data_key="D2")
+    assert (
+        "plot_data(f_data_h5=<file>, Dkey=D2, hardcopy=False)" in response.headers["x-library-call"]
+    )
+    assert (
+        figure(opened, "prior.h5").headers["x-library-call"] == CALLS["PRIOR"]
+    )  # no selector, no argv value
+
+
+def test_the_cache_tells_selectors_apart(opened: TestClient, fake: Fake):
+    figure_with(opened, "prior.h5", model=1)
+    figure_with(opened, "prior.h5", model=2)
+    figure(opened, "prior.h5")
+    assert fake.starts == 3
+    figure_with(opened, "prior.h5", model=2)
+    figure(opened, "prior.h5")
+    assert fake.starts == 3
+
+
+@pytest.mark.parametrize(
+    ("file", "selectors"),
+    [
+        ("data.h5", {"model": 1}),
+        ("post.h5", {"model": 1}),
+        ("post.h5", {"data_key": "D1"}),
+        ("prior.h5", {"data_key": "D1"}),
+        ("prior.h5", {"model": 1, "data_key": "D1"}),
+    ],
+)
+def test_a_selector_the_type_lacks_is_409_and_starts_nothing(
+    opened: TestClient, fake: Fake, file: str, selectors: dict[str, object]
+):
+    response = figure_with(opened, file, **selectors)
+    assert response.status_code == 409
+    assert response.json() == {"detail": "figure could not be rendered"}
+    assert fake.starts == 0
+
+
+@pytest.mark.parametrize(
+    "selectors",
+    [
+        {"model": 0},
+        {"model": 100},
+        {"model": -1},
+        {"model": "a"},
+        {"model": ""},
+        {"model": "1;rm"},
+        {"model": "9" * 400},
+        {"data_key": "x"},
+        {"data_key": "D"},
+        {"data_key": "D1234"},
+        {"data_key": "../D1"},
+        {"data_key": "D1;rm"},
+        {"data_key": "d1"},
+        {"data_key": "D1\n"},
+        {"data_key": "D" + "1" * 500},
+    ],
+)
+def test_malformed_selectors_are_the_constant_422(
+    opened: TestClient, fake: Fake, selectors: dict[str, object]
+):
+    response = figure_with(opened, "prior.h5", **selectors)
+    assert response.status_code == 422
+    assert response.json() == {"detail": "invalid request"}
+    assert fake.starts == 0
+
+
+@needs_examples
+def test_real_prior_models_differ_and_the_header_names_the_model(
+    real_project: tuple[TestClient, Path],
+):
+    client, root = real_project
+    shutil.copy(EXAMPLE_PRIOR, root / "prior.h5")
+    before = snapshot(root, [root / "prior.h5"])
+    images = {}
+    for model in (1, 2, 3):
+        response = figure_with(client, "prior.h5", model=model)
+        assert response.status_code == 200, response.text
+        assert response.headers["x-library-call"] == CALLS["PRIOR"].replace(
+            "hardcopy=False", f"im={model}, hardcopy=False"
+        )
+        images[model] = response.content
+    assert len({images[1], images[2], images[3]}) == 3
+    scratch = os.environ.get("INTEGRATE_UI_KEEP_FIGURES")
+    if scratch:
+        for model, data in images.items():
+            Path(scratch, f"model{model}.png").write_bytes(data)
+    missing = figure_with(client, "prior.h5", model=4)
+    assert missing.status_code == 409 and missing.json() == {
+        "detail": "figure could not be rendered"
+    }
+    assert str(root) not in missing.text
+    assert snapshot(root, [root / "prior.h5"]) == before
+
+
+@needs_examples
+def test_real_data_key_selects_a_group_or_is_409_when_missing(
+    real_project: tuple[TestClient, Path],
+):
+    client, root = real_project
+    shutil.copy(EXAMPLE_DATA, root / "data.h5")  # the example has only /D1
+    before = snapshot(root, [root / "data.h5"])
+    default = figure(client, "data.h5")
+    chosen = figure_with(client, "data.h5", data_key="D1")
+    assert chosen.status_code == 200, chosen.text
+    assert chosen.headers["x-library-call"] == CALLS["DATA"].replace(
+        "hardcopy=False", "Dkey=D1, hardcopy=False"
+    )
+    assert chosen.content == default.content  # D1 is the only group, so the default draws the same
+    missing = figure_with(client, "data.h5", data_key="D2")
+    assert missing.status_code == 409 and missing.json() == {
+        "detail": "figure could not be rendered"
+    }
+    assert str(root) not in missing.text
+    assert snapshot(root, [root / "data.h5"]) == before

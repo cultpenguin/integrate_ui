@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from integrate_ui.adapter.library import sanitize_error_text
-from integrate_ui.adapter.render_worker import CALLS, KINDS, WORK_DEPTH
+from integrate_ui.adapter.render_worker import KINDS, SELECTORS, WORK_DEPTH, call_text
 
 logger = logging.getLogger("integrate_ui.adapter")
 
@@ -56,7 +56,9 @@ class Figure:
     call: str
 
 
-def worker_argv(kind: str, file: Path, out: Path, root: Path) -> list[str]:
+def worker_argv(
+    kind: str, file: Path, out: Path, root: Path, selector: str | None = None
+) -> list[str]:
     """The worker command line (a module-level function so tests can substitute a fake worker)."""
     return [
         sys.executable,
@@ -66,6 +68,7 @@ def worker_argv(kind: str, file: Path, out: Path, root: Path) -> list[str]:
         str(file),
         str(out),
         str(root),
+        *([selector] if selector else []),
     ]
 
 
@@ -95,11 +98,23 @@ def _log_last_line(log: Path) -> None:
         logger.warning("figure worker output (last line): %s", sanitize_error_text(tail[-1]))
 
 
+def _selector(kind: str, model: int | None, data_key: str | None) -> str | None:
+    """The worker's selector argument from the validated query values; one the type lacks is a failure."""
+    chosen = [
+        (name, value) for name, value in (("PRIOR", model), ("DATA", data_key)) if value is not None
+    ]
+    if not chosen:
+        return None
+    if len(chosen) > 1 or chosen[0][0] != kind:
+        raise FigureFailed("figure could not be rendered")
+    return f"{SELECTORS[kind][0]}={chosen[0][1]}"
+
+
 class FigureRenderer:
     """Renders figures; holds the LRU cache and the concurrency limit (one instance per app)."""
 
     def __init__(self) -> None:
-        self._cache: OrderedDict[tuple[str, int, int, str], Figure] = OrderedDict()
+        self._cache: OrderedDict[tuple[str, int, int, str, str], Figure] = OrderedDict()
         self._semaphore: asyncio.Semaphore | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
 
@@ -109,37 +124,52 @@ class FigureRenderer:
             self._semaphore, self._loop = asyncio.Semaphore(MAX_PARALLEL), loop
         return self._semaphore
 
-    async def figure(self, file: Path, root: Path, relative: str, kind: str) -> Figure:
-        """The figure of `file` (a regular file of `kind` inside `root`); `relative` only keys the cache."""
+    async def figure(
+        self,
+        file: Path,
+        root: Path,
+        relative: str,
+        kind: str,
+        model: int | None = None,
+        data_key: str | None = None,
+    ) -> Figure:
+        """The figure of `file` (a regular file of `kind` inside `root`); `relative` only keys the cache.
+
+        `model` (PRIOR, library `im`, 1-based) and `data_key` (DATA, library `Dkey`) are already validated by the
+        route; one that does not apply to `kind` is `FigureFailed`. The worker gets them as one argv value.
+        """
         if kind not in KINDS:
             raise NoFigure("no figure for this file type")
+        selector = _selector(kind, model, data_key)
         info = os.stat(file)
-        key = (relative, info.st_size, info.st_mtime_ns, kind)
+        key = (relative, info.st_size, info.st_mtime_ns, kind, selector or "")
         cached = self._cache.get(key)
         if cached is not None:
             self._cache.move_to_end(key)
             return cached
         async with self._limit():
-            figure = await self._render(file, root, kind)
+            figure = await self._render(file, root, kind, selector)
         self._cache[key] = figure
         while len(self._cache) > CACHE_ENTRIES:
             self._cache.popitem(last=False)
         return figure
 
-    async def _render(self, file: Path, root: Path, kind: str) -> Figure:
+    async def _render(self, file: Path, root: Path, kind: str, selector: str | None) -> Figure:
         private = Path(tempfile.mkdtemp(prefix="integrate-ui-figure-"))
         try:
-            return await self._run(file, root, kind, private)
+            return await self._run(file, root, kind, private, selector)
         finally:
             await asyncio.to_thread(shutil.rmtree, private, True)
 
-    async def _run(self, file: Path, root: Path, kind: str, private: Path) -> Figure:
+    async def _run(
+        self, file: Path, root: Path, kind: str, private: Path, selector: str | None
+    ) -> Figure:
         config = private / "mpl"
         config.mkdir()
         work = private.joinpath(*(f"w{i}" for i in range(WORK_DEPTH)))
         work.mkdir(parents=True)
         out, log = private / "figure.png", private / "worker.log"
-        argv = worker_argv(kind, file, out, root)
+        argv = worker_argv(kind, file, out, root, selector)
         with log.open("wb") as sink:
             process = await asyncio.create_subprocess_exec(
                 *argv,
@@ -167,7 +197,7 @@ class FigureRenderer:
             _log_last_line(log)
             raise FigureFailed("figure could not be rendered")
         png = await asyncio.to_thread(self._read_png, out)
-        return Figure(png=png, call=CALLS[kind])
+        return Figure(png=png, call=call_text(kind, selector))
 
     @staticmethod
     def _read_png(out: Path) -> bytes:
