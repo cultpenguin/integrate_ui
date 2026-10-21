@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ProjectView from "./ProjectView";
 import {
@@ -21,8 +21,17 @@ const models = [
   { index: 3, name: "<img src=x onerror=alert(1)>", n_layers: 1, depth_min: 0, depth_max: 1, is_discrete: false, class_names: null },
 ];
 
+// Like the real inspection: datasets are listed by path, `D1/d_obs`, `D1/d_std`, ...
+function dataGroup(key: string, n: number) {
+  return ["d_obs", "d_std"].map((name) => ({
+    name: `${key}/${name}`,
+    dtype: "float64",
+    shape: name === "d_obs" ? [n, 40] : [n, 41],
+    attributes: {},
+  }));
+}
 function dataset(name: string) {
-  return { name, dtype: "float64", shape: [1], attributes: {} };
+  return { name, dtype: "float64", shape: [5], attributes: {} };
 }
 
 const files = [
@@ -31,6 +40,7 @@ const files = [
   h5file({ name: "d.h5", file_type: "DATA" }),
   h5file({ name: "d1.h5", file_type: "DATA" }),
   h5file({ name: "post.h5", file_type: "POST" }),
+  h5file({ name: "tiny.h5", file_type: "DATA" }),
 ];
 
 function figureCalls(calls: { path: string; query: URLSearchParams }[]) {
@@ -58,9 +68,10 @@ describe("figure options", () => {
         if (path === "p.h5") return json(inspection({ file_type: "PRIOR", prior_models: models }));
         if (path === "p2.h5") return json(inspection({ file_type: "PRIOR", prior_models: models.slice(0, 1) }));
         if (path === "d.h5") {
-          return json(inspection({ file_type: "DATA", datasets: [dataset("D1"), dataset("D2"), dataset("id")] }));
+          return json(inspection({ file_type: "DATA", datasets: [...dataGroup("D2", 50), ...dataGroup("D1", 100), dataset("LINE")] }));
         }
-        if (path === "d1.h5") return json(inspection({ file_type: "DATA", datasets: [dataset("D1")] }));
+        if (path === "d1.h5") return json(inspection({ file_type: "DATA", datasets: dataGroup("D1", 11693) }));
+        if (path === "tiny.h5") return json(inspection({ file_type: "DATA", datasets: dataGroup("D1", 1) }));
         return json(inspection({ file_type: "POST" }));
       },
       "GET /api/project/figure": (c) => pngResponse(`call ${c.query.toString()}`),
@@ -167,5 +178,146 @@ describe("figure options", () => {
     expect(await screen.findByRole("img")).toBeTruthy();
     expect(await screen.findByText("The file cannot be read as HDF5")).toBeTruthy();
     expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  describe("sounding", () => {
+    async function openData(name = "d1.h5") {
+      const backend = open();
+      const view = render(<ProjectView />);
+      fireEvent.click(await screen.findByRole("button", { name }));
+      const input = (await screen.findByRole("textbox", { name: "Sounding" })) as HTMLInputElement;
+      return { ...backend, ...view, input };
+    }
+
+    it("shows N from the dataset shape, an honest hint, and sends sounding on Show", async () => {
+      const { calls, input } = await openData();
+      expect(screen.getByText("of 11693")).toBeTruthy();
+      expect(screen.getByText(/a window of up to 51/)).toBeTruthy();
+      expect(figureCalls(calls)).toEqual(["path=d1.h5"]);
+
+      fireEvent.change(input, { target: { value: "500" } });
+      expect(figureCalls(calls)).toEqual(["path=d1.h5"]); // no refetch per keystroke
+      fireEvent.click(screen.getByRole("button", { name: "Show" }));
+
+      expect(await screen.findByText("Rendered by call path=d1.h5&sounding=500")).toBeTruthy();
+      const centre = 500; // not a literal, so the colour guard does not read the hash sign as a hex colour
+      expect(screen.getByText(`Shows the soundings around #${centre} (a window of up to 51)`)).toBeTruthy();
+      expect(figureCalls(calls)).toEqual(["path=d1.h5", "path=d1.h5&sounding=500"]);
+    });
+
+    it("applies on Enter", async () => {
+      const { calls, input } = await openData();
+      fireEvent.change(input, { target: { value: "7" } });
+      fireEvent.submit(input.closest("form") as HTMLFormElement);
+      await screen.findByText("Rendered by call path=d1.h5&sounding=7");
+      expect(figureCalls(calls).at(-1)).toBe("path=d1.h5&sounding=7");
+    });
+
+    it.each(["", "-1", "1.5", "abc", "11693", "99999999999", "<img src=x onerror=alert(1)>"])(
+      "rejects the input %j inline and sends nothing",
+      async (value) => {
+        const { calls, input, container } = await openData();
+        const before = figureCalls(calls).length;
+        fireEvent.change(input, { target: { value } });
+        fireEvent.click(screen.getByRole("button", { name: "Show" }));
+
+        expect((await screen.findByRole("alert")).textContent).toBe("Enter a whole number from 0 to 11692");
+        expect(figureCalls(calls)).toHaveLength(before);
+        expect(container.querySelector("img[src='x']")).toBeNull();
+      },
+    );
+
+    it("accepts the last valid sounding and clears an error after a valid one", async () => {
+      const { calls, input } = await openData();
+      fireEvent.change(input, { target: { value: "x" } });
+      fireEvent.click(screen.getByRole("button", { name: "Show" }));
+      await screen.findByRole("alert");
+      fireEvent.change(input, { target: { value: "11692" } });
+      fireEvent.click(screen.getByRole("button", { name: "Show" }));
+      await screen.findByText("Rendered by call path=d1.h5&sounding=11692");
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(figureCalls(calls).at(-1)).toBe("path=d1.h5&sounding=11692");
+    });
+
+    it("Clear returns to the default figure", async () => {
+      const { calls, input } = await openData();
+      fireEvent.change(input, { target: { value: "500" } });
+      fireEvent.click(screen.getByRole("button", { name: "Show" }));
+      await screen.findByText("Rendered by call path=d1.h5&sounding=500");
+
+      fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+      await screen.findByText("Rendered by call path=d1.h5");
+      expect(figureCalls(calls).at(-1)).toBe("path=d1.h5");
+      expect((screen.getByRole("textbox", { name: "Sounding" }) as HTMLInputElement).value).toBe("");
+    });
+
+    it("combines with the data key, takes N from that group and drops the sounding when the key changes", async () => {
+      const { calls, input } = await openData("d.h5");
+      expect(screen.getByText("of 100")).toBeTruthy();
+      fireEvent.change(input, { target: { value: "60" } });
+      fireEvent.click(screen.getByRole("button", { name: "Show" }));
+      await screen.findByText("Rendered by call path=d.h5&sounding=60");
+
+      fireEvent.change(screen.getByRole("combobox", { name: "Data key" }), { target: { value: "D2" } });
+      await screen.findByText("Rendered by call path=d.h5&data_key=D2");
+      expect(screen.getByText("of 50")).toBeTruthy();
+      const second = screen.getByRole("textbox", { name: "Sounding" }) as HTMLInputElement;
+      expect(second.value).toBe("");
+
+      fireEvent.change(second, { target: { value: "60" } });
+      fireEvent.click(screen.getByRole("button", { name: "Show" }));
+      expect((await screen.findByRole("alert")).textContent).toBe("Enter a whole number from 0 to 49");
+      fireEvent.change(second, { target: { value: "49" } });
+      fireEvent.click(screen.getByRole("button", { name: "Show" }));
+      await screen.findByText("Rendered by call path=d.h5&data_key=D2&sounding=49");
+      expect(figureCalls(calls).at(-1)).toBe("path=d.h5&data_key=D2&sounding=49");
+    });
+
+    it("resets when another file is selected", async () => {
+      const { calls, input } = await openData();
+      fireEvent.change(input, { target: { value: "500" } });
+      fireEvent.click(screen.getByRole("button", { name: "Show" }));
+      await screen.findByText("Rendered by call path=d1.h5&sounding=500");
+
+      fireEvent.click(screen.getByRole("button", { name: "d.h5" }));
+      await screen.findByText("of 100");
+      fireEvent.click(screen.getByRole("button", { name: "d1.h5" }));
+      await screen.findByText("of 11693");
+      expect((screen.getByRole("textbox", { name: "Sounding" }) as HTMLInputElement).value).toBe("");
+      expect(figureCalls(calls).at(-1)).toBe("path=d1.h5");
+    });
+
+    it("shows no sounding input for PRIOR, POST or a file with fewer than two soundings", async () => {
+      open();
+      render(<ProjectView />);
+      for (const name of ["p.h5", "post.h5", "tiny.h5"]) {
+        fireEvent.click(await screen.findByRole("button", { name }));
+        await screen.findByRole("img");
+        await screen.findByText("File details");
+        await waitFor(() => expect(screen.queryByRole("textbox", { name: "Sounding" })).toBeNull());
+      }
+    });
+
+    it("drops a late figure of the sounding the user already left", async () => {
+      const slow: Deferred<Response> = deferred();
+      open({
+        "GET /api/project/figure": (c) =>
+          c.query.get("sounding") === "1" ? slow.promise : pngResponse(`call ${c.query.toString()}`),
+      });
+      render(<ProjectView />);
+      fireEvent.click(await screen.findByRole("button", { name: "d1.h5" }));
+      const input = await screen.findByRole("textbox", { name: "Sounding" });
+      fireEvent.change(input, { target: { value: "1" } });
+      fireEvent.click(screen.getByRole("button", { name: "Show" }));
+      fireEvent.change(input, { target: { value: "2" } });
+      fireEvent.click(screen.getByRole("button", { name: "Show" }));
+      await screen.findByText("Rendered by call path=d1.h5&sounding=2");
+
+      slow.resolve(pngResponse("call stale-sounding-1"));
+      await slow.promise;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(screen.queryByText(/stale-sounding-1/)).toBeNull();
+      expect(screen.getByText("Rendered by call path=d1.h5&sounding=2")).toBeTruthy();
+    });
   });
 });

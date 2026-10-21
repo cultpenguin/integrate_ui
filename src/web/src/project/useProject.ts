@@ -27,6 +27,8 @@ interface State {
   /** The figure selectors of the selected file (part of the one selection); `null` means the default. */
   model: number | null;
   dataKey: string | null;
+  /** DATA figure: the 0-based sounding the window of soundings is centred on. */
+  sounding: number | null;
   inspection: H5Inspection | null;
   inspectionStatus: Status;
   inspectionError: string | null;
@@ -39,6 +41,7 @@ const BELOW_PROJECT = {
   selectedFile: null,
   model: null,
   dataKey: null,
+  sounding: null,
   inspection: null,
   inspectionStatus: "idle",
   inspectionError: null,
@@ -75,6 +78,8 @@ export interface ProjectApi extends State {
   setModel: (index: number | null) => void;
   /** DATA figure: the data group, `D1`, `D2`, ... */
   setDataKey: (key: string | null) => void;
+  /** DATA figure: a whole number 0..10_000_000 (the range check against the file's N is the form's job). */
+  setSounding: (index: number | null) => void;
 }
 
 const DATA_KEY = /^D[0-9]{1,3}$/;
@@ -193,6 +198,7 @@ export function useProject(): ProjectApi {
           selectedFile: null,
           model: null,
           dataKey: null,
+          sounding: null,
           inspection: null,
           inspectionStatus: "idle",
           inspectionError: null,
@@ -204,6 +210,7 @@ export function useProject(): ProjectApi {
         selectedFile: relativePath,
         model: null,
         dataKey: null,
+        sounding: null,
         inspection: null,
         inspectionStatus: "loading",
         inspectionError: null,
@@ -234,8 +241,14 @@ export function useProject(): ProjectApi {
 
   const setDataKey = useCallback((key: string | null) => {
     if (key !== null && !DATA_KEY.test(key)) return;
-    setState((s) => ({ ...s, dataKey: key }));
+    // N can differ per data group, so a chosen sounding does not carry over to another group.
+    setState((s) => ({ ...s, dataKey: key, sounding: null }));
   }, []);
 
-  return { ...state, openProject, closeProject, rescan: loadScan, selectFile, setModel, setDataKey };
+  const setSounding = useCallback((index: number | null) => {
+    if (index !== null && !(Number.isInteger(index) && index >= 0 && index <= 10_000_000)) return;
+    setState((s) => ({ ...s, sounding: index }));
+  }, []);
+
+  return { ...state, openProject, closeProject, rescan: loadScan, selectFile, setModel, setDataKey, setSounding };
 }

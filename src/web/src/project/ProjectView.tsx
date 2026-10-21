@@ -9,15 +9,18 @@ import { useProject } from "./useProject";
 
 export default function ProjectView() {
   const p = useProject();
-  const figure = useFigure(p.selectedFile, p.model, p.dataKey);
+  const figure = useFigure(p.selectedFile, p.model, p.dataKey, p.sounding);
   const fileName = p.selectedFile === null ? "" : (p.selectedFile.split("/").pop() ?? p.selectedFile);
   const options = (
     <FigureOptions
+      key={p.selectedFile ?? ""}
       inspection={p.inspection}
       model={p.model}
       dataKey={p.dataKey}
+      sounding={p.sounding}
       onModel={p.setModel}
       onDataKey={p.setDataKey}
+      onSounding={p.setSounding}
     />
   );
   const figureSection = <FigureSection figure={figure} fileName={fileName} options={options} />;

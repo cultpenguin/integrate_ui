@@ -411,3 +411,16 @@ input:focus-visible {
   font: inherit;
   max-width: 100%;
 }
+
+.sounding-form {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.sounding-form input[type="text"] {
+  width: 8rem;
+}
+
+.field--row {
+  flex-wrap: wrap;
+}
