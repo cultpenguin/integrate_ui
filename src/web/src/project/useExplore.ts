@@ -40,6 +40,8 @@ export interface Colour {
   mode: "stat" | "scalar";
   model: number;
   stat: string;
+  /** The class of stat "P" (discrete models), else null. */
+  classId: number | null;
   layer: number;
   scalar: string;
 }
@@ -67,14 +69,29 @@ export function exploreText(error: unknown, kind: "explore" | "sounding" = "expl
   return statusMessage(kind, null);
 }
 
+type SummaryModel = ExploreSummary["models"][number];
+
+/** Mode for a discrete model, Median for a continuous one (else the first statistic the model has). */
+export function defaultStat(model: SummaryModel): string {
+  const wanted = model.is_discrete ? "Mode" : "Median";
+  return model.stats.includes(wanted) ? wanted : (model.stats[0] ?? wanted);
+}
+
+/** The class a probability map starts with: the first class of the model. */
+export function defaultClass(model: SummaryModel, stat: string): number | null {
+  return stat === "P" ? (model.class_ids[0] ?? null) : null;
+}
+
 function initialColour(summary: ExploreSummary): Colour | null {
   const model = summary.models[0];
   const scalar = summary.scalars[0] ?? "";
   if (model !== undefined) {
-    const stat = model.stats.includes("Median") ? "Median" : (model.stats[0] ?? "Median");
-    return { mode: "stat", model: model.index, stat, layer: Math.min(10, model.n_layers - 1), scalar };
+    const stat = defaultStat(model);
+    return { mode: "stat", model: model.index, stat, classId: defaultClass(model, stat), layer: Math.min(10, model.n_layers - 1), scalar };
   }
-  if (summary.has_geometry && scalar !== "") return { mode: "scalar", model: 1, stat: "Median", layer: 0, scalar };
+  if (summary.has_geometry && scalar !== "") {
+    return { mode: "scalar", model: 1, stat: "Median", classId: null, layer: 0, scalar };
+  }
   return null;
 }
 
@@ -119,13 +136,16 @@ export function useExplore(path: string | null): ExploreApi {
   const mode = colour?.mode;
   const model = colour?.model;
   const stat = colour?.stat;
+  const classId = colour?.classId ?? undefined;
   const scalar = colour?.scalar;
   const summaryData = summary.data;
 
   useEffect(() => {
     if (path === null || summaryData === null || mode === undefined) return;
     const selector =
-      mode === "scalar" ? { scalar: scalar ?? "" } : { model: model ?? 1, stat: stat ?? "Median", layer };
+      mode === "scalar"
+        ? { scalar: scalar ?? "" }
+        : { model: model ?? 1, stat: stat ?? "Median", layer, ...(classId === undefined ? {} : { classId }) };
     const controller = new AbortController();
     setMap((m) => ({ status: "loading", data: m.data, error: null }));
     // A short delay collapses a drag of the layer slider into one request.
@@ -145,7 +165,7 @@ export function useExplore(path: string | null): ExploreApi {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [path, summaryData, mode, model, stat, scalar, layer]);
+  }, [path, summaryData, mode, model, stat, classId, scalar, layer]);
 
   const line = selection.line;
   const hasModels = (summaryData?.models.length ?? 0) > 0;
@@ -157,7 +177,7 @@ export function useExplore(path: string | null): ExploreApi {
     }
     const controller = new AbortController();
     setSection((s) => ({ status: "loading", data: s.data, error: null }));
-    fetchSection(path, line, model, stat ?? "Median", controller.signal).then(
+    fetchSection(path, line, model, stat ?? "Median", controller.signal, classId).then(
       (data) => {
         if (!controller.signal.aborted) setSection({ status: "ok", data, error: null });
       },
@@ -166,7 +186,7 @@ export function useExplore(path: string | null): ExploreApi {
       },
     );
     return () => controller.abort();
-  }, [path, summaryData, hasModels, line, model, stat]);
+  }, [path, summaryData, hasModels, line, model, stat, classId]);
 
   const focus = selection.focus;
   const soundingModel = model ?? 1;

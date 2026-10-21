@@ -557,3 +557,8 @@ input:focus-visible {
   cursor: pointer;
   padding: var(--space-1) 0;
 }
+
+.explore-note {
+  flex-basis: 100%;
+  margin: 0;
+}

@@ -1,7 +1,12 @@
 import { useId } from "react";
-import { Colorbar, MapView, SectionView, SoundingView, setLine } from "../viz";
+import { Colorbar, MapView, SectionView, SoundingView, describeValue, setLine } from "../viz";
 import { safeText } from "./format";
-import type { ExploreApi } from "./useExplore";
+import { defaultClass, defaultStat, type ExploreApi } from "./useExplore";
+
+const STAT_LABEL: Record<string, string> = {
+  Mode: "Mode (most probable class)",
+  P: "Probability of class",
+};
 
 function depthText(z: number[] | null, layer: number): string {
   const value = z?.[layer];
@@ -10,7 +15,7 @@ function depthText(z: number[] | null, layer: number): string {
 
 /** The linked map and section of a posterior (POST file). All selection state lives in the viz store. */
 export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
-  const ids = { colour: useId(), model: useId(), stat: useId(), layer: useId(), line: useId() };
+  const ids = { colour: useId(), model: useId(), stat: useId(), cls: useId(), layer: useId(), line: useId() };
   const { summary, colour, map, section } = explore;
   const data = summary.data;
 
@@ -172,7 +177,7 @@ function SoundingBlock({ explore }: { explore: ExploreApi }) {
   );
 }
 
-function ModelControls({ explore, ids }: { explore: ExploreApi; ids: { model: string; stat: string; layer: string } }) {
+function ModelControls({ explore, ids }: { explore: ExploreApi; ids: { model: string; stat: string; cls: string; layer: string } }) {
   const data = explore.summary.data;
   const colour = explore.colour;
   if (data === null || colour === null) return null;
@@ -190,9 +195,12 @@ function ModelControls({ explore, ids }: { explore: ExploreApi; ids: { model: st
             onChange={(e) => {
               const next = data.models.find((m) => m.index === Number(e.target.value));
               if (next === undefined) return;
+              const stat =
+                next.is_discrete === model.is_discrete && next.stats.includes(colour.stat) ? colour.stat : defaultStat(next);
               explore.setColour({
                 model: next.index,
-                stat: next.stats.includes(colour.stat) ? colour.stat : (next.stats[0] ?? "Median"),
+                stat,
+                classId: next.class_ids.includes(colour.classId ?? NaN) ? colour.classId : defaultClass(next, stat),
                 layer: Math.min(colour.layer, next.n_layers - 1),
               });
             }}
@@ -207,14 +215,43 @@ function ModelControls({ explore, ids }: { explore: ExploreApi; ids: { model: st
       )}
       <div className="field field--row">
         <label htmlFor={ids.stat}>Statistic</label>
-        <select id={ids.stat} value={colour.stat} onChange={(e) => explore.setColour({ stat: e.target.value })}>
+        <select
+          id={ids.stat}
+          value={colour.stat}
+          onChange={(e) => {
+            const stat = e.target.value;
+            explore.setColour({
+              stat,
+              classId: stat === "P" ? (model.class_ids.includes(colour.classId ?? NaN) ? colour.classId : defaultClass(model, stat)) : null,
+            });
+          }}
+        >
           {model.stats.map((s) => (
             <option key={s} value={s}>
-              {safeText(s, 30)}
+              {safeText(STAT_LABEL[s] ?? s, 40)}
             </option>
           ))}
         </select>
       </div>
+      {model.is_discrete && colour.stat === "P" && (
+        <div className="field field--row">
+          <label htmlFor={ids.cls}>Class</label>
+          <select
+            id={ids.cls}
+            value={colour.classId ?? ""}
+            onChange={(e) => explore.setColour({ classId: Number(e.target.value) })}
+          >
+            {model.class_ids.map((id, i) => (
+              <option key={id} value={id}>
+                {`${id} ${safeText(model.class_names[i] ?? "", 60)}`.trim()}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {model.is_discrete && model.class_source === "assumed" && (
+        <p className="hint explore-note">Class names and colours are assumed: the PRIOR file was not found.</p>
+      )}
       <div className="field field--row explore-layer">
         <label htmlFor={ids.layer}>Depth layer</label>
         <input
@@ -244,7 +281,7 @@ function FocusLine({ explore }: { explore: ExploreApi }) {
   const value = map.value[p];
   return (
     <p className="explore-focus" aria-live="polite">
-      {`Focus: sounding #${focus}, line ${explore.line ?? "-"}, x ${fmt(map.x[p])} m, y ${fmt(map.y[p])} m, ${safeText(map.meta.label, 80)}: ${fmt(value)}`}
+      {`Focus: sounding #${focus}, line ${explore.line ?? "-"}, x ${fmt(map.x[p])} m, y ${fmt(map.y[p])} m, ${safeText(map.meta.label, 80)}: ${value === undefined ? "-" : describeValue(map.meta, value, fmt)}`}
     </p>
   );
 }

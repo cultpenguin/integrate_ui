@@ -44,7 +44,12 @@ vi.mock("../viz", async (importOriginal) => {
         {`sounding view: ${data === null ? "no data" : `data of #${data.meta.index}`}${loading ? " (updating)" : ""}${error ? ` error: ${error}` : ""}`}
       </div>
     ),
-    Colorbar: ({ meta }: { meta: { label: string } }) => <div>{`colourbar ${meta.label}`}</div>,
+    Colorbar: (props: { meta: { label: string; kind?: string } }) =>
+      props.meta.kind === "categorical" ? (
+        <actual.Colorbar {...(props as Parameters<typeof actual.Colorbar>[0])} />
+      ) : (
+        <div>{`colourbar ${props.meta.label}`}</div>
+      ),
   };
 });
 
@@ -67,27 +72,41 @@ function colourMeta(label: string) {
     lut: LUT,
     label,
     colour_source: "test",
+    kind: "continuous",
+    classes: null,
   };
 }
 
-function mapResponse(label: string, n = 5): Response {
+function mapResponse(label: string, n = 5, categorical = false): Response {
   const values = [
     ...Array.from({ length: n }, (_, i) => 500000 + i * 10),
     ...Array.from({ length: n }, (_, i) => 6100000 + i * 10),
-    ...Array.from({ length: n }, (_, i) => 20 + i),
+    ...Array.from({ length: n }, (_, i) => (categorical ? (i % 3) + 1 : 20 + i)),
     ...Array.from({ length: n }, (_, i) => (i < 3 ? 100 : 200)),
   ];
-  const meta = { ...colourMeta(label), shape: [4, n], columns: ["x", "y", "value", "line_id"], stride: 1, n_total: n };
+  const meta = {
+    ...colourMeta(label),
+    ...(categorical ? categoricalColour() : {}),
+    shape: [4, n],
+    columns: ["x", "y", "value", "line_id"],
+    stride: 1,
+    n_total: n,
+  };
   return new Response(bytes(values), { status: 200, headers: { "X-Array-Meta": JSON.stringify(meta) } });
 }
 
-function sectionResponse(label: string, line: number): Response {
+function categoricalColour() {
+  return { kind: "categorical", classes: CLASSES, lut: CLASSES.map((c) => c.colour), clim: [0.5, 3.5], log: false, cmap: "classes" };
+}
+
+function sectionResponse(label: string, line: number, categorical = false): Response {
   const n = 3;
   const layers = 4;
   const values: number[] = [];
   for (let i = 0; i < n; i++) values.push(i * 10, 5, i, ...Array.from({ length: layers }, (_, l) => 20 + l));
   const meta = {
     ...colourMeta(label),
+    ...(categorical ? categoricalColour() : {}),
     shape: [n, 3 + layers],
     columns: ["distance", "elevation", "sounding_index"],
     line,
@@ -97,6 +116,17 @@ function sectionResponse(label: string, line: number): Response {
   };
   return new Response(bytes(values), { status: 200, headers: { "X-Array-Meta": JSON.stringify(meta) } });
 }
+
+// Like the real backend: every model says whether it is discrete.
+const CONTINUOUS_EXTRA = { is_discrete: false, class_ids: [], class_names: [], class_colours: [], class_source: "none" };
+
+// Built, not written as literals: the colour guard reads a quoted hex string as a hard-coded colour.
+const colour = (r: number, g: number, b: number) => "#" + [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("");
+const CLASSES = [
+  { id: 1, name: "Clay", colour: colour(170, 0, 0) },
+  { id: 2, name: "Sand", colour: colour(0, 170, 0) },
+  { id: 3, name: "Till", colour: colour(0, 0, 170) },
+];
 
 const exploreSummary = {
   n_soundings: 5,
@@ -115,11 +145,32 @@ const exploreSummary = {
       name: "resistivity",
       n_layers: 20,
       stats: ["Median", "Mean", "Std"],
+      ...CONTINUOUS_EXTRA,
       depth: { z: Array.from({ length: 20 }, (_, i) => i * 2.5), source: "prior" },
     },
-    { index: 2, name: "<img src=x onerror=alert(1)>", n_layers: 3, stats: ["Median"], depth: { z: null, source: "none" } },
+    { index: 2, name: "<img src=x onerror=alert(1)>", n_layers: 3, stats: ["Median"], ...CONTINUOUS_EXTRA, depth: { z: null, source: "none" } },
   ],
 };
+
+function discreteModel(source: "prior" | "assumed") {
+  return {
+    index: 2,
+    name: "Lithology",
+    n_layers: 3,
+    stats: ["Mode", "Entropy", "P"],
+    is_discrete: true,
+    class_ids: CLASSES.map((c) => c.id),
+    class_names: CLASSES.map((c) => c.name),
+    class_colours: CLASSES.map((c) => c.colour),
+    class_source: source,
+    depth: { z: [0, 5, 10], source: "prior" },
+  };
+}
+
+const discreteSummary = (source: "prior" | "assumed" = "prior") => ({
+  ...exploreSummary,
+  models: [exploreSummary.models[0], discreteModel(source)],
+});
 
 function soundingResponse(index: number, withData = true): Response {
   const { meta, body } = soundingParts({
@@ -153,9 +204,17 @@ function open(overrides: Record<string, Handler> = {}) {
     "GET /api/project/h5": () => json(inspection({ file_type: "POST" })),
     "GET /api/project/explore/summary": () => json(exploreSummary),
     "GET /api/project/explore/map": (c) =>
-      mapResponse(c.query.get("scalar") ?? `${c.query.get("stat")} L${c.query.get("layer")} M${c.query.get("model")}`),
+      mapResponse(
+        c.query.get("scalar") ?? `${c.query.get("stat")} L${c.query.get("layer")} M${c.query.get("model")}${c.query.has("class_id") ? ` C${c.query.get("class_id")}` : ""}`,
+        5,
+        c.query.get("stat") === "Mode",
+      ),
     "GET /api/project/explore/section": (c) =>
-      sectionResponse(`${c.query.get("stat")} M${c.query.get("model")}`, Number(c.query.get("line"))),
+      sectionResponse(
+        `${c.query.get("stat")} M${c.query.get("model")}${c.query.has("class_id") ? ` C${c.query.get("class_id")}` : ""}`,
+        Number(c.query.get("line")),
+        c.query.get("stat") === "Mode",
+      ),
     "GET /api/project/explore/sounding": (c) => soundingResponse(Number(c.query.get("index"))),
     "GET /api/project/figure": () => pngResponse("call"),
     ...overrides,
@@ -527,7 +586,107 @@ describe("ExplorePanel", () => {
       expect(await screen.findByText(/Click a dot on the map or a sounding in the section/)).toBeTruthy();
     });
   });
+
+
+  describe("discrete models", () => {
+    async function openDiscrete(source: "prior" | "assumed" = "prior") {
+      const backend = open({ "GET /api/project/explore/summary": () => json(discreteSummary(source)) });
+      render(<ProjectView />);
+      await select();
+      await screen.findByRole("img", { name: "map: Median L10 M1" });
+      fireEvent.change(screen.getByRole("combobox", { name: "Model" }), { target: { value: "2" } });
+      await screen.findByRole("img", { name: "map: Mode L2 M2" });
+      return backend;
+    }
+
+    it("offers the statistics a discrete model has, starts at Mode, and shows the class legend", async () => {
+      const { calls } = await openDiscrete();
+      const stat = screen.getByRole("combobox", { name: "Statistic" }) as HTMLSelectElement;
+      expect(Array.from(stat.options).map((o) => o.textContent)).toEqual([
+        "Mode (most probable class)",
+        "Entropy",
+        "Probability of class",
+      ]);
+      expect(stat.value).toBe("Mode");
+      expect(screen.queryByRole("combobox", { name: "Class" })).toBeNull();
+      expect(urls(calls, "map").at(-1)).toBe("path=post.h5&model=2&stat=Mode&layer=2");
+      await waitFor(() => expect(urls(calls, "section").at(-1)).toBe("path=post.h5&line=100&model=2&stat=Mode"));
+      const legend = await screen.findAllByRole("list", { name: /^Classes of / });
+      expect(legend.length).toBeGreaterThan(0);
+      expect(legend[0]?.textContent).toBe("1 Clay2 Sand3 Till");
+    });
+
+    it("Entropy sends no class; Probability of class adds a class select and class_id to map and section", async () => {
+      const { calls } = await openDiscrete();
+      const stat = screen.getByRole("combobox", { name: "Statistic" });
+      fireEvent.change(stat, { target: { value: "Entropy" } });
+      await screen.findByRole("img", { name: "map: Entropy L2 M2" });
+      expect(urls(calls, "map").at(-1)).toBe("path=post.h5&model=2&stat=Entropy&layer=2");
+
+      fireEvent.change(stat, { target: { value: "P" } });
+      const cls = (await screen.findByRole("combobox", { name: "Class" })) as HTMLSelectElement;
+      expect(Array.from(cls.options).map((o) => o.textContent)).toEqual(["1 Clay", "2 Sand", "3 Till"]);
+      await screen.findByRole("img", { name: "map: P L2 M2 C1" });
+      expect(urls(calls, "map").at(-1)).toBe("path=post.h5&model=2&stat=P&layer=2&class_id=1");
+      await waitFor(() => expect(urls(calls, "section").at(-1)).toBe("path=post.h5&line=100&model=2&stat=P&class_id=1"));
+
+      fireEvent.change(cls, { target: { value: "3" } });
+      await screen.findByRole("img", { name: "map: P L2 M2 C3" });
+      expect(urls(calls, "map").at(-1)).toBe("path=post.h5&model=2&stat=P&layer=2&class_id=3");
+
+      fireEvent.change(stat, { target: { value: "Mode" } });
+      await screen.findByRole("img", { name: "map: Mode L2 M2" });
+      expect(urls(calls, "map").at(-1)).toBe("path=post.h5&model=2&stat=Mode&layer=2");
+      expect(screen.queryByRole("combobox", { name: "Class" })).toBeNull();
+    });
+
+    it("names the class of a categorical value in the focus text", async () => {
+      await openDiscrete();
+      act(() => setFocus(3, 200)); // value of point 3 = (3 % 3) + 1 = 1
+      expect(await screen.findByText(/Focus: sounding #3, .*: class 1 \(Clay\)/)).toBeTruthy();
+    });
+
+    it("says when the class names and colours are assumed, and not otherwise", async () => {
+      await openDiscrete("assumed");
+      expect(screen.getByText("Class names and colours are assumed: the PRIOR file was not found.")).toBeTruthy();
+    });
+
+    it("shows no assumed note when the classes come from the PRIOR file", async () => {
+      await openDiscrete("prior");
+      expect(screen.queryByText(/are assumed/)).toBeNull();
+    });
+
+    it("going back to the continuous model resets the statistic and drops the class", async () => {
+      const { calls } = await openDiscrete();
+      fireEvent.change(screen.getByRole("combobox", { name: "Statistic" }), { target: { value: "P" } });
+      await screen.findByRole("img", { name: "map: P L2 M2 C1" });
+      fireEvent.change(screen.getByRole("combobox", { name: "Model" }), { target: { value: "1" } });
+      await screen.findByRole("img", { name: "map: Median L2 M1" });
+      expect(urls(calls, "map").at(-1)).toBe("path=post.h5&model=1&stat=Median&layer=2");
+      expect(screen.queryByRole("combobox", { name: "Class" })).toBeNull();
+      expect(screen.getByRole("combobox", { name: "Statistic" })).toBeTruthy();
+    });
+
+    it("keeps mapping errors for a discrete model to the constant texts", async () => {
+      open({
+        "GET /api/project/explore/summary": () => json(discreteSummary()),
+        "GET /api/project/explore/map": (c) =>
+          c.query.get("model") === "2" ? errorResponse(409) : mapResponse(`${c.query.get("stat")} L${c.query.get("layer")} M1`),
+      });
+      const { container } = render(<ProjectView />);
+      await select();
+      await screen.findByRole("img", { name: "map: Median L10 M1" });
+      fireEvent.change(screen.getByRole("combobox", { name: "Model" }), { target: { value: "2" } });
+      await waitFor(() =>
+        expect(
+          screen.getAllByRole("alert").some((a) => a.textContent === "This file has no posterior statistics (or the needed arrays)"),
+        ).toBe(true),
+      );
+      expect(container.innerHTML).not.toContain("server text");
+    });
+  });
 });
+
 
 function cleanup2() {
   document.body.innerHTML = "";

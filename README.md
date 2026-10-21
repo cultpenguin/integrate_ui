@@ -74,8 +74,11 @@ figure, which for every POSTERIOR file sits below the map under "Library figure"
 with a band of two standard deviations and the predicted data of 100 accepted realizations (data number on the x axis, as in
 the library's own `plot_data_prior_post`), and the accepted models as step profiles over depth with the posterior median and
 a band of one standard deviation. Arrow keys on the section step through soundings (one request for the one you stop on). If
-the DATA or PRIOR file named in the posterior is not in the project, the panel says so. Not in this slice: lasso or region
-selection, discrete models, QC and a draggable layout.
+the DATA or PRIOR file named in the posterior is not in the project, the panel says so. **Discrete models** (for example a lithology with named classes) are explored too: pick the model, then "Mode (most
+probable class)" (one colour per class, with a legend), "Entropy" (0 to 1) or "Probability of class" (choose the class); the
+focus text names the class ("class 3 (Till)") and the sounding panel shows the realizations as class ids, the posterior mode and
+the class probabilities per layer. If the PRIOR file naming the classes is not in the project, the class names and colours are
+assumed and the panel says so. Not in this slice: lasso or region selection, QC and a draggable layout.
 This is all the UI does so far: no editing, no plot options, no jobs. No Node.js is needed to use it, only to
 build it from a source checkout.
 
