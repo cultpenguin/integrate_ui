@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { REGION_DIM_ALPHA } from "./lut";
 import { MapView, prepareMap } from "./MapView";
 import { clear, clearRegion, getSelection, setFocus, setRegion } from "./selection";
 import { fitView, toScreen, type View } from "./viewMath";
@@ -139,7 +140,7 @@ describe("MapView region tools", () => {
     expect(getSelection().region).toMatchObject({ count: 4, source: "lasso" });
     expect(getSelection().focus).toBeNull(); // a drag is not a click
     const a = alphas(r);
-    expect([a[42], a[43], a[52], a[53], a[0], a[99]]).toEqual([255, 255, 255, 255, 130, 130]);
+    expect([a[42], a[43], a[52], a[53], a[0], a[99]]).toEqual([255, 255, 255, 255, REGION_DIM_ALPHA, REGION_DIM_ALPHA]);
     expect(seen).toEqual([null, 4]);
     expect(screen.getByText(/Region: 4 of 100 points selected by lasso/)).toBeTruthy();
     expect((screen.getByRole("button", { name: "Clear selection" }) as HTMLButtonElement).disabled).toBe(false);
@@ -260,7 +261,7 @@ describe("MapView region tools", () => {
     await flush();
     expect(alphas(r).filter((a) => a === 255)).toEqual([255, 255]); // the region wins: the line is not bright any more
     expect(alphas(r)[0]).toBe(255);
-    expect(alphas(r)[13]).toBe(130);
+    expect(alphas(r)[13]).toBe(REGION_DIM_ALPHA);
     // another layer of the same file: new arrays, same point order and count
     rerender(<MapView map={makeMap(spec((i) => 99 - i))} createRenderer={r.factory} />);
     await flush();

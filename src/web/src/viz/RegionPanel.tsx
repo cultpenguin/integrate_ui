@@ -110,7 +110,7 @@ export function RegionPanel({ map, height = 140 }: RegionPanelProps) {
       : `Region of ${summary.n} soundings on ${lineText}` +
         (summary.nNoLine > 0 ? ` (${summary.nNoLine} without a line)` : "") +
         ` out of ${map.n} on the map, selected by ${region.source === "rect" ? "box" : region.source === "lasso" ? "lasso" : "value range"}.` +
-        (extent === null ? "" : ` Extent: x ${f(extent.minX)} to ${f(extent.maxX)} m, y ${f(extent.minY)} to ${f(extent.maxY)} m.`) +
+        (extent === null ? "" : ` Extent: x ${Math.round(extent.minX)} to ${Math.round(extent.maxX)} m, y ${Math.round(extent.minY)} to ${Math.round(extent.maxY)} m.`) +
         (!categorical && summary.min !== null && summary.median !== null && summary.max !== null
           ? ` ${map.meta.label}: minimum ${f(summary.min)}, median ${f(summary.median)}, maximum ${f(summary.max)}` +
             (summary.mean === null ? "" : `, mean ${f(summary.mean)}`) +

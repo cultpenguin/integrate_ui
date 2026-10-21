@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { MapArray } from "./arrays";
 import { buildGridIndex, nearestPoint, type GridIndex } from "./gridIndex";
-import { colourPoints, DIM_ALPHA, describeValue, lutToRgba } from "./lut";
+import { colourPoints, DIM_ALPHA, REGION_DIM_ALPHA, describeValue, lutToRgba } from "./lut";
 import { clear, clearRegion, setFocus, setRegion, useSelection, type Region } from "./selection";
 import { combineMasks, polygonMask, rectMask, type CombineMode } from "./regionSelect";
 import { formatTick } from "./ticks";
@@ -521,7 +521,7 @@ export function MapView({ map, initialTool = "pan", onRegionChange, height = 420
   // Colours follow the data, the selected line and the theme.
   useEffect(() => {
     const dim = selection.line !== null && map.line.includes(selection.line) ? selection.line : null;
-    colourPoints(map.value, map.line, scale, readTokens(), dim, rgba, DIM_ALPHA, regionMask); // a region wins over the line highlight
+    colourPoints(map.value, map.line, scale, readTokens(), dim, rgba, regionMask === null ? DIM_ALPHA : REGION_DIM_ALPHA, regionMask); // a region wins over the line highlight
     rendererRef.current?.setColours(rgba);
     schedule();
   }, [map, scale, rgba, selection.line, regionMask, theme, schedule]);

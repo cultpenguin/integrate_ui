@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clear, getSelection, setFocus } from "../viz";
+import { clear, getSelection, setFocus, setRegion } from "../viz";
 import { arrayResponse, soundingParts } from "../viz/testUtils";
 import ProjectView from "./ProjectView";
 import {
@@ -26,8 +26,11 @@ vi.mock("../viz", async (importOriginal) => {
     MapView: ({ map }: { map: { meta: { label: string }; n: number } }) => (
       <div role="img" aria-label={`map: ${map.meta.label}`}>{`map ${map.n} ${map.meta.label}`}</div>
     ),
-    SectionView: ({ section }: { section: { meta: { label: string; line: number } } }) => (
-      <div role="img" aria-label={`section: ${section.meta.label}`}>{`section line ${section.meta.line}`}</div>
+    SectionView: ({ section, mapStride }: { section: { meta: { label: string; line: number } }; mapStride?: number }) => (
+      <div role="img" aria-label={`section: ${section.meta.label}`}>{`section line ${section.meta.line} stride ${mapStride}`}</div>
+    ),
+    RegionPanel: ({ map }: { map: { n: number; meta: { label: string } } }) => (
+      <div role="region" aria-label="Region statistics">{`region panel of ${map.n} points: ${map.meta.label}`}</div>
     ),
     SoundingView: ({
       data,
@@ -297,7 +300,7 @@ describe("ExplorePanel", () => {
     expect(screen.getByText("layer 5, depth 12.5 m")).toBeTruthy();
 
     fireEvent.change(screen.getByRole("combobox", { name: "Line" }), { target: { value: "200" } });
-    await screen.findByText("section line 200");
+    await screen.findByText("section line 200 stride 1");
 
     fireEvent.change(screen.getByRole("combobox", { name: "Model" }), { target: { value: "2" } });
     await screen.findByRole("img", { name: "map: Median L2 M2" }); // layer clamped to the model's 3 layers, stat kept or reset
@@ -685,8 +688,53 @@ describe("ExplorePanel", () => {
       expect(container.innerHTML).not.toContain("server text");
     });
   });
-});
 
+  describe("region selection", () => {
+    it("mounts the region panel with the displayed map only, and passes the map stride to the section", async () => {
+      open({ "GET /api/project/explore/map": () => new Promise<Response>(() => undefined) });
+      render(<ProjectView />);
+      await select();
+      await screen.findByRole("combobox", { name: "Colour by" });
+      expect(screen.queryByRole("region", { name: "Region statistics" })).toBeNull();
+    });
+
+    it("shows the panel for the loaded map, follows layer changes and gives the section the stride", async () => {
+      open();
+      render(<ProjectView />);
+      await select();
+      expect(await screen.findByRole("region", { name: "Region statistics" })).toBeTruthy();
+      await screen.findByText("region panel of 5 points: Median L10 M1");
+      await screen.findByText("section line 100 stride 1");
+
+      fireEvent.change(screen.getByRole("slider", { name: "Depth layer" }), { target: { value: "5" } });
+      await screen.findByText("region panel of 5 points: Median L5 M1");
+    });
+
+    it("keeps the region when the layer or the statistic changes, and drops it with the file and the project", async () => {
+      open({ "POST /api/project/close": () => json({ closed: true }) });
+      render(<ProjectView />);
+      await select();
+      await screen.findByText("region panel of 5 points: Median L10 M1");
+      act(() => setRegion(new Uint8Array([1, 1, 0, 0, 0]), 2, "lasso"));
+      expect(getSelection().region?.count).toBe(2);
+
+      fireEvent.change(screen.getByRole("slider", { name: "Depth layer" }), { target: { value: "5" } });
+      await screen.findByText("region panel of 5 points: Median L5 M1");
+      fireEvent.change(screen.getByRole("combobox", { name: "Statistic" }), { target: { value: "Mean" } });
+      await screen.findByText("region panel of 5 points: Mean L5 M1");
+      expect(getSelection().region?.count).toBe(2);
+
+      fireEvent.click(screen.getByRole("button", { name: "other.h5" }));
+      await waitFor(() => expect(getSelection().region).toBeUndefined());
+
+      await screen.findByText("region panel of 5 points: Median L10 M1");
+      act(() => setRegion(new Uint8Array([0, 1, 0, 0, 0]), 1, "rect"));
+      fireEvent.click(screen.getByRole("button", { name: "Close project" }));
+      await screen.findByRole("textbox", { name: /folder path/i });
+      expect(getSelection().region).toBeUndefined();
+    });
+  });
+});
 
 function cleanup2() {
   document.body.innerHTML = "";

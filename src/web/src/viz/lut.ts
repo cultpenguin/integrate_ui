@@ -23,6 +23,8 @@ import { noDataRgb, type VizTokens } from "./tokens";
 export const LUT_SIZE = 256;
 /** Alpha of the points that are not highlighted (other lines, or outside the region). */
 export const DIM_ALPHA = 130;
+/** Points outside a region: fainter than the other lines of the line highlight, so the selection stands out on a busy map. */
+export const REGION_DIM_ALPHA = 36;
 
 /** Index 0..255, or -1 for NaN (no data). */
 export function colourIndex(v: number, lo: number, hi: number, log: boolean): number {

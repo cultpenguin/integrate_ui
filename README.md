@@ -78,7 +78,13 @@ the DATA or PRIOR file named in the posterior is not in the project, the panel s
 probable class)" (one colour per class, with a legend), "Entropy" (0 to 1) or "Probability of class" (choose the class); the
 focus text names the class ("class 3 (Till)") and the sounding panel shows the realizations as class ids, the posterior mode and
 the class probabilities per layer. If the PRIOR file naming the classes is not in the project, the class names and colours are
-assumed and the panel says so. Not in this slice: lasso or region selection, QC and a draggable layout.
+assumed and the panel says so. **Region selection.** Above the map, the tools Pan, Lasso and Box select soundings: drag a free shape (Lasso) or a rectangle (Box);
+a new drag replaces the region, Shift adds to it, Alt removes from it, Delete or "Clear selection" clears it. The soundings outside
+the region are dimmed. Under the map and section, the region panel counts the selected soundings and their lines, gives the extent
+and the minimum, median, maximum and mean of the coloured quantity, and draws a histogram of the selected soundings against all of
+them (the bins are in a table; a discrete model shows soundings per class). "Select by value range" selects every sounding whose
+value lies in a range. The section marks the soundings of its line that are in the region. The region stays while you change
+the depth layer or the statistic, and is dropped when you open another file. Not in this slice: QC and a draggable layout.
 This is all the UI does so far: no editing, no plot options, no jobs. No Node.js is needed to use it, only to
 build it from a source checkout.
 

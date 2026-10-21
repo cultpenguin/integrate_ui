@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { Colorbar, MapView, SectionView, SoundingView, describeValue, setLine } from "../viz";
+import { Colorbar, MapView, RegionPanel, SectionView, SoundingView, describeValue, setLine } from "../viz";
 import { safeText } from "./format";
 import { defaultClass, defaultStat, type ExploreApi } from "./useExplore";
 
@@ -126,13 +126,14 @@ export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
                 {explore.line === null && <p className="hint">Click a dot on the map to choose a line.</p>}
                 {section.data !== null && (
                   <>
-                    <SectionView section={section.data} />
+                    <SectionView section={section.data} mapStride={map.data?.meta.stride ?? 1} />
                     <Colorbar meta={section.data.meta} />
                   </>
                 )}
               </div>
             )}
           </div>
+          {map.data !== null && <RegionPanel map={map.data} />}
           <SoundingBlock explore={explore} />
         </>
       )}
