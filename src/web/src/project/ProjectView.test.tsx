@@ -270,7 +270,7 @@ describe("ProjectView", () => {
     });
   });
 
-  describe("no path leaks", () => {
+  describe("no path leaks (the path is remembered in localStorage only)", () => {
     it("never shows the typed path after open and never sends it again", async () => {
       const { calls } = stubBackend({
         "GET /api/project": () => errorResponse(404),
@@ -297,7 +297,8 @@ describe("ProjectView", () => {
         expect(call.body).not.toContain("private");
       }
       expect(JSON.stringify({ ...sessionStorage })).not.toContain("private");
-      expect(JSON.stringify({ ...localStorage })).not.toContain("private");
+      // Deliberate (owner request): a successfully opened folder is remembered in localStorage, nowhere else.
+      expect(JSON.stringify({ ...localStorage })).toContain("very-private-project");
     });
   });
 

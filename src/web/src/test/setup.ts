@@ -13,4 +13,8 @@ class DocumentRelativeRequest extends NodeRequest {
 
 globalThis.Request = DocumentRelativeRequest;
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  // Remembered folders must not leak from one test into the next.
+  globalThis.localStorage.clear();
+});

@@ -31,6 +31,7 @@ export default function FigureSection({
       {figure.status === "ok" && figure.url !== null && (
         <figure className="figure">
           <img src={figure.url} alt={`Library figure for ${safeText(fileName)}`} className="figure-image" />
+          <div className="figure-caption-row">
           <figcaption className="hint">
             Rendered by {figure.call === null ? "the INTEGRATE library" : safeText(figure.call, 400)}
           </figcaption>
@@ -45,6 +46,7 @@ export default function FigureSection({
               }}
             />
           )}
+          </div>
         </figure>
       )}
     </section>

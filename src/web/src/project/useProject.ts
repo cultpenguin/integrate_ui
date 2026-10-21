@@ -7,6 +7,7 @@ import { api } from "../api/client";
 import type { components } from "../api/generated/schema";
 import { statusMessage, type RequestKind } from "./errors";
 import { isSafeRelative } from "./format";
+import { addRecent } from "./recent";
 
 export type ProjectSummary = components["schemas"]["ProjectSummary"];
 export type H5FileList = components["schemas"]["H5FileList"];
@@ -163,6 +164,7 @@ export function useProject(): ProjectApi {
       const outcome = await call<ProjectSummary>(() => api.POST("/api/project/open", { body: { path } }));
       if (!isCurrent("open", id)) return;
       if (outcome.ok) {
+        addRecent(path); // only a successful open is remembered
         adopt(outcome.data);
       } else {
         setState((s) => ({ ...s, openStatus: "error", openError: statusMessage("open", outcome.status) }));

@@ -1,7 +1,7 @@
 // Error text is chosen by the UI from the HTTP status (R67). The API bodies are constant and carry
 // nothing useful, so no response body and no exception text is ever shown.
 
-export type RequestKind = "open" | "project" | "scan" | "h5" | "figure" | "python" | "close";
+export type RequestKind = "open" | "project" | "scan" | "h5" | "figure" | "python" | "browse" | "close";
 
 /** `status` is the HTTP status, or `null` when no response arrived (network failure). */
 export function statusMessage(kind: RequestKind, status: number | null): string {
