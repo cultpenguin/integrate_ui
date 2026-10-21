@@ -218,10 +218,21 @@ async def project_figure(
             description="DATA only: the data group `/D{i}` to plot (the library's `Dkey`), e.g. `D2`.",
         ),
     ] = None,
+    sounding: Annotated[
+        int | None,
+        Query(
+            ge=0,
+            le=10_000_000,
+            description=(
+                "DATA only: 0-based index into the sounding axis N of `/D{i}` (its `shape[0]`). The library "
+                "draws a window of up to 51 soundings centered on it (`i_plot`); N or more is 409."
+            ),
+        ),
+    ] = None,
 ) -> Response:
     """The library's figure of an HDF5 file: PRIOR `plot_prior_stats`, DATA `plot_data`, POST `plot_T_EV`.
 
-    Optional `model` (PRIOR) or `data_key` (DATA) choose what the library plots; without them it plots its
+    Optional `model` (PRIOR) or `data_key` and `sounding` (DATA) choose what the library plots; without them it plots its
     default (PRIOR: every model, only the first figure is returned; DATA: every `/D{i}`, first figure). A malformed
     value is a constant `422`; a valid one that does not apply to the file type or does not exist is `409`.
 
@@ -241,6 +252,7 @@ async def project_figure(
             file_type,
             model,
             data_key,
+            sounding,
         )
     return Response(
         content=figure.png,

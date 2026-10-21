@@ -2,7 +2,8 @@
 
 Run as `python -m integrate_ui.adapter.render_worker <kind> <abs file> <out.png> <project root> [selector]` by
 `adapter/render.py` (kind is `PRIOR`, `DATA` or `POST`; selector is `im=<1..99>` for PRIOR, which `/M{im}` the library
-plots, or `Dkey=D<1..999>` for DATA, which `/D{i}`; both are validated again here). The parent supplies a scrubbed environment (`MPLBACKEND=Agg`,
+plots, or for DATA `Dkey=D<1..999>` (which `/D{i}`) and/or `sounding=<0..10000000>` (a window of soundings, see
+`HALF_WINDOW`), joined by a comma; all are validated again here). The parent supplies a scrubbed environment (`MPLBACKEND=Agg`,
 a private `MPLCONFIGDIR`) and a private working directory; this process never opens a window.
 
 - The figure is made by the library's own plot function with its default arguments plus `hardcopy=False` (several
@@ -42,29 +43,51 @@ CALLS: dict[str, str] = {
     "DATA": "integrate_plot.plot_data(f_data_h5=<file>, hardcopy=False); first figure, PNG at dpi<=100",
     "POST": "integrate_plot.plot_T_EV(f_post_h5=<file>, hardcopy=False); first figure, PNG at dpi<=100",
 }
-# Optional library selectors: the only values that ever reach the library call. `im` is the library's own 1-based
-# model number (`Mkey = 'M%d' % im`), so im=1 is /M1; `Dkey` names the data group.
-SELECTORS: dict[str, tuple[str, re.Pattern[str]]] = {
-    "PRIOR": ("im", re.compile(r"[1-9][0-9]?")),
-    "DATA": ("Dkey", re.compile(r"D[0-9]{1,3}")),
+# Optional selectors: the only values that ever reach the library call. They arrive as ONE argv value, `name=value`
+# pairs joined by commas. `im` is the library's own 1-based model number (`Mkey = 'M%d' % im`), so im=1 is /M1;
+# `Dkey` names the data group; `sounding` is a 0-based index into the sounding axis N of /D{i}/d_obs.
+# The library's `plot_data` has no single-sounding view (a single `i_plot` index draws empty panels), so
+# `sounding` becomes a window of soundings around it: `i_plot=range(max(0, s-HALF_WINDOW), min(N, s+HALF_WINDOW+1))`.
+HALF_WINDOW = 25
+MAX_SOUNDING = 10_000_000
+SELECTORS: dict[str, dict[str, re.Pattern[str]]] = {
+    "PRIOR": {"im": re.compile(r"[1-9][0-9]?")},
+    "DATA": {"Dkey": re.compile(r"D[0-9]{1,3}"), "sounding": re.compile(r"(0|[1-9][0-9]{0,7})")},
 }
+_ORDER = ("im", "Dkey", "sounding")
+
+
+def _call_part(name: str, value: str) -> str:
+    if name == "sounding":
+        return f"i_plot=range(max(0, {value}-{HALF_WINDOW}), min(N, {value}+{HALF_WINDOW + 1}))"
+    return f"{name}={value}"
 
 
 def call_text(kind: str, selector: str | None) -> str:
-    """The constant `X-Library-Call` text, with the validated selector (`im=2`, `Dkey=D2`) inserted."""
+    """The constant `X-Library-Call` text, with the validated selectors (`im=2`, `Dkey=D2`, `i_plot=...`) inserted."""
     text = CALLS[kind]
-    return text if not selector else text.replace("hardcopy=False", f"{selector}, hardcopy=False")
+    chosen = parse_selector(kind, selector)
+    if not chosen:
+        return text
+    parts = ", ".join(_call_part(name, chosen[name]) for name in _ORDER if name in chosen)
+    return text.replace("hardcopy=False", f"{parts}, hardcopy=False")
 
 
-def parse_selector(kind: str, selector: str | None) -> tuple[str, str] | None:
-    """`(parameter, value)` of a valid selector, None for no selector; RenderError if it does not apply."""
+def parse_selector(kind: str, selector: str | None) -> dict[str, str]:
+    """The validated `{parameter: value}` of a selector argument (empty for none); RenderError if it is not valid."""
     if not selector:
-        return None
-    name, _, value = selector.partition("=")
-    allowed = SELECTORS.get(kind)
-    if allowed is None or name != allowed[0] or not allowed[1].fullmatch(value):
+        return {}
+    allowed = SELECTORS.get(kind, {})
+    chosen: dict[str, str] = {}
+    for pair in selector.split(","):
+        name, _, value = pair.partition("=")
+        pattern = allowed.get(name)
+        if pattern is None or name in chosen or not pattern.fullmatch(value):
+            raise RenderError("bad selector")
+        chosen[name] = value
+    if int(chosen.get("sounding", 0)) > MAX_SOUNDING:
         raise RenderError("bad selector")
-    return name, value
+    return chosen
 
 
 class RenderError(Exception):
@@ -108,13 +131,34 @@ def link_references(post: Path, root: Path, cwd: Path) -> None:
             os.symlink(target, link)
 
 
-def _draw(kind: str, file: str, selector: tuple[str, str] | None = None) -> None:
+def _sounding_window(file: str, dkey: str, sounding: int) -> list[int]:
+    """The `i_plot` of `plot_data` for `sounding`; RenderError if it is not in the file's sounding axis."""
+    import h5py
+
+    with h5py.File(file, "r") as handle:
+        count = int(handle[dkey]["d_obs"].shape[0])
+    if sounding >= count:
+        raise RenderError("sounding out of range")
+    window = list(range(max(0, sounding - HALF_WINDOW), min(count, sounding + HALF_WINDOW + 1)))
+    if len(window) < 2:  # the library draws empty panels for one index
+        raise RenderError("too few soundings")
+    return window
+
+
+def _draw(kind: str, file: str, selector: dict[str, str] | None = None) -> None:
     """Call the library with `file` (a bare name in the working directory)."""
     from integrate import integrate_plot
 
     chosen: dict[str, Any] = {}
-    if selector is not None:
-        chosen[selector[0]] = int(selector[1]) if selector[0] == "im" else selector[1]
+    for name, value in (selector or {}).items():
+        if name == "im":
+            chosen[name] = int(value)
+        elif name == "Dkey":
+            chosen[name] = value
+    if selector and "sounding" in selector:
+        chosen["i_plot"] = _sounding_window(
+            file, chosen.get("Dkey", "D1"), int(selector["sounding"])
+        )
     if kind == "PRIOR":
         integrate_plot.plot_prior_stats(file, hardcopy=False, **chosen)
     elif kind == "DATA":

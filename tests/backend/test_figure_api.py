@@ -577,6 +577,9 @@ def test_the_cache_tells_selectors_apart(opened: TestClient, fake: Fake):
         ("post.h5", {"data_key": "D1"}),
         ("prior.h5", {"data_key": "D1"}),
         ("prior.h5", {"model": 1, "data_key": "D1"}),
+        ("prior.h5", {"sounding": 0}),
+        ("post.h5", {"sounding": 0}),
+        ("data.h5", {"model": 1, "sounding": 0}),
     ],
 )
 def test_a_selector_the_type_lacks_is_409_and_starts_nothing(
@@ -606,6 +609,14 @@ def test_a_selector_the_type_lacks_is_409_and_starts_nothing(
         {"data_key": "d1"},
         {"data_key": "D1\n"},
         {"data_key": "D" + "1" * 500},
+        {"sounding": -1},
+        {"sounding": "a"},
+        {"sounding": ""},
+        {"sounding": 1.5},
+        {"sounding": 10_000_001},
+        {"sounding": "9" * 400},
+        {"sounding": "1;rm"},
+        {"sounding": "0x10"},
     ],
 )
 def test_malformed_selectors_are_the_constant_422(
@@ -664,4 +675,70 @@ def test_real_data_key_selects_a_group_or_is_409_when_missing(
         "detail": "figure could not be rendered"
     }
     assert str(root) not in missing.text
+    assert snapshot(root, [root / "data.h5"]) == before
+
+
+# -- selector: sounding (DATA) --------------------------------------------------------------------------
+
+
+def test_a_sounding_reaches_the_worker_with_the_data_key_and_the_header(
+    opened: TestClient, fake: Fake
+):
+    fake.mode = "record"
+    response = figure_with(opened, "data.h5", sounding=500)
+    assert response.status_code == 200
+    assert json.loads(Path(f"{fake.record}.json").read_text())["argv"][-1] == "sounding=500"
+    assert response.headers["x-library-call"] == CALLS["DATA"].replace(
+        "hardcopy=False", "i_plot=range(max(0, 500-25), min(N, 500+26)), hardcopy=False"
+    )
+    both = figure_with(opened, "data.h5", sounding=0, data_key="D2")
+    assert json.loads(Path(f"{fake.record}.json").read_text())["argv"][-1] == "Dkey=D2,sounding=0"
+    assert (
+        "Dkey=D2, i_plot=range(max(0, 0-25), min(N, 0+26)), hardcopy=False"
+        in (both.headers["x-library-call"])
+    )
+
+
+def test_the_cache_tells_soundings_apart(opened: TestClient, fake: Fake):
+    figure_with(opened, "data.h5", sounding=0)
+    figure_with(opened, "data.h5", sounding=1)
+    figure_with(opened, "data.h5", sounding=1, data_key="D1")
+    figure(opened, "data.h5")
+    assert fake.starts == 4
+    figure_with(opened, "data.h5", sounding=1)
+    figure_with(opened, "data.h5", sounding=0)
+    assert fake.starts == 4
+
+
+@needs_examples
+def test_real_sounding_selects_a_window_of_soundings(real_project: tuple[TestClient, Path]):
+    client, root = real_project
+    shutil.copy(
+        EXAMPLE_DATA, root / "data.h5"
+    )  # 11693 soundings (shape of /D1/d_obs is (11693, 40))
+    before = snapshot(root, [root / "data.h5"])
+    images = {}
+    for sounding in (0, 500, 11692):
+        response = figure_with(client, "data.h5", sounding=sounding)
+        assert response.status_code == 200, response.text
+        assert response.content.startswith(render.PNG_MAGIC)
+        assert (
+            f"i_plot=range(max(0, {sounding}-25), min(N, {sounding}+26)), hardcopy=False"
+            in response.headers["x-library-call"]
+        )
+        images[sounding] = response.content
+    assert len(set(images.values())) == 3
+    assert images[500] != figure(client, "data.h5").content
+    scratch = os.environ.get("INTEGRATE_UI_KEEP_FIGURES")
+    if scratch:
+        for sounding, data in images.items():
+            Path(scratch, f"sounding{sounding}.png").write_bytes(data)
+    with_key = figure_with(client, "data.h5", sounding=500, data_key="D1")
+    assert with_key.status_code == 200 and with_key.content == images[500]
+    for outside in (11693, 10_000_000):
+        missing = figure_with(client, "data.h5", sounding=outside)
+        assert missing.status_code == 409 and missing.json() == {
+            "detail": "figure could not be rendered"
+        }
+        assert str(root) not in missing.text
     assert snapshot(root, [root / "data.h5"]) == before

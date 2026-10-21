@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from integrate_ui.adapter.library import sanitize_error_text
-from integrate_ui.adapter.render_worker import KINDS, SELECTORS, WORK_DEPTH, call_text
+from integrate_ui.adapter.render_worker import KINDS, WORK_DEPTH, call_text
 
 logger = logging.getLogger("integrate_ui.adapter")
 
@@ -98,16 +98,22 @@ def _log_last_line(log: Path) -> None:
         logger.warning("figure worker output (last line): %s", sanitize_error_text(tail[-1]))
 
 
-def _selector(kind: str, model: int | None, data_key: str | None) -> str | None:
-    """The worker's selector argument from the validated query values; one the type lacks is a failure."""
+def _selector(
+    kind: str, model: int | None, data_key: str | None, sounding: int | None
+) -> str | None:
+    """The worker's selector argument (`name=value`, comma-joined) from the validated query values.
+
+    One the type lacks is a failure: `model` only for PRIOR, `data_key` and `sounding` only for DATA.
+    """
     chosen = [
-        (name, value) for name, value in (("PRIOR", model), ("DATA", data_key)) if value is not None
+        ("PRIOR", "im", model),
+        ("DATA", "Dkey", data_key),
+        ("DATA", "sounding", sounding),
     ]
-    if not chosen:
-        return None
-    if len(chosen) > 1 or chosen[0][0] != kind:
+    given = [(needs, name, value) for needs, name, value in chosen if value is not None]
+    if any(needs != kind for needs, _, _ in given):
         raise FigureFailed("figure could not be rendered")
-    return f"{SELECTORS[kind][0]}={chosen[0][1]}"
+    return ",".join(f"{name}={value}" for _, name, value in given) or None
 
 
 class FigureRenderer:
@@ -132,15 +138,16 @@ class FigureRenderer:
         kind: str,
         model: int | None = None,
         data_key: str | None = None,
+        sounding: int | None = None,
     ) -> Figure:
         """The figure of `file` (a regular file of `kind` inside `root`); `relative` only keys the cache.
 
-        `model` (PRIOR, library `im`, 1-based) and `data_key` (DATA, library `Dkey`) are already validated by the
-        route; one that does not apply to `kind` is `FigureFailed`. The worker gets them as one argv value.
+        `model` (PRIOR, library `im`, 1-based), `data_key` (DATA, library `Dkey`) and `sounding` (DATA, 0-based index,
+        drawn as a window of soundings via `i_plot`) are already validated by the route; one that does not apply to `kind` is `FigureFailed`. The worker gets them as one argv value (a sounding outside the file is a worker failure).
         """
         if kind not in KINDS:
             raise NoFigure("no figure for this file type")
-        selector = _selector(kind, model, data_key)
+        selector = _selector(kind, model, data_key, sounding)
         info = os.stat(file)
         key = (relative, info.st_size, info.st_mtime_ns, kind, selector or "")
         cached = self._cache.get(key)
