@@ -177,31 +177,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/project/python": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Project Python
-         * @description The runnable Python script that does what the app does for `action`, with the library (rule 10).
-         *
-         *     The script makes exactly the library call, with the parameters, of the `h5`, `figure` or `h5-files` routes (one
-         *     shared call description) and holds no absolute path: the user sets `project_dir`. `library_call` is the constant
-         *     text of the call. The same path rules and constant errors as `h5` and `figure` apply; `inspect` and `figure`
-         *     need `path` (missing is `422`), `scan` takes no `path` or selector (`409`), and a selector the file type lacks is `409`.
-         */
-        get: operations["project_python_api_project_python_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -383,16 +358,6 @@ export interface components {
             has_manifest: boolean;
             /** Name */
             name: string;
-        };
-        /**
-         * PythonExport
-         * @description A runnable script and the constant, path-free text of the library call it makes.
-         */
-        PythonExport: {
-            /** Code */
-            code: string;
-            /** Library Call */
-            library_call: string;
         };
     };
     responses: never;
@@ -883,109 +848,6 @@ export interface operations {
             };
             /** @description Unexpected server error (constant body; the detail is in the server log). */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorDetail"];
-                };
-            };
-        };
-    };
-    project_python_api_project_python_get: {
-        parameters: {
-            query: {
-                /** @description `inspect` or `figure` (need `path`), or `scan`. */
-                action: "inspect" | "figure" | "scan";
-                /** @description An HDF5 file of the project, relative to its root (not for `scan`). */
-                path?: string | null;
-                /** @description PRIOR only: the model `/M{model}` to plot (the library's 1-based `im`). */
-                model?: number | null;
-                /** @description DATA only: the data group `/D{i}` to plot (the library's `Dkey`), e.g. `D2`. */
-                data_key?: string | null;
-                /** @description DATA only: 0-based index into the sounding axis N of `/D{i}` (its `shape[0]`). The library draws a window of up to 51 soundings centered on it (`i_plot`); N or more is 409. */
-                sounding?: number | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PythonExport"];
-                };
-            };
-            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorDetail"];
-                };
-            };
-            /** @description The operating system denied access. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorDetail"];
-                };
-            };
-            /** @description Not found, or no project is open. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorDetail"];
-                };
-            };
-            /** @description The file is unreadable, or the path or selector does not apply to the action. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorDetail"];
-                };
-            };
-            /** @description Not an HDF5 file, or the library has no figure for this file type. */
-            415: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorDetail"];
-                };
-            };
-            /** @description Malformed request (constant body; the request is never echoed). */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorDetail"];
-                };
-            };
-            /** @description Unexpected server error (constant body; the detail is in the server log). */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorDetail"];
-                };
-            };
-            /** @description The INTEGRATE library cannot be imported. */
-            503: {
                 headers: {
                     [name: string]: unknown;
                 };

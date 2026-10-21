@@ -78,16 +78,11 @@ class SoundingWindow:
 
 @dataclass(frozen=True)
 class CallSpec:
-    """THE library figure call: used by the worker (to call), the `X-Library-Call` header and the Python export."""
+    """THE library figure call: used by the worker (to call) and the `X-Library-Call` header."""
 
     function: str  # in `integrate.integrate_plot`
     file_argument: str  # the library's name of the first parameter (text only; the file is passed positionally)
     kwargs: tuple[tuple[str, int | str | bool | SoundingWindow], ...]
-
-    def kwarg_source(self, name: str) -> str:
-        """Python source of one keyword value (what the export writes)."""
-        value = dict(self.kwargs)[name]
-        return value.source() if isinstance(value, SoundingWindow) else repr(value)
 
     def text(self) -> str:
         """The constant `X-Library-Call` text (no path)."""
