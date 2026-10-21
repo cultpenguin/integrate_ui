@@ -193,7 +193,7 @@ describe("MapView", () => {
     act(() => setFocus(3, 2));
     await flush();
     const alpha = Array.from({ length: 5 }, (_, i) => (r.get().colours.at(-1) as Uint8Array)[4 * i + 3]);
-    expect(alpha).toEqual([56, 56, 56, 255, 255]);
+    expect(alpha).toEqual([130, 130, 130, 255, 255]);
     act(() => setFocus(3, 99)); // a line that no point has: nothing is dimmed
     await flush();
     expect(Array.from({ length: 5 }, (_, i) => (r.get().colours.at(-1) as Uint8Array)[4 * i + 3])).toEqual([255, 255, 255, 255, 255]);

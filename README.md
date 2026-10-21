@@ -64,7 +64,15 @@ its subfolders) once for HDF5 files and lists them under PRIOR, DATA, POSTERIOR,
 (a group with no files is not shown), each with its folder, size and date; **Rescan** scans again and the filter box
 narrows the list by name. Click a file to see the INTEGRATE library's own figure for it (PRIOR, DATA and POSTERIOR files; rendered by the
 library in a separate process, a few seconds the first time, with the exact library call as the caption) and, under
-"File details", its type, size, attributes, datasets with shape and type, and the PRIOR model parameters. This is all the UI does so far: no editing, no plot options, no jobs. No Node.js is needed to use it, only to
+"File details", its type, size, attributes, datasets with shape and type, and the PRIOR model parameters. **Explore (POSTERIOR files).** Click a POSTERIOR file that holds posterior statistics and an interactive map appears above the
+library figure: one dot per sounding, coloured by a statistic of a model at a depth layer ("Colour by", Model, Statistic and the
+Depth layer slider) or by a scalar such as EV, CHI2 or T. Click a dot to choose its line and focus that sounding; the section
+beside the map shows the line (depth against distance, same colours) with the focus marked, and a click in the section or the
+Left and Right keys move the focus. Drag and wheel pan and zoom the map. Colours and limits come from the library through the
+server. A file without statistics says so and shows only the scalar map; a file without coordinates shows only the library
+figure, which for every POSTERIOR file sits below the map under "Library figure" and is drawn only when you open it. Not in
+this slice: lasso or region selection, discrete models, a single-sounding plot, QC and a draggable layout.
+This is all the UI does so far: no editing, no plot options, no jobs. No Node.js is needed to use it, only to
 build it from a source checkout.
 
 **No login.** The UI is a local, single-user tool: the API has no authentication, and the protection is that the

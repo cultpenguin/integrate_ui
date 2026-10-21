@@ -1,0 +1,365 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clear, getSelection, setFocus } from "../viz";
+import ProjectView from "./ProjectView";
+import {
+  type Deferred,
+  type Handler,
+  deferred,
+  errorResponse,
+  h5file,
+  inspection,
+  json,
+  pngResponse,
+  scan,
+  stubBackend,
+  summary as projectSummary,
+} from "./testBackend";
+
+// Canvas and WebGL are not available in jsdom (the viz layer has its own tests and the real browser
+// run covers them): the views are replaced by labelled stand-ins, the fetchers and the store are real.
+vi.mock("../viz", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../viz")>();
+  return {
+    ...actual,
+    MapView: ({ map }: { map: { meta: { label: string }; n: number } }) => (
+      <div role="img" aria-label={`map: ${map.meta.label}`}>{`map ${map.n} ${map.meta.label}`}</div>
+    ),
+    SectionView: ({ section }: { section: { meta: { label: string; line: number } } }) => (
+      <div role="img" aria-label={`section: ${section.meta.label}`}>{`section line ${section.meta.line}`}</div>
+    ),
+    Colorbar: ({ meta }: { meta: { label: string } }) => <div>{`colourbar ${meta.label}`}</div>,
+  };
+});
+
+const LUT = Array.from({ length: 256 }, (_, i) => `#${i.toString(16).padStart(2, "0")}0000`);
+
+function bytes(values: number[]): Uint8Array<ArrayBuffer> {
+  const f = new Float32Array(values);
+  return new Uint8Array(f.buffer.slice(0));
+}
+
+function colourMeta(label: string) {
+  return {
+    dtype: "float32",
+    endianness: "little",
+    order: "C",
+    byteAlignment: 4,
+    clim: [10, 500],
+    log: true,
+    cmap: "jet",
+    lut: LUT,
+    label,
+    colour_source: "test",
+  };
+}
+
+function mapResponse(label: string, n = 5): Response {
+  const values = [
+    ...Array.from({ length: n }, (_, i) => 500000 + i * 10),
+    ...Array.from({ length: n }, (_, i) => 6100000 + i * 10),
+    ...Array.from({ length: n }, (_, i) => 20 + i),
+    ...Array.from({ length: n }, (_, i) => (i < 3 ? 100 : 200)),
+  ];
+  const meta = { ...colourMeta(label), shape: [4, n], columns: ["x", "y", "value", "line_id"], stride: 1, n_total: n };
+  return new Response(bytes(values), { status: 200, headers: { "X-Array-Meta": JSON.stringify(meta) } });
+}
+
+function sectionResponse(label: string, line: number): Response {
+  const n = 3;
+  const layers = 4;
+  const values: number[] = [];
+  for (let i = 0; i < n; i++) values.push(i * 10, 5, i, ...Array.from({ length: layers }, (_, l) => 20 + l));
+  const meta = {
+    ...colourMeta(label),
+    shape: [n, 3 + layers],
+    columns: ["distance", "elevation", "sounding_index"],
+    line,
+    n_layers: layers,
+    z: [0, 5, 10, 15],
+    z_source: "prior",
+  };
+  return new Response(bytes(values), { status: 200, headers: { "X-Array-Meta": JSON.stringify(meta) } });
+}
+
+const exploreSummary = {
+  n_soundings: 5,
+  has_geometry: true,
+  extent: { xmin: 500000, xmax: 500040, ymin: 6100000, ymax: 6100040 },
+  lines: [
+    { id: 100, count: 3 },
+    { id: 200, count: 2 },
+  ],
+  lines_truncated: false,
+  scalars: ["EV", "CHI2"],
+  f5_prior_found: true,
+  models: [
+    {
+      index: 1,
+      name: "resistivity",
+      n_layers: 20,
+      stats: ["Median", "Mean", "Std"],
+      depth: { z: Array.from({ length: 20 }, (_, i) => i * 2.5), source: "prior" },
+    },
+    { index: 2, name: "<img src=x onerror=alert(1)>", n_layers: 3, stats: ["Median"], depth: { z: null, source: "none" } },
+  ],
+};
+
+const files = [
+  h5file({ name: "post.h5", file_type: "POST" }),
+  h5file({ name: "other.h5", file_type: "POST" }),
+  h5file({ name: "prior.h5", file_type: "PRIOR" }),
+];
+
+function open(overrides: Record<string, Handler> = {}) {
+  return stubBackend({
+    "GET /api/project": () => json(projectSummary),
+    "GET /api/project/h5-files": () => json(scan(files)),
+    "GET /api/project/h5": () => json(inspection({ file_type: "POST" })),
+    "GET /api/project/explore/summary": () => json(exploreSummary),
+    "GET /api/project/explore/map": (c) =>
+      mapResponse(c.query.get("scalar") ?? `${c.query.get("stat")} L${c.query.get("layer")} M${c.query.get("model")}`),
+    "GET /api/project/explore/section": (c) =>
+      sectionResponse(`${c.query.get("stat")} M${c.query.get("model")}`, Number(c.query.get("line"))),
+    "GET /api/project/figure": () => pngResponse("call"),
+    ...overrides,
+  });
+}
+
+function urls(calls: { path: string; query: URLSearchParams }[], path: string) {
+  return calls.filter((c) => c.path === `/api/project/explore/${path}`).map((c) => c.query.toString());
+}
+
+async function select(name = "post.h5") {
+  fireEvent.click(await screen.findByRole("button", { name }));
+}
+
+describe("ExplorePanel", () => {
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    clear();
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    clear();
+    expect(errorSpy).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
+  });
+
+  it("loads the summary, then the map of the first model and the section of the first line", async () => {
+    const { calls } = open();
+    render(<ProjectView />);
+    await select();
+
+    expect(await screen.findByRole("img", { name: "map: Median L10 M1" })).toBeTruthy();
+    expect(await screen.findByRole("img", { name: "section: Median M1" })).toBeTruthy();
+    expect(urls(calls, "summary")).toEqual(["path=post.h5"]);
+    expect(urls(calls, "map")).toEqual(["path=post.h5&model=1&stat=Median&layer=10"]);
+    expect(urls(calls, "section")).toEqual(["path=post.h5&line=100&model=1&stat=Median"]);
+    expect(getSelection().line).toBe(100);
+    expect(screen.getByText("layer 10, depth 25 m")).toBeTruthy();
+  });
+
+  it("shows the panel above the library figure, which is collapsed and not rendered until opened", async () => {
+    const { calls } = open();
+    render(<ProjectView />);
+    await select();
+    await screen.findByRole("img", { name: "map: Median L10 M1" });
+
+    const explore = screen.getByRole("region", { name: "Explore the posterior" });
+    const reference = screen.getByText("Library figure (Tier 1 reference)").closest("details") as HTMLDetailsElement;
+    expect(explore.compareDocumentPosition(reference) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(reference.open).toBe(false);
+    expect(calls.some((c) => c.path === "/api/project/figure")).toBe(false);
+
+    fireEvent.click(screen.getByText("Library figure (Tier 1 reference)"));
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/project/figure")).toBe(true));
+  });
+
+  it("has no Explore panel for a file that is not a POST", async () => {
+    open();
+    render(<ProjectView />);
+    await select("prior.h5");
+    await screen.findByRole("img", { name: /Library figure/ });
+    expect(screen.queryByRole("region", { name: "Explore the posterior" })).toBeNull();
+  });
+
+  it("controls change the request URLs: statistic, depth layer, scalar, model and line", async () => {
+    const { calls } = open();
+    render(<ProjectView />);
+    await select();
+    await screen.findByRole("img", { name: "section: Median M1" });
+    await screen.findByRole("img", { name: "map: Median L10 M1" });
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Statistic" }), { target: { value: "Mean" } });
+    await screen.findByRole("img", { name: "map: Mean L10 M1" });
+    await screen.findByRole("img", { name: "section: Mean M1" });
+
+    fireEvent.change(screen.getByRole("slider", { name: "Depth layer" }), { target: { value: "5" } });
+    await screen.findByRole("img", { name: "map: Mean L5 M1" });
+    expect(screen.getByText("layer 5, depth 12.5 m")).toBeTruthy();
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Line" }), { target: { value: "200" } });
+    await screen.findByText("section line 200");
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Model" }), { target: { value: "2" } });
+    await screen.findByRole("img", { name: "map: Median L2 M2" }); // layer clamped to the model's 3 layers, stat kept or reset
+    expect(screen.getByText("layer 2, depth unknown")).toBeTruthy();
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Colour by" }), { target: { value: "s:EV" } });
+    await screen.findByRole("img", { name: "map: EV" });
+    expect(screen.queryByRole("slider", { name: "Depth layer" })).toBeNull();
+
+    expect(urls(calls, "map")).toEqual([
+      "path=post.h5&model=1&stat=Median&layer=10",
+      "path=post.h5&model=1&stat=Mean&layer=10",
+      "path=post.h5&model=1&stat=Mean&layer=5",
+      "path=post.h5&model=2&stat=Median&layer=2",
+      "path=post.h5&scalar=EV",
+    ]);
+    expect(urls(calls, "section")).toContain("path=post.h5&line=200&model=1&stat=Mean");
+  });
+
+  it("renders model names as text", async () => {
+    open();
+    const { container } = render(<ProjectView />);
+    await select();
+    await screen.findByRole("combobox", { name: "Model" });
+    expect(screen.getByRole("option", { name: "M2 <img src=x onerror=alert(1)>" })).toBeTruthy();
+    expect(container.querySelector("img[src='x']")).toBeNull();
+  });
+
+  it("shows the focus sounding's index, line, x, y and value once the store has a focus", async () => {
+    open();
+    render(<ProjectView />);
+    await select();
+    await screen.findByRole("img", { name: "map: Median L10 M1" });
+    expect(screen.queryByText(/^Focus:/)).toBeNull();
+
+    act(() => setFocus(3, 200));
+    expect(await screen.findByText(/Focus: sounding #3, line 200, x 500030 m, y 6100030 m, Median L10 M1: 23/)).toBeTruthy();
+    expect(getSelection()).toEqual({ line: 200, focus: 3 });
+  });
+
+  it("explains a file without posterior statistics and colours the map by a scalar", async () => {
+    const { calls } = open({
+      "GET /api/project/explore/summary": () => json({ ...exploreSummary, models: [] }),
+    });
+    render(<ProjectView />);
+    await select();
+    expect(await screen.findByText(/no posterior statistics/i)).toBeTruthy();
+    await screen.findByRole("img", { name: "map: EV" });
+    expect(urls(calls, "map")).toEqual(["path=post.h5&scalar=EV"]);
+    expect(urls(calls, "section")).toEqual([]);
+    expect(screen.queryByRole("img", { name: /^section/ })).toBeNull();
+    expect(screen.queryByRole("slider")).toBeNull();
+    // There is something to explore (the scalar map), so the library figure stays collapsed.
+    expect(calls.some((c) => c.path === "/api/project/figure")).toBe(false);
+  });
+
+  it("says so when the file has no coordinates and shows the library figure at once", async () => {
+    const { calls } = open({
+      "GET /api/project/explore/summary": () => json({ ...exploreSummary, has_geometry: false, extent: null, models: [], lines: [] }),
+    });
+    render(<ProjectView />);
+    await select();
+    expect(await screen.findByText(/no coordinates/i)).toBeTruthy();
+    expect(urls(calls, "map")).toEqual([]);
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/project/figure")).toBe(true));
+  });
+
+  it("without LINE information shows only the map and says the section is unavailable", async () => {
+    const { calls } = open({
+      "GET /api/project/explore/summary": () => json({ ...exploreSummary, lines: [] }),
+    });
+    render(<ProjectView />);
+    await select();
+    expect(await screen.findByText("No line information in this file: the section is unavailable.")).toBeTruthy();
+    await screen.findByRole("img", { name: "map: Median L10 M1" });
+    expect(urls(calls, "section")).toEqual([]);
+    expect(screen.queryByRole("img", { name: /^section/ })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Line" })).toBeNull();
+  });
+
+  it.each([
+    [409, "This file has no posterior statistics (or the needed arrays)"],
+    [415, "Not an HDF5 file"],
+    [422, "Invalid request"],
+    [503, "The INTEGRATE library is not available"],
+    [404, "No project is open".replace("No project is open", "Not found")],
+  ])("maps summary status %i to constant text without server text", async (status, text) => {
+    open({ "GET /api/project/explore/summary": () => errorResponse(status) });
+    const { container } = render(<ProjectView />);
+    await select();
+    await waitFor(() => expect(screen.getAllByRole("alert").some((a) => a.textContent === text)).toBe(true));
+    expect(container.innerHTML).not.toContain("server text");
+  });
+
+  it("maps a map error and a network failure", async () => {
+    open({ "GET /api/project/explore/map": () => errorResponse(409) });
+    render(<ProjectView />);
+    await select();
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("alert").some((a) => a.textContent === "This file has no posterior statistics (or the needed arrays)"),
+      ).toBe(true),
+    );
+    cleanup2();
+
+    open({
+      "GET /api/project/explore/summary": () => {
+        throw new TypeError("connection refused");
+      },
+    });
+    render(<ProjectView />);
+    await select();
+    await waitFor(() => expect(screen.getAllByRole("alert").some((a) => a.textContent === "Backend unavailable")).toBe(true));
+  });
+
+  it("drops a late map for a colour the user already left", async () => {
+    const slow: Deferred<Response> = deferred();
+    open({
+      "GET /api/project/explore/map": (c) =>
+        c.query.get("stat") === "Mean" ? slow.promise : mapResponse(`${c.query.get("stat")} L${c.query.get("layer")} M1`),
+    });
+    render(<ProjectView />);
+    await select();
+    await screen.findByRole("img", { name: "map: Median L10 M1" });
+    const stat = screen.getByRole("combobox", { name: "Statistic" });
+    fireEvent.change(stat, { target: { value: "Mean" } });
+    fireEvent.change(stat, { target: { value: "Std" } });
+    await screen.findByRole("img", { name: "map: Std L10 M1" });
+
+    await act(async () => {
+      slow.resolve(mapResponse("stale Mean"));
+      await slow.promise;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(screen.queryByRole("img", { name: "map: stale Mean" })).toBeNull();
+    expect(screen.getByRole("img", { name: "map: Std L10 M1" })).toBeTruthy();
+  });
+
+  it("resets the selection when another file is selected and when the project is closed", async () => {
+    open({ "POST /api/project/close": () => json({ closed: true }) });
+    render(<ProjectView />);
+    await select();
+    await screen.findByRole("img", { name: "section: Median M1" });
+    act(() => setFocus(4, 200));
+    expect(getSelection()).toEqual({ line: 200, focus: 4 });
+
+    fireEvent.click(screen.getByRole("button", { name: "other.h5" }));
+    await waitFor(() => expect(getSelection().focus).toBeNull());
+    await waitFor(() => expect(getSelection().line).toBe(100)); // the new file's default line
+
+    act(() => setFocus(1, 100));
+    fireEvent.click(screen.getByRole("button", { name: "Close project" }));
+    await screen.findByRole("textbox", { name: /folder path/i });
+    expect(getSelection()).toEqual({ line: null, focus: null });
+  });
+});
+
+function cleanup2() {
+  document.body.innerHTML = "";
+}

@@ -71,7 +71,7 @@ export function colourPoints(
   tokens: VizTokens,
   dimExcept: number | null,
   out: Uint8Array,
-  dimAlpha = 56,
+  dimAlpha = 130,
 ): void {
   const noData = noDataRgb(tokens);
   const [lo, hi] = scale.clim;

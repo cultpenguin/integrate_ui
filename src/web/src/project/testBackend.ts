@@ -55,7 +55,9 @@ export function stubBackend(overrides: Record<string, Handler>) {
   // Tests that do not look at the figure get a successful one.
   const routes: Record<string, Handler> = { "GET /api/project/figure": () => pngResponse(), ...overrides };
   const calls: Recorded[] = [];
-  const fetchMock = vi.fn(async (request: Request) => {
+  const fetchMock = vi.fn(async (input: Request | string | URL, init?: RequestInit) => {
+    // The typed client passes a Request; the array fetchers pass a URL string.
+    const request = input instanceof Request ? input : new Request(input, init);
     const url = new URL(request.url);
     const call: Recorded = {
       method: request.method,

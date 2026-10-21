@@ -1,0 +1,212 @@
+import { useId } from "react";
+import { Colorbar, MapView, SectionView, setLine } from "../viz";
+import { safeText } from "./format";
+import type { ExploreApi } from "./useExplore";
+
+function depthText(z: number[] | null, layer: number): string {
+  const value = z?.[layer];
+  return value === undefined ? "depth unknown" : `depth ${Number(value.toPrecision(5))} m`;
+}
+
+/** The linked map and section of a posterior (POST file). All selection state lives in the viz store. */
+export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
+  const ids = { colour: useId(), model: useId(), stat: useId(), layer: useId(), line: useId() };
+  const { summary, colour, map, section } = explore;
+  const data = summary.data;
+
+  return (
+    <section className="explore" aria-label="Explore the posterior">
+      <h3 className="inspection-subheading">Explore</h3>
+      {summary.status === "loading" && (
+        <p role="status" aria-live="polite" className="app-status">
+          Loading the posterior summary...
+        </p>
+      )}
+      {summary.error !== null && (
+        <p role="alert" className="app-status app-status--unavailable">
+          {summary.error}
+        </p>
+      )}
+      {data !== null && !data.has_geometry && (
+        <p className="app-status">
+          {data.models.length === 0 ? "This file has no posterior statistics and no coordinates (UTMX, UTMY)" : "This file has no coordinates (UTMX, UTMY)"}
+          : there is no map to show. The library figure is below.
+        </p>
+      )}
+      {data !== null && data.has_geometry && data.models.length === 0 && (
+        <p className="app-status">
+          This file has no posterior statistics (only per-sounding scalars
+          {data.scalars.length > 0 ? `: ${data.scalars.map((s) => safeText(s, 30)).join(", ")}` : ""}).
+          {data.scalars.length > 0 ? " The map is coloured by a scalar." : ""}
+        </p>
+      )}
+      {data !== null && explore.available && colour !== null && (
+        <>
+          <div className="explore-controls">
+            <div className="field field--row">
+              <label htmlFor={ids.colour}>Colour by</label>
+              <select
+                id={ids.colour}
+                value={colour.mode === "stat" ? "__stat__" : `s:${colour.scalar}`}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  explore.setColour(v === "__stat__" ? { mode: "stat" } : { mode: "scalar", scalar: v.slice(2) });
+                }}
+              >
+                {data.models.length > 0 && <option value="__stat__">Model statistic</option>}
+                {data.scalars.map((s) => (
+                  <option key={s} value={`s:${s}`}>
+                    {safeText(s, 30)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {colour.mode === "stat" && (
+              <ModelControls explore={explore} ids={ids} />
+            )}
+            {data.lines.length > 0 && (
+              <div className="field field--row">
+                <label htmlFor={ids.line}>Line</label>
+                <select
+                  id={ids.line}
+                  value={explore.line ?? ""}
+                  onChange={(e) => setLine(e.target.value === "" ? null : Number(e.target.value))}
+                >
+                  {explore.line === null && <option value="">(none)</option>}
+                  {data.lines.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {`${l.id} (${l.count} soundings)`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+          {data.lines.length === 0 && (
+            <p className="hint">No line information in this file: the section is unavailable.</p>
+          )}
+          {data.lines_truncated && <p className="hint">Only the first lines are listed.</p>}
+          <div className="explore-views">
+            <div className="explore-view">
+              {map.status === "loading" && (
+                <p role="status" aria-live="polite" className="hint">
+                  Loading the map...
+                </p>
+              )}
+              {map.error !== null && (
+                <p role="alert" className="app-status app-status--unavailable">
+                  {map.error}
+                </p>
+              )}
+              {map.data !== null && (
+                <>
+                  <MapView map={map.data} />
+                  <Colorbar meta={map.data.meta} />
+                  <FocusLine explore={explore} />
+                </>
+              )}
+            </div>
+            {data.lines.length > 0 && data.models.length > 0 && (
+              <div className="explore-view">
+                {section.status === "loading" && (
+                  <p role="status" aria-live="polite" className="hint">
+                    Loading the section...
+                  </p>
+                )}
+                {section.error !== null && (
+                  <p role="alert" className="app-status app-status--unavailable">
+                    {section.error}
+                  </p>
+                )}
+                {explore.line === null && <p className="hint">Click a dot on the map to choose a line.</p>}
+                {section.data !== null && (
+                  <>
+                    <SectionView section={section.data} />
+                    <Colorbar meta={section.data.meta} />
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function ModelControls({ explore, ids }: { explore: ExploreApi; ids: { model: string; stat: string; layer: string } }) {
+  const data = explore.summary.data;
+  const colour = explore.colour;
+  if (data === null || colour === null) return null;
+  const model = data.models.find((m) => m.index === colour.model) ?? data.models[0];
+  if (model === undefined) return null;
+  const layer = Math.min(colour.layer, model.n_layers - 1);
+  return (
+    <>
+      {data.models.length > 1 && (
+        <div className="field field--row">
+          <label htmlFor={ids.model}>Model</label>
+          <select
+            id={ids.model}
+            value={model.index}
+            onChange={(e) => {
+              const next = data.models.find((m) => m.index === Number(e.target.value));
+              if (next === undefined) return;
+              explore.setColour({
+                model: next.index,
+                stat: next.stats.includes(colour.stat) ? colour.stat : (next.stats[0] ?? "Median"),
+                layer: Math.min(colour.layer, next.n_layers - 1),
+              });
+            }}
+          >
+            {data.models.map((m) => (
+              <option key={m.index} value={m.index}>
+                {`M${m.index}${m.name === null ? "" : ` ${safeText(m.name, 60)}`}`}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      <div className="field field--row">
+        <label htmlFor={ids.stat}>Statistic</label>
+        <select id={ids.stat} value={colour.stat} onChange={(e) => explore.setColour({ stat: e.target.value })}>
+          {model.stats.map((s) => (
+            <option key={s} value={s}>
+              {safeText(s, 30)}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="field field--row explore-layer">
+        <label htmlFor={ids.layer}>Depth layer</label>
+        <input
+          id={ids.layer}
+          type="range"
+          min={0}
+          max={Math.max(0, model.n_layers - 1)}
+          step={1}
+          value={layer}
+          onChange={(e) => explore.setColour({ layer: Number(e.target.value) })}
+          aria-valuetext={`layer ${layer}, ${depthText(model.depth.z, layer)}`}
+        />
+        <span>{`layer ${layer}, ${depthText(model.depth.z, layer)}`}</span>
+      </div>
+    </>
+  );
+}
+
+/** The focus sounding: index, line, x, y and the value of the coloured quantity (from the map already loaded). */
+function FocusLine({ explore }: { explore: ExploreApi }) {
+  const map = explore.map.data;
+  const focus = explore.focus;
+  if (map === null || focus === null) return null;
+  const p = Math.round(focus / map.meta.stride);
+  if (p >= map.n) return <p className="hint">{`Focus sounding #${focus} is not drawn (the map shows every ${map.meta.stride}th).`}</p>;
+  const fmt = (v: number | undefined) => (v === undefined || !Number.isFinite(v) ? "-" : String(Number(v.toPrecision(6))));
+  const value = map.value[p];
+  return (
+    <p className="explore-focus" aria-live="polite">
+      {`Focus: sounding #${focus}, line ${explore.line ?? "-"}, x ${fmt(map.x[p])} m, y ${fmt(map.y[p])} m, ${safeText(map.meta.label, 80)}: ${fmt(value)}`}
+    </p>
+  );
+}

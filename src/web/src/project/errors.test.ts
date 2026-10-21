@@ -34,8 +34,16 @@ describe("statusMessage (R67)", () => {
     expect(statusMessage("figure", 500)).toBe("The backend reported an error");
   });
 
+  it("maps the statuses of the explore routes", () => {
+    expect(statusMessage("explore", 409)).toBe("This file has no posterior statistics (or the needed arrays)");
+    expect(statusMessage("explore", 415)).toBe("Not an HDF5 file");
+    expect(statusMessage("explore", 422)).toBe("Invalid request");
+    expect(statusMessage("explore", 503)).toBe("The INTEGRATE library is not available");
+    expect(statusMessage("explore", null)).toBe("Backend unavailable");
+  });
+
   it("maps a network failure to Backend unavailable", () => {
-    for (const kind of ["open", "project", "scan", "h5", "figure", "close"] as const) {
+    for (const kind of ["open", "project", "scan", "h5", "figure", "explore", "close"] as const) {
       expect(statusMessage(kind, null)).toBe("Backend unavailable");
     }
   });

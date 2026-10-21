@@ -1,15 +1,26 @@
+import { useState } from "react";
+import ExplorePanel from "./ExplorePanel";
 import H5Browser from "./H5Browser";
 import FigureOptions from "./FigureOptions";
 import FigureSection from "./FigureSection";
 import H5Inspector from "./H5Inspector";
 import OpenProjectForm from "./OpenProjectForm";
 import { safeText } from "./format";
+import { useExplore } from "./useExplore";
 import { useFigure } from "./useFigure";
 import { useProject } from "./useProject";
 
 export default function ProjectView() {
   const p = useProject();
-  const figure = useFigure(p.selectedFile, p.model, p.dataKey, p.sounding);
+  const fileType = p.scan?.files.find((f) => f.path === p.selectedFile)?.file_type;
+  const isPost = fileType === "POST";
+  const explore = useExplore(isPost ? p.selectedFile : null);
+  // The library figure of a POST file is the Tier-1 reference below the Explore panel: it is rendered
+  // (seconds, a worker process) only when the user opens it, or when there is nothing to explore.
+  const [figureOpened, setFigureOpened] = useState<string | null>(null);
+  const exploreSettled = explore.summary.status === "ok" || explore.summary.status === "error";
+  const figureOpen = isPost && (figureOpened === p.selectedFile || (exploreSettled && !explore.available));
+  const figure = useFigure(!isPost || figureOpen ? p.selectedFile : null, p.model, p.dataKey, p.sounding);
   const fileName = p.selectedFile === null ? "" : (p.selectedFile.split("/").pop() ?? p.selectedFile);
   const options = (
     <FigureOptions
@@ -23,7 +34,22 @@ export default function ProjectView() {
       onSounding={p.setSounding}
     />
   );
-  const figureSection = <FigureSection figure={figure} fileName={fileName} options={options} />;
+  const plainFigure = <FigureSection figure={figure} fileName={fileName} options={options} />;
+  const figureSection = isPost ? (
+    <>
+      <ExplorePanel explore={explore} />
+      <details
+        className="figure-reference"
+        open={figureOpen}
+        onToggle={(e) => setFigureOpened(e.currentTarget.open ? p.selectedFile : null)}
+      >
+        <summary>Library figure (Tier 1 reference)</summary>
+        {figureOpen && plainFigure}
+      </details>
+    </>
+  ) : (
+    plainFigure
+  );
 
   return (
     <section className="project" aria-label="Project">
@@ -57,7 +83,7 @@ export default function ProjectView() {
               Close project
             </button>
           </header>
-          <div className="project-body">
+          <div className={isPost ? "project-body project-body--wide" : "project-body"}>
             <H5Browser
               scan={p.scan}
               status={p.scanStatus}

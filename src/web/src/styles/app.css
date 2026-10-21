@@ -494,3 +494,66 @@ input:focus-visible {
   padding: 0;
   border: 0;
 }
+
+/* Explore (POST files): a narrow file list and a wide right column; map and section side by side when there is room. */
+
+@media (min-width: 56rem) {
+  .project-body--wide {
+    grid-template-columns: minmax(0, 20rem) minmax(0, 1fr);
+  }
+}
+
+.inspection {
+  container-type: inline-size;
+}
+
+.explore {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.explore-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+}
+
+.explore-controls select {
+  max-width: 14rem;
+}
+
+.explore-layer input[type="range"] {
+  width: 10rem;
+}
+
+.explore-views {
+  display: grid;
+  gap: var(--space-3);
+}
+
+@container (min-width: 40rem) {
+  .explore-views {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+.explore-view {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.explore-focus {
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--size-text-sm);
+  overflow-wrap: anywhere;
+}
+
+.figure-reference > summary {
+  font-weight: 600;
+  cursor: pointer;
+  padding: var(--space-1) 0;
+}
