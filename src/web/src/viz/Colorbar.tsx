@@ -2,13 +2,14 @@
 // Position along the bar is the same `t` the colour lookup uses, so ticks and colours agree.
 import { useEffect, useRef } from "react";
 import type { ColourMeta } from "./arrays";
+import { ClassLegend } from "./ClassLegend";
 import { lutToRgba } from "./lut";
 import { formatTick, logTicks, niceTicks, scalePosition } from "./ticks";
 import "./viz.css";
 
 export interface ColourbarProps {
   /** The colour part of the map or section meta (`label`, `clim`, `log`, `lut`). */
-  meta: Pick<ColourMeta, "label" | "clim" | "log" | "lut">;
+  meta: Pick<ColourMeta, "label" | "clim" | "log" | "lut"> & Partial<Pick<ColourMeta, "kind" | "classes">>;
 }
 
 export function colourbarTicks(clim: readonly [number, number], log: boolean): { value: number; position: number }[] {
@@ -18,6 +19,19 @@ export function colourbarTicks(clim: readonly [number, number], log: boolean): {
 }
 
 export function Colorbar({ meta }: ColourbarProps) {
+  // A categorical array has classes, not a scale: a legend with swatch, id and name.
+  if (meta.kind === "categorical" && meta.classes !== null && meta.classes !== undefined) {
+    return (
+      <div className="viz-colourbar">
+        <span className="viz-colourbar__label">{meta.label}</span>
+        <ClassLegend classes={meta.classes} label={`Classes of ${meta.label}`} />
+      </div>
+    );
+  }
+  return <ContinuousBar meta={meta} />;
+}
+
+function ContinuousBar({ meta }: ColourbarProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [lo, hi] = meta.clim;
 

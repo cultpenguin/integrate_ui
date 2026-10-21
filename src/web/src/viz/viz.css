@@ -177,3 +177,28 @@
 .viz-swatch--geomean {
   border-top: 2px dotted var(--color-kind-data);
 }
+
+.viz-class-legend {
+  padding: 0 var(--space-4);
+}
+
+.viz-class-swatch {
+  display: inline-block;
+  width: var(--space-3);
+  height: var(--space-3);
+  margin-right: var(--space-1);
+  vertical-align: middle;
+  border: 1px solid var(--color-border);
+}
+
+.viz-swatch--entropy {
+  border-top: 2px solid var(--color-text);
+}
+
+.viz-sounding__classes {
+  grid-column: 1 / -1;
+}
+
+.viz-sounding__classes .viz-class-legend {
+  padding: 0;
+}

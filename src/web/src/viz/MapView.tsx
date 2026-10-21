@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { MapArray } from "./arrays";
 import { buildGridIndex, nearestPoint, type GridIndex } from "./gridIndex";
-import { colourPoints, lutToRgba } from "./lut";
+import { colourPoints, describeValue, lutToRgba } from "./lut";
 import { clear, setFocus, useSelection } from "./selection";
 import { formatTick } from "./ticks";
 import { readTokens, useThemeVersion } from "./tokens";
@@ -99,7 +99,10 @@ export function MapView({ map, height = 420, createRenderer = createPointsRender
   const [notice, setNotice] = useState<string | null>(null);
 
   const prepared = useMemo(() => prepareMap(map), [map]);
-  const scale = useMemo(() => ({ clim: map.meta.clim, log: map.meta.log, rgba: lutToRgba(map.meta.lut) }), [map]);
+  const scale = useMemo(() => {
+    const categorical = map.meta.kind === "categorical";
+    return { clim: map.meta.clim, log: map.meta.log, rgba: lutToRgba(map.meta.lut, categorical), categorical };
+  }, [map]);
   const rgba = useMemo(() => new Uint8Array(4 * map.n), [map]);
 
   // What the draw and the handlers read; refreshed first (effects run in declaration order).
@@ -423,7 +426,7 @@ export function MapView({ map, height = 420, createRenderer = createPointsRender
       ? "; no sounding is focused."
       : `; focus sounding #${selection.focus}` +
         (selection.line === null ? "" : ` on line ${selection.line}`) +
-        (fp >= 0 && !Number.isNaN(focusValue) ? `, value ${formatTick(focusValue)}` : fp >= 0 ? ", no data" : "") +
+        (fp >= 0 && !Number.isNaN(focusValue) ? `, value ${describeValue(map.meta, focusValue, formatTick)}` : fp >= 0 ? ", no data" : "") +
         ".");
 
   return (

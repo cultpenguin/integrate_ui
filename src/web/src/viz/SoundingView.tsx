@@ -4,6 +4,7 @@
 // Canvas2D, device pixels (ADR-0005); only already-computed arrays are drawn (no science here).
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { SoundingData } from "./arrays";
+import { ClassLegend } from "./ClassLegend";
 import { axisFromCentres, axisMax, axisMin } from "./sectionLayout";
 import {
   axisTicks,
@@ -13,6 +14,7 @@ import {
   multiplicativeBand,
   padRange,
   plusMinus,
+  stackedRects,
   stepBandRings,
   stepVertices,
   valueRange,
@@ -75,6 +77,7 @@ export function soundingSummary(d: SoundingData, log = false): string {
 export type BandMode = "log" | "std" | "omitted" | "none";
 
 export function bandMode(d: SoundingData, log: boolean): BandMode {
+  if (d.meta.kind === "categorical") return "none"; // discrete models have their own panels
   if (log && d.meta.hasLogStats && d.meta.logBase !== "unknown" && d.logMean !== null && d.logStd !== null) return "log";
   const { postMedian: med, postStd: std } = d;
   if (!d.meta.hasStats || med === null || std === null) return "none";
@@ -83,6 +86,15 @@ export function bandMode(d: SoundingData, log: boolean): BandMode {
 }
 
 function modelSentence(d: SoundingData, log: boolean): string {
+  if (d.meta.kind === "categorical") {
+    const n = d.meta.classes?.length ?? 0;
+    return d.meta.hasStats
+      ? `Model panel: ${d.nr} accepted realizations as class ids (${n} classes) and the posterior mode. ` +
+          (d.postP !== null
+            ? "Probability panel: class probabilities per layer as stacked bars in the order of the class list, and the entropy from 0 to 1 as a line."
+            : "Probability panel: only the entropy is stored, as a line from 0 to 1.")
+      : `Model panel: ${d.nr} accepted realizations as class ids (${n} classes); no posterior statistics in this file.`;
+  }
   switch (bandMode(d, log)) {
     case "log":
       return "Model panel: posterior median, posterior geometric mean and a band of the geometric mean times and divided by 10^(1 standard deviation of log10).";
@@ -133,8 +145,8 @@ interface Frame {
   readonly ph: number;
 }
 
-function frameOf(w: number, h: number): Frame | null {
-  const { left, right, top, bottom } = SOUNDING_MARGIN;
+function frameOf(w: number, h: number, margin: { left: number; right: number; top: number; bottom: number } = SOUNDING_MARGIN): Frame | null {
+  const { left, right, top, bottom } = margin;
   const pw = w - left - right;
   const ph = h - top - bottom;
   return pw < 2 || ph < 2 ? null : { left, top, pw, ph };
@@ -155,6 +167,10 @@ interface AxisSpec {
   yLabel: string;
   xFormat?: (v: number) => string;
   yFormat?: (v: number) => string;
+  /** Explicit x ticks (class ids), drawn rotated by 45 degrees when `xRotate` (names), with `xLabelGap` px below the plot. */
+  xTicks?: readonly number[];
+  xRotate?: boolean;
+  xLabelGap?: number;
 }
 
 /** Plot rectangle, ticks and labels. The scales map data to CSS pixels of the whole canvas. */
@@ -168,14 +184,22 @@ function drawAxes(ctx: CanvasRenderingContext2D, f: Frame, t: VizTokens, a: Axis
   ctx.fillStyle = t.textMuted;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
-  for (const v of axisTicks(a.x.lo, a.x.hi, a.x.log, Math.max(2, Math.floor(pw / 70)))) {
+  for (const v of a.xTicks ?? axisTicks(a.x.lo, a.x.hi, a.x.log, Math.max(2, Math.floor(pw / 70)))) {
     const px = a.x.px(v);
     if (!(px >= left - 0.5 && px <= left + pw + 0.5)) continue;
     ctx.beginPath();
     ctx.moveTo(px, top + ph);
     ctx.lineTo(px, top + ph + 4);
     ctx.stroke();
-    ctx.fillText((a.xFormat ?? formatTick)(v), px, top + ph + 6);
+    if (a.xRotate === true) {
+      ctx.save();
+      ctx.translate(px, top + ph + 8);
+      ctx.rotate(-Math.PI / 4);
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText((a.xFormat ?? formatTick)(v), 0, 0);
+      ctx.restore();
+    } else ctx.fillText((a.xFormat ?? formatTick)(v), px, top + ph + 6);
   }
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
@@ -191,7 +215,7 @@ function drawAxes(ctx: CanvasRenderingContext2D, f: Frame, t: VizTokens, a: Axis
   ctx.fillStyle = t.text;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
-  ctx.fillText(a.xLabel, left + pw / 2, top + ph + 6 + t.fontSizePx + 4);
+  ctx.fillText(a.xLabel, left + pw / 2, top + ph + (a.xLabelGap ?? 6 + t.fontSizePx + 4));
   ctx.save();
   ctx.translate(t.fontSizePx, top + ph / 2);
   ctx.rotate(-Math.PI / 2);
@@ -282,6 +306,14 @@ export function drawDataPanel(ctx: CanvasRenderingContext2D, w: number, h: numbe
   ctx.restore();
 }
 
+/** Layers are laid out by depth when `z` is usable (same helper as the section), else one row per layer. */
+function layerLayout(d: SoundingData, f: Frame): { isDepth: boolean; yScale: Scale; edgePx: Float64Array } {
+  const nl = d.meta.nLayers;
+  const axis = axisFromCentres(d.z ?? Array.from({ length: nl }, (_, i) => i), true, 0);
+  const yScale = makeScale(axisMin(axis), axisMax(axis), false, f.top, f.top + f.ph);
+  return { isDepth: d.z !== null && !axis.uniform, yScale, edgePx: Float64Array.from(axis.edges, (v) => yScale.px(v)) };
+}
+
 export function drawModelPanel(ctx: CanvasRenderingContext2D, w: number, h: number, d: SoundingData, t: VizTokens, log: boolean): void {
   const f = frameOf(w, h);
   if (f === null) return;
@@ -300,13 +332,9 @@ export function drawModelPanel(ctx: CanvasRenderingContext2D, w: number, h: numb
     drawEmpty(ctx, w, h, t, "no model to show");
     return;
   }
-  // Layers are laid out by depth when `z` is usable (same helper as the section), else one row per layer.
-  const axis = axisFromCentres(d.z ?? Array.from({ length: nl }, (_, i) => i), true, 0);
-  const isDepth = d.z !== null && !axis.uniform;
+  const { isDepth, yScale, edgePx } = layerLayout(d, f);
   const xp = padRange(xr, log);
   const xScale = makeScale(xp.lo, xp.hi, log, f.left, f.left + f.pw);
-  const yScale = makeScale(axisMin(axis), axisMax(axis), false, f.top, f.top + f.ph);
-  const edgePx = Float64Array.from(axis.edges, (v) => yScale.px(v));
   drawAxes(ctx, f, t, {
     x: xScale,
     y: yScale,
@@ -356,6 +384,111 @@ export function drawModelPanel(ctx: CanvasRenderingContext2D, w: number, h: numb
     ctx.beginPath();
     appendPath(ctx, buf, stepVertices(d.postMedian as Float32Array, 0, nl, edgePx, xScale, buf));
     ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Names are written along the x axis (rotated) up to this many classes; more get plain ids. */
+export const MAX_NAMED_CLASSES = 12;
+const CLASS_LABEL_BOTTOM = 104;
+const NAME_CHARS = 16;
+
+const shortName = (name: string): string => (name.length > NAME_CHARS ? `${name.slice(0, NAME_CHARS - 1)}\u2026` : name);
+
+/** Discrete model: accepted realizations as step profiles of the class id, the posterior mode as a thick line. */
+export function drawClassPanel(ctx: CanvasRenderingContext2D, w: number, h: number, d: SoundingData, t: VizTokens): void {
+  const classes = d.meta.classes ?? [];
+  const nl = d.meta.nLayers;
+  const named = classes.length > 0 && classes.length <= MAX_NAMED_CLASSES;
+  const f = frameOf(w, h, named ? { ...SOUNDING_MARGIN, bottom: CLASS_LABEL_BOTTOM } : SOUNDING_MARGIN);
+  if (f === null) return;
+  if (nl === 0 || classes.length === 0) {
+    drawEmpty(ctx, w, h, t, "no model to show");
+    return;
+  }
+  const ids = classes.map((c) => c.id).sort((a, b) => a - b);
+  const lo = (ids[0] as number) - 0.5;
+  const hi = (ids[ids.length - 1] as number) + 0.5;
+  const xScale = makeScale(lo, hi, false, f.left, f.left + f.pw);
+  const { isDepth, yScale, edgePx } = layerLayout(d, f);
+  const byId = new Map(classes.map((c) => [c.id, c.name]));
+  drawAxes(ctx, f, t, {
+    x: xScale,
+    y: yScale,
+    xLabel: "class",
+    yLabel: isDepth ? "depth (m)" : "layer",
+    yFormat: isDepth ? undefined : (v) => (Number.isInteger(v) ? String(v) : ""),
+    xTicks: named ? ids : axisTicks(lo, hi, false, Math.max(2, Math.floor(f.pw / 70))).filter(Number.isInteger),
+    xRotate: named,
+    xFormat: (v) => (named && byId.has(v) ? `${v} ${shortName(byId.get(v) as string)}` : String(v)),
+    xLabelGap: named ? CLASS_LABEL_BOTTOM - 18 : undefined,
+  });
+  ctx.save();
+  clipTo(ctx, f);
+  const buf = new Float64Array(6 * nl + 4);
+  if (d.models !== null && d.nr > 0) {
+    const models = d.models;
+    ctx.strokeStyle = t.text;
+    ctx.globalAlpha = 0.25;
+    ctx.lineWidth = 1;
+    strokeBatches(ctx, d.nr, (r, out) => stepVertices(models, r * nl, nl, edgePx, xScale, out), buf);
+    ctx.globalAlpha = 1;
+  }
+  if (d.meta.hasStats && d.postMode !== null) {
+    ctx.strokeStyle = t.series;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    appendPath(ctx, buf, stepVertices(d.postMode, 0, nl, edgePx, xScale, buf));
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Discrete model: class probabilities per layer as stacked bars (x = cumulative probability 0..1), entropy as a line on the same 0..1 axis. */
+export function drawProbabilityPanel(ctx: CanvasRenderingContext2D, w: number, h: number, d: SoundingData, t: VizTokens): void {
+  const f = frameOf(w, h);
+  if (f === null) return;
+  const classes = d.meta.classes ?? [];
+  const nl = d.meta.nLayers;
+  const entropyOk = d.postEntropy !== null && d.postEntropy.some((v) => Number.isFinite(v));
+  if (nl === 0 || classes.length === 0 || (d.postP === null && !entropyOk)) {
+    drawEmpty(ctx, w, h, t, "no probability statistics");
+    return;
+  }
+  const xScale = makeScale(0, 1, false, f.left, f.left + f.pw);
+  const { isDepth, yScale, edgePx } = layerLayout(d, f);
+  drawAxes(ctx, f, t, {
+    x: xScale,
+    y: yScale,
+    xLabel: "cumulative class probability, entropy",
+    yLabel: isDepth ? "depth (m)" : "layer",
+    yFormat: isDepth ? undefined : (v) => (Number.isInteger(v) ? String(v) : ""),
+  });
+  ctx.save();
+  clipTo(ctx, f);
+  if (d.postP !== null) {
+    const rects = stackedRects(d.postP, classes.length, nl, edgePx, xScale);
+    for (let k = 0; k < rects.length; k += 5) {
+      const c = rects[k + 4] as number;
+      if (k === 0 || c !== rects[k - 1]) ctx.fillStyle = (classes[c] as { colour: string }).colour;
+      const x0 = rects[k] as number;
+      const y0 = rects[k + 1] as number;
+      ctx.fillRect(x0, y0, (rects[k + 2] as number) - x0, (rects[k + 3] as number) - y0);
+    }
+  }
+  if (entropyOk && d.postEntropy !== null) {
+    const buf = new Float64Array(6 * nl + 4);
+    const n = stepVertices(d.postEntropy, 0, nl, edgePx, xScale, buf);
+    for (const [style, width] of [
+      [t.surfaceRaised, 3.5],
+      [t.text, 1.5],
+    ] as const) {
+      ctx.strokeStyle = style; // two-tone: readable on any class colour
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      appendPath(ctx, buf, n);
+      ctx.stroke();
+    }
   }
   ctx.restore();
 }
@@ -421,6 +554,8 @@ function Legend({ label, items }: { label: string; items: readonly { kind: strin
 export function SoundingView({ data, loading = false, error = null, log, title, height = 300 }: SoundingViewProps) {
   const captionId = useId();
   const drawData = useCallback<Draw>((ctx, w, h, t) => (data === null ? undefined : drawDataPanel(ctx, w, h, data, t)), [data]);
+  const drawClasses = useCallback<Draw>((ctx, w, h, t) => (data === null ? undefined : drawClassPanel(ctx, w, h, data, t)), [data]);
+  const drawProbability = useCallback<Draw>((ctx, w, h, t) => (data === null ? undefined : drawProbabilityPanel(ctx, w, h, data, t)), [data]);
   const drawModel = useCallback<Draw>((ctx, w, h, t) => (data === null ? undefined : drawModelPanel(ctx, w, h, data, t, log)), [data, log]);
 
   const name = title ?? (data === null ? "Sounding" : `Sounding #${data.meta.index}`);
@@ -459,27 +594,62 @@ export function SoundingView({ data, loading = false, error = null, log, title, 
                 ]}
               />
             </div>
-            <div className="viz-sounding__panel">
-              <p className="viz-sounding__panel-title">Model</p>
-              <div role="img" tabIndex={0} aria-label={`Model panel: ${data.nr} accepted model realizations${hasMedian ? " and the posterior median" : ""}`} className="viz-sounding__plot">
-                <PlotCanvas draw={drawModel} height={height} />
+            {data.meta.kind === "categorical" ? (
+              <>
+                <div className="viz-sounding__panel">
+                  <p className="viz-sounding__panel-title">Model (class)</p>
+                  <div
+                    role="img"
+                    tabIndex={0}
+                    aria-label={`Model panel: ${data.nr} accepted realizations as class ids${data.meta.hasStats ? " and the posterior mode" : ""}`}
+                    className="viz-sounding__plot"
+                  >
+                    <PlotCanvas draw={drawClasses} height={height} />
+                  </div>
+                  <Legend
+                    label="Legend of the model panel"
+                    items={[
+                      ...(data.nr > 0 ? [{ kind: "pred", text: `${data.nr} accepted realizations` }] : []),
+                      ...(data.meta.hasStats ? [{ kind: "median", text: "posterior mode" }] : []),
+                    ]}
+                  />
+                </div>
+                <div className="viz-sounding__panel">
+                  <p className="viz-sounding__panel-title">Probability</p>
+                  <div role="img" tabIndex={0} aria-label="Probability panel: class probabilities per layer as stacked bars and the entropy as a line" className="viz-sounding__plot">
+                    <PlotCanvas draw={drawProbability} height={height} />
+                  </div>
+                  <Legend label="Legend of the probability panel" items={[{ kind: "entropy", text: "entropy (0 to 1)" }]} />
+                </div>
+                {data.meta.classes !== null && (
+                  <div className="viz-sounding__classes">
+                    <ClassLegend classes={data.meta.classes} label="Classes of the model, in stacking order" />
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="viz-sounding__panel">
+                <p className="viz-sounding__panel-title">Model</p>
+                <div role="img" tabIndex={0} aria-label={`Model panel: ${data.nr} accepted model realizations${hasMedian ? " and the posterior median" : ""}`} className="viz-sounding__plot">
+                  <PlotCanvas draw={drawModel} height={height} />
+                </div>
+                <Legend
+                  label="Legend of the model panel"
+                  items={[
+                    ...(data.nr > 0 ? [{ kind: "pred", text: `${data.nr} accepted realizations` }] : []),
+                    ...(hasMedian ? [{ kind: "median", text: "posterior median" }] : []),
+                    ...(mode === "log"
+                      ? [
+                          { kind: "geomean", text: "posterior geometric mean" },
+                          { kind: "band", text: "geometric mean \u00d7/\u00f7 10^(1 std of log10)" },
+                        ]
+                      : mode === "std"
+                        ? [{ kind: "band", text: "median +- 1 standard deviation" }]
+                        : []),
+                  ]}
+                />
               </div>
-              <Legend
-                label="Legend of the model panel"
-                items={[
-                  ...(data.nr > 0 ? [{ kind: "pred", text: `${data.nr} accepted realizations` }] : []),
-                  ...(hasMedian ? [{ kind: "median", text: "posterior median" }] : []),
-                  ...(mode === "log"
-                    ? [
-                        { kind: "geomean", text: "posterior geometric mean" },
-                        { kind: "band", text: "geometric mean \u00d7/\u00f7 10^(1 std of log10)" },
-                      ]
-                    : mode === "std"
-                      ? [{ kind: "band", text: "median +- 1 standard deviation" }]
-                      : []),
-                ]}
-              />
-            </div>
+            )}
           </div>
         )}
       </div>

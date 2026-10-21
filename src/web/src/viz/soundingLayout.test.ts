@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { axisFromCentres } from "./sectionLayout";
-import { axisTicks, lineBandRings, lineVertices, makeScale, multiplicativeBand, padRange, plusMinus, stepBandRings, stepVertices, valueRange } from "./soundingLayout";
+import { axisTicks, lineBandRings, lineVertices, makeScale, multiplicativeBand, padRange, plusMinus, stackedRects, stepBandRings, stepVertices, valueRange } from "./soundingLayout";
 
 describe("scales and ranges", () => {
   it("maps linearly and logarithmically, NaN for what cannot be placed, clamped at the edges", () => {
@@ -130,5 +130,28 @@ describe("polylines, steps and bands", () => {
     expect(edgePx[0]).toBe(10);
     expect(edgePx[3]).toBe(110);
     expect(edgePx[1]).toBeLessThan(edgePx[2] as number);
+  });
+
+  it("stacks class probabilities: widths sum to the full bar, NaN layers are skipped, zero classes make no bar", () => {
+    const x = makeScale(0, 1, false, 100, 200);
+    // 3 classes x 3 layers, class-major; layer 1 has a NaN, layer 2 has an empty class
+    const p = [0.5, nan, 0.25, 0.25, 0.5, 0.75, 0.25, 0.5, 0];
+    const r = stackedRects(p, 3, 3, [0, 10, 20, 30], x);
+    expect(r).toHaveLength(5 * 5); // layer 0: 3 bars, layer 1: none, layer 2: 2 bars
+    const byLayer = new Map<number, number>();
+    const classes: number[] = [];
+    for (let k = 0; k < r.length; k += 5) {
+      const width = (r[k + 2] as number) - (r[k] as number);
+      byLayer.set(r[k + 1] as number, (byLayer.get(r[k + 1] as number) ?? 0) + width);
+      classes.push(r[k + 4] as number);
+    }
+    expect(byLayer.get(0)).toBeCloseTo(100);
+    expect(byLayer.has(10)).toBe(false);
+    expect(byLayer.get(20)).toBeCloseTo(100);
+    expect(classes).toEqual([0, 0, 1, 1, 2]); // class-major, class 2 of layer 2 has probability 0
+    expect(r.slice(0, 5)).toEqual([100, 0, 150, 10, 0]); // class 0, layer 0: [0, 0.5]
+    expect(r.slice(10, 15)).toEqual([150, 0, 175, 10, 1]); // class 1, layer 0 starts where class 0 ends
+    expect(stackedRects([-0.1, 1.1], 2, 1, [0, 1], x)).toEqual([]); // negative probability: invalid layer
+    expect(stackedRects([], 0, 0, [0], x)).toEqual([]);
   });
 });

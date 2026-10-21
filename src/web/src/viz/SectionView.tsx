@@ -3,7 +3,7 @@
 // shared selection; a click or the keyboard moves the focus through `setFocus`.
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { sectionColumnOf, type SectionArray } from "./arrays";
-import { colourIndex, lutToRgba } from "./lut";
+import { categoricalIndex, colourIndex, lutToRgba } from "./lut";
 import { axisFromCentres, axisMax, axisMin, cellToPixel, pixelToCell, type Axis } from "./sectionLayout";
 import { clear, setFocus, useSelection } from "./selection";
 import { formatTick, niceTicks } from "./ticks";
@@ -19,14 +19,17 @@ export interface SectionViewProps {
   height?: number;
 }
 
-/** Colour index (0..255, or NO_DATA) of every value, row-major `[sounding][layer]`. */
+/** Colour index (0..255, or 0..classes-1 when categorical; or NO_DATA) of every value, row-major `[sounding][layer]`. */
 export function sectionIndices(section: SectionArray): Uint16Array {
   const { n, nLayers, meta } = section;
   const [lo, hi] = meta.clim;
+  const categorical = meta.kind === "categorical";
+  const nColours = meta.lut.length;
   const out = new Uint16Array(n * nLayers);
   for (let i = 0; i < n; i++) {
     for (let l = 0; l < nLayers; l++) {
-      const c = colourIndex(section.layerValue(i, l), lo, hi, meta.log);
+      const v = section.layerValue(i, l);
+      const c = categorical ? categoricalIndex(v, lo, hi, nColours) : colourIndex(v, lo, hi, meta.log);
       out[i * nLayers + l] = c < 0 ? NO_DATA : c;
     }
   }
@@ -90,7 +93,7 @@ export function SectionView({ section, height = 320 }: SectionViewProps) {
   );
   const yIsDepth = hasDepth && !yAxis.uniform;
   const indices = useMemo(() => sectionIndices(section), [section]);
-  const lut = useMemo(() => lutToRgba(section.meta.lut), [section]);
+  const lut = useMemo(() => lutToRgba(section.meta.lut, section.meta.kind === "categorical"), [section]);
   const column = useMemo(() => sectionColumnOf(section, selection.focus), [section, selection.focus]);
 
   const plotW = Math.max(0, size.w - SECTION_MARGIN.left - SECTION_MARGIN.right);

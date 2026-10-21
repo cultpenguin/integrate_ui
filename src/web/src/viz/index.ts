@@ -1,6 +1,7 @@
 // Public surface of the Tier-2 viz layer. Task 3's Explore panel imports from here only.
 export { ArrayError, fetchMap, fetchSection, fetchSounding, fetchSummary, isAbort } from "./arrays";
 export type {
+  ClassInfo,
   ColourMeta,
   ExploreSummary,
   MapArray,
@@ -13,7 +14,10 @@ export type {
   SoundingMeta,
   SoundingRequest,
 } from "./arrays";
+export { ClassLegend } from "./ClassLegend";
+export type { ClassLegendProps } from "./ClassLegend";
 export { Colorbar } from "./Colorbar";
+export { classOf, describeValue } from "./lut";
 export type { ColourbarProps } from "./Colorbar";
 export { MapView } from "./MapView";
 export type { MapViewProps } from "./MapView";

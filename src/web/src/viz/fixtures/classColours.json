@@ -1,0 +1,22 @@
+{
+ "lut": [
+  "#000000",
+  "#ff6400",
+  "#c8af00",
+  "#ffba35",
+  "#ff0000",
+  "#9999e5",
+  "#b2cce5",
+  "#51ffff"
+ ],
+ "names": [
+  "Organic rich",
+  "Meltwater sand",
+  "Till",
+  "Clay",
+  "Silt",
+  "Sand",
+  "Gravel",
+  "Paleogene clay"
+ ]
+}

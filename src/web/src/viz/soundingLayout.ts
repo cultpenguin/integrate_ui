@@ -219,3 +219,32 @@ export function plusMinus(median: ArrayLike<number>, std: ArrayLike<number>): { 
   }
   return { lo, hi };
 }
+
+/**
+ * Stacked probability bars of a discrete model: `p` is class-major `[nClasses][nLayers]`. For every layer whose
+ * probabilities are all finite and >= 0, class `c` owns the x interval between its cumulative sum before and after it.
+ * Returns flat `[x0, y0, x1, y1, class]` records (class-major, so one fill style per class); a layer with a NaN is skipped
+ * entirely, never drawn as a partial stack; empty (zero-probability) classes make no record. Widths of a layer sum to `px(1) - px(0)` when P sums to 1.
+ */
+export function stackedRects(p: ArrayLike<number>, nClasses: number, nLayers: number, edgePx: ArrayLike<number>, x: Scale): number[] {
+  const valid: boolean[] = [];
+  for (let l = 0; l < nLayers; l++) {
+    let ok = true;
+    for (let c = 0; c < nClasses && ok; c++) {
+      const v = p[c * nLayers + l] as number;
+      ok = Number.isFinite(v) && v >= 0;
+    }
+    valid.push(ok);
+  }
+  const cum = new Float64Array(nLayers);
+  const out: number[] = [];
+  for (let c = 0; c < nClasses; c++) {
+    for (let l = 0; l < nLayers; l++) {
+      if (valid[l] !== true) continue;
+      const v = p[c * nLayers + l] as number;
+      if (v > 0) out.push(x.px(cum[l] as number), edgePx[l] as number, x.px((cum[l] as number) + v), edgePx[l + 1] as number, c);
+      cum[l] = (cum[l] as number) + v;
+    }
+  }
+  return out;
+}

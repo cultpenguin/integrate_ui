@@ -9,6 +9,15 @@
 // Edge cases the backend does not spell out: with `log`, a non-positive v is below the range and
 // counts as t = 0; lo == hi gives index 0. `fixtures/colorGolden.json` holds (value, expected colour)
 // pairs produced independently in Python; `colorGolden.test.ts` checks this file against them.
+//
+// CATEGORICAL arrays (`kind: "categorical"`, discrete models) use the colormap of the classes as a
+// ListedColormap with n = lut.length entries (1..256) and NO interpolation or blending:
+//
+//   index = clamp(floor((v - clim[0]) / (clim[1] - clim[0]) * n), 0, n - 1);   colour = lut[index]
+//
+// For ids 1..n and clim [0.5, n + 0.5] that is lut[v - 1]; for non-contiguous ids it is NOT, so a class's
+// colour is `classes[].colour` or this formula, never `lut[id - 1]`. NaN = no data.
+import type { ClassInfo } from "./arrays";
 import { noDataRgb, type VizTokens } from "./tokens";
 
 export const LUT_SIZE = 256;
@@ -25,12 +34,20 @@ export function colourIndex(v: number, lo: number, hi: number, log: boolean): nu
   return Math.min(LUT_SIZE - 1, Math.floor(t * LUT_SIZE));
 }
 
+/** Index 0..n-1 of a categorical value (n = lut length), or -1 for NaN. */
+export function categoricalIndex(v: number, lo: number, hi: number, n: number): number {
+  if (Number.isNaN(v)) return -1;
+  if (!(hi > lo) || !(n >= 1)) return 0;
+  const i = Math.floor(((v - lo) / (hi - lo)) * n);
+  return i > 0 ? Math.min(n - 1, i) : 0; // also catches NaN from an infinite v
+}
+
 const LUT_ENTRY = /^#[0-9a-fA-F]{6}$/;
 
-/** 256 `#rrggbb` strings -> RGBA bytes (alpha 255). Throws on anything else. */
-export function lutToRgba(lut: readonly string[]): Uint8Array {
-  if (lut.length !== LUT_SIZE) throw new Error("lut must have 256 entries");
-  const out = new Uint8Array(LUT_SIZE * 4);
+/** 256 `#rrggbb` strings (a categorical lut: 1..256) -> RGBA bytes (alpha 255). Throws on anything else. */
+export function lutToRgba(lut: readonly string[], categorical = false): Uint8Array {
+  if (categorical ? lut.length < 1 || lut.length > LUT_SIZE : lut.length !== LUT_SIZE) throw new Error("lut must have 256 entries");
+  const out = new Uint8Array(lut.length * 4);
   lut.forEach((c, i) => {
     if (!LUT_ENTRY.test(c)) throw new Error("lut entry is not #rrggbb");
     out[4 * i] = Number.parseInt(c.slice(1, 3), 16);
@@ -49,13 +66,22 @@ export function hexOf(rgba: Uint8Array, index: number): string {
 export interface ColourScale {
   clim: readonly [number, number];
   log: boolean;
-  /** 256 x RGBA from `lutToRgba`. */
+  /** n x RGBA from `lutToRgba` (n = 256, or the number of classes when categorical). */
   rgba: Uint8Array;
+  /** `kind: "categorical"`: ListedColormap lookup (see the top of this file), `log` is ignored. */
+  categorical?: boolean;
+}
+
+/** Palette index of a value under `scale` (-1 for NaN). */
+export function scaleIndex(v: number, scale: ColourScale): number {
+  return scale.categorical === true
+    ? categoricalIndex(v, scale.clim[0], scale.clim[1], scale.rgba.length / 4)
+    : colourIndex(v, scale.clim[0], scale.clim[1], scale.log);
 }
 
 /** RGBA of one value; NaN -> the no-data colour. */
 export function colourOf(v: number, scale: ColourScale, noData: readonly [number, number, number]): [number, number, number, number] {
-  const i = colourIndex(v, scale.clim[0], scale.clim[1], scale.log);
+  const i = scaleIndex(v, scale);
   if (i < 0) return [noData[0], noData[1], noData[2], 255];
   return [scale.rgba[4 * i] ?? 0, scale.rgba[4 * i + 1] ?? 0, scale.rgba[4 * i + 2] ?? 0, 255];
 }
@@ -74,10 +100,9 @@ export function colourPoints(
   dimAlpha = 130,
 ): void {
   const noData = noDataRgb(tokens);
-  const [lo, hi] = scale.clim;
-  const { log, rgba } = scale;
+  const { rgba } = scale;
   for (let p = 0; p < values.length; p++) {
-    const i = colourIndex(values[p] as number, lo, hi, log);
+    const i = scaleIndex(values[p] as number, scale);
     const o = 4 * p;
     if (i < 0) {
       out[o] = noData[0];
@@ -90,4 +115,17 @@ export function colourPoints(
     }
     out[o + 3] = dimExcept === null || lineIds[p] === dimExcept ? 255 : dimAlpha;
   }
+}
+
+
+/** The class with this id, or undefined (also for NaN and non-integers). */
+export function classOf(classes: readonly ClassInfo[] | null, v: number): ClassInfo | undefined {
+  return Number.isInteger(v) ? classes?.find((c) => c.id === v) : undefined;
+}
+
+/** Text for a value of a map or section: `class 3 (Till)` for a categorical array, else the number. */
+export function describeValue(meta: { kind: "continuous" | "categorical"; classes: readonly ClassInfo[] | null }, v: number, format: (v: number) => string): string {
+  if (meta.kind !== "categorical") return format(v);
+  const c = classOf(meta.classes, v);
+  return c === undefined ? `class ${format(v)}` : `class ${c.id} (${c.name})`;
 }

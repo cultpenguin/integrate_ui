@@ -18,7 +18,7 @@ export type SoundingQuery = Query<"/api/project/explore/sounding">;
 /** A map is coloured by a per-sounding scalar, or by a statistic of a model at a depth layer (0-based). */
 export type MapSelector =
   | { readonly scalar: string }
-  | { readonly model: number; readonly stat: string; readonly layer: number };
+  | { readonly model: number; readonly stat: string; readonly layer: number; /** Required for stat "P" of a discrete model. */ readonly classId?: number };
 
 export const MAP_URL = "/api/project/explore/map";
 export const SECTION_URL = "/api/project/explore/section";
@@ -74,12 +74,20 @@ function search(query: Record<string, string | number>): string {
 
 export function mapUrl(path: string, sel: MapSelector): string {
   const query: MapQuery =
-    "scalar" in sel ? { path, scalar: sel.scalar } : { path, model: sel.model, stat: sel.stat, layer: sel.layer };
+    "scalar" in sel
+      ? { path, scalar: sel.scalar }
+      : {
+          path,
+          model: sel.model,
+          stat: sel.stat,
+          layer: sel.layer,
+          ...(sel.classId === undefined ? {} : { class_id: sel.classId }),
+        };
   return `${MAP_URL}?${search(query as Record<string, string | number>)}`;
 }
 
-export function sectionUrl(path: string, line: number, model: number, stat: string): string {
-  const query: SectionQuery = { path, line, model, stat };
+export function sectionUrl(path: string, line: number, model: number, stat: string, classId?: number): string {
+  const query: SectionQuery = { path, line, model, stat, ...(classId === undefined ? {} : { class_id: classId }) };
   return `${SECTION_URL}?${search(query)}`;
 }
 
@@ -100,11 +108,22 @@ export function soundingUrl(path: string, req: SoundingRequest): string {
 
 // ---- X-Array-Meta validation ----------------------------------------------------------------------
 
+/** One class of a categorical array (a discrete model). `colour` is what the library draws for `id`. */
+export interface ClassInfo {
+  readonly id: number;
+  readonly name: string;
+  readonly colour: string;
+}
+
 export interface ColourMeta {
   readonly clim: readonly [number, number];
   readonly log: boolean;
   readonly cmap: string;
+  /** Continuous: 256 colours. Categorical: one colour per entry of the classes' colormap (1..256, see `lut.ts`). */
   readonly lut: readonly string[];
+  readonly kind: "continuous" | "categorical";
+  /** Categorical arrays only (else null). */
+  readonly classes: readonly ClassInfo[] | null;
   readonly label: string;
   readonly colourSource: string;
 }
@@ -146,6 +165,35 @@ function parseJson(header: string | null): Json {
   return raw;
 }
 
+const MAX_CLASSES = 256;
+const MAX_CLASS_NAME = 200;
+
+/** Control characters out of a name (it is shown as text only, never as markup). */
+const plainText = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim();
+
+function parseClasses(raw: unknown): ClassInfo[] {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > MAX_CLASSES) fail();
+  const ids = new Set<number>();
+  return raw.map((c: unknown) => {
+    if (!isObject(c)) fail();
+    const { id, name, colour } = c;
+    if (!isInt(id, -1_000_000, 1_000_000) || ids.has(id)) fail();
+    if (typeof name !== "string" || name.length > MAX_CLASS_NAME) fail();
+    if (typeof colour !== "string" || !/^#[0-9a-fA-F]{6}$/.test(colour)) fail();
+    ids.add(id);
+    return { id, name: plainText(name), colour };
+  });
+}
+
+/** `kind` and `classes` of any meta: a categorical array needs its classes, a continuous one has none. */
+function parseKind(m: Json): { kind: "continuous" | "categorical"; classes: ClassInfo[] | null } {
+  const { kind, classes } = m;
+  if (kind === "categorical") return { kind, classes: parseClasses(classes) };
+  // `kind` is sent by every current backend response; a missing one means a pre-discrete backend or a test stub.
+  if ((kind !== "continuous" && kind !== undefined) || (classes !== null && classes !== undefined)) fail();
+  return { kind: "continuous", classes: null };
+}
+
 function parseCommon(m: Json, shape: readonly number[]): ColourMeta {
   if (m.dtype !== "float32" || m.endianness !== "little" || m.order !== "C") fail();
   if (m.byteAlignment !== undefined && m.byteAlignment !== 4) fail();
@@ -157,7 +205,9 @@ function parseCommon(m: Json, shape: readonly number[]): ColourMeta {
   const hi = clim[1];
   if (typeof lo !== "number" || typeof hi !== "number" || !Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi) fail();
   if (typeof log !== "boolean" || (log && !(lo > 0))) fail();
-  if (!Array.isArray(lut) || lut.length !== 256) fail();
+  const { kind, classes } = parseKind(m);
+  // categorical: a ListedColormap of 1..256 entries and a real range; continuous: the 256-entry LUT
+  if (!Array.isArray(lut) || (kind === "categorical" ? lut.length < 1 || lut.length > 256 || !(lo < hi) || log : lut.length !== 256)) fail();
   for (const c of lut) if (typeof c !== "string" || !/^#[0-9a-fA-F]{6}$/.test(c)) fail();
   if (typeof label !== "string" || label.length > MAX_LABEL_CHARS) fail();
   if (typeof cmap !== "string" || cmap.length > 100) fail();
@@ -168,6 +218,8 @@ function parseCommon(m: Json, shape: readonly number[]): ColourMeta {
     log,
     cmap,
     lut: lut as string[],
+    kind,
+    classes,
     label,
     colourSource: typeof source === "string" ? source : "",
   };
@@ -210,10 +262,10 @@ export function parseSectionMeta(header: string | null): SectionMeta {
 }
 
 
-export const SOUNDING_BLOCKS = ["d_obs", "d_std", "d_pred", "models", "post_median", "post_std", "z", "post_logmean", "post_logstd"] as const;
+export const SOUNDING_BLOCKS = ["d_obs", "d_std", "d_pred", "models", "post_median", "post_std", "z", "post_logmean", "post_logstd", "post_mode", "post_entropy", "post_p"] as const;
 export type SoundingBlockName = (typeof SOUNDING_BLOCKS)[number];
 /** 1: `[G]` or `[L]`; 2: `[nr, G]` or `[nr, L]`. */
-const BLOCK_RANK: Record<SoundingBlockName, 1 | 2> = { d_obs: 1, d_std: 1, d_pred: 2, models: 2, post_median: 1, post_std: 1, z: 1, post_logmean: 1, post_logstd: 1 };
+const BLOCK_RANK: Record<SoundingBlockName, 1 | 2> = { d_obs: 1, d_std: 1, d_pred: 2, models: 2, post_median: 1, post_std: 1, z: 1, post_logmean: 1, post_logstd: 1, post_mode: 1, post_entropy: 1, post_p: 2 };
 const NOISE_SOURCES = ["d_std", "Cd", "none"] as const;
 export type NoiseSource = (typeof NOISE_SOURCES)[number];
 const LOG_BASES = ["e", "10", "unknown"] as const;
@@ -240,6 +292,9 @@ export interface SoundingMeta {
   /** `post_logmean` (geometric mean, model units) and `post_logstd` (std of log, base `logBase`) are present. */
   readonly hasLogStats: boolean;
   readonly logBase: LogBase;
+  /** Discrete models: `models` holds class ids and `post_mode`, `post_entropy`, `post_p` replace the continuous statistics. */
+  readonly kind: "continuous" | "categorical";
+  readonly classes: readonly ClassInfo[] | null;
   readonly noiseSource: NoiseSource;
   /** Rows of `d_pred` and `models` (0 when the PRIOR could not supply them). */
   readonly nrReturned: number;
@@ -287,6 +342,7 @@ export function parseSoundingMeta(header: string | null): SoundingMeta {
   const priorFound = requiredBool(m, "prior_found");
   const hasStats = requiredBool(m, "has_stats");
   const hasLogStats = requiredBool(m, "has_log_stats");
+  const { kind, classes } = parseKind(m);
   const logBase = m.log_base;
   if (typeof logBase !== "string" || !(LOG_BASES as readonly string[]).includes(logBase)) fail();
   const line = optionalNumber(m, "line");
@@ -321,8 +377,14 @@ export function parseSoundingMeta(header: string | null): SoundingMeta {
   for (const b of blocks) {
     const cols = b.shape[b.shape.length - 1] as number;
     if (cols !== (gatesOf(b.name) ? nGates : nLayers)) fail();
-    if (b.shape.length === 2 && b.shape[0] !== nr) fail();
+    if (b.shape.length === 2 && b.name !== "post_p" && b.shape[0] !== nr) fail();
+    if (b.name === "post_p" && b.shape[0] !== (classes?.length ?? -1)) fail(); // one row per class
   }
+  // Discrete: mode and entropy come together, P may be missing, and no continuous statistics; continuous: none of them.
+  const discrete = ["post_mode", "post_entropy", "post_p"].some((n) => seen.has(n));
+  if (seen.has("post_mode") !== seen.has("post_entropy") || (seen.has("post_p") && !seen.has("post_mode"))) fail();
+  if (discrete && kind !== "categorical") fail();
+  if (kind === "categorical" && ["post_median", "post_std", "post_logmean", "post_logstd"].some((n) => seen.has(n))) fail();
   // The two log blocks come together, and exactly when the meta says so.
   if (seen.has("post_logmean") !== seen.has("post_logstd") || seen.has("post_logmean") !== hasLogStats) fail();
   // No overlap, nothing past the announced body, no gaps at the end: total = end of the last block.
@@ -344,6 +406,8 @@ export function parseSoundingMeta(header: string | null): SoundingMeta {
     hasStats,
     hasLogStats,
     logBase: logBase as LogBase,
+    kind,
+    classes,
     noiseSource: noise as NoiseSource,
     nrReturned: nr,
     nGates,
@@ -453,11 +517,17 @@ export interface SoundingData {
   /** Geometric mean of the posterior in model units (`LogMean`) and std of its log (`LogStd`, base `meta.logBase`) `[L]`. */
   readonly logMean: Float32Array | null;
   readonly logStd: Float32Array | null;
+  /** Discrete models: class id of the most probable class and the entropy (0..1) per layer `[L]`; P is flat `[C * L]`. */
+  readonly postMode: Float32Array | null;
+  readonly postEntropy: Float32Array | null;
+  readonly postP: Float32Array | null;
   /** Realizations returned (rows of `d_pred` and `models`). */
   readonly nr: number;
   /** Flat row-major `[nr * G]` and `[nr * L]`; null when absent. Row access is a subarray view. */
   readonly dPred: Float32Array | null;
   readonly models: Float32Array | null;
+  /** Probability of the class with index `c` (position in `meta.classes`) over the layers, a view `[L]`. */
+  postPRow(c: number): Float32Array;
   dPredRow(i: number): Float32Array;
   modelRow(i: number): Float32Array;
 }
@@ -470,6 +540,7 @@ export function decodeSounding(meta: SoundingMeta, buffer: ArrayBuffer): Soundin
     return b === undefined ? null : all.subarray(b.offset, b.offset + blockSize(b.shape));
   };
   const dPred = view("d_pred");
+  const postP = view("post_p");
   const models = view("models");
   const row = (flat: Float32Array | null, width: number, i: number): Float32Array => {
     if (flat === null || !Number.isInteger(i) || i < 0 || i >= meta.nrReturned) throw new RangeError("no such realization");
@@ -484,9 +555,17 @@ export function decodeSounding(meta: SoundingMeta, buffer: ArrayBuffer): Soundin
     z: view("z"),
     logMean: view("post_logmean"),
     logStd: view("post_logstd"),
+    postMode: view("post_mode"),
+    postEntropy: view("post_entropy"),
+    postP,
     nr: meta.nrReturned,
     dPred,
     models,
+    postPRow: (c) => {
+      const n = meta.classes?.length ?? 0;
+      if (postP === null || !Number.isInteger(c) || c < 0 || c >= n) throw new RangeError("no such class");
+      return postP.subarray(c * meta.nLayers, (c + 1) * meta.nLayers);
+    },
     dPredRow: (i) => row(dPred, meta.nGates, i),
     modelRow: (i) => row(models, meta.nLayers, i),
   };
@@ -554,14 +633,16 @@ export async function fetchMap(path: string, selector: MapSelector, signal?: Abo
   return decodeMap(meta, buffer);
 }
 
+/** `classId` is required for stat "P" of a discrete model (the signal stays in its place for existing callers). */
 export async function fetchSection(
   path: string,
   line: number,
   model: number,
   stat: string,
   signal?: AbortSignal,
+  classId?: number,
 ): Promise<SectionArray> {
-  const { meta, buffer } = await fetchRaw(sectionUrl(path, line, model, stat), parseSectionMeta, signal);
+  const { meta, buffer } = await fetchRaw(sectionUrl(path, line, model, stat, classId), parseSectionMeta, signal);
   return decodeSection(meta, buffer);
 }
 

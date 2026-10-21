@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DATA_NUMBER_BASE, LINES_PER_BATCH, SOUNDING_MARGIN, SoundingView, bandMode, soundingSummary } from "./SoundingView";
-import { makeSounding, stubCanvas, stubSize, type CanvasStub, type SoundingSpec } from "./testUtils";
+import { CLASSES, makeSounding, hexColour, stubCanvas, stubSize, type CanvasStub, type SoundingSpec } from "./testUtils";
 
 const W = 500;
 const SPEC: SoundingSpec = {
@@ -189,5 +189,72 @@ describe("SoundingView", () => {
     expect(fn("beginPath").mock.calls.length).toBe(calls);
     expect(errors).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
+  });
+});
+
+describe("SoundingView with a discrete model", () => {
+  const DISC: SoundingSpec = {
+    dObs: [1, 10, 100],
+    dStd: [0.1, 1, 10],
+    dPred: [[1, 10, 100], [2, 20, 90]],
+    models: [[1, 2, 3], [2, 2, 1]],
+    z: [1, 5, 15],
+    classes: CLASSES,
+    mode: [1, 2, 2],
+    entropy: [0.1, 0.5, 0.9],
+    p: CLASSES.map((_, c) => [c === 0 ? 0.5 : 0.5 / 7, c === 1 ? 0.5 : 0.5 / 7, 1 / 8]),
+  };
+  const filled = (): number => fn("fillRect").mock.calls.length;
+
+  it("draws the data, class and probability panels with names, a class legend and a caption", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render(<SoundingView data={makeSounding(DISC)} log />);
+    await act(async () => undefined);
+    expect(texts()).toEqual(expect.arrayContaining(["data number", "class", "cumulative class probability, entropy", "depth (m)", "3 Till", "8 Paleogene clay".slice(0, 16)]));
+    expect(texts()).not.toContain("model value (log scale)"); // no log axis for classes
+    expect(fn("rotate")).toHaveBeenCalledWith(-Math.PI / 4); // names are rotated under the ticks
+    expect(filled()).toBeGreaterThan(3 * 8 - 1); // stacked bars: 8 classes x 3 layers, plus the observed-data markers
+    expect(screen.getByRole("list", { name: "Classes of the model, in stacking order" }).querySelectorAll("li")).toHaveLength(8);
+    expect(screen.getByRole("img", { name: /Probability panel/ }).tabIndex).toBe(0);
+    expect(screen.getByRole("img", { name: /Model panel: 2 accepted realizations as class ids and the posterior mode/ })).toBeTruthy();
+    expect(screen.getByText("posterior mode")).toBeTruthy();
+    expect(screen.getByText("entropy (0 to 1)")).toBeTruthy();
+    const caption = document.querySelector("[aria-live='polite']")?.textContent as string;
+    expect(caption).toMatch(/2 accepted realizations as class ids \(8 classes\) and the posterior mode\. Probability panel: class probabilities per layer as stacked bars in the order of the class list, and the entropy from 0 to 1 as a line\./);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("skips a layer with a NaN probability and writes plain ids for more than 12 classes", async () => {
+    const full = makeSounding(DISC);
+    cleanup();
+    fn("fillRect").mockClear();
+    const holes = makeSounding({ ...DISC, p: (DISC.p as number[][]).map((row) => [row[0] as number, Number.NaN, row[2] as number]) });
+    render(<SoundingView data={holes} log={false} />);
+    await act(async () => undefined);
+    const withHole = filled();
+    cleanup();
+    fn("fillRect").mockClear();
+    render(<SoundingView data={full} log={false} />);
+    await act(async () => undefined);
+    expect(withHole).toBeLessThan(filled());
+    expect(withHole).toBeGreaterThan(3); // the other two layers are still drawn
+
+    cleanup();
+    fn("rotate").mockClear();
+    const many = Array.from({ length: 13 }, (_, i) => ({ id: i + 1, name: `class ${i + 1}`, colour: hexColour(0x336699) }));
+    render(<SoundingView data={makeSounding({ ...DISC, classes: many, p: many.map(() => [1 / 13, 1 / 13, 1 / 13]) })} log />);
+    await act(async () => undefined);
+    expect(fn("rotate")).not.toHaveBeenCalledWith(-Math.PI / 4);
+    expect(texts()).not.toContain("1 class 1");
+  });
+
+  it("says what is missing: no mode, no P", async () => {
+    const noStats = makeSounding({ ...DISC, mode: null, entropy: null, p: null });
+    expect(soundingSummary(noStats, true)).toMatch(/2 accepted realizations as class ids \(8 classes\); no posterior statistics in this file\./);
+    const noP = makeSounding({ ...DISC, p: null });
+    expect(soundingSummary(noP, true)).toMatch(/only the entropy is stored, as a line from 0 to 1/);
+    render(<SoundingView data={makeSounding({ ...DISC, p: null, entropy: [Number.NaN, Number.NaN, Number.NaN] })} log />);
+    await act(async () => undefined);
+    expect(texts()).toContain("no probability statistics");
   });
 });

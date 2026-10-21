@@ -1,7 +1,8 @@
 // Test support for the viz layer (not imported by product code): synthetic bodies and headers in the
 // backend's format, and stubs for canvas contexts and WebGL2 (jsdom has neither).
 import { vi } from "vitest";
-import type { MapArray, SectionArray, SoundingData } from "./arrays";
+import classFixture from "./fixtures/classColours.json";
+import type { ClassInfo, MapArray, SectionArray, SoundingData } from "./arrays";
 import { decodeMap, decodeSection, decodeSounding, parseMapMeta, parseSectionMeta, parseSoundingMeta } from "./arrays";
 
 export function rampLut(): string[] {
@@ -9,7 +10,19 @@ export function rampLut(): string[] {
   return Array.from({ length: 256 }, (_, i) => `#${h(i)}${h(255 - i)}${h((7 * i) % 256)}`);
 }
 
-export interface MapSpec {
+/** Categorical colours of the examples of the backend report (8 classes, ids 1..8). */
+export const CLASS_LUT: string[] = classFixture.lut;
+export const CLASSES: ClassInfo[] = CLASS_LUT.map((colour, i) => ({ id: i + 1, name: classFixture.names[i] as string, colour }));
+/** `#rrggbb` of a number (tests use this instead of colour literals). */
+export const hexColour = (n: number): string => `#${n.toString(16).padStart(6, "0")}`;
+
+export interface CategoricalSpec {
+  /** Categorical: `lut` has one colour per entry (default CLASS_LUT) and `clim` the class range. */
+  classes?: ClassInfo[];
+  lut?: string[];
+}
+
+export interface MapSpec extends CategoricalSpec {
   x: number[];
   y: number[];
   value: number[];
@@ -40,7 +53,9 @@ export function mapMetaJson(spec: MapSpec): Record<string, unknown> {
     clim: spec.clim ?? [1, 100],
     log: spec.log ?? false,
     cmap: "ramp",
-    lut: rampLut(),
+    lut: spec.classes ? (spec.lut ?? CLASS_LUT) : rampLut(),
+    kind: spec.classes ? "categorical" : "continuous",
+    classes: spec.classes ?? null,
     label: spec.label ?? "test value",
     colour_source: "test",
     stride,
@@ -56,7 +71,7 @@ export function makeMap(spec: MapSpec): MapArray {
   return decodeMap(parseMapMeta(JSON.stringify(mapMetaJson(spec))), mapBody(spec));
 }
 
-export interface SectionSpec {
+export interface SectionSpec extends CategoricalSpec {
   distance: number[];
   elevation?: number[];
   soundingIndex: number[];
@@ -81,7 +96,9 @@ export function sectionMetaJson(spec: SectionSpec): Record<string, unknown> {
     clim: spec.clim ?? [1, 100],
     log: spec.log ?? false,
     cmap: "ramp",
-    lut: rampLut(),
+    lut: spec.classes ? (spec.lut ?? CLASS_LUT) : rampLut(),
+    kind: spec.classes ? "categorical" : "continuous",
+    classes: spec.classes ?? null,
     label: "M1 Median, line 7",
     colour_source: "test",
     line: spec.line ?? 7,
@@ -115,6 +132,11 @@ export interface SoundingSpec {
   z?: number[] | null;
   logMean?: number[] | null;
   logStd?: number[] | null;
+  /** Discrete model: class-major probabilities `[class][layer]`, the mode and entropy per layer. */
+  classes?: ClassInfo[];
+  mode?: number[] | null;
+  entropy?: number[] | null;
+  p?: number[][] | null;
   meta?: Record<string, unknown>;
 }
 
@@ -139,6 +161,9 @@ export function soundingParts(spec: SoundingSpec): { meta: Record<string, unknow
   add("z", spec.z, [l]);
   add("post_logmean", spec.logMean, [l]);
   add("post_logstd", spec.logStd, [l]);
+  add("post_mode", spec.mode, [l]);
+  add("post_entropy", spec.entropy, [l]);
+  add("post_p", spec.p?.flat(), [spec.p?.length ?? 0, l]);
   const meta = {
     dtype: "float32",
     endianness: "little",
@@ -150,8 +175,10 @@ export function soundingParts(spec: SoundingSpec): { meta: Record<string, unknow
     label: "Sounding 12, line 7, dB/dt",
     data_found: spec.dObs != null,
     prior_found: nr > 0,
-    has_stats: spec.median != null,
+    has_stats: (spec.classes ? spec.mode : spec.median) != null,
     has_std: spec.std != null,
+    kind: spec.classes ? "categorical" : "continuous",
+    classes: spec.classes ?? null,
     has_log_stats: spec.logMean != null && spec.logStd != null,
     log_base: spec.logMean != null ? "10" : "unknown",
     noise_source: spec.dStd != null ? "d_std" : "none",
