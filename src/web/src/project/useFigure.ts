@@ -14,6 +14,15 @@ export interface FigureState {
   /** The constant `X-Library-Call` text: the library call and parameters that made the figure. */
   call: string | null;
   error: string | null;
+  /** What produced the shown figure (the applied values), set with `status: "ok"`. */
+  query: FigureQuery | null;
+}
+
+export interface FigureQuery {
+  path: string;
+  model: number | null;
+  dataKey: string | null;
+  sounding: number | null;
 }
 
 async function toDataUrl(blob: Blob): Promise<string> {
@@ -25,7 +34,7 @@ async function toDataUrl(blob: Blob): Promise<string> {
   return `data:image/png;base64,${btoa(binary)}`;
 }
 
-const IDLE: FigureState = { status: "idle", url: null, call: null, error: null };
+const IDLE: FigureState = { status: "idle", url: null, call: null, error: null, query: null };
 
 /** `model` (PRIOR) and `dataKey` (DATA) come from the one selection in `useProject`; `null` is the default. */
 export function useFigure(
@@ -42,7 +51,7 @@ export function useFigure(
       return;
     }
     let current = true;
-    setState({ status: "loading", url: null, call: null, error: null });
+    setState({ status: "loading", url: null, call: null, error: null, query: null });
     void (async () => {
       try {
         const { data, response } = await api.GET("/api/project/figure", {
@@ -60,13 +69,19 @@ export function useFigure(
         if (response.ok && data !== undefined) {
           const url = await toDataUrl(data);
           if (!current) return;
-          setState({ status: "ok", url, call: response.headers.get("X-Library-Call"), error: null });
+          setState({
+            status: "ok",
+            url,
+            call: response.headers.get("X-Library-Call"),
+            error: null,
+            query: { path, model, dataKey, sounding },
+          });
         } else {
-          setState({ status: "error", url: null, call: null, error: statusMessage("figure", response.status) });
+          setState({ status: "error", url: null, call: null, error: statusMessage("figure", response.status), query: null });
         }
       } catch {
         // The exception text is never shown: only "no answer".
-        if (current) setState({ status: "error", url: null, call: null, error: statusMessage("figure", null) });
+        if (current) setState({ status: "error", url: null, call: null, error: statusMessage("figure", null), query: null });
       }
     })();
     return () => {

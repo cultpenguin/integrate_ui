@@ -31,7 +31,7 @@ describe("useFigure", () => {
   it("does nothing without a selected file", () => {
     const { calls } = stubBackend({});
     const { result } = renderHook(() => useFigure(null));
-    expect(result.current).toEqual({ status: "idle", url: null, call: null, error: null });
+    expect(result.current).toEqual({ status: "idle", url: null, call: null, error: null, query: null });
     expect(calls).toHaveLength(0);
   });
 
@@ -62,7 +62,7 @@ describe("useFigure", () => {
     await waitFor(() => expect(result.current.call).toBe("call-b.h5"));
 
     rerender({ path: null });
-    expect(result.current).toEqual({ status: "idle", url: null, call: null, error: null });
+    expect(result.current).toEqual({ status: "idle", url: null, call: null, error: null, query: null });
   });
 
   it("drops a late figure for a file the user already left", async () => {

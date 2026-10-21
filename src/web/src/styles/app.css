@@ -424,3 +424,60 @@ input:focus-visible {
 .field--row {
   flex-wrap: wrap;
 }
+
+/* Copy as Python */
+
+.copy-python {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.copy-python-button {
+  min-width: 11rem;
+  text-align: center;
+}
+
+.copy-python-error {
+  color: var(--color-danger);
+  align-self: center;
+}
+
+.copy-python-manual {
+  flex-basis: 100%;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.copy-python-code {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--size-text-sm);
+}
+
+.file-browser-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.file-details-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.file-details-row > .file-details {
+  flex: 1 1 0;
+  min-width: 0;
+}

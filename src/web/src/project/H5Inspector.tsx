@@ -103,9 +103,11 @@ interface Props {
   figure?: ReactNode;
   /** Whether "File details" starts open (the figure is the first thing to look at when there is one). */
   detailsOpen?: boolean;
+  /** An action shown next to the "File details" header (for example Copy as Python). */
+  detailsAction?: ReactNode;
 }
 
-export default function H5Inspector({ inspection, figure = null, detailsOpen = true }: Props) {
+export default function H5Inspector({ inspection, figure = null, detailsOpen = true, detailsAction = null }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus();
@@ -124,6 +126,7 @@ export default function H5Inspector({ inspection, figure = null, detailsOpen = t
         <span>{formatSize(inspection.size_bytes)}</span>
       </p>
       {figure}
+      <div className="file-details-row">
       <details className="file-details" open={detailsOpen}>
         <summary>File details</summary>
       {sourceRows.length > 0 && (
@@ -201,6 +204,8 @@ export default function H5Inspector({ inspection, figure = null, detailsOpen = t
         </Section>
       )}
       </details>
+      {detailsAction}
+      </div>
     </article>
   );
 }

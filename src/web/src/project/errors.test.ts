@@ -34,8 +34,15 @@ describe("statusMessage (R67)", () => {
     expect(statusMessage("figure", 500)).toBe("The backend reported an error");
   });
 
+  it("maps the statuses of the Python export", () => {
+    expect(statusMessage("python", 409)).toBe("No Python is available for this selection");
+    expect(statusMessage("python", 415)).toBe("No Python is available for this file type");
+    expect(statusMessage("python", 404)).toBe("Not found");
+    expect(statusMessage("python", 422)).toBe("Invalid request");
+  });
+
   it("maps a network failure to Backend unavailable", () => {
-    for (const kind of ["open", "project", "scan", "h5", "figure", "close"] as const) {
+    for (const kind of ["open", "project", "scan", "h5", "figure", "python", "close"] as const) {
       expect(statusMessage(kind, null)).toBe("Backend unavailable");
     }
   });
