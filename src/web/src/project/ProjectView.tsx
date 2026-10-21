@@ -1,5 +1,4 @@
 import H5Browser from "./H5Browser";
-import CopyPython from "./CopyPython";
 import FigureOptions from "./FigureOptions";
 import FigureSection from "./FigureSection";
 import H5Inspector from "./H5Inspector";
@@ -84,7 +83,6 @@ export default function ProjectView() {
                   <H5Inspector
                     inspection={p.inspection}
                     figure={figureSection} detailsOpen={figure.status === "error"}
-                    detailsAction={<CopyPython query={{ action: "inspect", path: p.selectedFile }} />}
                   />
                 )}
               </section>

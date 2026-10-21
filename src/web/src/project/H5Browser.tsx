@@ -1,6 +1,5 @@
 import { Fragment, useId, useState } from "react";
 import type { components } from "../api/generated/schema";
-import CopyPython from "./CopyPython";
 import { folderOf, formatModified, formatSize, safeText } from "./format";
 import type { H5FileList, Status } from "./useProject";
 
@@ -130,12 +129,9 @@ export default function H5Browser({ scan, status, error, selectedFile, onSelectF
       <div className="file-browser-head">
       <div className="file-browser-bar">
         <h2 className="project-heading">HDF5 files</h2>
-        <span className="file-browser-actions">
-          <CopyPython query={{ action: "scan" }} label="Copy scan as Python" />
-          <button type="button" className="button" disabled={status === "loading"} onClick={onRescan}>
-            Rescan
-          </button>
-        </span>
+        <button type="button" className="button" disabled={status === "loading"} onClick={onRescan}>
+          Rescan
+        </button>
       </div>
       {scan !== null && scan.files.length > 0 && (
         <div className="field">
