@@ -26,6 +26,7 @@ from integrate_ui.adapter.post_arrays import (
     FindPrior,
     explore_map,
     explore_section,
+    explore_sounding,
     summarize,
 )
 from integrate_ui.api.project import (
@@ -43,7 +44,9 @@ HEADER_TEXT = (
     "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), "
     "shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library "
     "colormap), label, colour_source, plus stride and n_total (map: point i is sounding i * stride of the file) "
-    "or line, n_layers, z and z_source (section: columns after the named ones are the layer values). Never a path."
+    "or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks "
+    "[{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the "
+    "sounding (sounding). Never a path."
 )
 
 router = APIRouter(prefix="/project/explore", tags=["explore"], responses=_RESPONSES)
@@ -210,5 +213,44 @@ def explore_section_route(
         file = service.resolve_file(path)
         result = explore_section(
             file, _prior_finder(service, path), line=line, model=model, stat=stat
+        )
+    return _array(result)
+
+
+@router.get(
+    "/sounding",
+    response_class=Response,
+    responses={
+        **_binary(
+            "Float32 blocks (see `blocks` in `X-Array-Meta`): d_obs [G], d_std [G], d_pred [nr, G], models [nr, L], "
+            "post_median [L], post_std [L], z [L]; blocks whose source is missing are left out."
+        ),
+        **_COMMON,
+    },
+)
+def explore_sounding_route(
+    service: Service,
+    path: PathQuery,
+    index: Annotated[
+        int, Query(ge=0, le=2_000_000_000, description="Sounding index in the POST file.")
+    ],
+    nr: Annotated[
+        int, Query(ge=1, le=500, description="Accepted realizations to return (first of i_use).")
+    ] = 100,
+    model: Annotated[int, Query(ge=1, le=99, description="The model `/M{model}`.")] = 1,
+) -> Response:
+    """The observed data with its noise, the data predicted by the accepted prior realizations, their models and
+    the posterior statistic for ONE sounding, as the library's `plot_data_prior_post` reads them.
+
+    One raw little-endian float32 body; `X-Array-Meta.blocks` lists `{name, offset (float32 elements), shape}`.
+    The DATA and PRIOR files are those named by the POST file (`f5_data`, `f5_prior`) next to it; when one is not
+    found inside the project the blocks that need it are left out and `data_found` / `prior_found` are false
+    (still 200). Realizations are `i_use[index, :nr]` in stored order (duplicates kept), clipped so that the body
+    stays near 2 MB (`nr_returned` says how many). An index outside the file is the constant `409`.
+    """
+    with _mapped():
+        file = service.resolve_file(path)
+        result = explore_sounding(
+            file, _prior_finder(service, path), index=index, nr=nr, model=model
         )
     return _array(result)

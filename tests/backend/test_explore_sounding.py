@@ -1,0 +1,501 @@
+"""HTTP tests for `GET /api/project/explore/sounding` (explore, the sounding view).
+
+A small synthetic POST + DATA + PRIOR trio is built with h5py in `tmp_path`; the real-example tests compare the
+blocks with what the library's own `plot_data_prior_post` plots and are skipped when the sibling `integrate_module`
+checkout is missing. The recorder fixture of `test_explore_api` (no path, library or traceback text in any
+response) is active for every test here.
+"""
+
+import importlib
+import json
+import math
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import h5py
+import httpx
+import numpy as np
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from integrate_ui.adapter import post_arrays
+from test_explore_api import (  # noqa: F401 - the autouse recorder fixture must be visible here
+    CONSTANT_409,
+    EXAMPLE_POST,
+    EXAMPLE_PRIOR,
+    EXAMPLES,
+    SAMSOE,
+    make_posterior,
+    manifest,
+    needs_example,
+    needs_samsoe,
+    no_secret_in_any_response,
+)
+
+MakeClient = Callable[..., TestClient]
+MakeApp = Callable[..., FastAPI]
+
+URL = "/api/project/explore/sounding"
+N, G, L, NP, K = 50, 6, 10, 20, 8  # soundings, gates, layers, prior size, stored realizations
+
+
+def i_use_of(i: int) -> list[int]:
+    """Not sorted, with duplicates (k*k % 20 repeats 16 and 9)."""
+    return [(i * 7 + k * k) % NP for k in range(K)]
+
+
+def d_obs_of(i: int) -> np.ndarray:
+    return 1000.0 * i + np.arange(G)
+
+
+def make_trio(root: Path, *, stats: bool = True, cd: bool = False, bad_i_use: bool = False) -> None:
+    make_posterior(root / "post.h5", f5_prior="prior.h5")
+    with h5py.File(root / "post.h5", "a") as f:
+        f.attrs["f5_data"] = "data"  # no extension: resolved as written, then with `.h5`
+        del f["i_use"]
+        f["i_use"] = np.array([i_use_of(i) for i in range(N)], dtype="i8") + (
+            NP if bad_i_use else 0
+        )
+        if not stats:
+            del f["M1"]
+    with h5py.File(root / "data.h5", "w") as f:
+        f["D1/d_obs"] = np.array([d_obs_of(i) for i in range(N)])
+        if cd:
+            f["D1/Cd"] = np.array([np.diag((np.arange(G) + 1.0 + i) ** 2) for i in range(N)])
+        else:
+            f["D1/d_std"] = np.array([0.5 + 0.01 * np.arange(G) + i for i in range(N)])
+        f["D1"].attrs.update({"noise_model": "gaussian", "label": "dB/dt", "unit": "V/Am^4"})
+    with h5py.File(root / "prior.h5", "w") as f:
+        f["D1"] = 100.0 * np.arange(NP)[:, None] + np.arange(G)[None, :]
+        m1 = f.create_dataset("M1", data=np.arange(NP)[:, None] + 0.01 * np.arange(L)[None, :])
+        m1.attrs["x"] = 2.5 * np.arange(L)
+        m1.attrs["name"] = "Resistivity"
+        m1.attrs["is_discrete"] = 0
+
+
+@pytest.fixture
+def folder(tmp_path: Path) -> Path:
+    root = tmp_path / "proj"
+    root.mkdir()
+    manifest(root)
+    make_trio(root)
+    return root
+
+
+def open_client(make_app: MakeApp, make_client: MakeClient, folder: Path) -> TestClient:
+    client = make_client(make_app())
+    assert client.post("/api/project/open", json={"path": str(folder)}).status_code == 200
+    return client
+
+
+@pytest.fixture
+def opened(make_app: MakeApp, make_client: MakeClient, folder: Path) -> TestClient:
+    return open_client(make_app, make_client, folder)
+
+
+def sounding(
+    client: TestClient, path: str = "post.h5", **query: object
+) -> tuple[dict, dict[str, np.ndarray]]:
+    """Meta and the named blocks; checks the wire contract (length, layout, little-endian) on the way."""
+    response = fetch(client, path, **query)
+    assert response.status_code == 200, response.text
+    return decode(response)
+
+
+def fetch(client: TestClient, path: str = "post.h5", **query: object) -> httpx.Response:
+    return client.get(URL, params={"path": path, **query})
+
+
+def decode(response: httpx.Response) -> tuple[dict, dict[str, np.ndarray]]:
+    assert response.headers["content-type"] == "application/octet-stream"
+    assert response.headers["cache-control"] == "no-store"
+    raw = response.headers["x-array-meta"]
+    meta = json.loads(raw)
+    assert raw.isascii() and raw == json.dumps(meta, separators=(",", ":"))
+    assert meta["dtype"] == "float32" and meta["endianness"] == "little" and meta["order"] == "C"
+    flat = np.frombuffer(response.content, dtype="<f4")
+    expected = 0
+    blocks: dict[str, np.ndarray] = {}
+    for block in meta["blocks"]:
+        assert block["offset"] == expected  # contiguous, in order
+        size = math.prod(block["shape"])
+        blocks[block["name"]] = flat[expected : expected + size].reshape(block["shape"])
+        expected += size
+    assert len(response.content) == 4 * expected  # exact byte length
+    assert len(blocks) == len(meta["blocks"])
+    return meta, blocks
+
+
+def test_a_full_sounding(opened: TestClient):
+    i = 13
+    meta, b = sounding(opened, index=i, nr=5)
+    assert [x["name"] for x in meta["blocks"]] == [
+        "d_obs",
+        "d_std",
+        "d_pred",
+        "models",
+        "post_median",
+        "post_std",
+        "z",
+    ]
+    assert meta["data_found"] and meta["prior_found"] and meta["has_stats"] and meta["has_std"]
+    assert meta["nr_returned"] == 5 and meta["n_gates"] == G and meta["n_layers"] == L
+    assert meta["index"] == i and meta["model"] == 1 and meta["gates"] is None
+    assert meta["noise_source"] == "d_std" and meta["noise_model"] == "gaussian"
+    assert meta["z_source"] == "prior"
+    assert meta["label"] == "Sounding 13, line 1, dB/dt (V/Am^4)"
+    assert (meta["EV"], meta["CHI2"], meta["T"], meta["N_UNIQUE"]) == pytest.approx(
+        (-13, 1.3, 14, 14)
+    )
+    assert (meta["x"], meta["y"], meta["line"], meta["elevation"]) == pytest.approx(
+        (1130.0, 2065.0, 1, 20.0 - 1.3), rel=1e-6
+    )
+    np.testing.assert_allclose(b["d_obs"], d_obs_of(i))
+    np.testing.assert_allclose(b["d_std"], 0.5 + 0.01 * np.arange(G) + i, rtol=1e-6)
+    used = i_use_of(i)[:5]  # the stored order, duplicates kept
+    np.testing.assert_allclose(b["d_pred"], [100.0 * r + np.arange(G) for r in used])
+    np.testing.assert_allclose(b["models"], [r + 0.01 * np.arange(L) for r in used], rtol=1e-6)
+    np.testing.assert_allclose(b["post_median"], 10 + i + 0.5 * np.arange(L))
+    np.testing.assert_allclose(b["post_std"], 10 + i + 0.5 * np.arange(L))
+    np.testing.assert_allclose(b["z"], 2.5 * np.arange(L))
+
+
+def test_the_realizations_keep_the_stored_order_with_duplicates(opened: TestClient):
+    i = 3
+    _, b = sounding(opened, index=i, nr=K)
+    used = i_use_of(i)
+    assert used != sorted(used) and len(set(used)) < len(used)  # the fixture exercises both
+    np.testing.assert_allclose(b["d_pred"][:, 0], [100.0 * r for r in used])
+
+
+def test_nr_is_clipped_to_the_stored_realizations_and_to_the_size_cap(
+    opened: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    assert sounding(opened, index=0, nr=500)[0]["nr_returned"] == K
+    assert sounding(opened, index=0)[0]["nr_returned"] == K  # default 100 > K
+    meta, b = sounding(opened, index=0, nr=1)
+    assert meta["nr_returned"] == 1 and b["d_pred"].shape == (1, G) and b["models"].shape == (1, L)
+    monkeypatch.setattr(post_arrays, "MAX_SOUNDING_ELEMENTS", 3 * (G + L))
+    meta, b = sounding(opened, index=0, nr=500)
+    assert meta["nr_returned"] == 3 and b["d_pred"].shape == (3, G)
+
+
+def test_the_real_size_cap_keeps_the_body_near_two_megabytes():
+    assert post_arrays.MAX_SOUNDING_REALIZATIONS * 4 * (2 * post_arrays.MAX_SOUNDING_WIDTH) > 2e6
+    assert post_arrays.MAX_SOUNDING_ELEMENTS * 4 <= 2_000_000
+
+
+def test_only_row_reads_of_at_most_nr_rows(opened: TestClient, monkeypatch: pytest.MonkeyPatch):
+    sizes: list[int] = []
+    real = h5py.Dataset.__getitem__
+
+    def recording(self: h5py.Dataset, args: object):
+        result = real(self, args)
+        sizes.append(int(np.size(result)))
+        return result
+
+    monkeypatch.setattr(h5py.Dataset, "__getitem__", recording)
+    meta, _ = sounding(opened, index=9, nr=3)
+    assert meta["nr_returned"] == 3
+    assert sizes and max(sizes) <= 3 * max(G, L)  # whole D1 would be NP*G, whole M1 NP*L
+
+
+def test_missing_data_file_drops_only_its_blocks(opened: TestClient, folder: Path):
+    (folder / "data.h5").unlink()
+    meta, b = sounding(opened, index=2, nr=4)
+    assert meta["data_found"] is False and meta["prior_found"] is True
+    assert set(b) == {"d_pred", "models", "post_median", "post_std", "z"}
+    assert meta["n_gates"] == G and meta["noise_source"] == "none" and meta["noise_model"] is None
+
+
+def test_missing_prior_file_drops_its_blocks_and_the_depths(opened: TestClient, folder: Path):
+    (folder / "prior.h5").unlink()
+    meta, b = sounding(opened, index=2, nr=4)
+    assert meta["prior_found"] is False and meta["data_found"] is True
+    assert set(b) == {"d_obs", "d_std", "post_median", "post_std"}
+    assert meta["nr_returned"] == 0 and meta["z_source"] == "none" and meta["n_layers"] == L
+
+
+def test_missing_data_and_prior_still_serves_the_posterior_statistics(
+    opened: TestClient, folder: Path
+):
+    (folder / "prior.h5").unlink()
+    (folder / "data.h5").unlink()
+    meta, b = sounding(opened, index=2)
+    assert set(b) == {"post_median", "post_std"} and meta["has_stats"] is True
+    assert meta["EV"] == pytest.approx(-2)
+
+
+def test_data_and_prior_outside_the_project_are_not_found(
+    make_app: MakeApp, make_client: MakeClient, folder: Path, tmp_path: Path
+):
+    (tmp_path / "outside.h5").write_bytes((folder / "data.h5").read_bytes())
+    (tmp_path / "outside_prior.h5").write_bytes((folder / "prior.h5").read_bytes())
+    with h5py.File(folder / "post.h5", "a") as f:
+        f.attrs["f5_data"] = "../outside.h5"
+        f.attrs["f5_prior"] = "../outside_prior.h5"
+    (folder / "data.h5").unlink()
+    (folder / "prior.h5").unlink()
+    client = open_client(make_app, make_client, folder)
+    meta, b = sounding(client, index=1)
+    assert meta["data_found"] is False and meta["prior_found"] is False
+    assert set(b) == {"post_median", "post_std"}
+
+
+def test_a_symlinked_data_file_is_not_found(opened: TestClient, folder: Path, tmp_path: Path):
+    real = tmp_path / "real_data.h5"
+    (folder / "data.h5").rename(real)
+    (folder / "data.h5").symlink_to(real)
+    assert sounding(opened, index=1)[0]["data_found"] is False
+
+
+def test_missing_statistics_are_nan_and_flagged(
+    make_app: MakeApp, make_client: MakeClient, folder: Path
+):
+    make_trio(folder, stats=False)
+    meta, b = sounding(open_client(make_app, make_client, folder), index=4, nr=2)
+    assert meta["has_stats"] is False and meta["has_std"] is False
+    assert meta["n_layers"] == L  # from the PRIOR's /M1
+    assert b["post_median"].shape == (L,) and np.isnan(b["post_median"]).all()
+    assert np.isnan(b["post_std"]).all() and b["models"].shape == (2, L)
+
+
+def test_a_statistic_without_std_flags_it(opened: TestClient, folder: Path):
+    with h5py.File(folder / "post.h5", "a") as f:
+        del f["M1/Std"]
+    meta, b = sounding(opened, index=4)
+    assert meta["has_stats"] is True and meta["has_std"] is False
+    assert np.isnan(b["post_std"]).all() and not np.isnan(b["post_median"]).any()
+
+
+def test_realizations_outside_the_prior_are_not_returned(
+    make_app: MakeApp, make_client: MakeClient, folder: Path
+):
+    make_trio(folder, bad_i_use=True)
+    meta, b = sounding(open_client(make_app, make_client, folder), index=4)
+    assert meta["prior_found"] is True and meta["nr_returned"] == 0
+    assert "d_pred" not in b and "models" not in b and "d_obs" in b
+
+
+def test_noise_from_cd_is_the_square_root_of_its_diagonal(
+    make_app: MakeApp, make_client: MakeClient, folder: Path
+):
+    make_trio(folder, cd=True)
+    meta, b = sounding(open_client(make_app, make_client, folder), index=7)
+    assert meta["noise_source"] == "Cd"
+    np.testing.assert_allclose(b["d_std"], np.arange(G) + 1.0 + 7)
+
+
+def test_no_noise_at_all_has_no_band(opened: TestClient, folder: Path):
+    with h5py.File(folder / "data.h5", "a") as f:
+        del f["D1/d_std"]
+    meta, b = sounding(opened, index=7)
+    assert meta["noise_source"] == "none" and "d_std" not in b and "d_obs" in b
+
+
+def test_a_posterior_without_i_use_still_shows_the_rest(opened: TestClient, folder: Path):
+    with h5py.File(folder / "post.h5", "a") as f:
+        del f["i_use"]
+    meta, b = sounding(opened, index=7)
+    assert meta["nr_returned"] == 0 and meta["prior_found"] is True
+    assert set(b) == {"d_obs", "d_std", "post_median", "post_std", "z"}
+
+
+def test_the_last_sounding_is_valid_and_the_one_after_is_a_constant_409(opened: TestClient):
+    assert sounding(opened, index=N - 1)[0]["index"] == N - 1
+    response = fetch(opened, index=N)
+    assert response.status_code == 409 and response.json() == CONSTANT_409
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        {},
+        {"index": -1},
+        {"index": "x"},
+        {"index": "1.5"},
+        {"index": ""},
+        {"index": 2_000_000_001},
+        {"index": 10**30},
+        {"index": 1, "nr": 0},
+        {"index": 1, "nr": 501},
+        {"index": 1, "nr": -3},
+        {"index": 1, "nr": "many"},
+        {"index": 1, "model": 0},
+        {"index": 1, "model": 100},
+        {"index": 1, "model": "a"},
+    ],
+)
+def test_malformed_queries_are_a_constant_422(opened: TestClient, query: dict):
+    response = opened.get(URL, params={"path": "post.h5", **query})
+    assert response.status_code == 422 and response.json() == {"detail": "invalid request"}
+
+
+def test_a_missing_path_parameter_is_422(opened: TestClient):
+    assert opened.get(URL, params={"index": 1}).status_code == 422
+
+
+def test_a_file_that_is_not_a_posterior_or_not_there(opened: TestClient, folder: Path):
+    assert fetch(opened, "data.h5", index=0).json() == CONSTANT_409
+    assert fetch(opened, "nope.h5", index=0).status_code == 404
+    (folder / "notes.txt").write_text("hello")
+    assert fetch(opened, "notes.txt", index=0).status_code == 415
+
+
+def test_an_unknown_model_degrades_to_the_data_only(opened: TestClient):
+    meta, b = sounding(opened, index=5, model=7)
+    assert meta["has_stats"] is False and meta["n_layers"] is None
+    assert set(b) == {"d_obs", "d_std", "d_pred"}
+
+
+def test_requests_leave_the_project_folder_byte_identical(opened: TestClient, folder: Path):
+    def listing() -> dict[str, tuple[int, int, bytes]]:
+        return {
+            p.relative_to(folder).as_posix(): (
+                p.stat().st_size,
+                p.stat().st_mtime_ns,
+                p.read_bytes(),
+            )
+            for p in sorted(folder.rglob("*"))
+            if p.is_file()
+        }
+
+    before = listing()
+    for index in (0, 20, N - 1):
+        assert fetch(opened, index=index, nr=7).status_code == 200
+    assert fetch(opened, index=N).status_code == 409
+    assert listing() == before
+
+
+def test_the_openapi_documents_the_binary_route_and_the_header(make_app: MakeApp):
+    ok = make_app().openapi()["paths"][URL]["get"]["responses"]["200"]
+    assert ok["content"]["application/octet-stream"]["schema"] == {
+        "type": "string",
+        "format": "binary",
+    }
+    assert "X-Array-Meta" in ok["headers"]
+
+
+# -- the real examples (read-only, in place) -------------------------------------------------------------
+
+
+def listing() -> dict[str, tuple[int, int]]:
+    return {
+        p.relative_to(EXAMPLES).as_posix(): (p.stat().st_size, p.stat().st_mtime_ns)
+        for p in sorted(EXAMPLES.rglob("*"))
+        if p.is_file()
+    }
+
+
+@pytest.fixture
+def examples_client(make_app: MakeApp, make_client: MakeClient) -> TestClient:
+    return open_client(make_app, make_client, EXAMPLES)
+
+
+def independent_reads(post: Path, index: int, nr: int) -> dict[str, np.ndarray]:
+    """What `plot_data_prior_post` reads, written out here with plain h5py (row by row, as the library does)."""
+    with h5py.File(post, "r") as f:
+        f_data = post.parent / str(f.attrs["f5_data"])
+        f_prior = post.parent / str(f.attrs["f5_prior"])
+        i_use = f["/i_use"][index, 0:nr].flatten()
+        median = f["/M1/Median"][index]
+        std = f["/M1/Std"][index]
+    with h5py.File(f_data, "r") as fd, h5py.File(f_prior, "r") as fp:
+        return {
+            "i_use": i_use,
+            "d_obs": fd["/D1"]["d_obs"][index],
+            "d_std": fd["/D1"]["d_std"][index],
+            "d_pred": np.array([fp["D1"][i, :] for i in i_use]),
+            "models": np.array([fp["M1"][i, :] for i in i_use]),
+            "post_median": median,
+            "post_std": std,
+            "z": fp["M1"].attrs["x"],
+        }
+
+
+@needs_example
+@pytest.mark.parametrize("index", [0, 100, 5000, 11692])
+def test_real_blocks_equal_what_the_library_reads(examples_client: TestClient, index: int):
+    nr = 60
+    rel = EXAMPLE_POST.relative_to(EXAMPLES).as_posix()
+    before = listing()
+    meta, b = sounding(examples_client, rel, index=index, nr=nr)
+    ref = independent_reads(EXAMPLE_POST, index, nr)
+    assert meta["data_found"] and meta["prior_found"] and meta["nr_returned"] == nr
+    assert meta["n_gates"] == 40 and meta["n_layers"] == 91 and meta["noise_source"] == "d_std"
+    for name in ("d_obs", "d_std", "d_pred", "models", "post_median", "post_std", "z"):
+        np.testing.assert_allclose(b[name], ref[name].astype("f4"), rtol=0, atol=0, equal_nan=True)
+    with h5py.File(EXAMPLE_POST, "r") as f:  # the scalars are the file's own
+        assert meta["EV"] == pytest.approx(float(f["EV"][index]), rel=1e-6)
+        assert meta["T"] == pytest.approx(float(f["T"][index]), rel=1e-6)
+        assert meta["CHI2"] == pytest.approx(float(f["CHI2"][index][0]), rel=1e-6)
+        assert meta["line"] == int(f["LINE"][index][0])
+    assert listing() == before, "the examples folder must stay byte-identical"
+
+
+@needs_example
+def test_real_i_use_is_stored_in_sampling_order_not_sorted(examples_client: TestClient):
+    """The assumption behind the block order: row i of `d_pred` is `/D1[i_use[index, i]]`, as stored."""
+    rel = EXAMPLE_POST.relative_to(EXAMPLES).as_posix()
+    with h5py.File(EXAMPLE_POST, "r") as f:
+        stored = f["i_use"][100, :200].flatten()
+    assert not np.array_equal(stored, np.sort(stored)) and len(set(stored)) < len(stored)
+    _, b = sounding(examples_client, rel, index=100, nr=200)
+    with h5py.File(EXAMPLE_PRIOR, "r") as fp:
+        first = fp["D1"][int(stored[0]), :].astype("f4")
+        dup = np.flatnonzero(np.bincount(stored) > 1)[0]
+        rows = np.flatnonzero(stored == dup)
+    np.testing.assert_array_equal(b["d_pred"][0], first)
+    assert len(rows) > 1 and np.array_equal(b["d_pred"][rows[0]], b["d_pred"][rows[1]])
+
+
+@needs_example
+def test_real_blocks_are_the_lines_the_librarys_own_plot_draws(
+    examples_client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    """Run `plot_data_prior_post(i_plot=index)` itself (Agg, read-only) and compare its plotted lines."""
+    matplotlib = importlib.import_module("matplotlib")
+    matplotlib.use("Agg")
+    plt = importlib.import_module("matplotlib.pyplot")
+    plot = importlib.import_module("integrate.integrate_plot")
+    index, nr = 4321, 30
+    monkeypatch.chdir(EXAMPLE_POST.parent)  # the library opens f5_data / f5_prior as written
+    monkeypatch.setattr(plt, "show", lambda *a, **k: None)
+    plot.plot_data_prior_post(str(EXAMPLE_POST), i_plot=index, nr=nr, id=1)
+    lines = plt.gcf().axes[0].lines
+    plt.close("all")
+    # nr wheat prior lines, nr black accepted-realization lines, d_obs, d_obs -/+ 2 d_std
+    assert len(lines) == 2 * nr + 3
+    _meta, b = sounding(
+        examples_client, EXAMPLE_POST.relative_to(EXAMPLES).as_posix(), index=index, nr=nr
+    )
+    y = [np.asarray(line.get_ydata(), dtype=float) for line in lines]
+    np.testing.assert_allclose(np.array(y[nr : 2 * nr]), b["d_pred"], rtol=1e-6)
+    np.testing.assert_allclose(y[2 * nr], b["d_obs"], rtol=1e-6)
+    np.testing.assert_allclose(y[2 * nr + 1], b["d_obs"] - 2 * b["d_std"], rtol=1e-5, atol=1e-30)
+    np.testing.assert_allclose(y[2 * nr + 2], b["d_obs"] + 2 * b["d_std"], rtol=1e-5, atol=1e-30)
+
+
+@needs_example
+def test_real_example_is_quick(examples_client: TestClient):
+    rel = EXAMPLE_POST.relative_to(EXAMPLES).as_posix()
+    started = time.perf_counter()
+    for index in (0, 3000, 9000):
+        sounding(examples_client, rel, index=index, nr=500)
+    assert time.perf_counter() - started < 30
+
+
+@needs_samsoe
+def test_real_samsoe_reads_slices_of_the_big_prior(examples_client: TestClient):
+    rel = SAMSOE.relative_to(EXAMPLES).as_posix()
+    before = listing()
+    started = time.perf_counter()
+    for index in (0, 155_819):
+        meta, b = sounding(examples_client, rel, index=index, nr=40)
+        assert meta["data_found"] and meta["prior_found"] and meta["nr_returned"] == 40
+        ref = independent_reads(SAMSOE, index, 40)
+        np.testing.assert_array_equal(b["d_pred"], ref["d_pred"].astype("f4"))
+        np.testing.assert_array_equal(b["d_obs"], ref["d_obs"].astype("f4"))
+    assert time.perf_counter() - started < 120
+    assert listing() == before

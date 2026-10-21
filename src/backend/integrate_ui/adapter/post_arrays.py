@@ -57,6 +57,9 @@ MAX_SECTION_SOUNDINGS = 20_000
 MAX_SECTION_LAYERS = 1000
 MAX_LINES = 5000
 MAX_MODEL = 99
+MAX_SOUNDING_REALIZATIONS = 500
+MAX_SOUNDING_ELEMENTS = 500_000  # float32 elements of d_pred + models: about 2 MB
+MAX_SOUNDING_WIDTH = 1000  # gates, or layers
 INFO_CACHE_ENTRIES = 4
 LUT_SIZE = 256
 
@@ -146,10 +149,50 @@ class SectionMeta(ArrayMeta):
     z_source: Literal["prior", "none"]
 
 
+class ArrayBlock(BaseModel):
+    """One array inside the body of the sounding route: `offset` in float32 elements, C order."""
+
+    name: str
+    offset: int
+    shape: list[int]
+
+
+class SoundingMeta(BaseModel):
+    """The `X-Array-Meta` header of the sounding route (ADR-0007 fields plus the blocks and the scalars)."""
+
+    dtype: Literal["float32"] = "float32"
+    endianness: Literal["little"] = "little"
+    order: Literal["C"] = "C"
+    byteAlignment: int = 4
+    blocks: list[ArrayBlock]
+    index: int
+    model: int
+    label: str
+    data_found: bool
+    prior_found: bool
+    has_stats: bool
+    has_std: bool
+    noise_source: Literal["d_std", "Cd", "none"]
+    noise_model: str | None
+    z_source: Literal["prior", "none"]
+    gates: list[float] | None
+    nr_returned: int
+    n_gates: int | None
+    n_layers: int | None
+    EV: float | None
+    CHI2: float | None
+    T: float | None
+    N_UNIQUE: float | None
+    x: float | None
+    y: float | None
+    line: int | None
+    elevation: float | None
+
+
 @dataclass(frozen=True)
 class ArrayResult:
     body: bytes
-    meta: ArrayMeta
+    meta: ArrayMeta | SoundingMeta
 
 
 @dataclass(frozen=True)
@@ -161,6 +204,7 @@ class _Info:
     scalars: tuple[str, ...]
     models: dict[int, tuple[tuple[str, ...], int]]  # index -> (statistics, layers)
     f5_prior: str | None
+    f5_data: str | None = None
 
 
 @dataclass(frozen=True)
@@ -300,6 +344,10 @@ def _read_info(h5py: Any, path: Path) -> _Info:
             f5_prior = _text(f.attrs.get("f5_prior"))
         except Exception:  # noqa: BLE001 - an unreadable attribute is "no prior named"
             f5_prior = None
+        try:
+            f5_data = _text(f.attrs.get("f5_data"))
+        except Exception:  # noqa: BLE001 - likewise for the DATA file
+            f5_data = None
         # evaluated while the file is open: a closed dataset has no shape
         flags = {
             name: _is_vector(probes[name], n) for name in ("UTMX", "UTMY", "LINE", "ELEVATION")
@@ -312,6 +360,7 @@ def _read_info(h5py: Any, path: Path) -> _Info:
         scalars=scalars,
         models=dict(sorted(models.items())),
         f5_prior=f5_prior,
+        f5_data=f5_data,
     )
 
 
@@ -330,18 +379,23 @@ def _info(h5py: Any, path: Path) -> _Info:
     return info
 
 
-def _usable_prior(h5py: Any, info: _Info, find_prior: FindPrior) -> Path | None:
-    """The PRIOR named by `f5_prior` when `find_prior` locates it and it is a safe HDF5 file, else `None`."""
-    if info.f5_prior is None:
+def _usable_file(h5py: Any, name: str | None, find: FindPrior) -> Path | None:
+    """The file `name` (an `f5_prior` / `f5_data` attribute) when `find` locates it and it is a safe HDF5 file."""
+    if name is None:
         return None
     try:
-        prior = find_prior(info.f5_prior)
-        if prior is None:
+        found = find(name)
+        if found is None:
             return None
-        _check_signature(prior)
-        return None if _has_external_link(h5py, prior) else prior
+        _check_signature(found)
+        return None if _has_external_link(h5py, found) else found
     except Exception:  # noqa: BLE001 - anything wrong with it means "not found"
         return None
+
+
+def _usable_prior(h5py: Any, info: _Info, find_prior: FindPrior) -> Path | None:
+    """The PRIOR named by `f5_prior` when `find_prior` locates it and it is a safe HDF5 file, else `None`."""
+    return _usable_file(h5py, info.f5_prior, find_prior)
 
 
 # -- reading ---------------------------------------------------------------------------------------------
@@ -693,5 +747,257 @@ def explore_section(
             **_meta_fields(np, colours, f"M{model} {stat}, line {line}"),
         )
         return ArrayResult(body.tobytes(), meta)
+
+    return _run(path, work)
+
+
+# -- one sounding -----------------------------------------------------------------------------------------
+
+
+def _finite_or_none(np: Any, value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _scalar_at(h5py: Any, np: Any, f: Any, name: str, index: int) -> float | None:
+    """Element `index` of the per-sounding dataset `name` (a 2-D CHI2 is summed over data types, as the library
+    does for its text); `None` when absent or not finite."""
+    ds = _dataset(h5py, f, name)
+    if ds is None or not _numeric(ds) or not ds.shape or ds.shape[0] <= index:
+        return None
+    row = np.asarray(ds[index], dtype=np.float64).ravel()
+    if row.size == 0:
+        return None
+    return _finite_or_none(np, np.nansum(row) if row.size > 1 else row[0])
+
+
+def _row(h5py: Any, np: Any, f: Any, key: tuple[str, ...], index: int, width: int | None) -> Any:
+    """Row `index` of the 2-D numeric dataset at `key` as float32 (non-finite as NaN), else `None`; with `width`
+    the row must have that many columns."""
+    ds = _dataset(h5py, f, *key)
+    if ds is None or not _numeric(ds) or len(ds.shape) != 2 or ds.shape[0] <= index:
+        return None
+    if width is not None and ds.shape[1] != width:
+        return None
+    return _finite32(np, ds[index, :])
+
+
+def _read_data(
+    h5py: Any, np: Any, path: Path, index: int
+) -> tuple[Any, Any, str, str | None, list[str]]:
+    """`(d_obs, d_std, noise_source, noise_model, label_parts)` of `/D1` in the DATA file as
+    `plot_data_prior_post` reads them: `d_obs[index]`, `d_std[index]` or, when absent, the sqrt of the diagonal of
+    `Cd[index]` (3-D) or `Cd[index, :]` (2-D); no noise = no band. Row reads only."""
+    with h5py.File(str(path), "r") as f:
+        group = _dataset(h5py, f, "D1", "d_obs")
+        if group is None:
+            return None, None, "none", None, []
+        d_obs = _row(h5py, np, f, ("D1", "d_obs"), index, None)
+        if d_obs is None or d_obs.size < 1 or d_obs.size > MAX_SOUNDING_WIDTH:
+            return None, None, "none", None, []
+        d_std = _row(h5py, np, f, ("D1", "d_std"), index, d_obs.size)
+        source = "d_std"
+        if d_std is None:
+            source = "Cd"
+            cd = _dataset(h5py, f, "D1", "Cd")
+            if cd is not None and _numeric(cd) and cd.shape and cd.shape[0] > index:
+                if len(cd.shape) == 3 and cd.shape[1] == cd.shape[2] == d_obs.size:
+                    d_std = _finite32(np, np.sqrt(np.diag(np.asarray(cd[index], dtype=np.float64))))
+                elif len(cd.shape) == 2 and cd.shape[1] == d_obs.size:
+                    d_std = _finite32(np, np.sqrt(np.asarray(cd[index, :], dtype=np.float64)))
+        if d_std is None:
+            source = "none"
+        group_attrs = f["D1"].attrs
+        noise_model = _text(group_attrs.get("noise_model"))
+        label = _text(group_attrs.get("label")) or _text(group_attrs.get("name"))
+        unit = _text(group_attrs.get("unit"))
+    parts = [_clean_text(part, 80) for part in (label, f"({unit})" if unit else None) if part]
+    return (
+        d_obs,
+        d_std,
+        source,
+        _clean_text(noise_model, 64) if noise_model else None,
+        parts,
+    )
+
+
+def _rows(np: Any, ds: Any, indices: Any) -> Any:
+    """`ds[indices, :]` as float32 in the order of `indices` (duplicates kept): h5py needs strictly increasing
+    indices, so the unique sorted rows are read once and expanded."""
+    unique, inverse = np.unique(indices, return_inverse=True)
+    return _finite32(np, ds[unique, :])[inverse.ravel()]
+
+
+def explore_sounding(
+    path: Path,
+    find_file: FindPrior,
+    *,
+    index: int,
+    nr: int = 100,
+    model: int = 1,
+) -> ArrayResult:
+    """The data and models of one sounding of a posterior as one float32 body (blocks in `meta.blocks`).
+
+    Mirrors `integrate_plot.plot_data_prior_post(f_post, i_plot=index, nr=nr)` for `Dkey='D1'`: `d_obs`, `d_std`
+    from the DATA file named by `f5_data`; the accepted realizations are `/i_use[index, :nr]` of the POST file in
+    the order stored (the order the library draws them: sampling order, duplicates kept, not sorted by
+    likelihood); their predicted data are `/D1[i]` of the PRIOR file named by `f5_prior`, their models `/M{model}[i]`.
+    `post_median`/`post_std` are the POST file's `/M{model}/Median[index]`, `/Std[index]`. A missing DATA or PRIOR
+    file (or a part of it) drops the blocks that need it and says so in the meta. Only row reads of at most `nr`
+    rows. Raises `NotPosterior` for an index outside the file.
+    """
+
+    def work(h5py: Any, np: Any) -> ArrayResult:
+        info = _info(h5py, path)
+        if not 0 <= index < info.n:
+            raise NotPosterior("no such sounding")
+        data_path = _usable_file(h5py, info.f5_data, find_file)
+        prior = _usable_prior(h5py, info, find_file)
+        d_obs = d_std = None
+        noise_source, noise_model, label_parts = "none", None, []
+        if data_path is not None:
+            d_obs, d_std, noise_source, noise_model, label_parts = _read_data(
+                h5py, np, data_path, index
+            )
+        stats, layers = info.models.get(model, ((), 0))
+        with h5py.File(str(path), "r") as f:
+            scalars = {
+                name: _scalar_at(h5py, np, f, name, index) if name in info.scalars else None
+                for name in ("EV", "CHI2", "T", "N_UNIQUE")
+            }
+            x = _scalar_at(h5py, np, f, "UTMX", index) if info.geometry else None
+            y = _scalar_at(h5py, np, f, "UTMY", index) if info.geometry else None
+            line = _scalar_at(h5py, np, f, "LINE", index) if info.has_line else None
+            elevation = _scalar_at(h5py, np, f, "ELEVATION", index) if info.has_elevation else None
+            median = (
+                _row(h5py, np, f, (f"M{model}", "Median"), index, layers)
+                if "Median" in stats
+                else None
+            )
+            std = _row(h5py, np, f, (f"M{model}", "Std"), index, layers) if "Std" in stats else None
+            use_ds = _dataset(h5py, f, "i_use")
+            first = None
+            if use_ds is not None and use_ds.dtype.kind in "iu" and len(use_ds.shape) == 2:
+                width = min(nr, MAX_SOUNDING_REALIZATIONS, int(use_ds.shape[1]))
+                if use_ds.shape[0] > index and width > 0:
+                    first = np.asarray(use_ds[index, :width], dtype=np.int64).ravel()
+
+        # the prior side: predicted data and models of the accepted realizations
+        d_pred = models = None
+        n_prior_layers = None
+        prior_ok = False
+        with contextlib.ExitStack() as stack:
+            if prior is not None and first is not None and first.size:
+                fp = stack.enter_context(h5py.File(str(prior), "r"))
+                pred_ds = _dataset(h5py, fp, "D1")
+                model_ds = _dataset(h5py, fp, f"M{model}")
+
+                def usable(ds: Any) -> Any:
+                    ok = (
+                        ds is not None
+                        and _numeric(ds)
+                        and len(ds.shape) == 2
+                        and 1 <= ds.shape[1] <= MAX_SOUNDING_WIDTH
+                    )
+                    return ds if ok else None
+
+                pred_ds, model_ds = usable(pred_ds), usable(model_ds)
+                sizes = [int(ds.shape[0]) for ds in (pred_ds, model_ds) if ds is not None]
+                if (
+                    sizes
+                    and int(first.min()) >= 0
+                    and int(first.max()) < min(sizes)  # accepted indices must exist in the PRIOR
+                ):
+                    prior_ok = True
+                    gates = int(d_obs.size) if d_obs is not None else None
+                    if pred_ds is not None and gates in (None, int(pred_ds.shape[1])):
+                        d_pred_width = int(pred_ds.shape[1])
+                    else:
+                        d_pred_width = 0
+                    if model_ds is not None:
+                        n_prior_layers = int(model_ds.shape[1])
+                    width_layers = layers if layers else (n_prior_layers or 0)
+                    use_models = model_ds is not None and n_prior_layers == width_layers
+                    per_row = d_pred_width + (width_layers if use_models else 0)
+                    keep = max(1, min(int(first.size), MAX_SOUNDING_ELEMENTS // max(1, per_row)))
+                    first = first[:keep]
+                    if d_pred_width:
+                        d_pred = _rows(np, pred_ds, first)
+                    if use_models:
+                        models = _rows(np, model_ds, first)
+        if not prior_ok:
+            first = None
+
+        n_layers = layers or (n_prior_layers or None)
+        if n_layers is not None and n_layers > MAX_SOUNDING_WIDTH:
+            raise NotPosterior("too many layers")
+        n_gates = (
+            int(d_obs.size)
+            if d_obs is not None
+            else (int(d_pred.shape[1]) if d_pred is not None else None)
+        )
+        z = None
+        if prior is not None and n_layers:
+            z_list = _prior_depth(h5py, np, prior, model, n_layers)[1]
+            z = None if z_list is None else np.asarray(z_list, dtype=np.float32)
+
+        blocks: list[tuple[str, Any]] = []
+        if d_obs is not None:
+            blocks.append(("d_obs", d_obs))
+        if d_std is not None:
+            blocks.append(("d_std", d_std))
+        if d_pred is not None:
+            blocks.append(("d_pred", d_pred))
+        if models is not None:
+            blocks.append(("models", models))
+        if n_layers:
+            nan_row = np.full(n_layers, np.nan, dtype=np.float32)
+            blocks.append(("post_median", median if median is not None else nan_row))
+            blocks.append(("post_std", std if std is not None else nan_row))
+        if z is not None:
+            blocks.append(("z", z))
+        described: list[ArrayBlock] = []
+        offset = 0
+        for name, array in blocks:
+            described.append(ArrayBlock(name=name, offset=offset, shape=list(array.shape)))
+            offset += int(array.size)
+        body = b"".join(np.ascontiguousarray(a, dtype="<f4").tobytes() for _, a in blocks)
+        nr_returned = (
+            int(first.size)
+            if first is not None and (d_pred is not None or models is not None)
+            else 0
+        )
+        label = f"Sounding {index}" + (f", line {int(line)}" if line is not None else "")
+        if label_parts:
+            label += ", " + " ".join(label_parts)
+        meta = SoundingMeta(
+            blocks=described,
+            index=index,
+            model=model,
+            label=label,
+            data_found=d_obs is not None,
+            prior_found=prior is not None,
+            has_stats=median is not None,
+            has_std=std is not None,
+            noise_source=noise_source,  # type: ignore[arg-type]
+            noise_model=noise_model,
+            z_source="prior" if z is not None else "none",
+            gates=None,  # the library plots against the data number 0..n_gates-1, it has no gate times here
+            nr_returned=nr_returned,
+            n_gates=n_gates,
+            n_layers=n_layers,
+            EV=scalars["EV"],
+            CHI2=scalars["CHI2"],
+            T=scalars["T"],
+            N_UNIQUE=scalars["N_UNIQUE"],
+            x=x,
+            y=y,
+            line=None if line is None or line != int(line) else int(line),
+            elevation=elevation,
+        )
+        return ArrayResult(body, meta)
 
     return _run(path, work)
