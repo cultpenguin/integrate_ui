@@ -21,6 +21,8 @@ import type { ClassInfo } from "./arrays";
 import { noDataRgb, type VizTokens } from "./tokens";
 
 export const LUT_SIZE = 256;
+/** Alpha of the points that are not highlighted (other lines, or outside the region). */
+export const DIM_ALPHA = 130;
 
 /** Index 0..255, or -1 for NaN (no data). */
 export function colourIndex(v: number, lo: number, hi: number, log: boolean): number {
@@ -88,7 +90,8 @@ export function colourOf(v: number, scale: ColourScale, noData: readonly [number
 
 /**
  * Per-point RGBA bytes (`out` has 4 * values.length bytes). Points whose `lineIds` entry is not
- * `dimExcept` get alpha `dimAlpha` (pass `dimExcept = null` for no dimming).
+ * `dimExcept` get alpha `dimAlpha` (pass `dimExcept = null` for no dimming). With a `region` mask (same length) only the
+ * selected points stay bright and `dimExcept` is ignored.
  */
 export function colourPoints(
   values: Float32Array,
@@ -97,7 +100,8 @@ export function colourPoints(
   tokens: VizTokens,
   dimExcept: number | null,
   out: Uint8Array,
-  dimAlpha = 130,
+  dimAlpha = DIM_ALPHA,
+  region: Uint8Array | null = null,
 ): void {
   const noData = noDataRgb(tokens);
   const { rgba } = scale;
@@ -113,7 +117,8 @@ export function colourPoints(
       out[o + 1] = rgba[4 * i + 1] as number;
       out[o + 2] = rgba[4 * i + 2] as number;
     }
-    out[o + 3] = dimExcept === null || lineIds[p] === dimExcept ? 255 : dimAlpha;
+    // a region wins over the line highlight: its points are bright, every other point is dimmed
+    out[o + 3] = region !== null ? (region[p] === 1 ? 255 : dimAlpha) : dimExcept === null || lineIds[p] === dimExcept ? 255 : dimAlpha;
   }
 }
 

@@ -5,8 +5,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { MapArray } from "./arrays";
 import { buildGridIndex, nearestPoint, type GridIndex } from "./gridIndex";
-import { colourPoints, describeValue, lutToRgba } from "./lut";
-import { clear, setFocus, useSelection } from "./selection";
+import { colourPoints, DIM_ALPHA, describeValue, lutToRgba } from "./lut";
+import { clear, clearRegion, setFocus, setRegion, useSelection, type Region } from "./selection";
+import { combineMasks, polygonMask, rectMask, type CombineMode } from "./regionSelect";
 import { formatTick } from "./ticks";
 import { readTokens, useThemeVersion } from "./tokens";
 import { createPointsRenderer, POINT_CSS_PX, type PointsRenderer, type RendererHooks } from "./webglPoints";
@@ -28,8 +29,16 @@ const DRAG_THRESHOLD_PX = 4;
 const KEY_ZOOM = 1.5;
 const KEY_PAN = 0.15;
 
+export type MapTool = "pan" | "lasso" | "box";
+/** Minimum screen distance between two vertices of a freehand lasso (CSS px). */
+export const LASSO_MIN_DIST_PX = 3;
+
 export interface MapViewProps {
   map: MapArray;
+  /** The tool that is active at the start (default "pan"). The buttons and the keys P, L and B change it. */
+  initialTool?: MapTool;
+  /** Called when the region of the shared selection changes (null: no valid region for this map). */
+  onRegionChange?: (region: Region | null) => void;
   /** CSS height of the stage in pixels (the width follows the container). Default 420. */
   height?: number;
   /** Test seam: replaces the WebGL2 / Canvas2D choice. */
@@ -82,7 +91,26 @@ export function prepareMap(map: MapArray): Prepared {
   };
 }
 
-export function MapView({ map, height = 420, createRenderer = createPointsRenderer }: MapViewProps) {
+/** A lasso or box being dragged. World coordinates (origin-subtracted metres), so panning mid-gesture stays correct. */
+interface RegionGesture {
+  tool: "lasso" | "box";
+  poly: Float64Array;
+  n: number;
+  /** Start and last screen position (CSS px). */
+  sx: number;
+  sy: number;
+  lx: number;
+  ly: number;
+  /** Box corners (world). */
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  dragged: boolean;
+  cancelled: boolean;
+}
+
+export function MapView({ map, initialTool = "pan", onRegionChange, height = 420, createRenderer = createPointsRenderer }: MapViewProps) {
   const selection = useSelection();
   const theme = useThemeVersion();
   const summaryId = useId();
@@ -97,6 +125,11 @@ export function MapView({ map, height = 420, createRenderer = createPointsRender
   const rafRef = useRef<number | null>(null);
   const drawRef = useRef<() => void>(() => undefined);
   const [notice, setNotice] = useState<string | null>(null);
+  const [tool, setTool] = useState<MapTool>(initialTool);
+  const toolRef = useRef<MapTool>(initialTool);
+  const gestureRef = useRef<RegionGesture | null>(null);
+  const scratchRef = useRef<Uint8Array | null>(null);
+  const onRegionChangeRef = useRef(onRegionChange);
 
   const prepared = useMemo(() => prepareMap(map), [map]);
   const scale = useMemo(() => {
@@ -116,7 +149,12 @@ export function MapView({ map, height = 420, createRenderer = createPointsRender
     mapRef.current = map;
     rgbaRef.current = rgba;
     selRef.current = selection;
+    toolRef.current = tool;
+    onRegionChangeRef.current = onRegionChange;
   });
+  // A region is valid for this map when it has one byte per point (the same file keeps its point order).
+  const regionMask = selection.region !== undefined && selection.region.mask.length === map.n ? selection.region.mask : null;
+  const region = regionMask === null ? null : (selection.region ?? null);
 
   const schedule = useCallback(() => {
     if (rafRef.current !== null) return;
@@ -192,6 +230,37 @@ export function MapView({ map, height = 420, createRenderer = createPointsRender
           ctx.stroke();
         }, 2);
       }
+      const g = gestureRef.current;
+      if (g !== null && g.dragged && !g.cancelled) {
+        // rubber band: translucent fill and a dashed two-tone outline (computed in place: nothing allocated per frame)
+        const k = view.scale;
+        ctx.beginPath();
+        if (g.tool === "lasso") {
+          for (let i = 0; i < g.n; i++) {
+            const px = w / 2 + ((g.poly[2 * i] as number) - view.cx) * k;
+            const py = h / 2 - ((g.poly[2 * i + 1] as number) - view.cy) * k;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+        } else {
+          const ax = w / 2 + (g.x0 - view.cx) * k;
+          const ay = h / 2 - (g.y0 - view.cy) * k;
+          ctx.rect(ax, ay, w / 2 + (g.x1 - view.cx) * k - ax, h / 2 - (g.y1 - view.cy) * k - ay);
+        }
+        ctx.fillStyle = tokens.accent;
+        ctx.globalAlpha = 0.15;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = tokens.surfaceRaised;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.strokeStyle = tokens.text;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
       const metres = scaleBarMetres(view.scale, Math.min(120, w / 3));
       if (metres > 0) {
         const len = metres * view.scale;
@@ -263,11 +332,58 @@ export function MapView({ map, height = 420, createRenderer = createPointsRender
       const line = mapRef.current.line[i] as number;
       setFocus(i * mapRef.current.meta.stride, Number.isFinite(line) ? line : null);
     };
+    const toWorldX = (px: number): number => viewRef.current.cx + (px - sizeRef.current.w / 2) / viewRef.current.scale;
+    const toWorldY = (py: number): number => viewRef.current.cy - (py - sizeRef.current.h / 2) / viewRef.current.scale;
+    const commitRegion = (g: RegionGesture, shift: boolean, alt: boolean): void => {
+      const p = preparedRef.current;
+      const m = mapRef.current;
+      let scratch = scratchRef.current;
+      if (scratch === null || scratch.length !== m.n) scratch = scratchRef.current = new Uint8Array(m.n);
+      else scratch.fill(0); // one reused buffer for the membership; the stored mask is a fresh array
+      const marked =
+        g.tool === "lasso" ? polygonMask(g.poly, g.n, p.grid, p.wx, p.wy, scratch) : rectMask(g.x0, g.y0, g.x1, g.y1, p.grid, p.wx, p.wy, scratch);
+      const mode: CombineMode = alt ? "subtract" : shift ? "add" : "replace";
+      if (marked === 0) {
+        if (mode === "replace") clearRegion(); // nothing inside (or a degenerate shape): the new region is empty
+        return;
+      }
+      const prev = selRef.current.region;
+      const { mask, count } = combineMasks(mode, prev !== undefined && prev.mask.length === m.n ? prev.mask : null, scratch);
+      if (count === 0) clearRegion();
+      else setRegion(mask, count, g.tool === "lasso" ? "lasso" : "rect");
+    };
     const onDown = (e: PointerEvent): void => {
       if (e.pointerType === "mouse" && e.button !== 0) return;
-      pointers.set(e.pointerId, local(e));
-      if (pointers.size === 1) gesture = { moved: 0, multi: false };
-      else gesture.multi = true;
+      const at = local(e);
+      pointers.set(e.pointerId, at);
+      if (pointers.size === 1) {
+        gesture = { moved: 0, multi: false };
+        if (toolRef.current !== "pan") {
+          const wx = toWorldX(at[0]);
+          const wy = toWorldY(at[1]);
+          const poly = new Float64Array(2048);
+          poly[0] = wx;
+          poly[1] = wy;
+          gestureRef.current = {
+            tool: toolRef.current,
+            poly,
+            n: 1,
+            sx: at[0],
+            sy: at[1],
+            lx: at[0],
+            ly: at[1],
+            x0: wx,
+            y0: wy,
+            x1: wx,
+            y1: wy,
+            dragged: false,
+            cancelled: false,
+          };
+        }
+      } else {
+        gesture.multi = true;
+        if (gestureRef.current !== null) gestureRef.current.cancelled = true; // a second finger turns it into a pinch
+      }
       stage.setPointerCapture?.(e.pointerId);
       wrapper.focus({ preventScroll: true });
     };
@@ -276,6 +392,31 @@ export function MapView({ map, height = 420, createRenderer = createPointsRender
       if (prev === undefined) return;
       const cur = local(e);
       const { w, h } = sizeRef.current;
+      const rg = gestureRef.current;
+      if (rg !== null && pointers.size === 1) {
+        if (!rg.cancelled) {
+          if (!rg.dragged && Math.hypot(cur[0] - rg.sx, cur[1] - rg.sy) > DRAG_THRESHOLD_PX) rg.dragged = true;
+          if (rg.tool === "box") {
+            rg.x1 = toWorldX(cur[0]);
+            rg.y1 = toWorldY(cur[1]);
+            schedule();
+          } else if (Math.hypot(cur[0] - rg.lx, cur[1] - rg.ly) >= LASSO_MIN_DIST_PX) {
+            if (2 * rg.n + 2 > rg.poly.length) {
+              const bigger = new Float64Array(rg.poly.length * 2); // rare: the buffer doubles
+              bigger.set(rg.poly);
+              rg.poly = bigger;
+            }
+            rg.poly[2 * rg.n] = toWorldX(cur[0]);
+            rg.poly[2 * rg.n + 1] = toWorldY(cur[1]);
+            rg.n++;
+            rg.lx = cur[0];
+            rg.ly = cur[1];
+            schedule();
+          }
+        }
+        pointers.set(e.pointerId, cur);
+        return;
+      }
       if (pointers.size === 1) {
         const dx = cur[0] - prev[0];
         const dy = cur[1] - prev[1];
@@ -302,12 +443,33 @@ export function MapView({ map, height = 420, createRenderer = createPointsRender
       const pos = pointers.get(e.pointerId);
       pointers.delete(e.pointerId);
       stage.releasePointerCapture?.(e.pointerId);
+      const rg = gestureRef.current;
+      if (rg !== null && pointers.size === 0) {
+        gestureRef.current = null;
+        if (!rg.cancelled && rg.dragged) {
+          commitRegion(rg, e.shiftKey, e.altKey);
+          schedule();
+          return;
+        }
+        if (rg.cancelled) {
+          schedule();
+          return;
+        }
+        // not dragged: a plain click selects a sounding in every tool
+      }
       if (pos !== undefined && !gesture.multi && gesture.moved <= DRAG_THRESHOLD_PX && pointers.size === 0) {
         pickAt(pos[0], pos[1], PICK_RADIUS_PX / viewRef.current.scale);
       }
     };
     const onCancel = (e: PointerEvent): void => {
       pointers.delete(e.pointerId);
+      if (gestureRef.current !== null) {
+        gestureRef.current = null;
+        schedule();
+      }
+    };
+    const onDouble = (): void => {
+      if (toolRef.current !== "pan") clearRegion();
     };
     const onWheel = (e: WheelEvent): void => {
       e.preventDefault();
@@ -322,6 +484,7 @@ export function MapView({ map, height = 420, createRenderer = createPointsRender
     stage.addEventListener("pointerup", onUp);
     stage.addEventListener("pointercancel", onCancel);
     stage.addEventListener("wheel", onWheel, { passive: false });
+    stage.addEventListener("dblclick", onDouble);
     pickCentreRef.current = () => {
       const { w, h } = sizeRef.current;
       pickAt(w / 2, h / 2, Infinity);
@@ -333,6 +496,8 @@ export function MapView({ map, height = 420, createRenderer = createPointsRender
       stage.removeEventListener("pointerup", onUp);
       stage.removeEventListener("pointercancel", onCancel);
       stage.removeEventListener("wheel", onWheel);
+      stage.removeEventListener("dblclick", onDouble);
+      gestureRef.current = null;
       pickCentreRef.current = () => undefined;
       globalThis.removeEventListener("resize", measure);
       observer?.disconnect();
@@ -356,10 +521,18 @@ export function MapView({ map, height = 420, createRenderer = createPointsRender
   // Colours follow the data, the selected line and the theme.
   useEffect(() => {
     const dim = selection.line !== null && map.line.includes(selection.line) ? selection.line : null;
-    colourPoints(map.value, map.line, scale, readTokens(), dim, rgba);
+    colourPoints(map.value, map.line, scale, readTokens(), dim, rgba, DIM_ALPHA, regionMask); // a region wins over the line highlight
     rendererRef.current?.setColours(rgba);
     schedule();
-  }, [map, scale, rgba, selection.line, theme, schedule]);
+  }, [map, scale, rgba, selection.line, regionMask, theme, schedule]);
+
+  // A region of another length does not belong to this map: drop it. Others are told when the region changes.
+  useEffect(() => {
+    if (selection.region !== undefined && regionMask === null) clearRegion();
+  }, [selection.region, regionMask]);
+  useEffect(() => {
+    onRegionChangeRef.current?.(region);
+  }, [region]);
 
   // The focus marker and the line highlight are overlay-only: redraw without recolouring.
   useEffect(() => {
@@ -405,9 +578,28 @@ export function MapView({ map, height = 420, createRenderer = createPointsRender
       case "Enter":
         pickCentreRef.current();
         break;
-      case "Escape":
-        clear();
+      case "p":
+      case "P":
+        setTool("pan");
         break;
+      case "l":
+      case "L":
+        setTool("lasso");
+        break;
+      case "b":
+      case "B":
+        setTool("box");
+        break;
+      case "Delete":
+      case "Backspace":
+        clearRegion();
+        break;
+      case "Escape": {
+        const g = gestureRef.current;
+        if (g !== null && !g.cancelled) g.cancelled = true; // first cancel the gesture in progress
+        else clear();
+        break;
+      }
       default:
         handled = false;
     }
@@ -427,7 +619,14 @@ export function MapView({ map, height = 420, createRenderer = createPointsRender
       : `; focus sounding #${selection.focus}` +
         (selection.line === null ? "" : ` on line ${selection.line}`) +
         (fp >= 0 && !Number.isNaN(focusValue) ? `, value ${describeValue(map.meta, focusValue, formatTick)}` : fp >= 0 ? ", no data" : "") +
-        ".");
+        ".") +
+    (region === null ? "" : ` Region: ${region.count} of ${map.n} points selected by ${region.source === "rect" ? "box" : region.source === "lasso" ? "lasso" : "value range"}; the others are dimmed.`);
+
+  const toolButton = (t: MapTool, label: string, key: string) => (
+    <button type="button" className="viz-tool" aria-pressed={tool === t} aria-keyshortcuts={key} onClick={() => setTool(t)}>
+      {label}
+    </button>
+  );
 
   return (
     <div className="viz-view">
@@ -436,6 +635,14 @@ export function MapView({ map, height = 420, createRenderer = createPointsRender
           {notice}
         </p>
       )}
+      <div className="viz-toolbar" role="toolbar" aria-label="Selection tools">
+        {toolButton("pan", "Pan", "P")}
+        {toolButton("lasso", "Lasso", "L")}
+        {toolButton("box", "Box", "B")}
+        <button type="button" className="viz-tool" disabled={region === null} onClick={() => clearRegion()} aria-keyshortcuts="Delete">
+          Clear selection
+        </button>
+      </div>
       <div
         ref={wrapperRef}
         className="viz-wrapper"
@@ -445,7 +652,7 @@ export function MapView({ map, height = 420, createRenderer = createPointsRender
         aria-describedby={`${summaryId} ${hintId}`}
         onKeyDown={onKeyDown}
       >
-        <div ref={stageRef} className="viz-stage viz-map-stage" style={{ height }}>
+        <div ref={stageRef} className={`viz-stage viz-map-stage${tool === "pan" ? "" : " viz-map-stage--select"}`} style={{ height }}>
           <canvas ref={overlayRef} className="viz-canvas viz-overlay" aria-hidden="true" />
         </div>
       </div>
@@ -454,7 +661,8 @@ export function MapView({ map, height = 420, createRenderer = createPointsRender
       </p>
       <p id={hintId} className="viz-hint">
         Drag to pan, wheel or pinch to zoom, click a dot to select it. Keys: + and - zoom, arrows pan, 0 fits all, F centres on the focus,
-        Enter selects the sounding at the centre, Escape clears the selection.
+        Enter selects the sounding at the centre. Tools: P pan, L lasso (drag a free shape), B box (drag a rectangle); a drag in a tool replaces the
+        region, Shift adds to it, Alt removes from it, double-click or Delete clears it. Escape cancels a drag in progress, else clears the selection.
       </p>
     </div>
   );

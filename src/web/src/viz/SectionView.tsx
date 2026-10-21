@@ -5,6 +5,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type M
 import { sectionColumnOf, type SectionArray } from "./arrays";
 import { categoricalIndex, colourIndex, lutToRgba } from "./lut";
 import { axisFromCentres, axisMax, axisMin, cellToPixel, pixelToCell, type Axis } from "./sectionLayout";
+import { soundingsInRegion } from "./regionSelect";
 import { clear, setFocus, useSelection } from "./selection";
 import { formatTick, niceTicks } from "./ticks";
 import { noDataRgb, readTokens, useThemeVersion } from "./tokens";
@@ -17,6 +18,12 @@ export interface SectionViewProps {
   section: SectionArray;
   /** CSS height of the whole canvas in pixels. Default 320. */
   height?: number;
+  /**
+   * `stride` of the map the shared region belongs to (`map.meta.stride`, default 1): map point i is file sounding
+   * `i * stride` and a section column carries its file index, so a column is in the region when `index / stride`
+   * is a selected point. Only columns on the map's grid can be tested.
+   */
+  mapStride?: number;
 }
 
 /** Colour index (0..255, or 0..classes-1 when categorical; or NO_DATA) of every value, row-major `[sounding][layer]`. */
@@ -73,7 +80,7 @@ export function rasterSection(
   }
 }
 
-export function SectionView({ section, height = 320 }: SectionViewProps) {
+export function SectionView({ section, height = 320, mapStride = 1 }: SectionViewProps) {
   const selection = useSelection();
   const theme = useThemeVersion();
   const summaryId = useId();
@@ -95,6 +102,11 @@ export function SectionView({ section, height = 320 }: SectionViewProps) {
   const indices = useMemo(() => sectionIndices(section), [section]);
   const lut = useMemo(() => lutToRgba(section.meta.lut, section.meta.kind === "categorical"), [section]);
   const column = useMemo(() => sectionColumnOf(section, selection.focus), [section, selection.focus]);
+
+  const marks = useMemo(
+    () => (selection.region === undefined ? null : soundingsInRegion(section.soundingIndex, selection.region.mask, mapStride)),
+    [section, selection.region, mapStride],
+  );
 
   const plotW = Math.max(0, size.w - SECTION_MARGIN.left - SECTION_MARGIN.right);
   const plotH = Math.max(0, size.h - SECTION_MARGIN.top - SECTION_MARGIN.bottom);
@@ -181,6 +193,25 @@ export function SectionView({ section, height = 320 }: SectionViewProps) {
     ctx.fillText(yIsDepth ? "depth (m)" : "layer", 0, 0);
     ctx.restore();
 
+    // the soundings of this line that are in the region: ticks hanging from the top edge
+    if (marks !== null) {
+      for (let j = 0; j < section.n; j++) {
+        if (marks.inRegion[j] !== 1) continue;
+        const px = left + cellToPixel(xAxis, j, plotW);
+        for (const [style, width] of [
+          [tokens.surfaceRaised, 4],
+          [tokens.accent, 2],
+        ] as const) {
+          ctx.strokeStyle = style;
+          ctx.lineWidth = width;
+          ctx.beginPath();
+          ctx.moveTo(px, top);
+          ctx.lineTo(px, top + 8);
+          ctx.stroke();
+        }
+      }
+    }
+
     // focus marker: two-tone vertical line so it shows on any colour.
     if (column >= 0) {
       const px = left + cellToPixel(xAxis, column, plotW);
@@ -196,7 +227,7 @@ export function SectionView({ section, height = 320 }: SectionViewProps) {
         ctx.stroke();
       }
     }
-  }, [size, plotW, plotH, section, indices, lut, xAxis, yAxis, yIsDepth, column, theme]);
+  }, [size, plotW, plotH, section, indices, lut, xAxis, yAxis, yIsDepth, column, marks, theme]);
 
   const focusTo = (col: number): void => {
     const c = Math.min(Math.max(col, 0), section.n - 1);
@@ -255,7 +286,12 @@ export function SectionView({ section, height = 320 }: SectionViewProps) {
         (xAxis.uniform ? "." : `, ${formatTick(section.distance[column] as number)} m along the line.`)
       : selection.focus === null
         ? "No sounding is focused."
-        : `The focused sounding #${selection.focus} is not on this line.`);
+        : `The focused sounding #${selection.focus} is not on this line.`) +
+    (marks === null
+      ? ""
+      : ` ${marks.inside} of ${section.n} soundings of this line are in the region (marked at the top edge)` +
+        (marks.tested < section.n ? `; ${marks.tested} of them are on the map and could be tested` : "") +
+        ".");
 
   return (
     <div className="viz-view">

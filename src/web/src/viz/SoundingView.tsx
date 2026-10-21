@@ -495,9 +495,9 @@ export function drawProbabilityPanel(ctx: CanvasRenderingContext2D, w: number, h
 
 // ---- canvas host --------------------------------------------------------------------------------------
 
-type Draw = (ctx: CanvasRenderingContext2D, w: number, h: number, tokens: VizTokens) => void;
+export type Draw = (ctx: CanvasRenderingContext2D, w: number, h: number, tokens: VizTokens) => void;
 
-function PlotCanvas({ draw, height }: { draw: Draw; height: number }) {
+export function PlotCanvas({ draw, height }: { draw: Draw; height: number }) {
   const theme = useThemeVersion();
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);

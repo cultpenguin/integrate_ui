@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NO_DATA, SECTION_MARGIN, SectionView, rasterSection, sectionIndices } from "./SectionView";
 import { lutToRgba } from "./lut";
 import { axisFromCentres, cellToPixel, pixelToCell } from "./sectionLayout";
-import { clear, getSelection, setFocus, subscriberCount } from "./selection";
+import { clear, getSelection, setFocus, setRegion, subscriberCount } from "./selection";
 import { makeSection, rampLut, stubCanvas, stubSize, type CanvasStub } from "./testUtils";
 
 const W = 400;
@@ -163,5 +163,41 @@ describe("SectionView", () => {
     act(() => setFocus(101, 7));
     expect((stub.ctx2d.putImageData as ReturnType<typeof vi.fn>).mock.calls.length).toBe(puts);
     expect(errors).not.toHaveBeenCalled();
+  });
+});
+
+describe("SectionView and the region", () => {
+  // soundings 100..103 on the line; map points are file soundings * stride
+  const mask = (n: number, ...on: number[]): Uint8Array => {
+    const m = new Uint8Array(n);
+    for (const i of on) m[i] = 1;
+    return m;
+  };
+
+  it("marks the soundings of the line that are in the region and says how many (stride 1)", async () => {
+    render(<SectionView section={SECTION} />);
+    await act(async () => undefined);
+    const strokes = (): number => (stub.ctx2d.stroke as ReturnType<typeof vi.fn>).mock.calls.length;
+    const before = strokes();
+    act(() => setRegion(mask(110, 101, 103, 5), 3, "lasso"));
+    await act(async () => undefined);
+    expect(screen.getByText(/2 of 4 soundings of this line are in the region \(marked at the top edge\)\./)).toBeTruthy();
+    expect(strokes() - before).toBeGreaterThanOrEqual(4); // two ticks, each two-tone
+  });
+
+  it("maps map points to soundings with the stride of the map and says what could not be tested", async () => {
+    render(<SectionView section={SECTION} mapStride={2} />);
+    // soundings 100, 102 are on the map (points 50, 51); 101 and 103 are not
+    act(() => setRegion(mask(60, 51), 1, "rect"));
+    await act(async () => undefined);
+    expect(screen.getByText(/1 of 4 soundings of this line are in the region \(marked at the top edge\); 2 of them are on the map and could be tested\./)).toBeTruthy();
+  });
+
+  it("says nothing about a region when there is none, and survives a mask that is too short", async () => {
+    render(<SectionView section={SECTION} />);
+    expect(document.querySelector("[aria-live='polite']")?.textContent).not.toMatch(/region/);
+    act(() => setRegion(mask(3), 0, "range"));
+    await act(async () => undefined);
+    expect(screen.getByText(/0 of 4 soundings of this line are in the region/)).toBeTruthy();
   });
 });
