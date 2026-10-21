@@ -93,6 +93,9 @@ export interface paths {
          * @description One value per sounding at its coordinates: a scalar (`scalar=`), or a statistic at a layer
          *     (`model=&stat=&layer=`); exactly one of the two forms, else a constant `422`.
          *
+         *     For a discrete model (summary `is_discrete`) `stat` is `Mode`, `Entropy` or `P`; `P` needs `class_id`, which is
+         *     refused with any other statistic and with `scalar=` (constant `422`); an unknown class id is the constant `409`.
+         *
          *     Raw little-endian float32, shape `[4, M]` (rows `x, y, value, line_id`), `X-Array-Meta` as documented. Above
          *     200,000 soundings the server takes every `stride`-th sounding; point `i` is sounding `i * stride` of the file.
          *     NaN marks a missing value. Colours (`lut`, `clim`, `log`) are the library's for this kind of data.
@@ -120,6 +123,10 @@ export interface paths {
          *     Raw little-endian float32, shape `[n, 3 + L]`: `distance` (m, cumulative euclidean), `elevation` (m, NaN when
          *     absent), `sounding_index` (index into the file), then the `L` layer values. At most 20,000 soundings and 1,000
          *     layers (else `409`). `X-Array-Meta` carries `z` (layer depths from the PRIOR, or null) and the colours.
+         *
+         *     For a discrete model `stat` is `Mode` (class ids, `kind: categorical`, `lut` = the classes' colours, `classes`),
+         *     `Entropy` (0..1) or `P` with the required `class_id` (probability of that class, 0..1). An unknown class id or
+         *     a statistic the model does not hold is the constant `409`; `class_id` without `stat=P` (or `P` without it) `422`.
          */
         get: operations["explore_section_route_api_project_explore_section_get"];
         put?: never;
@@ -147,6 +154,10 @@ export interface paths {
          *     found inside the project the blocks that need it are left out and `data_found` / `prior_found` are false
          *     (still 200). Realizations are `i_use[index, :nr]` in stored order (duplicates kept), clipped so that the body
          *     stays near 2 MB (`nr_returned` says how many). An index outside the file is the constant `409`.
+         *
+         *     A discrete model (`kind: categorical`, `classes` in the meta) returns its class ids in `models` and the stored
+         *     `Mode`, `Entropy` and `P` rows as `post_mode`, `post_entropy`, `post_p` (classes on the first axis, in the order
+         *     of the PRIOR's `class_id`) instead of the median and std blocks.
          */
         get: operations["explore_sounding_route_api_project_explore_sounding_get"];
         put?: never;
@@ -329,9 +340,35 @@ export interface components {
         };
         /** ExploreModel */
         ExploreModel: {
+            /**
+             * Class Colours
+             * @default []
+             */
+            class_colours: string[];
+            /**
+             * Class Ids
+             * @default []
+             */
+            class_ids: number[];
+            /**
+             * Class Names
+             * @default []
+             */
+            class_names: string[];
+            /**
+             * Class Source
+             * @default none
+             * @enum {string}
+             */
+            class_source: "prior" | "assumed" | "none";
             depth: components["schemas"]["DepthAxis"];
             /** Index */
             index: number;
+            /**
+             * Is Discrete
+             * @default false
+             */
+            is_discrete: boolean;
             /** N Layers */
             n_layers: number;
             /** Name */
@@ -704,6 +741,8 @@ export interface operations {
                 stat?: string | null;
                 /** @description 0-based layer of the model (map only). */
                 layer?: number | null;
+                /** @description A class id of a discrete model (its `class_ids`): required with `stat=P`, refused otherwise. */
+                class_id?: number;
             };
             header?: never;
             path?: never;
@@ -714,7 +753,7 @@ export interface operations {
             /** @description Float32 `[4, M]`: x, y, value, line_id. */
             200: {
                 headers: {
-                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap), label, colour_source, plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding). Never a path. */
+                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding). Never a path. */
                     "X-Array-Meta"?: string;
                     [name: string]: unknown;
                 };
@@ -807,6 +846,8 @@ export interface operations {
                 model: number;
                 /** @description A statistic of the model, e.g. `Median`. */
                 stat: string;
+                /** @description A class id of a discrete model (its `class_ids`): required with `stat=P`, refused otherwise. */
+                class_id?: number;
             };
             header?: never;
             path?: never;
@@ -817,7 +858,7 @@ export interface operations {
             /** @description Float32 `[n, 3 + L]`: distance, elevation, sounding_index, then L layer values. */
             200: {
                 headers: {
-                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap), label, colour_source, plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding). Never a path. */
+                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding). Never a path. */
                     "X-Array-Meta"?: string;
                     [name: string]: unknown;
                 };
@@ -917,10 +958,10 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Float32 blocks (see `blocks` in `X-Array-Meta`): d_obs [G], d_std [G], d_pred [nr, G], models [nr, L], post_median [L], post_std [L], z [L]; blocks whose source is missing are left out. */
+            /** @description Float32 blocks (see `blocks` in `X-Array-Meta`): d_obs [G], d_std [G], d_pred [nr, G], models [nr, L], post_median [L], post_std [L], z [L] (a discrete model: post_mode [L], post_entropy [L], post_p [classes, L] instead of post_median and post_std, kind 'categorical', classes); blocks whose source is missing are left out. */
             200: {
                 headers: {
-                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap), label, colour_source, plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding). Never a path. */
+                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding). Never a path. */
                     "X-Array-Meta"?: string;
                     [name: string]: unknown;
                 };

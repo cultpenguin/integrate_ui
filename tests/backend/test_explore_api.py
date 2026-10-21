@@ -194,15 +194,35 @@ def test_summary(opened: TestClient):
     assert body["lines_truncated"] is False
     assert body["scalars"] == ["EV", "EV_post", "CHI2", "T", "N_UNIQUE", "ELEVATION"]
     assert body["f5_prior_found"] is True
-    assert body["models"] == [
-        {
-            "index": 1,
-            "name": "Resistivity",
-            "n_layers": L,
-            "stats": ["Median", "Mean", "LogMean", "HarmonicMean", "Std", "LogStd"],
-            "depth": {"z": [2.5 * k for k in range(L)], "source": "prior"},
-        }
-    ]
+    assert (
+        body["models"]
+        == [
+            {
+                "index": 1,
+                "name": "Resistivity",
+                "n_layers": L,
+                "stats": ["Median", "Mean", "LogMean", "HarmonicMean", "Std", "LogStd"],
+                "depth": {"z": [2.5 * k for k in range(L)], "source": "prior"},
+                "is_discrete": False,
+                "class_ids": [],
+                "class_names": [],
+                "class_colours": [],
+                "class_source": "none",
+            },
+            {  # M2 of the fixture: Mode and P, no model in the PRIOR: classes assumed from the width of P
+                "index": 2,
+                "name": None,
+                "n_layers": 3,
+                "stats": ["Mode", "P"],
+                "depth": {"z": None, "source": "none"},
+                "is_discrete": True,
+                "class_ids": [1, 2],
+                "class_names": ["Class 1", "Class 2"],
+                "class_colours": ["#e41a1c", "#377eb8"],
+                "class_source": "assumed",
+            },
+        ]
+    )
 
 
 def test_summary_without_the_prior_says_so(opened: TestClient):
@@ -492,7 +512,12 @@ def test_a_missing_path_parameter_is_422(opened: TestClient):
         ("map", {"model": 1, "stat": "Mode", "layer": 0}),  # not a continuous statistic of M1
         ("map", {"model": 1, "stat": "Nope", "layer": 0}),
         ("map", {"model": 5, "stat": "Median", "layer": 0}),  # no such model
-        ("map", {"model": 2, "stat": "Mode", "layer": 0}),  # discrete: not in slice 1
+        (
+            "map",
+            {"model": 2, "stat": "Median", "layer": 0},
+        ),  # a continuous statistic of a discrete model
+        ("map", {"model": 2, "stat": "Mode", "layer": 3}),  # layer out of range
+        ("map", {"model": 2, "stat": "Entropy", "layer": 0}),  # not stored in the fixture
         ("map", {"model": 1, "stat": "Median", "layer": L}),  # layer out of range
         ("section", {"line": 99, "model": 1, "stat": "Median"}),  # unknown line
         ("section", {"line": 1, "model": 3, "stat": "Median"}),

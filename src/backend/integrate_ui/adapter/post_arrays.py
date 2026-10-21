@@ -18,6 +18,12 @@ it; a dataset reached through a soft or external link is "missing" (links are ne
 under the module lock of `adapter/h5.py` with stdout and stderr captured and logged, never sent; exceptions carry
 constant messages. Importable without `integrate`, `h5py`, `numpy` or `matplotlib` (loaded lazily).
 
+Discrete models (`Mode`, `Entropy` `(N, layers)`, `P` `(N, classes, layers)`, classes in the order of the PRIOR's
+`class_id`, as `integrate_posterior_stats` writes them): `Mode` is coloured as `plot_feature_2d` does (the PRIOR's
+`cmap` attribute as a ListedColormap, clim `[min id - 0.5, max id + 0.5]`), `Entropy` as `plot_profile_discrete`
+(`get_colormap_and_limits('entropy')`, 0..1), `P` with `get_colormap_and_limits('temperature')`, 0..1 (the library
+has no map for a probability). Without the PRIOR's classes the ids are assumed `1..n` from the width of `P`.
+
 Wire layout (the route adds `X-Array-Meta`): little-endian float32, C order. Map: `[4, M]` rows `x, y, value,
 line_id`, point `i` is sounding `i * stride` of the file. Section: `[n, 3 + L]` rows per sounding, columns
 `distance, elevation, sounding_index`, then the `L` layer values.
@@ -31,7 +37,7 @@ import math
 import os
 from collections import OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, TypeVar
 
@@ -64,6 +70,8 @@ INFO_CACHE_ENTRIES = 4
 LUT_SIZE = 256
 
 CONTINUOUS_STATS = ("Median", "Mean", "LogMean", "HarmonicMean", "Std", "LogStd")
+DISCRETE_STATS = ("Mode", "Entropy", "P")  # `P` is `(N, classes, layers)`, the others `(N, layers)`
+MAX_CLASSES = 100
 RESISTIVITY_STATS = frozenset({"Median", "Mean", "LogMean", "HarmonicMean"})
 SCALARS = ("EV", "EV_post", "EV_post_mean", "CHI2", "T", "N_UNIQUE", "ELEVATION")
 SIZE_PROBES = ("UTMX", "UTMY", "LINE", *SCALARS, "i_use")
@@ -107,6 +115,11 @@ class ExploreModel(BaseModel):
     n_layers: int
     stats: list[str]
     depth: DepthAxis
+    is_discrete: bool = False
+    class_ids: list[int] = []
+    class_names: list[str] = []
+    class_colours: list[str] = []
+    class_source: Literal["prior", "assumed", "none"] = "none"
 
 
 class ExploreSummary(BaseModel):
@@ -118,6 +131,14 @@ class ExploreSummary(BaseModel):
     scalars: list[str]
     models: list[ExploreModel]
     f5_prior_found: bool
+
+
+class ClassInfo(BaseModel):
+    """One class of a discrete model: its id as stored in `Mode`, its name and the colour the library draws it with."""
+
+    id: int
+    name: str
+    colour: str
 
 
 class ArrayMeta(BaseModel):
@@ -135,6 +156,8 @@ class ArrayMeta(BaseModel):
     lut: list[str]
     label: str
     colour_source: str
+    kind: Literal["continuous", "categorical"] = "continuous"
+    classes: list[ClassInfo] | None = None
 
 
 class MapMeta(ArrayMeta):
@@ -174,6 +197,8 @@ class SoundingMeta(BaseModel):
     has_std: bool
     has_log_stats: bool
     log_base: Literal["e", "10", "unknown"]
+    kind: Literal["continuous", "categorical"] = "continuous"
+    classes: list[ClassInfo] | None = None
     noise_source: Literal["d_std", "Cd", "none"]
     noise_model: str | None
     z_source: Literal["prior", "none"]
@@ -207,6 +232,38 @@ class _Info:
     models: dict[int, tuple[tuple[str, ...], int]]  # index -> (statistics, layers)
     f5_prior: str | None
     f5_data: str | None = None
+    discrete: dict[int, tuple[tuple[str, ...], int, int]] = field(default_factory=dict)
+    # discrete models: index -> (statistics, layers, classes); classes is 0 when `P` is not stored
+
+
+@dataclass(frozen=True)
+class _ClassTable:
+    """The classes of a discrete model and the colours the library draws them with (`plot_feature_2d`)."""
+
+    ids: list[int]
+    names: list[str]
+    table: list[str]  # the colormap's own colours (matplotlib ListedColormap, one entry per colour)
+    cmap_name: str
+    source: str
+    origin: Literal["prior", "assumed"]
+
+    @property
+    def clim(self) -> list[float]:
+        """`[min id - 0.5, max id + 0.5]` as `plot_feature_2d` sets it for a discrete statistic."""
+        return [min(self.ids) - 0.5, max(self.ids) + 0.5] if self.ids else [0.5, 1.5]
+
+    def colour_of(self, class_id: int) -> str:
+        """The colour of a class id under that clim, with matplotlib's indexing of a ListedColormap."""
+        low, high = self.clim
+        size = len(self.table)
+        index = min(size - 1, max(0, math.floor((class_id - low) / (high - low) * size)))
+        return self.table[index]
+
+    def classes(self) -> list[ClassInfo]:
+        return [
+            ClassInfo(id=i, name=n, colour=self.colour_of(i))
+            for i, n in zip(self.ids, self.names, strict=True)
+        ]
 
 
 @dataclass(frozen=True)
@@ -216,6 +273,8 @@ class _Colours:
     clim: list[float]
     log: bool
     source: str
+    lut: list[str] | None = None  # categorical: the colours of the classes instead of 256 samples
+    classes: list[ClassInfo] | None = None
 
 
 FindPrior = Callable[[str], Path | None]
@@ -323,6 +382,7 @@ def _read_info(h5py: Any, path: Path) -> _Info:
             )
         )
         models: dict[int, tuple[tuple[str, ...], int]] = {}
+        discrete: dict[int, tuple[tuple[str, ...], int, int]] = {}
         for key in list(f.keys())[:1000]:
             match = _MODEL_NAME.fullmatch(key)
             if match is None or not 1 <= int(key[1:]) <= MAX_MODEL:
@@ -342,6 +402,23 @@ def _read_info(h5py: Any, path: Path) -> _Info:
                     tuple(stat for stat, count in found.items() if count == layers),
                     layers,
                 )
+                continue
+            shapes = {
+                stat: ds.shape
+                for stat in DISCRETE_STATS
+                if (ds := _dataset(h5py, f, key, stat)) is not None
+                and _numeric(ds)
+                and len(ds.shape) == (3 if stat == "P" else 2)
+                and ds.shape[0] == n
+                and all(1 <= size for size in ds.shape[1:])
+                and (stat != "P" or ds.shape[1] <= MAX_CLASSES)
+            }
+            if shapes:  # Mode, Entropy: (N, layers); P: (N, classes, layers)
+                width = {stat: shape[-1] for stat, shape in shapes.items()}
+                layers = width[next(iter(width))]
+                stats = tuple(stat for stat, count in width.items() if count == layers)
+                classes = shapes["P"][1] if "P" in stats else 0
+                discrete[int(key[1:])] = (stats, layers, classes)
         try:
             f5_prior = _text(f.attrs.get("f5_prior"))
         except Exception:  # noqa: BLE001 - an unreadable attribute is "no prior named"
@@ -363,6 +440,7 @@ def _read_info(h5py: Any, path: Path) -> _Info:
         models=dict(sorted(models.items())),
         f5_prior=f5_prior,
         f5_data=f5_data,
+        discrete=dict(sorted(discrete.items())),
     )
 
 
@@ -448,6 +526,104 @@ def _prior_depth(
     return _library(call)
 
 
+def _class_table(
+    np: Any, prior: Path | None, model: int, n_classes: int, values: Any = None
+) -> _ClassTable:
+    """Ids, names and colours of the classes of the discrete model `M<model>` as the library's plots take them.
+
+    From the PRIOR (`get_prior_model_info`: `class_id`, `class_name`; `h5_get_clim_cmap`: the `cmap` attribute as a
+    ListedColormap, drawn with clim `[min id - 0.5, max id + 0.5]` as `plot_feature_2d` does). The PRIOR's classes
+    are used only when their number equals the width of `P` (when `P` is stored). Without them the ids are assumed
+    to be `1..n_classes` (the library's examples; the order of `P`), else the ids found in `values`, named
+    `Class <id>` and coloured with the library's categorical map (`get_colormap_and_limits('discrete')`).
+    """
+    matplotlib = importlib.import_module("matplotlib")
+    matplotlib.use("Agg")
+    to_hex = importlib.import_module("matplotlib.colors").to_hex
+
+    def call() -> _ClassTable:
+        query = importlib.import_module("integrate.integrate_query")
+        plot = importlib.import_module("integrate.integrate_plot")
+        ids: list[int] | None = None
+        raw_names: list[str] | None = None
+        table: list[str] | None = None
+        if prior is not None:
+            try:
+                described = query.get_prior_model_info(str(prior), model)
+                raw_ids = described.get("class_id")
+                found = None if raw_ids is None else np.asarray(raw_ids, dtype=np.float64).ravel()
+                if (
+                    found is not None
+                    and 1 <= found.size <= MAX_CLASSES
+                    and n_classes in (0, found.size)
+                    and np.isfinite(found).all()
+                    and (found == np.round(found)).all()
+                    and np.unique(found).size == found.size
+                ):
+                    ids = [int(v) for v in found]
+                    given = described.get("class_name")
+                    if given is not None and len(given) == len(ids):
+                        raw_names = [
+                            _clean_text(
+                                v.decode("utf-8", errors="replace")
+                                if isinstance(v, bytes)
+                                else str(v),
+                                255,
+                            )
+                            for v in given
+                        ]
+            except Exception:  # noqa: BLE001 - not a usable description: classes are assumed
+                ids = None
+            if ids is not None:
+                try:
+                    _, cmap = plot.h5_get_clim_cmap(str(prior), f"/M{model}")
+                    colors = None if isinstance(cmap, str) else getattr(cmap, "colors", None)
+                    if colors is not None and len(colors) >= 1:
+                        table = [to_hex(c) for c in colors]
+                except Exception:  # noqa: BLE001 - no usable colours in the PRIOR
+                    table = None
+        origin: Literal["prior", "assumed"] = "prior" if ids is not None else "assumed"
+        if ids is None:
+            if n_classes > 0:
+                ids = list(range(1, n_classes + 1))
+            elif values is not None:
+                finite = np.asarray(values, dtype=np.float64)
+                finite = finite[np.isfinite(finite)]
+                ids = sorted({int(v) for v in np.round(finite)})[:MAX_CLASSES]
+            else:
+                ids = []
+        names = raw_names or [f"Class {i}" for i in ids]
+        if table is not None:
+            return _ClassTable(
+                ids,
+                names,
+                table,
+                f"M{model} classes of the PRIOR",
+                f"h5_get_clim_cmap(PRIOR, '/M{model}'), clim [min id - 0.5, max id + 0.5] as plot_feature_2d",
+                origin,
+            )
+        base, _ = plot.get_colormap_and_limits("discrete")
+        palette = [to_hex(c) for c in getattr(base, "colors", [])] or ["#808080"]
+        return _ClassTable(
+            ids,
+            names,
+            [palette[i % len(palette)] for i in range(max(1, len(ids)))],
+            "discrete",
+            "get_colormap_and_limits('discrete'), no class colours in the PRIOR",
+            origin,
+        )
+
+    return _library(call)
+
+
+def _kind_of(info: _Info, model: int) -> tuple[tuple[str, ...], int, int, bool]:
+    """`(statistics, layers, classes, is_discrete)` of `M<model>`; `((), 0, 0, False)` when it has none."""
+    if model in info.discrete:
+        return (*info.discrete[model], True)
+    stats, layers = info.models.get(model, ((), 0))
+    return stats, layers, 0, False
+
+
 def summarize(path: Path, find_prior: FindPrior) -> ExploreSummary:
     """The structure of the posterior at `path`: size, extent, lines, scalars, models. Raises `NotPosterior`."""
 
@@ -477,8 +653,10 @@ def summarize(path: Path, find_prior: FindPrior) -> ExploreSummary:
                 for i, c in zip(ids[:MAX_LINES], counts[:MAX_LINES], strict=True)
             ]
         models = []
-        for index, (stats, layers) in info.models.items():
+        for index in sorted({*info.models, *info.discrete}):
+            stats, layers, classes, is_discrete = _kind_of(info, index)
             name, z = _prior_depth(h5py, np, prior, index, layers)
+            table = _class_table(np, prior, index, classes) if is_discrete else None
             models.append(
                 ExploreModel(
                     index=index,
@@ -486,6 +664,11 @@ def summarize(path: Path, find_prior: FindPrior) -> ExploreSummary:
                     n_layers=layers,
                     stats=list(stats),
                     depth=DepthAxis(z=z, source="prior" if z is not None else "none"),
+                    is_discrete=is_discrete,
+                    class_ids=table.ids if table else [],
+                    class_names=table.names if table else [],
+                    class_colours=[c.colour for c in table.classes()] if table else [],
+                    class_source=(table.origin if table and table.ids else "none"),
                 )
             )
         return ExploreSummary(
@@ -572,6 +755,22 @@ def _colours(
             return helper(
                 "elevation", "get_colormap_and_limits('elevation')", _data_range(np, values), False
             )
+        if stat == "Entropy":  # plot_profile_discrete entropy panel: 'entropy' map, set_clim(0, 1)
+            return helper(
+                "entropy",
+                "get_colormap_and_limits('entropy'), clim (0, 1) as plot_profile_discrete",
+                [0.0, 1.0],
+                False,
+            )
+        if (
+            stat == "P"
+        ):  # a probability: the library has no map for it, 'temperature' (white to dark), 0..1
+            return helper(
+                "temperature",
+                "get_colormap_and_limits('temperature'), clim (0, 1)",
+                [0.0, 1.0],
+                False,
+            )
         if stat == "LogStd":  # plot_profile_continuous std panel: entropy, clim (0, 1)
             return helper(
                 "entropy", "get_colormap_and_limits('entropy'), clim (0, 1)", [0.0, 1.0], False
@@ -625,14 +824,38 @@ def _layer_label(model: int, stat: str, layer: int, z: list[float] | None) -> st
 
 
 def _meta_fields(np: Any, colours: _Colours, label: str) -> dict[str, Any]:
-    return {
+    fields: dict[str, Any] = {
         "clim": colours.clim,
         "log": colours.log,
         "cmap": colours.name,
-        "lut": _lut(np, colours.cmap),
+        "lut": colours.lut if colours.lut is not None else _lut(np, colours.cmap),
         "label": label,
         "colour_source": colours.source,
     }
+    if colours.classes is not None:
+        fields["kind"] = "categorical"
+        fields["classes"] = colours.classes
+    return fields
+
+
+def _categorical(table: _ClassTable) -> _Colours:
+    """The colours of a `Mode` array: the classes' own colormap, `clim = [min id - 0.5, max id + 0.5]`, no log."""
+    return _Colours(
+        None,
+        table.cmap_name,
+        table.clim,
+        False,
+        table.source,
+        lut=table.table,
+        classes=table.classes(),
+    )
+
+
+def _class_index(table: _ClassTable, class_id: int | None) -> int:
+    """Position of `class_id` on the class axis of `P` (the order of the PRIOR's `class_id`), else `NotPosterior`."""
+    if class_id is None or class_id not in table.ids:
+        raise NotPosterior("no such class")
+    return table.ids.index(class_id)
 
 
 # -- map and section --------------------------------------------------------------------------------------
@@ -646,8 +869,12 @@ def explore_map(
     model: int | None = None,
     stat: str | None = None,
     layer: int | None = None,
+    class_id: int | None = None,
 ) -> ArrayResult:
-    """`[4, M]` float32 rows `x, y, value, line_id` for a scalar or a statistic at a layer (strided above the cap)."""
+    """`[4, M]` float32 rows `x, y, value, line_id` for a scalar or a statistic at a layer (strided above the cap).
+
+    A discrete model offers `Mode` (class ids, categorical colours), `Entropy` (0..1) and `P` (needs `class_id`:
+    the probability of that class)."""
 
     def work(h5py: Any, np: Any) -> ArrayResult:
         info = _info(h5py, path)
@@ -655,6 +882,7 @@ def explore_map(
             raise NotPosterior("no geometry")
         stride = max(1, math.ceil(info.n / MAX_MAP_POINTS))
         z: list[float] | None = None
+        n_classes = 0
         prior = _usable_prior(h5py, info, find_prior)
         if scalar is not None:
             if scalar not in info.scalars:
@@ -663,25 +891,41 @@ def explore_map(
             label = SCALAR_LABELS.get(scalar, scalar)
         else:
             assert model is not None and stat is not None and layer is not None
-            stats, layers = info.models.get(model, ((), 0))
-            if stat not in stats or not 0 <= layer < layers:
-                raise NotPosterior("no such statistic or layer")
+            stats, layers, n_classes, _ = _kind_of(info, model)
+            if (
+                stat not in stats
+                or not 0 <= layer < layers
+                or (stat == "P") != (class_id is not None)
+            ):
+                raise NotPosterior("no such statistic, layer or class")
+            index = None
+            if stat == "P":
+                table = _class_table(np, prior, model, n_classes)
+                index = _class_index(table, class_id)
             with h5py.File(str(path), "r") as f:
                 ds = _dataset(h5py, f, f"M{model}", stat)
                 if ds is None:
                     raise NotPosterior("array missing")
-                values = np.asarray(ds[::stride, layer], dtype=np.float64)
+                values = np.asarray(
+                    ds[::stride, layer] if index is None else ds[::stride, index, layer],
+                    dtype=np.float64,
+                )
             z = _prior_depth(h5py, np, prior, model, layers)[1]
-            label = _layer_label(model, stat, layer, z)
+            label = _layer_label(
+                model, stat if index is None else f"P({table.names[index]})", layer, z
+            )
         values = np.where(np.isfinite(values), values, np.nan)
         x = _vector(h5py, np, path, "UTMX", stride)
         y = _vector(h5py, np, path, "UTMY", stride)
         line = (
             _vector(h5py, np, path, "LINE", stride) if info.has_line else np.full(x.shape, np.nan)
         )
-        colours = _colours(
-            np, scalar=scalar, stat=stat, model=model or 0, values=values, prior=prior
-        )
+        if stat == "Mode":
+            colours = _categorical(_class_table(np, prior, model or 0, n_classes, values))
+        else:
+            colours = _colours(
+                np, scalar=scalar, stat=stat, model=model or 0, values=values, prior=prior
+            )
         body = np.stack([x, y, values, line]).astype("<f4")
         meta = MapMeta(
             shape=list(body.shape),
@@ -696,17 +940,32 @@ def explore_map(
 
 
 def explore_section(
-    path: Path, find_prior: FindPrior, *, line: int, model: int, stat: str
+    path: Path,
+    find_prior: FindPrior,
+    *,
+    line: int,
+    model: int,
+    stat: str,
+    class_id: int | None = None,
 ) -> ArrayResult:
-    """`[n, 3 + L]` float32: distance, elevation, sounding index, then the L layer values of one line."""
+    """`[n, 3 + L]` float32: distance, elevation, sounding index, then the L layer values of one line.
+
+    For a discrete model `stat` is `Mode`, `Entropy` or `P` (with `class_id`: the probability of that class)."""
 
     def work(h5py: Any, np: Any) -> ArrayResult:
         info = _info(h5py, path)
         if not (info.geometry and info.has_line):
             raise NotPosterior("no geometry or lines")
-        stats, layers = info.models.get(model, ((), 0))
-        if stat not in stats or layers > MAX_SECTION_LAYERS:
+        stats, layers, n_classes, _ = _kind_of(info, model)
+        if (
+            stat not in stats
+            or layers > MAX_SECTION_LAYERS
+            or (stat == "P") != (class_id is not None)
+        ):
             raise NotPosterior("no such statistic")
+        prior = _usable_prior(h5py, info, find_prior)
+        table = _class_table(np, prior, model, n_classes) if stat == "P" else None
+        cls = None if table is None else _class_index(table, class_id)
         line_ids = _vector(h5py, np, path, "LINE")
         index = np.flatnonzero(line_ids == float(line))
         if index.size == 0 or index.size > MAX_SECTION_SOUNDINGS:
@@ -726,12 +985,21 @@ def explore_section(
             if ds is None:
                 raise NotPosterior("array missing")
             values = np.concatenate(
-                [np.asarray(ds[r[0] : r[-1] + 1, :], dtype=np.float64) for r in runs]
+                [
+                    np.asarray(
+                        ds[r[0] : r[-1] + 1, :] if cls is None else ds[r[0] : r[-1] + 1, cls, :],
+                        dtype=np.float64,
+                    )
+                    for r in runs
+                ]
             )
         values = np.where(np.isfinite(values), values, np.nan)
-        prior = _usable_prior(h5py, info, find_prior)
         z = _prior_depth(h5py, np, prior, model, layers)[1]
-        colours = _colours(np, scalar=None, stat=stat, model=model, values=values, prior=prior)
+        if stat == "Mode":
+            colours = _categorical(_class_table(np, prior, model, n_classes, values))
+        else:
+            colours = _colours(np, scalar=None, stat=stat, model=model, values=values, prior=prior)
+        name = stat if table is None or cls is None else f"P({table.names[cls]})"
         body = np.empty((index.size, 3 + layers), dtype="<f4")
         body[:, 0], body[:, 1], body[:, 2], body[:, 3:] = (
             distance,
@@ -746,7 +1014,7 @@ def explore_section(
             n_layers=layers,
             z=z,
             z_source="prior" if z is not None else "none",
-            **_meta_fields(np, colours, f"M{model} {stat}, line {line}"),
+            **_meta_fields(np, colours, f"M{model} {name}, line {line}"),
         )
         return ArrayResult(body.tobytes(), meta)
 
@@ -868,7 +1136,7 @@ def explore_sounding(
             d_obs, d_std, noise_source, noise_model, label_parts = _read_data(
                 h5py, np, data_path, index
             )
-        stats, layers = info.models.get(model, ((), 0))
+        stats, layers, n_classes, is_discrete = _kind_of(info, model)
         with h5py.File(str(path), "r") as f:
             scalars = {
                 name: _scalar_at(h5py, np, f, name, index) if name in info.scalars else None
@@ -890,6 +1158,15 @@ def explore_sounding(
             )
             if log_mean is None or log_std is None:
                 log_mean = log_std = None
+            mode = entropy = post_p = None
+            if is_discrete:  # Mode, Entropy: (N, layers); P: (N, classes, layers)
+                mode, entropy = (
+                    _row(h5py, np, f, (f"M{model}", name), index, layers) if name in stats else None
+                    for name in ("Mode", "Entropy")
+                )
+                p_ds = _dataset(h5py, f, f"M{model}", "P") if "P" in stats else None
+                if p_ds is not None:
+                    post_p = _finite32(np, p_ds[index, :, :])
             use_ds = _dataset(h5py, f, "i_use")
             first = None
             if use_ds is not None and use_ds.dtype.kind in "iu" and len(use_ds.shape) == 2:
@@ -967,8 +1244,14 @@ def explore_sounding(
             blocks.append(("models", models))
         if n_layers:
             nan_row = np.full(n_layers, np.nan, dtype=np.float32)
-            blocks.append(("post_median", median if median is not None else nan_row))
-            blocks.append(("post_std", std if std is not None else nan_row))
+            if is_discrete:
+                blocks.append(("post_mode", mode if mode is not None else nan_row))
+                blocks.append(("post_entropy", entropy if entropy is not None else nan_row))
+                if post_p is not None:
+                    blocks.append(("post_p", post_p))
+            else:
+                blocks.append(("post_median", median if median is not None else nan_row))
+                blocks.append(("post_std", std if std is not None else nan_row))
         if z is not None:
             blocks.append(("z", z))
         if log_mean is not None and log_std is not None:
@@ -985,6 +1268,7 @@ def explore_sounding(
             if first is not None and (d_pred is not None or models is not None)
             else 0
         )
+        classes = _class_table(np, prior, model, n_classes, mode).classes() if is_discrete else None
         label = f"Sounding {index}" + (f", line {int(line)}" if line is not None else "")
         if label_parts:
             label += ", " + " ".join(label_parts)
@@ -995,11 +1279,13 @@ def explore_sounding(
             label=label,
             data_found=d_obs is not None,
             prior_found=prior is not None,
-            has_stats=median is not None,
+            has_stats=(mode if is_discrete else median) is not None,
             has_std=std is not None,
             has_log_stats=log_mean is not None,
             # LogMean is the geometric mean in model units; LogStd is std(log10(m)): the base is of LogStd
             log_base="10" if log_mean is not None else "unknown",
+            kind="categorical" if is_discrete else "continuous",
+            classes=classes,
             noise_source=noise_source,  # type: ignore[arg-type]
             noise_model=noise_model,
             z_source="prior" if z is not None else "none",

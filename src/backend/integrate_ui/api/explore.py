@@ -43,7 +43,9 @@ ARRAY_HEADER = "X-Array-Meta"
 HEADER_TEXT = (
     "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), "
     "shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library "
-    "colormap), label, colour_source, plus stride and n_total (map: point i is sounding i * stride of the file) "
+    "colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to "
+    "lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or "
+    "'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) "
     "or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks "
     "[{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the "
     "sounding (sounding). Never a path."
@@ -70,6 +72,16 @@ StatQuery = Annotated[
 ]
 LayerQuery = Annotated[
     int | None, Query(ge=0, le=100_000, description="0-based layer of the model (map only).")
+]
+# declared `int` (default `None`, so optional): the generated client type is `number`, not `number | null`, which keeps
+# the web's `Record<string, string | number>` query builders valid
+ClassQuery = Annotated[
+    int,
+    Query(
+        ge=0,
+        le=1_000_000,
+        description="A class id of a discrete model (its `class_ids`): required with `stat=P`, refused otherwise.",
+    ),
 ]
 LineQuery = Annotated[int, Query(ge=0, le=2_000_000_000, description="A line id of the summary.")]
 
@@ -120,6 +132,12 @@ def _invalid() -> RequestValidationError:
     return RequestValidationError([])  # the app answers the constant 422 body
 
 
+def _check_class(stat: str | None, class_id: int | None) -> None:
+    """`class_id` goes with `stat=P` and only with it: anything else is a malformed query (constant 422)."""
+    if (stat == "P") != (class_id is not None):
+        raise _invalid()
+
+
 def _array(result: Any) -> Response:
     return Response(
         content=result.body,
@@ -157,9 +175,13 @@ def explore_map_route(
     model: ModelQuery = None,
     stat: StatQuery = None,
     layer: LayerQuery = None,
+    class_id: ClassQuery = None,  # type: ignore[assignment]
 ) -> Response:
     """One value per sounding at its coordinates: a scalar (`scalar=`), or a statistic at a layer
     (`model=&stat=&layer=`); exactly one of the two forms, else a constant `422`.
+
+    For a discrete model (summary `is_discrete`) `stat` is `Mode`, `Entropy` or `P`; `P` needs `class_id`, which is
+    refused with any other statistic and with `scalar=` (constant `422`); an unknown class id is the constant `409`.
 
     Raw little-endian float32, shape `[4, M]` (rows `x, y, value, line_id`), `X-Array-Meta` as documented. Above
     200,000 soundings the server takes every `stride`-th sounding; point `i` is sounding `i * stride` of the file.
@@ -168,9 +190,10 @@ def explore_map_route(
     by_scalar = scalar is not None
     by_statistic = None not in (model, stat, layer)
     if by_scalar == by_statistic or (
-        by_scalar and any(v is not None for v in (model, stat, layer))
+        by_scalar and any(v is not None for v in (model, stat, layer, class_id))
     ):
         raise _invalid()
+    _check_class(stat, class_id)
     with _mapped():
         file = service.resolve_file(path)
         result = explore_map(
@@ -180,6 +203,7 @@ def explore_map_route(
             model=model,
             stat=stat,
             layer=layer,
+            class_id=class_id,
         )
     return _array(result)
 
@@ -202,17 +226,23 @@ def explore_section_route(
     stat: Annotated[
         str, Query(pattern=_NAME, description="A statistic of the model, e.g. `Median`.")
     ],
+    class_id: ClassQuery = None,  # type: ignore[assignment]
 ) -> Response:
     """The soundings of one line, in file order, with all layers of one statistic.
 
     Raw little-endian float32, shape `[n, 3 + L]`: `distance` (m, cumulative euclidean), `elevation` (m, NaN when
     absent), `sounding_index` (index into the file), then the `L` layer values. At most 20,000 soundings and 1,000
     layers (else `409`). `X-Array-Meta` carries `z` (layer depths from the PRIOR, or null) and the colours.
+
+    For a discrete model `stat` is `Mode` (class ids, `kind: categorical`, `lut` = the classes' colours, `classes`),
+    `Entropy` (0..1) or `P` with the required `class_id` (probability of that class, 0..1). An unknown class id or
+    a statistic the model does not hold is the constant `409`; `class_id` without `stat=P` (or `P` without it) `422`.
     """
+    _check_class(stat, class_id)
     with _mapped():
         file = service.resolve_file(path)
         result = explore_section(
-            file, _prior_finder(service, path), line=line, model=model, stat=stat
+            file, _prior_finder(service, path), line=line, model=model, stat=stat, class_id=class_id
         )
     return _array(result)
 
@@ -223,7 +253,8 @@ def explore_section_route(
     responses={
         **_binary(
             "Float32 blocks (see `blocks` in `X-Array-Meta`): d_obs [G], d_std [G], d_pred [nr, G], models [nr, L], "
-            "post_median [L], post_std [L], z [L]; blocks whose source is missing are left out."
+            "post_median [L], post_std [L], z [L] (a discrete model: post_mode [L], post_entropy [L], post_p [classes, L] "
+            "instead of post_median and post_std, kind 'categorical', classes); blocks whose source is missing are left out."
         ),
         **_COMMON,
     },
@@ -247,6 +278,10 @@ def explore_sounding_route(
     found inside the project the blocks that need it are left out and `data_found` / `prior_found` are false
     (still 200). Realizations are `i_use[index, :nr]` in stored order (duplicates kept), clipped so that the body
     stays near 2 MB (`nr_returned` says how many). An index outside the file is the constant `409`.
+
+    A discrete model (`kind: categorical`, `classes` in the meta) returns its class ids in `models` and the stored
+    `Mode`, `Entropy` and `P` rows as `post_mode`, `post_entropy`, `post_p` (classes on the first axis, in the order
+    of the PRIOR's `class_id`) instead of the median and std blocks.
     """
     with _mapped():
         file = service.resolve_file(path)
