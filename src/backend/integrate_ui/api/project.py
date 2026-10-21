@@ -41,7 +41,7 @@ from integrate_ui.adapter.post_arrays import NotPosterior
 from integrate_ui.adapter.query_job import QueryTooLarge
 from integrate_ui.adapter.render import FigureFailed, FigureRenderer, FigureTimeout, NoFigure
 from integrate_ui.api.schemas import CloseResponse, ErrorDetail, OpenProjectRequest
-from integrate_ui.jobs.errors import NoJobResult, NoSuchJob, TooManyJobs
+from integrate_ui.jobs.errors import InvalidJobRequest, NoJobResult, NoSuchJob, TooManyJobs
 from integrate_ui.project.paths import InvalidProjectPath
 from integrate_ui.project.scan import H5FileList, scan_h5_files
 from integrate_ui.project.service import NoProjectOpen, ProjectService, ProjectSummary
@@ -63,6 +63,7 @@ _ERRORS: tuple[tuple[type[BaseException], int, str], ...] = (
     (NoSuchJob, 404, "not found"),
     (NoJobResult, 409, "the job has no result"),
     (TooManyJobs, 429, "too many jobs"),
+    (InvalidJobRequest, 422, "invalid request"),
     (UnreadableHdf5, 409, "unreadable HDF5 file"),
     (LibraryUnavailable, 503, "library unavailable"),
     (NoFigure, 415, "no figure for this file type"),

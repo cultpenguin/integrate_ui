@@ -11,7 +11,6 @@ import json
 import math
 import os
 import resource
-import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -206,10 +205,11 @@ def test_probability_is_what_the_hand_computation_says(opened: TestClient, name:
         "n": N,
         "mean": pytest.approx(sum(expected) / N),
         "n_above_half": sum(p > 0.5 for p in expected),
+        "histogram": np.histogram(expected, bins=20, range=(0, 1))[0].tolist(),
         "min": min(expected),
         "max": max(expected),
     }
-    assert status["progress"] == {"done": N, "total": N, "fraction": 1.0}
+    assert status["progress"] == {"done": N, "total": N, "fraction": 1.0, "indeterminate": False}
     assert meta["shape"] == [4, N] and meta["columns"] == ["x", "y", "value", "line_id"]
     np.testing.assert_array_equal(data[0], 1000 + 10 * np.arange(N))  # the coordinates of the POST
     np.testing.assert_array_equal(data[1], 2000 + 5 * np.arange(N))
@@ -230,18 +230,26 @@ def test_status_and_map_meta_formats(opened: TestClient, folder: Path):
             "progress",
             "started",
             "finished",
+            "parent",
             "question",
             "question_text",
-            "library_call",
+            "metric",
+            "percentiles",
+            "region_params",
+            "region_job",
+            "n_region_indices",
+            "library_calls",
             "n_soundings",
             "result",
+            "region_result",
+            "volume_result",
         ]
     )
     assert status["kind"] == "query" and status["error"] is None and status["error_code"] is None
     assert status["started"].endswith("Z") and status["finished"].endswith("Z")
     assert status["question_text"] == "P(M2 class 2: cumulative thickness > 10 m in 0-30 m)"
     assert status["question"]["constraints"][0]["classes"] == [2]
-    assert status["library_call"].startswith("integrate_query.query(f_post_h5=<POST>, query_dict=")
+    assert status["library_calls"][0].startswith("ig.query(<POST>, query_dict=")
     cmap = importlib.import_module("integrate.integrate_plot").get_colormap_and_limits(
         "temperature"
     )[0]
@@ -270,7 +278,9 @@ def test_the_map_is_decimated_like_explore(opened: TestClient, monkeypatch: pyte
 
 def test_estimate_comes_from_shapes(opened: TestClient):
     query, _ = EXPECTED["and"]
-    response = opened.post("/api/jobs/estimate", json={"path": "post.h5", "query": query})
+    response = opened.post(
+        "/api/jobs/estimate", json={"kind": "query", "path": "post.h5", "query": query}
+    )
     assert response.status_code == 200, response.text
     estimate = response.json()
     assert estimate["n_soundings"] == N and estimate["n_post"] == 4 and estimate["n_layers"] == L
@@ -278,12 +288,14 @@ def test_estimate_comes_from_shapes(opened: TestClient):
     assert 0 < estimate["seconds_min"] < estimate["seconds_max"]
     assert estimate["max_bytes"] == query_job.DEFAULT_MAX_BYTES
     first = q(cons(thickness_mode="first_occurrence"))
-    slow = opened.post("/api/jobs/estimate", json={"path": "post.h5", "query": first}).json()
+    slow = opened.post(
+        "/api/jobs/estimate", json={"kind": "query", "path": "post.h5", "query": first}
+    ).json()
     assert (
         slow["seconds_min"]
-        > opened.post("/api/jobs/estimate", json={"path": "post.h5", "query": A}).json()[
-            "seconds_min"
-        ]
+        > opened.post(
+            "/api/jobs/estimate", json={"kind": "query", "path": "post.h5", "query": A}
+        ).json()["seconds_min"]
     )
 
 
@@ -292,7 +304,7 @@ def test_a_prior_that_is_too_large_is_refused_before_any_start(
 ):
     monkeypatch.setenv("INTEGRATE_UI_MAX_QUERY_BYTES", "100")
     for route, body in (
-        ("/api/jobs/estimate", {"path": "post.h5", "query": A}),
+        ("/api/jobs/estimate", {"kind": "query", "path": "post.h5", "query": A}),
         ("/api/jobs", {"kind": "query", "path": "post.h5", "query": A}),
     ):
         response = opened.post(route, json=body)
@@ -305,9 +317,6 @@ def test_a_prior_that_is_too_large_is_refused_before_any_start(
     [
         lambda f, root: f.attrs.__setitem__("f5_prior", "missing.h5"),
         lambda f, root: f.attrs.__setitem__(
-            "f5_prior", "prior"
-        ),  # the library opens it as written: no `.h5` fallback
-        lambda f, root: f.attrs.__setitem__(
             "f5_prior", str(root.parent / "elsewhere.h5")
         ),  # absolute
         lambda f, root: f.attrs.__setitem__("f5_prior", "../prior.h5"),
@@ -315,7 +324,7 @@ def test_a_prior_that_is_too_large_is_refused_before_any_start(
         lambda f, root: f.attrs.__setitem__("f5_prior", "folder.h5"),  # a directory
         lambda f, root: f.attrs.__delitem__("f5_prior"),
     ],
-    ids=["missing", "no-extension", "absolute", "parent", "symlink", "directory", "no-attribute"],
+    ids=["missing", "absolute", "parent", "symlink", "directory", "no-attribute"],
 )
 def test_a_prior_that_is_not_a_regular_file_inside_the_project_is_a_constant_409(
     opened: TestClient, app: FastAPI, folder: Path, mutate: Callable
@@ -326,12 +335,25 @@ def test_a_prior_that_is_not_a_regular_file_inside_the_project_is_a_constant_409
     with h5py.File(folder / "post.h5", "a") as f:
         mutate(f, folder)
     for route, body in (
-        ("/api/jobs/estimate", {"path": "post.h5", "query": A}),
+        ("/api/jobs/estimate", {"kind": "query", "path": "post.h5", "query": A}),
         ("/api/jobs", {"kind": "query", "path": "post.h5", "query": A}),
     ):
         response = opened.post(route, json=body)
         assert response.status_code == 409 and response.json() == NOT_POSTERIOR
     assert not app.state.jobs._jobs
+
+
+def test_a_prior_named_without_extension_is_found_like_explore_does(
+    opened: TestClient, folder: Path
+):
+    """The library opens `f5_prior` as written: the worker gets a symlink at that name to the file explore finds."""
+    expected = run(opened, A)[2][2]
+    with h5py.File(folder / "post.h5", "a") as f:
+        f.attrs["f5_prior"] = "prior"
+    explore = opened.get("/api/project/explore/summary", params={"path": "post.h5"}).json()
+    assert explore["f5_prior_found"] is True
+    np.testing.assert_array_equal(run(opened, A)[2][2], expected)
+    assert not (folder / "prior").exists()  # the alias lives in the private directory only
 
 
 def test_the_model_must_be_in_the_prior_and_the_post_must_be_a_posterior(
@@ -359,7 +381,10 @@ def test_no_project_open(make_app: MakeApp, make_client: MakeClient):
     client = make_client(make_app())
     assert start(client, A).status_code == 404
     assert (
-        client.post("/api/jobs/estimate", json={"path": "post.h5", "query": A}).status_code == 404
+        client.post(
+            "/api/jobs/estimate", json={"kind": "query", "path": "post.h5", "query": A}
+        ).status_code
+        == 404
     )
 
 
@@ -422,7 +447,10 @@ def test_an_invalid_constraint_is_a_constant_422_and_starts_nothing(
 ):
     for route, body in (
         ("/api/jobs", {"kind": "query", "path": "post.h5", "query": {"constraints": [constraint]}}),
-        ("/api/jobs/estimate", {"path": "post.h5", "query": {"constraints": [constraint]}}),
+        (
+            "/api/jobs/estimate",
+            {"kind": "query", "path": "post.h5", "query": {"constraints": [constraint]}},
+        ),
     ):
         response = opened.post(
             route, content=json.dumps(body), headers={"content-type": "application/json"}
@@ -468,7 +496,11 @@ def test_the_limits_of_the_ranges_are_accepted(opened: TestClient):
     edge2 = cons(1, value_comparison=">", value_threshold=-1e12, depth_min_im=3)
     response = opened.post(
         "/api/jobs/estimate",
-        json={"path": "post.h5", "query": q(edge, edge2, cons(depth_min=5.0, depth_max=5.0))},
+        json={
+            "kind": "query",
+            "path": "post.h5",
+            "query": q(edge, edge2, cons(depth_min=5.0, depth_max=5.0)),
+        },
     )
     assert response.status_code == 200, response.text
 
@@ -494,10 +526,9 @@ def test_job_ids_and_results(opened: TestClient):
 
 # -- the runner, with fake workers ------------------------------------------------------------------------
 
-FAKE_HEAD = "import json, os, signal, subprocess, sys, time\nimport numpy as np\nfrom pathlib import Path\nd = Path(sys.argv[1])\n"
 FAKE_DONE = (
     "np.save(d / 'P.npy', np.linspace(0, 1, 6)); "
-    "(d / 'meta.json').write_text(json.dumps({'n': 6, 'mean': .5, 'n_above_half': 3, 'min': 0., 'max': 1.}))\n"
+    "(d / 'meta.json').write_text(json.dumps({'n': 6, 'mean': .5, 'n_above_half': 3, 'min': 0., 'max': 1., 'histogram': [0] * 20}))\n"
 )
 SLEEPER = (
     "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
@@ -505,20 +536,6 @@ SLEEPER = (
     "(d / 'progress.json').write_text(json.dumps({'done': 3, 'total': 6}))\n"
     "time.sleep(120)\n"
 )
-
-
-@pytest.fixture
-def fake(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
-    """Substitute the worker command line by a script (the module name `query_worker` is the real one)."""
-
-    def use(body: str) -> None:
-        monkeypatch.setattr(
-            query_job,
-            "worker_argv",
-            lambda private: [sys.executable, "-c", FAKE_HEAD + body, str(private)],
-        )
-
-    return use
 
 
 def alive(pid: int) -> bool:
@@ -557,7 +574,7 @@ def test_progress_is_monotonic_within_the_total_and_a_done_job_is_complete(
     seen: list[int] = []
     status = wait(opened, start(opened, A).json()["id"], seen=seen)
     assert status["state"] == "done" and seen == sorted(seen) and max(seen) <= 6
-    assert status["progress"] == {"done": 6, "total": 6, "fraction": 1.0}
+    assert status["progress"] == {"done": 6, "total": 6, "fraction": 1.0, "indeterminate": False}
 
 
 def test_cancel_kills_the_whole_process_group(opened: TestClient, app: FastAPI, fake):
@@ -750,7 +767,10 @@ def test_jobs_are_off_when_disabled(make_app: MakeApp, make_client: MakeClient, 
         == NOT_FOUND
     )
     assert (
-        client.post("/api/jobs/estimate", json={"path": "post.h5", "query": A}).json() == NOT_FOUND
+        client.post(
+            "/api/jobs/estimate", json={"kind": "query", "path": "post.h5", "query": A}
+        ).json()
+        == NOT_FOUND
     )
     assert client.get(f"/api/jobs/{unknown}").json() == NOT_FOUND
     assert client.get(f"/api/jobs/{unknown}/map").json() == NOT_FOUND
@@ -781,9 +801,16 @@ def test_the_openapi_documents_the_job_routes(make_app: MakeApp):
         and "X-Array-Meta" in ok["headers"]
     )
     schemas = spec["components"]["schemas"]
-    assert {"QueryConstraint", "QuerySpec", "JobStatus", "JobEstimate", "JobRequest"} <= set(
-        schemas
-    )
+    assert {
+        "QueryConstraint",
+        "QuerySpec",
+        "JobStatus",
+        "JobEstimate",
+        "QueryJobRequest",
+        "RegionJobRequest",
+        "VolumeJobRequest",
+        "DecisionRecord",
+    } <= set(schemas)
     assert schemas["QueryConstraint"]["additionalProperties"] is False
 
 
@@ -846,7 +873,7 @@ def test_real_post_type0_continuous_value_threshold(
     )
     before = {p.name: (p.stat().st_size, p.stat().st_mtime_ns) for p in folder.iterdir()}
     estimate = client.post(
-        "/api/jobs/estimate", json={"path": EXAMPLE_POST.name, "query": query}
+        "/api/jobs/estimate", json={"kind": "query", "path": EXAMPLE_POST.name, "query": query}
     ).json()
     assert (
         estimate["n_soundings"] == 11693

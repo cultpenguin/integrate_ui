@@ -11,3 +11,7 @@ class TooManyJobs(Exception):
 
 class NoJobResult(Exception):
     """The job has not finished with a result."""
+
+
+class InvalidJobRequest(Exception):
+    """A valid-looking request that does not fit the jobs it names (an index outside the posterior, ...)."""

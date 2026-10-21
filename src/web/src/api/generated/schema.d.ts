@@ -4,6 +4,27 @@
  */
 
 export interface paths {
+    "/api/decision/record": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decision Record
+         * @description The record of the finished query job `query_job` and, optionally, the finished region job `region_job`
+         *     and volume job `volume_job` of the same posterior; `notes` (at most 2000 characters) are kept as written.
+         */
+        post: operations["decision_record_api_decision_record_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/fs/dirs": {
         parameters: {
             query?: never;
@@ -55,7 +76,17 @@ export interface paths {
         put?: never;
         /**
          * Start Job
-         * @description Start the probability query `query` on the POST file `path` (project-relative) in a worker process.
+         * @description Start a job in a worker process.
+         *
+         *     - `kind: query`: the probability query `query` on the POST file `path` (project-relative).
+         *     - `kind: region`: `find_coherent_area` on the probability of the finished query job `parent`, from `seed_index`
+         *       (default: the sounding of maximum P) while the best neighbour has P >= `p_min`; the seed is always in the
+         *       region, so it has at least one sounding. A seed the library's edge filter dropped fails the job with `seed is
+         *       not usable`. Needs no PRIOR.
+         *     - `kind: volume`: the percentiles of the `metric` per sounding (the library's percentile `query`) summed over
+         *       the region (`from_region_job` of a finished region job, or `indices`, file sounding indices of a lasso; the
+         *       cell areas come from the library's Voronoi scaffold) with `region_volumes`. `parent` is a finished query or
+         *       region job on the same POST file.
          *
          *     At most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted). Nothing is
          *     written into the project. Poll `GET /api/jobs/{id}`.
@@ -78,10 +109,11 @@ export interface paths {
         put?: never;
         /**
          * Estimate Job
-         * @description The cost of a probability query: soundings, realizations, bytes the library loads, a seconds range.
+         * @description The cost of a job: soundings, realizations, bytes the library loads, a seconds range.
          *
          *     From array shapes only (nothing is computed). The seconds come from a calibration on the library's examples
-         *     (see `adapter/query_job.py`): a range, not a promise. The same checks as starting the job.
+         *     (see `adapter/query_job.py`): a range, not a promise. The same checks as starting the job. A `region` job
+         *     needs no PRIOR (its bytes are 0): its cost is the Voronoi scaffold of the library's `find_coherent_area`.
          */
         post: operations["estimate_job_api_jobs_estimate_post"];
         delete?: never;
@@ -99,7 +131,7 @@ export interface paths {
         };
         /**
          * Job Status
-         * @description State, progress `{done, total, fraction}`, error (constant text) and, when done, the summary of P.
+         * @description State, progress `{done, total, fraction}`, error (constant text) and, when done, the result of the kind.
          */
         get: operations["job_status_api_jobs__job_id__get"];
         put?: never;
@@ -133,6 +165,52 @@ export interface paths {
          *     `stat=P`), `label` `P(...)` from the question. Above 200,000 soundings every `stride`-th sounding is served.
          */
         get: operations["job_map_api_jobs__job_id__map_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}/polygon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Job Polygon
+         * @description The outline of a finished region job: closed rings of absolute UTM coordinates, the exterior first, then
+         *     the holes. At most 5000 vertices in all: the library's polygon is simplified (Douglas-Peucker, topology
+         *     preserved) with the tolerance `simplify_tolerance_m` [m] when it has more (0: unchanged).
+         */
+        get: operations["job_polygon_api_jobs__job_id__polygon_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}/region": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Job Region
+         * @description The mask of a finished region job: raw uint8, one byte per sounding of the file.
+         *
+         *     `X-Array-Meta`: dtype `uint8`, `shape` `[N]`, `stride` 1, `n_total` N, `n_true` (soundings in the region),
+         *     `index_space` `file`. A map decimated by a `stride` shows sounding `i * stride` at point `i`: look the mask up
+         *     with the file index.
+         */
+        get: operations["job_region_api_jobs__job_id__region_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -396,6 +474,29 @@ export interface components {
              */
             closed: true;
         };
+        /** DecisionRecord */
+        DecisionRecord: {
+            /**
+             * Library Calls
+             * @description The exact library calls, with parameters, in order.
+             */
+            library_calls: string[];
+            /**
+             * Markdown
+             * @description A short readable report (tables, no HTML).
+             */
+            markdown: string;
+            /** Notes */
+            notes: string;
+            probability: components["schemas"]["QueryResult"];
+            provenance: components["schemas"]["RecordProvenance"];
+            question: components["schemas"]["QuerySpec"];
+            /** Question Text */
+            question_text: string;
+            region: components["schemas"]["RecordRegion"] | null;
+            volume: components["schemas"]["VolumeResult"] | null;
+            volume_metric: components["schemas"]["QueryMetric"] | null;
+        };
         /** DepthAxis */
         DepthAxis: {
             /**
@@ -434,12 +535,6 @@ export interface components {
         ErrorDetail: {
             /** Detail */
             detail: string;
-        };
-        /** EstimateRequest */
-        EstimateRequest: {
-            /** Path */
-            path: string;
-            query: components["schemas"]["QuerySpec"];
         };
         /** ExploreModel */
         ExploreModel: {
@@ -587,7 +682,7 @@ export interface components {
         };
         /**
          * JobEstimate
-         * @description What a query costs, from array shapes only (nothing is read): the UI confirms above 10 s (AGENT.md rule 9).
+         * @description What a job costs, from array shapes only (nothing is read): the UI confirms above 10 s (AGENT.md rule 9).
          */
         JobEstimate: {
             /**
@@ -597,7 +692,7 @@ export interface components {
             max_bytes: number;
             /**
              * N Layers
-             * @description Layers of the largest model the query loads.
+             * @description Layers of the largest model the job loads (0: none).
              */
             n_layers: number;
             /** N Post */
@@ -625,22 +720,14 @@ export interface components {
             done: number;
             /** Fraction */
             fraction: number;
+            /**
+             * Indeterminate
+             * @description A job without steps (region): total 1, done 0 until it ends.
+             * @default false
+             */
+            indeterminate: boolean;
             /** Total */
             total: number;
-        };
-        /**
-         * JobRequest
-         * @description Start a job on a POST file of the open project (`path` is project-relative).
-         */
-        JobRequest: {
-            /**
-             * Kind
-             * @constant
-             */
-            kind: "query";
-            /** Path */
-            path: string;
-            query: components["schemas"]["QuerySpec"];
         };
         /** JobStatus */
         JobStatus: {
@@ -650,7 +737,7 @@ export interface components {
              */
             error?: string | null;
             /** Error Code */
-            error_code?: ("library_error" | "timed_out" | "out_of_memory" | "cancelled") | null;
+            error_code?: ("library_error" | "timed_out" | "out_of_memory" | "cancelled" | "seed_not_usable") | null;
             /**
              * Finished
              * @description UTC.
@@ -660,17 +747,38 @@ export interface components {
             id: string;
             /**
              * Kind
-             * @constant
+             * @enum {string}
              */
-            kind: "query";
-            /** Library Call */
-            library_call: string;
+            kind: "query" | "region" | "volume";
+            /** Library Calls */
+            library_calls: string[];
+            metric?: components["schemas"]["QueryMetric"] | null;
+            /**
+             * N Region Indices
+             * @description Volume jobs over a lasso.
+             */
+            n_region_indices?: number | null;
             /** N Soundings */
             n_soundings: number;
+            /**
+             * Parent
+             * @description The job a region or volume job builds on.
+             */
+            parent?: string | null;
+            /** Percentiles */
+            percentiles?: number[] | null;
             progress: components["schemas"]["JobProgress"];
-            question: components["schemas"]["QuerySpec"];
+            /** @description Query jobs: the constraints. */
+            question?: components["schemas"]["QuerySpec"] | null;
             /** Question Text */
             question_text: string;
+            /**
+             * Region Job
+             * @description Volume jobs over a region job.
+             */
+            region_job?: string | null;
+            region_params?: components["schemas"]["RegionParams"] | null;
+            region_result?: components["schemas"]["RegionResult"] | null;
             result?: components["schemas"]["QueryResult"] | null;
             /**
              * Started
@@ -682,6 +790,7 @@ export interface components {
              * @enum {string}
              */
             state: "queued" | "running" | "done" | "failed" | "cancelled";
+            volume_result?: components["schemas"]["VolumeResult"] | null;
         };
         JsonValue: string | number | boolean | components["schemas"]["JsonValue"][] | {
             [key: string]: components["schemas"]["JsonValue"];
@@ -821,10 +930,78 @@ export interface components {
             value_threshold?: number | null;
         };
         /**
+         * QueryJobRequest
+         * @description Start a probability query on a POST file of the open project (`path` is project-relative).
+         */
+        QueryJobRequest: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "query";
+            /** Path */
+            path: string;
+            query: components["schemas"]["QuerySpec"];
+        };
+        /**
+         * QueryMetric
+         * @description The `metric` of the library's percentile `query`: a constraint without the comparison fields.
+         */
+        QueryMetric: {
+            /**
+             * Classes
+             * @description Class ids of a discrete model (`classes`); instead of a value comparison.
+             */
+            classes?: number[] | null;
+            /**
+             * Depth Max
+             * @description Bottom of the depth window [m].
+             */
+            depth_max?: number | null;
+            /**
+             * Depth Max Im
+             * @description Dynamic bottom: a scalar prior model whose value is the depth.
+             */
+            depth_max_im?: number | null;
+            /**
+             * Depth Min
+             * @description Top of the depth window [m].
+             */
+            depth_min?: number | null;
+            /**
+             * Depth Min Im
+             * @description Dynamic top: a scalar prior model whose value is the depth.
+             */
+            depth_min_im?: number | null;
+            /**
+             * Im
+             * @description The prior model `/M{im}` (the library's 1-based index).
+             */
+            im: number;
+            /**
+             * Thickness Mode
+             * @default cumulative
+             * @enum {string}
+             */
+            thickness_mode: "cumulative" | "first_occurrence";
+            /**
+             * Value Comparison
+             * @description Continuous model: compare the model value with `value_threshold`.
+             */
+            value_comparison?: ("<" | ">") | null;
+            /** Value Threshold */
+            value_threshold?: number | null;
+        };
+        /**
          * QueryResult
          * @description Summary of the probability P per sounding.
          */
         QueryResult: {
+            /**
+             * Histogram
+             * @description 20 equal bins of P over [0, 1].
+             */
+            histogram: number[];
             /** Max */
             max: number;
             /** Mean */
@@ -847,6 +1024,241 @@ export interface components {
             /** Constraints */
             constraints: components["schemas"]["QueryConstraint"][];
         };
+        /**
+         * RecordProvenance
+         * @description Versions and FILE BASE NAMES only (no folders).
+         */
+        RecordProvenance: {
+            /** App Version */
+            app_version: string;
+            /**
+             * Created
+             * Format: date-time
+             * @description UTC.
+             */
+            created: string;
+            /** Data File */
+            data_file: string | null;
+            /** Library Git Sha */
+            library_git_sha: string | null;
+            /** Library Version */
+            library_version: string | null;
+            /** N Post */
+            n_post: number;
+            /** N Soundings */
+            n_soundings: number;
+            /** Post File */
+            post_file: string;
+            /** Prior File */
+            prior_file: string | null;
+        };
+        /** RecordRegion */
+        RecordRegion: {
+            /** Area M2 */
+            area_m2: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "coherent_area" | "lasso";
+            /** Max Area M2 */
+            max_area_m2?: number | null;
+            /** N */
+            n: number;
+            /** N Polygon Vertices */
+            n_polygon_vertices?: number | null;
+            /** P Min */
+            p_min?: number | null;
+            /** Seed Index */
+            seed_index?: number | null;
+        };
+        /**
+         * RecordRequest
+         * @description Assemble the decision record from finished jobs (ids of the same POST).
+         */
+        RecordRequest: {
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
+            /**
+             * Query Job
+             * @description A job id.
+             */
+            query_job: string;
+            /** Region Job */
+            region_job?: string | null;
+            /** Volume Job */
+            volume_job?: string | null;
+        };
+        /**
+         * RegionJobRequest
+         * @description Grow a coherent high-probability area on the probability of a FINISHED query job (`parent`).
+         */
+        RegionJobRequest: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "region";
+            /** Max Area M2 */
+            max_area_m2?: number | null;
+            /** P Min */
+            p_min: number;
+            /**
+             * Parent
+             * @description A job id.
+             */
+            parent: string;
+            /**
+             * Seed Index
+             * @description Seed sounding (file index); default: the sounding of maximum P.
+             */
+            seed_index?: number | null;
+        };
+        /**
+         * RegionParams
+         * @description `find_coherent_area` knobs: grow from a seed while the best neighbour has P >= p_min.
+         */
+        RegionParams: {
+            /** Max Area M2 */
+            max_area_m2?: number | null;
+            /** P Min */
+            p_min: number;
+            /**
+             * Seed Index
+             * @description Seed sounding (file index); default: the sounding of maximum P.
+             */
+            seed_index?: number | null;
+        };
+        /**
+         * RegionPolygon
+         * @description The outline of a region: absolute UTM coordinates, closed rings, exterior first, then the holes.
+         */
+        RegionPolygon: {
+            /** N Vertices */
+            n_vertices: number;
+            /** Rings */
+            rings: number[][][];
+            /**
+             * Simplify Tolerance M
+             * @description Douglas-Peucker tolerance [m] used to stay within 5000 vertices (0: none).
+             */
+            simplify_tolerance_m: number;
+        };
+        /**
+         * RegionResult
+         * @description The grown region. The mask (`GET /api/jobs/{id}/region`) is in FILE sounding indices.
+         */
+        RegionResult: {
+            /**
+             * Area M2
+             * @description Sum of the Voronoi cell areas of the region.
+             */
+            area_m2: number;
+            /** Max Area M2 */
+            max_area_m2: number | null;
+            /**
+             * N
+             * @description Soundings in the region (the seed is always one).
+             */
+            n: number;
+            /**
+             * N Edge Dropped
+             * @description Soundings the library's edge filter made unusable.
+             */
+            n_edge_dropped: number;
+            /** N Soundings */
+            n_soundings: number;
+            /**
+             * N Vertices
+             * @description Vertices of the polygon (`GET /api/jobs/{id}/polygon`).
+             */
+            n_vertices: number;
+            /** P Min */
+            p_min: number;
+            /** Seed */
+            seed: number;
+            /**
+             * Simplify Tolerance M
+             * @description 0: the library's polygon unchanged.
+             */
+            simplify_tolerance_m: number;
+            /** X Center */
+            x_center: number;
+            /** Y Center */
+            y_center: number;
+        };
+        /**
+         * VolumeJobRequest
+         * @description Percentiles of a metric (`query` with `metric`) summed over a region with the cell areas (`region_volumes`).
+         */
+        VolumeJobRequest: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "volume";
+            metric: components["schemas"]["QueryMetric"];
+            /**
+             * Parent
+             * @description A finished query or region job: it names the POST file.
+             */
+            parent: string;
+            /**
+             * Percentiles
+             * @default [
+             *       5,
+             *       50,
+             *       95
+             *     ]
+             */
+            percentiles: number[];
+            region: components["schemas"]["VolumeRegion"];
+        };
+        /**
+         * VolumeRegion
+         * @description The region a volume is summed over: a finished region job, or a set of file sounding indices (lasso).
+         */
+        VolumeRegion: {
+            /** From Region Job */
+            from_region_job?: string | null;
+            /**
+             * Indices
+             * @description File sounding indices (not map points); deduplicated and sorted.
+             */
+            indices?: number[] | null;
+        };
+        /** VolumeResult */
+        VolumeResult: {
+            /** Area M2 */
+            area_m2: number;
+            /**
+             * Mean Thickness M
+             * @description DERIVED: volume / area per percentile (None when the area is 0).
+             */
+            mean_thickness_m: (number | null)[];
+            /** N In Region */
+            n_in_region: number;
+            /**
+             * N Nan
+             * @description NaN percentile values inside the region (counted as 0 by the sum).
+             */
+            n_nan: number;
+            /** Percentiles */
+            percentiles: number[];
+            /**
+             * Region Source
+             * @enum {string}
+             */
+            region_source: "region_job" | "indices";
+            /**
+             * Volumes M3
+             * @description `region_volumes`: sum of percentile x cell area.
+             */
+            volumes_m3: number[];
+        };
     };
     responses: never;
     parameters: never;
@@ -856,6 +1268,84 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    decision_record_api_decision_record_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionRecord"];
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description A job is not finished, or not of the kind its role needs. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request (constant body; the request is never echoed). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
     fs_dirs_api_fs_dirs_get: {
         parameters: {
             query?: {
@@ -955,7 +1445,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["JobRequest"];
+                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"];
             };
         };
         responses: {
@@ -995,7 +1485,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description The file is not a posterior with the needed arrays and a PRIOR found as written inside the project (or it could not be read), the model is not in the PRIOR, or the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`). */
+            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1060,7 +1550,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["EstimateRequest"];
+                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"];
             };
         };
         responses: {
@@ -1100,7 +1590,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description The file is not a posterior with the needed arrays and a PRIOR found as written inside the project (or it could not be read), the model is not in the PRIOR, or the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`). */
+            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1306,7 +1796,172 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description The job has no result, or the posterior changed since it started. */
+            /** @description The job has no result of this kind, or the posterior changed since it started. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed job id. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The INTEGRATE library cannot be imported. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    job_polygon_api_jobs__job_id__polygon_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The job id. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegionPolygon"];
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The job is not a finished region job. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed job id. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    job_region_api_jobs__job_id__region_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The job id. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Uint8 `[N]`: 1 where the sounding is in the region. Index i is sounding i of the FILE (never decimated, unlike the map above 200,000 soundings): `stride` is 1. */
+            200: {
+                headers: {
+                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding). Never a path. */
+                    "X-Array-Meta"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The job has no result of this kind, or the posterior changed since it started. */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -15,6 +15,84 @@
         "title": "CloseResponse",
         "type": "object"
       },
+      "DecisionRecord": {
+        "properties": {
+          "library_calls": {
+            "description": "The exact library calls, with parameters, in order.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Library Calls",
+            "type": "array"
+          },
+          "markdown": {
+            "description": "A short readable report (tables, no HTML).",
+            "title": "Markdown",
+            "type": "string"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "string"
+          },
+          "probability": {
+            "$ref": "#/components/schemas/QueryResult"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/RecordProvenance"
+          },
+          "question": {
+            "$ref": "#/components/schemas/QuerySpec"
+          },
+          "question_text": {
+            "title": "Question Text",
+            "type": "string"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecordRegion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VolumeResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "volume_metric": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueryMetric"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "question",
+          "question_text",
+          "probability",
+          "region",
+          "volume",
+          "volume_metric",
+          "provenance",
+          "library_calls",
+          "notes",
+          "markdown"
+        ],
+        "title": "DecisionRecord",
+        "type": "object"
+      },
       "DepthAxis": {
         "properties": {
           "source": {
@@ -119,24 +197,6 @@
           "detail"
         ],
         "title": "ErrorDetail",
-        "type": "object"
-      },
-      "EstimateRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "path": {
-            "title": "Path",
-            "type": "string"
-          },
-          "query": {
-            "$ref": "#/components/schemas/QuerySpec"
-          }
-        },
-        "required": [
-          "path",
-          "query"
-        ],
-        "title": "EstimateRequest",
         "type": "object"
       },
       "ExploreModel": {
@@ -532,7 +592,7 @@
         "type": "object"
       },
       "JobEstimate": {
-        "description": "What a query costs, from array shapes only (nothing is read): the UI confirms above 10 s (AGENT.md rule 9).",
+        "description": "What a job costs, from array shapes only (nothing is read): the UI confirms above 10 s (AGENT.md rule 9).",
         "properties": {
           "max_bytes": {
             "description": "The server's limit for `prior_bytes + post_bytes` (409 above it).",
@@ -540,7 +600,7 @@
             "type": "integer"
           },
           "n_layers": {
-            "description": "Layers of the largest model the query loads.",
+            "description": "Layers of the largest model the job loads (0: none).",
             "title": "N Layers",
             "type": "integer"
           },
@@ -594,6 +654,12 @@
             "title": "Fraction",
             "type": "number"
           },
+          "indeterminate": {
+            "default": false,
+            "description": "A job without steps (region): total 1, done 0 until it ends.",
+            "title": "Indeterminate",
+            "type": "boolean"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -605,31 +671,6 @@
           "fraction"
         ],
         "title": "JobProgress",
-        "type": "object"
-      },
-      "JobRequest": {
-        "additionalProperties": false,
-        "description": "Start a job on a POST file of the open project (`path` is project-relative).",
-        "properties": {
-          "kind": {
-            "const": "query",
-            "title": "Kind",
-            "type": "string"
-          },
-          "path": {
-            "title": "Path",
-            "type": "string"
-          },
-          "query": {
-            "$ref": "#/components/schemas/QuerySpec"
-          }
-        },
-        "required": [
-          "kind",
-          "path",
-          "query"
-        ],
-        "title": "JobRequest",
         "type": "object"
       },
       "JobStatus": {
@@ -653,7 +694,8 @@
                   "library_error",
                   "timed_out",
                   "out_of_memory",
-                  "cancelled"
+                  "cancelled",
+                  "seed_not_usable"
                 ],
                 "type": "string"
               },
@@ -681,27 +723,122 @@
             "type": "string"
           },
           "kind": {
-            "const": "query",
+            "enum": [
+              "query",
+              "region",
+              "volume"
+            ],
             "title": "Kind",
             "type": "string"
           },
-          "library_call": {
-            "title": "Library Call",
-            "type": "string"
+          "library_calls": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Library Calls",
+            "type": "array"
+          },
+          "metric": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueryMetric"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "n_region_indices": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Volume jobs over a lasso.",
+            "title": "N Region Indices"
           },
           "n_soundings": {
             "title": "N Soundings",
             "type": "integer"
           },
+          "parent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The job a region or volume job builds on.",
+            "title": "Parent"
+          },
+          "percentiles": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percentiles"
+          },
           "progress": {
             "$ref": "#/components/schemas/JobProgress"
           },
           "question": {
-            "$ref": "#/components/schemas/QuerySpec"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuerySpec"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Query jobs: the constraints."
           },
           "question_text": {
             "title": "Question Text",
             "type": "string"
+          },
+          "region_job": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Volume jobs over a region job.",
+            "title": "Region Job"
+          },
+          "region_params": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RegionParams"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "region_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RegionResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "result": {
             "anyOf": [
@@ -736,6 +873,16 @@
             ],
             "title": "State",
             "type": "string"
+          },
+          "volume_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VolumeResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -743,9 +890,8 @@
           "kind",
           "state",
           "progress",
-          "question",
           "question_text",
-          "library_call",
+          "library_calls",
           "n_soundings"
         ],
         "title": "JobStatus",
@@ -1158,9 +1304,173 @@
         "title": "QueryConstraint",
         "type": "object"
       },
+      "QueryJobRequest": {
+        "additionalProperties": false,
+        "description": "Start a probability query on a POST file of the open project (`path` is project-relative).",
+        "properties": {
+          "kind": {
+            "const": "query",
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "query": {
+            "$ref": "#/components/schemas/QuerySpec"
+          }
+        },
+        "required": [
+          "kind",
+          "path",
+          "query"
+        ],
+        "title": "QueryJobRequest",
+        "type": "object"
+      },
+      "QueryMetric": {
+        "additionalProperties": false,
+        "description": "The `metric` of the library's percentile `query`: a constraint without the comparison fields.",
+        "properties": {
+          "classes": {
+            "anyOf": [
+              {
+                "items": {
+                  "maximum": 1000.0,
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "maxItems": 64,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Class ids of a discrete model (`classes`); instead of a value comparison.",
+            "title": "Classes"
+          },
+          "depth_max": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Bottom of the depth window [m].",
+            "title": "Depth Max"
+          },
+          "depth_max_im": {
+            "anyOf": [
+              {
+                "maximum": 99.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dynamic bottom: a scalar prior model whose value is the depth.",
+            "title": "Depth Max Im"
+          },
+          "depth_min": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Top of the depth window [m].",
+            "title": "Depth Min"
+          },
+          "depth_min_im": {
+            "anyOf": [
+              {
+                "maximum": 99.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dynamic top: a scalar prior model whose value is the depth.",
+            "title": "Depth Min Im"
+          },
+          "im": {
+            "description": "The prior model `/M{im}` (the library's 1-based index).",
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Im",
+            "type": "integer"
+          },
+          "thickness_mode": {
+            "default": "cumulative",
+            "enum": [
+              "cumulative",
+              "first_occurrence"
+            ],
+            "title": "Thickness Mode",
+            "type": "string"
+          },
+          "value_comparison": {
+            "anyOf": [
+              {
+                "enum": [
+                  "<",
+                  ">"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Continuous model: compare the model value with `value_threshold`.",
+            "title": "Value Comparison"
+          },
+          "value_threshold": {
+            "anyOf": [
+              {
+                "maximum": 1000000000000.0,
+                "minimum": -1000000000000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Threshold"
+          }
+        },
+        "required": [
+          "im"
+        ],
+        "title": "QueryMetric",
+        "type": "object"
+      },
       "QueryResult": {
         "description": "Summary of the probability P per sounding.",
         "properties": {
+          "histogram": {
+            "description": "20 equal bins of P over [0, 1].",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Histogram",
+            "type": "array"
+          },
           "max": {
             "title": "Max",
             "type": "number"
@@ -1188,7 +1498,8 @@
           "mean",
           "n_above_half",
           "min",
-          "max"
+          "max",
+          "histogram"
         ],
         "title": "QueryResult",
         "type": "object"
@@ -1212,6 +1523,574 @@
         ],
         "title": "QuerySpec",
         "type": "object"
+      },
+      "RecordProvenance": {
+        "description": "Versions and FILE BASE NAMES only (no folders).",
+        "properties": {
+          "app_version": {
+            "title": "App Version",
+            "type": "string"
+          },
+          "created": {
+            "description": "UTC.",
+            "format": "date-time",
+            "title": "Created",
+            "type": "string"
+          },
+          "data_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data File"
+          },
+          "library_git_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Git Sha"
+          },
+          "library_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library Version"
+          },
+          "n_post": {
+            "title": "N Post",
+            "type": "integer"
+          },
+          "n_soundings": {
+            "title": "N Soundings",
+            "type": "integer"
+          },
+          "post_file": {
+            "title": "Post File",
+            "type": "string"
+          },
+          "prior_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prior File"
+          }
+        },
+        "required": [
+          "app_version",
+          "library_version",
+          "library_git_sha",
+          "post_file",
+          "prior_file",
+          "data_file",
+          "n_soundings",
+          "n_post",
+          "created"
+        ],
+        "title": "RecordProvenance",
+        "type": "object"
+      },
+      "RecordRegion": {
+        "properties": {
+          "area_m2": {
+            "title": "Area M2",
+            "type": "number"
+          },
+          "kind": {
+            "enum": [
+              "coherent_area",
+              "lasso"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "max_area_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Area M2"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "n_polygon_vertices": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Polygon Vertices"
+          },
+          "p_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P Min"
+          },
+          "seed_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed Index"
+          }
+        },
+        "required": [
+          "kind",
+          "n",
+          "area_m2"
+        ],
+        "title": "RecordRegion",
+        "type": "object"
+      },
+      "RecordRequest": {
+        "additionalProperties": false,
+        "description": "Assemble the decision record from finished jobs (ids of the same POST).",
+        "properties": {
+          "notes": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Notes",
+            "type": "string"
+          },
+          "query_job": {
+            "description": "A job id.",
+            "pattern": "^[0-9a-f]{16}$",
+            "title": "Query Job",
+            "type": "string"
+          },
+          "region_job": {
+            "anyOf": [
+              {
+                "description": "A job id.",
+                "pattern": "^[0-9a-f]{16}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region Job"
+          },
+          "volume_job": {
+            "anyOf": [
+              {
+                "description": "A job id.",
+                "pattern": "^[0-9a-f]{16}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume Job"
+          }
+        },
+        "required": [
+          "query_job"
+        ],
+        "title": "RecordRequest",
+        "type": "object"
+      },
+      "RegionJobRequest": {
+        "additionalProperties": false,
+        "description": "Grow a coherent high-probability area on the probability of a FINISHED query job (`parent`).",
+        "properties": {
+          "kind": {
+            "const": "region",
+            "title": "Kind",
+            "type": "string"
+          },
+          "max_area_m2": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1000000000000000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Area M2"
+          },
+          "p_min": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "P Min",
+            "type": "number"
+          },
+          "parent": {
+            "description": "A job id.",
+            "pattern": "^[0-9a-f]{16}$",
+            "title": "Parent",
+            "type": "string"
+          },
+          "seed_index": {
+            "anyOf": [
+              {
+                "maximum": 2000000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Seed sounding (file index); default: the sounding of maximum P.",
+            "title": "Seed Index"
+          }
+        },
+        "required": [
+          "p_min",
+          "kind",
+          "parent"
+        ],
+        "title": "RegionJobRequest",
+        "type": "object"
+      },
+      "RegionParams": {
+        "additionalProperties": false,
+        "description": "`find_coherent_area` knobs: grow from a seed while the best neighbour has P >= p_min.",
+        "properties": {
+          "max_area_m2": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1000000000000000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Area M2"
+          },
+          "p_min": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "P Min",
+            "type": "number"
+          },
+          "seed_index": {
+            "anyOf": [
+              {
+                "maximum": 2000000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Seed sounding (file index); default: the sounding of maximum P.",
+            "title": "Seed Index"
+          }
+        },
+        "required": [
+          "p_min"
+        ],
+        "title": "RegionParams",
+        "type": "object"
+      },
+      "RegionPolygon": {
+        "description": "The outline of a region: absolute UTM coordinates, closed rings, exterior first, then the holes.",
+        "properties": {
+          "n_vertices": {
+            "title": "N Vertices",
+            "type": "integer"
+          },
+          "rings": {
+            "items": {
+              "items": {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "title": "Rings",
+            "type": "array"
+          },
+          "simplify_tolerance_m": {
+            "description": "Douglas-Peucker tolerance [m] used to stay within 5000 vertices (0: none).",
+            "title": "Simplify Tolerance M",
+            "type": "number"
+          }
+        },
+        "required": [
+          "rings",
+          "n_vertices",
+          "simplify_tolerance_m"
+        ],
+        "title": "RegionPolygon",
+        "type": "object"
+      },
+      "RegionResult": {
+        "description": "The grown region. The mask (`GET /api/jobs/{id}/region`) is in FILE sounding indices.",
+        "properties": {
+          "area_m2": {
+            "description": "Sum of the Voronoi cell areas of the region.",
+            "title": "Area M2",
+            "type": "number"
+          },
+          "max_area_m2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Area M2"
+          },
+          "n": {
+            "description": "Soundings in the region (the seed is always one).",
+            "title": "N",
+            "type": "integer"
+          },
+          "n_edge_dropped": {
+            "description": "Soundings the library's edge filter made unusable.",
+            "title": "N Edge Dropped",
+            "type": "integer"
+          },
+          "n_soundings": {
+            "title": "N Soundings",
+            "type": "integer"
+          },
+          "n_vertices": {
+            "description": "Vertices of the polygon (`GET /api/jobs/{id}/polygon`).",
+            "title": "N Vertices",
+            "type": "integer"
+          },
+          "p_min": {
+            "title": "P Min",
+            "type": "number"
+          },
+          "seed": {
+            "title": "Seed",
+            "type": "integer"
+          },
+          "simplify_tolerance_m": {
+            "description": "0: the library's polygon unchanged.",
+            "title": "Simplify Tolerance M",
+            "type": "number"
+          },
+          "x_center": {
+            "title": "X Center",
+            "type": "number"
+          },
+          "y_center": {
+            "title": "Y Center",
+            "type": "number"
+          }
+        },
+        "required": [
+          "n",
+          "area_m2",
+          "seed",
+          "x_center",
+          "y_center",
+          "p_min",
+          "max_area_m2",
+          "n_edge_dropped",
+          "n_vertices",
+          "simplify_tolerance_m",
+          "n_soundings"
+        ],
+        "title": "RegionResult",
+        "type": "object"
+      },
+      "VolumeJobRequest": {
+        "additionalProperties": false,
+        "description": "Percentiles of a metric (`query` with `metric`) summed over a region with the cell areas (`region_volumes`).",
+        "properties": {
+          "kind": {
+            "const": "volume",
+            "title": "Kind",
+            "type": "string"
+          },
+          "metric": {
+            "$ref": "#/components/schemas/QueryMetric"
+          },
+          "parent": {
+            "description": "A finished query or region job: it names the POST file.",
+            "pattern": "^[0-9a-f]{16}$",
+            "title": "Parent",
+            "type": "string"
+          },
+          "percentiles": {
+            "default": [
+              5.0,
+              50.0,
+              95.0
+            ],
+            "items": {
+              "maximum": 100.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 7,
+            "minItems": 1,
+            "title": "Percentiles",
+            "type": "array"
+          },
+          "region": {
+            "$ref": "#/components/schemas/VolumeRegion"
+          }
+        },
+        "required": [
+          "kind",
+          "parent",
+          "metric",
+          "region"
+        ],
+        "title": "VolumeJobRequest",
+        "type": "object"
+      },
+      "VolumeRegion": {
+        "additionalProperties": false,
+        "description": "The region a volume is summed over: a finished region job, or a set of file sounding indices (lasso).",
+        "properties": {
+          "from_region_job": {
+            "anyOf": [
+              {
+                "description": "A job id.",
+                "pattern": "^[0-9a-f]{16}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Region Job"
+          },
+          "indices": {
+            "anyOf": [
+              {
+                "items": {
+                  "maximum": 2000000000.0,
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "maxItems": 200000,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "File sounding indices (not map points); deduplicated and sorted.",
+            "title": "Indices"
+          }
+        },
+        "title": "VolumeRegion",
+        "type": "object"
+      },
+      "VolumeResult": {
+        "properties": {
+          "area_m2": {
+            "title": "Area M2",
+            "type": "number"
+          },
+          "mean_thickness_m": {
+            "description": "DERIVED: volume / area per percentile (None when the area is 0).",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Mean Thickness M",
+            "type": "array"
+          },
+          "n_in_region": {
+            "title": "N In Region",
+            "type": "integer"
+          },
+          "n_nan": {
+            "description": "NaN percentile values inside the region (counted as 0 by the sum).",
+            "title": "N Nan",
+            "type": "integer"
+          },
+          "percentiles": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Percentiles",
+            "type": "array"
+          },
+          "region_source": {
+            "enum": [
+              "region_job",
+              "indices"
+            ],
+            "title": "Region Source",
+            "type": "string"
+          },
+          "volumes_m3": {
+            "description": "`region_volumes`: sum of percentile x cell area.",
+            "items": {
+              "type": "number"
+            },
+            "title": "Volumes M3",
+            "type": "array"
+          }
+        },
+        "required": [
+          "percentiles",
+          "volumes_m3",
+          "n_in_region",
+          "area_m2",
+          "mean_thickness_m",
+          "n_nan",
+          "region_source"
+        ],
+        "title": "VolumeResult",
+        "type": "object"
       }
     }
   },
@@ -1221,6 +2100,98 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/decision/record": {
+      "post": {
+        "description": "The record of the finished query job `query_job` and, optionally, the finished region job `region_job`\nand volume job `volume_job` of the same posterior; `notes` (at most 2000 characters) are kept as written.",
+        "operationId": "decision_record_api_decision_record_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "A job is not finished, or not of the kind its role needs."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed request (constant body; the request is never echoed)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          }
+        },
+        "summary": "Decision Record",
+        "tags": [
+          "decision"
+        ]
+      }
+    },
     "/api/fs/dirs": {
       "get": {
         "description": "Sub-directories of `path` by name, sorted case-insensitively, at most 2000 (`truncated` beyond).\n\nSymlinks to directories are listed. Unreadable entries and names that are not valid UTF-8 are skipped.\n`path` is resolved (`..`, symlinks) and the real directory is returned. Only on a loopback bind.",
@@ -1339,13 +2310,32 @@
     },
     "/api/jobs": {
       "post": {
-        "description": "Start the probability query `query` on the POST file `path` (project-relative) in a worker process.\n\nAt most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted). Nothing is\nwritten into the project. Poll `GET /api/jobs/{id}`.",
+        "description": "Start a job in a worker process.\n\n- `kind: query`: the probability query `query` on the POST file `path` (project-relative).\n- `kind: region`: `find_coherent_area` on the probability of the finished query job `parent`, from `seed_index`\n  (default: the sounding of maximum P) while the best neighbour has P >= `p_min`; the seed is always in the\n  region, so it has at least one sounding. A seed the library's edge filter dropped fails the job with `seed is\n  not usable`. Needs no PRIOR.\n- `kind: volume`: the percentiles of the `metric` per sounding (the library's percentile `query`) summed over\n  the region (`from_region_job` of a finished region job, or `indices`, file sounding indices of a lasso; the\n  cell areas come from the library's Voronoi scaffold) with `region_volumes`. `parent` is a finished query or\n  region job on the same POST file.\n\nAt most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted). Nothing is\nwritten into the project. Poll `GET /api/jobs/{id}`.",
         "operationId": "start_job_api_jobs_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/JobRequest"
+                "discriminator": {
+                  "mapping": {
+                    "query": "#/components/schemas/QueryJobRequest",
+                    "region": "#/components/schemas/RegionJobRequest",
+                    "volume": "#/components/schemas/VolumeJobRequest"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/QueryJobRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RegionJobRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/VolumeJobRequest"
+                  }
+                ],
+                "title": "Body"
               }
             }
           },
@@ -1400,7 +2390,7 @@
                 }
               }
             },
-            "description": "The file is not a posterior with the needed arrays and a PRIOR found as written inside the project (or it could not be read), the model is not in the PRIOR, or the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`)."
+            "description": "The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran."
           },
           "415": {
             "content": {
@@ -1461,13 +2451,32 @@
     },
     "/api/jobs/estimate": {
       "post": {
-        "description": "The cost of a probability query: soundings, realizations, bytes the library loads, a seconds range.\n\nFrom array shapes only (nothing is computed). The seconds come from a calibration on the library's examples\n(see `adapter/query_job.py`): a range, not a promise. The same checks as starting the job.",
+        "description": "The cost of a job: soundings, realizations, bytes the library loads, a seconds range.\n\nFrom array shapes only (nothing is computed). The seconds come from a calibration on the library's examples\n(see `adapter/query_job.py`): a range, not a promise. The same checks as starting the job. A `region` job\nneeds no PRIOR (its bytes are 0): its cost is the Voronoi scaffold of the library's `find_coherent_area`.",
         "operationId": "estimate_job_api_jobs_estimate_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/EstimateRequest"
+                "discriminator": {
+                  "mapping": {
+                    "query": "#/components/schemas/QueryJobRequest",
+                    "region": "#/components/schemas/RegionJobRequest",
+                    "volume": "#/components/schemas/VolumeJobRequest"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/QueryJobRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RegionJobRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/VolumeJobRequest"
+                  }
+                ],
+                "title": "Body"
               }
             }
           },
@@ -1522,7 +2531,7 @@
                 }
               }
             },
-            "description": "The file is not a posterior with the needed arrays and a PRIOR found as written inside the project (or it could not be read), the model is not in the PRIOR, or the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`)."
+            "description": "The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran."
           },
           "415": {
             "content": {
@@ -1647,7 +2656,7 @@
         ]
       },
       "get": {
-        "description": "State, progress `{done, total, fraction}`, error (constant text) and, when done, the summary of P.",
+        "description": "State, progress `{done, total, fraction}`, error (constant text) and, when done, the result of the kind.",
         "operationId": "job_status_api_jobs__job_id__get",
         "parameters": [
           {
@@ -1787,7 +2796,7 @@
                 }
               }
             },
-            "description": "The job has no result, or the posterior changed since it started."
+            "description": "The job has no result of this kind, or the posterior changed since it started."
           },
           "422": {
             "content": {
@@ -1821,6 +2830,217 @@
           }
         },
         "summary": "Job Map",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/api/jobs/{job_id}/polygon": {
+      "get": {
+        "description": "The outline of a finished region job: closed rings of absolute UTM coordinates, the exterior first, then\nthe holes. At most 5000 vertices in all: the library's polygon is simplified (Douglas-Peucker, topology\npreserved) with the tolerance `simplify_tolerance_m` [m] when it has more (0: unchanged).",
+        "operationId": "job_polygon_api_jobs__job_id__polygon_get",
+        "parameters": [
+          {
+            "description": "The job id.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "description": "The job id.",
+              "pattern": "^[0-9a-f]{16}$",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegionPolygon"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The job is not a finished region job."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed job id."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          }
+        },
+        "summary": "Job Polygon",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/api/jobs/{job_id}/region": {
+      "get": {
+        "description": "The mask of a finished region job: raw uint8, one byte per sounding of the file.\n\n`X-Array-Meta`: dtype `uint8`, `shape` `[N]`, `stride` 1, `n_total` N, `n_true` (soundings in the region),\n`index_space` `file`. A map decimated by a `stride` shows sounding `i * stride` at point `i`: look the mask up\nwith the file index.",
+        "operationId": "job_region_api_jobs__job_id__region_get",
+        "parameters": [
+          {
+            "description": "The job id.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "description": "The job id.",
+              "pattern": "^[0-9a-f]{16}$",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Uint8 `[N]`: 1 where the sounding is in the region. Index i is sounding i of the FILE (never decimated, unlike the map above 200,000 soundings): `stride` is 1.",
+            "headers": {
+              "X-Array-Meta": {
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding). Never a path.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The job has no result of this kind, or the posterior changed since it started."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed job id."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The INTEGRATE library cannot be imported."
+          }
+        },
+        "summary": "Job Region",
         "tags": [
           "jobs"
         ]

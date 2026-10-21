@@ -1,12 +1,14 @@
 """Shared fixtures for backend tests."""
 
 import importlib
+import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from integrate_ui.adapter import query_job
 from integrate_ui.adapter.library import library_info
 from integrate_ui.api.app import create_app
 
@@ -65,3 +67,20 @@ def make_client() -> Callable[..., TestClient]:
         return TestClient(app, base_url=base_url)
 
     return make
+
+
+FAKE_HEAD = "import json, os, signal, subprocess, sys, time\nimport numpy as np\nfrom pathlib import Path\nd = Path(sys.argv[1])\n"
+
+
+@pytest.fixture
+def fake(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
+    """Substitute the worker command line by a script (the module name `query_worker` is the real one)."""
+
+    def use(body: str) -> None:
+        monkeypatch.setattr(
+            query_job,
+            "worker_argv",
+            lambda private: [sys.executable, "-c", FAKE_HEAD + body, str(private)],
+        )
+
+    return use

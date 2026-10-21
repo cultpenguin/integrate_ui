@@ -14,8 +14,10 @@ a range, not a promise.
 """
 
 import os
+import re
 import sys
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -33,7 +35,7 @@ from integrate_ui.adapter.post_arrays import (
     _run,
     _vector,
 )
-from integrate_ui.jobs.models import QuerySpec
+from integrate_ui.jobs.models import MaskMeta, QueryMetric, QuerySpec
 
 DEFAULT_MAX_BYTES = 4 * 1024**3
 DEFAULT_TIMEOUT_SECONDS = 900.0
@@ -46,13 +48,16 @@ SECONDS_MARGIN = (
 # file cache, on the library examples `gallery/30_data/POST_type0.h5` (11693 soundings, 1000 realizations, 91 layers,
 # float32 PRIOR) and the 300-sounding discrete fixture: a worker for 300 soundings takes 1.7 s (start + library
 # import), 1 cumulative constraint on POST_type0 2.7 s (3 constraints 4.4 s, no depth window limit 1.9 s of loop),
-# first_occurrence 40 s. The loop alone: 0.09 ms per sounding for one constraint in a 0-30 m window.
+# first_occurrence 40 s. The loop alone: 0.09 ms per sounding for one constraint in a 0-30 m window. A percentile
+# metric adds 0.03 ms per sounding; `find_coherent_area` takes 0.55 s for 11693 soundings and 8.5 s for 155820 (SAMSOE).
 COST = {
     "fixed": 1.7,
     "read_bytes_per_second": 3e8,
     "per_sounding": 1.5e-5,
     "per_cell": 1.4e-9,
     "per_first_occurrence": 3.2e-6,
+    "per_percentile": 3.0e-5,  # `np.percentile` per sounding on top of the metric (query with `metric`)
+    "per_region_sounding": 5.7e-5,  # Voronoi + concave hull + edge filter of `find_coherent_area`
 }
 
 
@@ -62,7 +67,8 @@ class QueryTooLarge(NotPosterior):
 
 @dataclass(frozen=True)
 class QueryPlan:
-    post_name: str  # file name: the worker's working directory is the POST file's folder
+    """What a job needs and costs, known before it starts (shapes only)."""
+
     n_soundings: int
     n_post: int
     n_layers: int
@@ -71,6 +77,9 @@ class QueryPlan:
     seconds_min: float
     seconds_max: float
     max_bytes: int
+    prior_link: str | None = None  # `f5_prior` as written: the name the worker lays a symlink at
+    prior_target: Path | None = None  # the real PRIOR file (a regular file inside the project)
+    data_name: str | None = None  # base name of `f5_data`, for the record only
 
 
 def max_query_bytes() -> int:
@@ -88,26 +97,49 @@ def query_timeout() -> float:
         return DEFAULT_TIMEOUT_SECONDS
 
 
+def _range(model: float) -> tuple[float, float]:
+    return model * SECONDS_MARGIN[0], model * SECONDS_MARGIN[1]
+
+
+def _loop_seconds(
+    n: int, n_post: int, n_layers: int, nbytes: int, constraints: int, first: int
+) -> float:
+    return (
+        COST["fixed"]
+        + nbytes / COST["read_bytes_per_second"]
+        + n * constraints * (COST["per_sounding"] + n_post * n_layers * COST["per_cell"])
+        + n * first * n_post * COST["per_first_occurrence"]
+    )
+
+
+def region_seconds(n: int) -> float:
+    """The Voronoi scaffold of `find_coherent_area` (the cost of a region job or of a lasso volume's cell areas)."""
+    return n * COST["per_region_sounding"]
+
+
 def estimate_seconds(
     n: int, n_post: int, n_layers: int, spec: QuerySpec, nbytes: int
 ) -> tuple[float, float]:
     """The seconds range of a query from its sizes (see the module docstring)."""
     first = sum(c.thickness_mode == "first_occurrence" for c in spec.constraints)
-    model = (
-        COST["fixed"]
-        + nbytes / COST["read_bytes_per_second"]
-        + n * len(spec.constraints) * (COST["per_sounding"] + n_post * n_layers * COST["per_cell"])
-        + n * first * n_post * COST["per_first_occurrence"]
-    )
-    return model * SECONDS_MARGIN[0], model * SECONDS_MARGIN[1]
+    return _range(_loop_seconds(n, n_post, n_layers, nbytes, len(spec.constraints), first))
 
 
-def plan_query(post: Path, find_prior: FindPrior, spec: QuerySpec) -> QueryPlan:
-    """Check that `spec` can run on the POST file `post` and estimate its cost, from shapes only.
+def _base_name(text: str | None) -> str | None:
+    return re.split(r"[\\/]", text)[-1] if text else None
 
-    The library opens `f5_prior` exactly as written, relative to the POST file's folder, so the PRIOR must be found
-    under that very name (a regular, non-symlink file inside the project: `find_prior`), not by `find_prior`'s
-    `.h5` fallback. `NotPosterior` when anything needed is missing, `QueryTooLarge` above the byte limit.
+
+def _plan(
+    post: Path,
+    find_prior: FindPrior,
+    models: set[int],
+    seconds: Callable[[int, int, int, int], tuple[float, float]],
+) -> QueryPlan:
+    """The checks and the plan of any job that runs a library `query` on `post` over the PRIOR models `models`.
+
+    The PRIOR named by `f5_prior` is found with `find_prior` (explore's resolver: next to the POST file, as written
+    or with `.h5`; a regular, non-symlink file inside the project). `NotPosterior` when anything needed is missing,
+    `QueryTooLarge` above the byte limit.
     """
 
     def work(h5py: Any, _np: Any) -> QueryPlan:
@@ -115,8 +147,9 @@ def plan_query(post: Path, find_prior: FindPrior, spec: QuerySpec) -> QueryPlan:
         if not info.geometry or info.f5_prior is None:
             raise NotPosterior("no geometry or no PRIOR")
         prior = find_prior(info.f5_prior)
-        if prior is None or prior.name != PurePosixPath(info.f5_prior).name:
-            raise NotPosterior("the PRIOR is not found as written")
+        link = PurePosixPath(info.f5_prior)
+        if prior is None or link.is_absolute() or ".." in link.parts:
+            raise NotPosterior("the PRIOR is not found")
         _check_signature(prior)
         if _has_external_link(h5py, prior):
             raise NotPosterior("external link")
@@ -127,7 +160,7 @@ def plan_query(post: Path, find_prior: FindPrior, spec: QuerySpec) -> QueryPlan:
             n_post, post_bytes = int(ds.shape[1]), int(ds.size * ds.dtype.itemsize)
         prior_bytes, n_layers = 0, 1
         with h5py.File(str(prior), "r") as f:
-            for im in sorted(spec.needed_models()):
+            for im in sorted(models):
                 model = f.get(f"M{im}")
                 if (
                     not isinstance(model, h5py.Dataset)
@@ -140,12 +173,60 @@ def plan_query(post: Path, find_prior: FindPrior, spec: QuerySpec) -> QueryPlan:
         limit = max_query_bytes()
         if prior_bytes + post_bytes > limit:
             raise QueryTooLarge("prior model too large")
-        low, high = estimate_seconds(info.n, n_post, n_layers, spec, prior_bytes + post_bytes)
+        low, high = seconds(info.n, n_post, n_layers, prior_bytes + post_bytes)
         return QueryPlan(
-            post.name, info.n, n_post, n_layers, prior_bytes, post_bytes, low, high, limit
+            info.n,
+            n_post,
+            n_layers,
+            prior_bytes,
+            post_bytes,
+            low,
+            high,
+            limit,
+            prior_link=info.f5_prior,
+            prior_target=prior,
+            data_name=_base_name(info.f5_data),
         )
 
     return _run(post, work)
+
+
+def plan_query(post: Path, find_prior: FindPrior, spec: QuerySpec) -> QueryPlan:
+    """Check that the probability query `spec` can run on `post` and estimate its cost."""
+    return _plan(
+        post,
+        find_prior,
+        spec.needed_models(),
+        lambda n, n_post, layers, nbytes: estimate_seconds(n, n_post, layers, spec, nbytes),
+    )
+
+
+def plan_volume(
+    post: Path, find_prior: FindPrior, metric: QueryMetric, scaffold: bool
+) -> QueryPlan:
+    """Check that the percentile `metric` can run on `post` and estimate it (`scaffold`: plus the Voronoi cells)."""
+    first = int(metric.thickness_mode == "first_occurrence")
+
+    def seconds(n: int, n_post: int, layers: int, nbytes: int) -> tuple[float, float]:
+        model = _loop_seconds(n, n_post, layers, nbytes, 1, first) + n * COST["per_percentile"]
+        return _range(model + (region_seconds(n) if scaffold else 0.0))
+
+    return _plan(post, find_prior, metric.needed_models(), seconds)
+
+
+def plan_region(base: QueryPlan) -> QueryPlan:
+    """The plan of a region job on the posterior of `base`: no PRIOR, only the coordinates and the Voronoi scaffold."""
+    low, high = _range(COST["fixed"] + region_seconds(base.n_soundings))
+    return replace(
+        base,
+        n_layers=0,
+        prior_bytes=0,
+        post_bytes=0,
+        seconds_min=low,
+        seconds_max=high,
+        prior_link=None,
+        prior_target=None,
+    )
 
 
 def worker_argv(private: Path) -> list[str]:
@@ -192,3 +273,12 @@ def probability_map(post: Path, p_file: Path, label: str) -> ArrayResult:
         return ArrayResult(body.tobytes(), meta)
 
     return _run(post, work)
+
+
+def region_mask(mask_file: Path, n_true: int, label: str) -> ArrayResult:
+    """The uint8 mask of a finished region job, one byte per sounding of the FILE (never decimated)."""
+    import numpy as np
+
+    mask = np.load(mask_file, allow_pickle=False).astype(np.uint8)
+    meta = MaskMeta(shape=[int(mask.size)], n_total=int(mask.size), n_true=n_true, label=label)
+    return ArrayResult(mask.tobytes(), meta)  # type: ignore[arg-type]

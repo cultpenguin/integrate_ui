@@ -31,17 +31,42 @@ from pathlib import Path
 
 from integrate_ui.adapter import query_job
 from integrate_ui.adapter.library import sanitize_error_text
+from integrate_ui.adapter.library_calls import (
+    metric_call,
+    query_call,
+    region_call,
+    scaffold_call,
+    volumes_call,
+)
+from integrate_ui.adapter.post_arrays import NotPosterior
 from integrate_ui.adapter.query_job import QueryPlan
-from integrate_ui.adapter.query_worker import EXIT_MEMORY, META, PROGRESS, RESULT, SPEC, call_text
-from integrate_ui.jobs.errors import NoJobResult, NoSuchJob, TooManyJobs
+from integrate_ui.adapter.query_worker import (
+    CELL_AREA,
+    EXIT_MEMORY,
+    EXIT_SEED,
+    MASK,
+    META,
+    PARENT_P,
+    PROGRESS,
+    RESULT,
+    SPEC,
+    WORK,
+)
+from integrate_ui.jobs.errors import InvalidJobRequest, NoJobResult, NoSuchJob, TooManyJobs
 from integrate_ui.jobs.models import (
     ERROR_TEXT,
     JobErrorCode,
+    JobKind,
     JobProgress,
     JobState,
     JobStatus,
+    QueryJobRequest,
     QueryResult,
-    QuerySpec,
+    RegionJobRequest,
+    RegionPolygon,
+    RegionResult,
+    VolumeJobRequest,
+    VolumeResult,
 )
 
 logger = logging.getLogger("integrate_ui.jobs")
@@ -51,43 +76,105 @@ MAX_RUNNING = 2
 POLL_SECONDS = 0.1
 FINISHED: tuple[JobState, ...] = ("done", "failed", "cancelled")
 _SIGKILL = getattr(signal, "SIGKILL", 9)
+Request = QueryJobRequest | RegionJobRequest | VolumeJobRequest
 
 
 @dataclass
 class Job:
     id: str
-    spec: QuerySpec
+    request: Request
     post: Path  # real path of the POST file inside the project
+    relative: str  # the project-relative path it was asked with
     plan: QueryPlan
-    stat: tuple[int, int]  # POST size and mtime_ns at the start: a map of a changed file is refused
+    stat: tuple[
+        int, int
+    ]  # POST size and mtime_ns at the start: a result of a changed file is refused
     private: Path
+    parent: str | None = None
     state: JobState = "queued"
     error_code: JobErrorCode | None = None
     done: int = 0
     started: datetime | None = None
     finished: datetime | None = None
     result: QueryResult | None = None
+    region_result: RegionResult | None = None
+    polygon: RegionPolygon | None = None
+    volume_result: VolumeResult | None = None
     cancel_requested: bool = False
+    scaffold_from_job: bool = (
+        False  # a volume job over a lasso gets the cell areas from a region job
+    )
     process: subprocess.Popen[bytes] | None = field(default=None, repr=False)
 
+    @property
+    def kind(self) -> JobKind:
+        return self.request.kind
+
+    def calls(self) -> list[str]:
+        """The exact library calls of the job (one source with the worker: `adapter/library_calls.py`)."""
+        request = self.request
+        if isinstance(request, QueryJobRequest):
+            return [query_call(request.query).text()]
+        if isinstance(request, RegionJobRequest):
+            return [region_call(request).text()]
+        lasso = request.region.indices is not None
+        calls = [metric_call(request.metric, request.percentiles)]
+        if lasso and not self.scaffold_from_job:
+            calls.append(scaffold_call())
+        return [c.text() for c in [*calls, volumes_call()]]
+
     def status(self) -> JobStatus:
-        total = self.plan.n_soundings
+        request = self.request
+        indeterminate = isinstance(request, RegionJobRequest)
+        total = 1 if indeterminate else self.plan.n_soundings
         done = total if self.state == "done" else min(self.done, total)
+        fields: dict[str, object] = {}
+        if isinstance(request, QueryJobRequest):
+            fields = {"question": request.query, "question_text": request.query.describe()}
+        elif isinstance(request, RegionJobRequest):
+            fields = {"region_params": request, "question_text": "coherent area"}
+        else:
+            fields = {
+                "metric": request.metric,
+                "percentiles": request.percentiles,
+                "region_job": request.region.from_region_job,
+                "n_region_indices": None
+                if request.region.indices is None
+                else len(request.region.indices),
+                "question_text": f"volume of {request.metric.describe()}",
+            }
         return JobStatus(
             id=self.id,
-            kind="query",
+            kind=self.kind,
             state=self.state,
             error_code=self.error_code,
             error=ERROR_TEXT[self.error_code] if self.error_code else None,
-            progress=JobProgress(done=done, total=total, fraction=done / total if total else 1.0),
+            progress=JobProgress(
+                done=done,
+                total=total,
+                fraction=done / total if total else 1.0,
+                indeterminate=indeterminate,
+            ),
             started=self.started,
             finished=self.finished,
-            question=self.spec,
-            question_text=self.spec.describe(),
-            library_call=call_text(self.spec),
-            n_soundings=total,
+            parent=self.parent,
+            library_calls=self.calls(),
+            n_soundings=self.plan.n_soundings,
             result=self.result,
+            region_result=self.region_result,
+            volume_result=self.volume_result,
+            **fields,
         )
+
+
+@dataclass(frozen=True)
+class VolumeInputs:
+    """A validated volume request: the parent job and the files of other jobs the worker needs copied."""
+
+    parent: Job
+    copies: tuple[tuple[Path, str], ...]
+    needs_scaffold: bool
+    scaffold_from_job: bool
 
 
 def _kill(process: subprocess.Popen[bytes]) -> None:
@@ -130,26 +217,91 @@ class JobRegistry:
 
     # -- the routes' operations ---------------------------------------------------------------------
 
-    def submit(self, post: Path, plan: QueryPlan, spec: QuerySpec) -> JobStatus:
-        """Queue a query job (it starts at once when fewer than `max_running` jobs run)."""
-        stat = post.stat()
+    def submit_query(
+        self, post: Path, relative: str, plan: QueryPlan, request: QueryJobRequest
+    ) -> JobStatus:
+        """Queue a probability query job (it starts at once when fewer than `max_running` jobs run)."""
         with self._lock:
-            self._make_room()
-            private = Path(tempfile.mkdtemp(prefix="integrate-ui-job-"))
-            try:
-                (private / "mpl").mkdir()
-                (private / SPEC).write_text(
-                    json.dumps({"post": plan.post_name, "query": spec.model_dump(mode="json")})
-                )
-            except OSError:
-                shutil.rmtree(private, ignore_errors=True)
-                raise
-            job = Job(
-                secrets.token_hex(8), spec, post, plan, (stat.st_size, stat.st_mtime_ns), private
+            return self._submit(request, post, relative, plan, None, {})
+
+    def plan_region(self, request: RegionJobRequest) -> tuple[Job, QueryPlan]:
+        """Validate a region request against its parent (a finished query job) and plan it."""
+        with self._lock:
+            parent = self._finished(request.parent, "query")
+            if request.seed_index is not None and request.seed_index >= parent.plan.n_soundings:
+                raise InvalidJobRequest("seed outside the posterior")
+            self.ensure_unchanged(parent)
+            return parent, query_job.plan_region(parent.plan)
+
+    def submit_region(self, request: RegionJobRequest) -> JobStatus:
+        """Queue a coherent-area job on the probability of the finished query job `request.parent`."""
+        with self._lock:
+            parent, plan = self.plan_region(request)
+            return self._submit(
+                request,
+                parent.post,
+                parent.relative,
+                plan,
+                parent,
+                {PARENT_P: parent.private / RESULT},
             )
-            self._jobs[job.id] = job
-            self._pump()
-            return job.status()
+
+    def prepare_volume(self, request: VolumeJobRequest) -> VolumeInputs:
+        """Validate a volume request against its jobs (`NoSuchJob`, `NoJobResult`, `InvalidJobRequest`)."""
+        with self._lock:
+            parent = self._finished(request.parent, "query", "region")
+            self.ensure_unchanged(parent)
+            n = parent.plan.n_soundings
+            copies: list[tuple[Path, str]] = []
+            source: Job | None = None
+            if request.region.from_region_job is not None:
+                source = self._finished(request.region.from_region_job, "region")
+                if source.post != parent.post:
+                    raise InvalidJobRequest("another posterior")
+                copies.append((source.private / MASK, MASK))
+            else:
+                assert request.region.indices is not None
+                if max(request.region.indices) >= n:
+                    raise InvalidJobRequest("index outside the posterior")
+                if parent.kind == "region":
+                    source = parent
+            if source is not None:
+                copies.append((source.private / CELL_AREA, CELL_AREA))
+            return VolumeInputs(
+                parent,
+                tuple(copies),
+                source is None,
+                source is not None and request.region.indices is not None,
+            )
+
+    def submit_volume(
+        self, inputs: VolumeInputs, request: VolumeJobRequest, plan: QueryPlan
+    ) -> JobStatus:
+        """Queue a volume job (indices are deduplicated and sorted first)."""
+        if request.region.indices is not None:
+            request = request.model_copy(
+                update={
+                    "region": request.region.model_copy(
+                        update={"indices": sorted(set(request.region.indices))}
+                    )
+                }
+            )
+        with self._lock:
+            parent = inputs.parent
+            return self._submit(
+                request,
+                parent.post,
+                parent.relative,
+                plan,
+                parent,
+                {name: path for path, name in inputs.copies},
+                scaffold_from_job=inputs.scaffold_from_job,
+            )
+
+    def job(self, job_id: str) -> Job:
+        """The job (`NoSuchJob`); it counts as used for the eviction order."""
+        with self._lock:
+            return self._get(job_id)
 
     def status(self, job_id: str) -> JobStatus:
         with self._lock:
@@ -173,13 +325,11 @@ class JobRegistry:
             self._pump()
             return job.status()
 
-    def result(self, job_id: str) -> tuple[Job, Path]:
-        """The finished job and its `P.npy`; `NoJobResult` unless it is `done`."""
+    def result(self, job_id: str, kind: JobKind = "query", name: str = RESULT) -> tuple[Job, Path]:
+        """The `done` job of `kind` and its result file `name`; `NoJobResult` otherwise."""
         with self._lock:
-            job = self._get(job_id)
-            if job.state != "done":
-                raise NoJobResult("the job has no result")
-            return job, job.private / RESULT
+            job = self._finished(job_id, kind)
+            return job, job.private / name
 
     def clear(self) -> None:
         """Kill all workers and forget all jobs (the project was closed or replaced)."""
@@ -196,6 +346,64 @@ class JobRegistry:
             raise NoSuchJob("no such job")
         self._jobs.move_to_end(job_id)
         return job
+
+    def _finished(self, job_id: str, *kinds: JobKind) -> Job:
+        job = self._get(job_id)
+        if job.state != "done" or job.kind not in kinds:
+            raise NoJobResult("the job has no result")
+        return job
+
+    @staticmethod
+    def ensure_unchanged(job: Job) -> None:
+        info = job.post.stat()
+        if (info.st_size, info.st_mtime_ns) != job.stat:  # not the posterior that was queried
+            raise NotPosterior("the posterior changed")
+
+    def _submit(
+        self,
+        request: Request,
+        post: Path,
+        relative: str,
+        plan: QueryPlan,
+        parent: Job | None,
+        copies: dict[str, Path],
+        scaffold_from_job: bool = False,
+    ) -> JobStatus:
+        info = post.stat()
+        self._make_room()
+        private = Path(tempfile.mkdtemp(prefix="integrate-ui-job-"))
+        try:
+            (private / "mpl").mkdir()
+            (private / WORK).mkdir()
+            links = (
+                [[plan.prior_link, str(plan.prior_target)]]
+                if plan.prior_link and plan.prior_target and request.kind != "region"
+                else []
+            )
+            (private / SPEC).write_text(
+                json.dumps(
+                    {"request": request.model_dump(mode="json"), "post": str(post), "links": links}
+                )
+            )
+            for name, source in copies.items():
+                shutil.copyfile(source, private / name)
+        except OSError:
+            shutil.rmtree(private, ignore_errors=True)
+            raise
+        job = Job(
+            secrets.token_hex(8),
+            request,
+            post,
+            relative,
+            plan,
+            (info.st_size, info.st_mtime_ns),
+            private,
+            parent=parent.id if parent else None,
+            scaffold_from_job=scaffold_from_job,
+        )
+        self._jobs[job.id] = job
+        self._pump()
+        return job.status()
 
     def _make_room(self) -> None:
         while len(self._jobs) >= self._max_jobs:
@@ -242,7 +450,7 @@ class JobRegistry:
                     stdout=sink,
                     stderr=sink,
                     env=query_job.worker_environment(job.private / "mpl"),
-                    cwd=job.post.parent,
+                    cwd=job.private / WORK,
                     start_new_session=hasattr(os, "killpg"),
                 )
                 with self._lock:
@@ -285,24 +493,47 @@ class JobRegistry:
             return "timed_out"
         if returncode == 0:
             try:
-                meta = json.loads((job.private / META).read_text())
-                job.result = QueryResult(
-                    n=int(meta["n"]),
-                    mean=float(meta["mean"]),
-                    n_above_half=int(meta["n_above_half"]),
-                    min=float(meta["min"]),
-                    max=float(meta["max"]),
-                )
-                if job.result.n != job.plan.n_soundings or not (job.private / RESULT).is_file():
-                    raise ValueError("result does not match the posterior")
+                self._read_result(job)
             except (OSError, ValueError, KeyError, TypeError):
-                job.result = None
+                job.result = job.region_result = job.volume_result = job.polygon = None
                 self._finish(job, "failed", "library_error")
                 return "library_error"
             self._finish(job, "done")
             return None
         code: JobErrorCode = (
-            "out_of_memory" if returncode in (EXIT_MEMORY, -_SIGKILL) else "library_error"
+            "out_of_memory"
+            if returncode in (EXIT_MEMORY, -_SIGKILL)
+            else "seed_not_usable"
+            if returncode == EXIT_SEED
+            else "library_error"
         )
         self._finish(job, "failed", code)
         return code
+
+    @staticmethod
+    def _read_result(job: Job) -> None:
+        """Parse `meta.json` of a finished worker into the typed result of the job's kind (ValueError if odd)."""
+        meta = json.loads((job.private / META).read_text())
+        n = job.plan.n_soundings
+        if job.kind == "query":
+            job.result = QueryResult(
+                n=int(meta["n"]),
+                mean=float(meta["mean"]),
+                n_above_half=int(meta["n_above_half"]),
+                min=float(meta["min"]),
+                max=float(meta["max"]),
+                histogram=[int(c) for c in meta["histogram"]],
+            )
+            if job.result.n != n or not (job.private / RESULT).is_file():
+                raise ValueError("result does not match the posterior")
+        elif job.kind == "region":
+            job.region_result = RegionResult(**{k: meta[k] for k in RegionResult.model_fields})
+            job.polygon = RegionPolygon(
+                rings=meta["rings"],
+                n_vertices=meta["n_vertices"],
+                simplify_tolerance_m=meta["simplify_tolerance_m"],
+            )
+            if job.region_result.n_soundings != n or not (job.private / MASK).is_file():
+                raise ValueError("result does not match the posterior")
+        else:
+            job.volume_result = VolumeResult(**{k: meta[k] for k in VolumeResult.model_fields})
