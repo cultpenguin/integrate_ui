@@ -1,0 +1,357 @@
+// Typed access to the three explore routes (ADR-0007, R69). The two array routes return raw
+// little-endian float32 bytes plus an `X-Array-Meta` header; openapi-fetch cannot stream binary, so
+// the URLs are built here from the generated query types and the header is validated at run time:
+// nothing from the server is trusted (dtype, shape, byte length, LUT and clim are all checked) and a
+// body is never read past the size the header announces (no unbounded memory).
+import { api } from "../api/client";
+import type { components, paths } from "../api/generated/schema";
+
+export type ExploreSummary = components["schemas"]["ExploreSummary"];
+
+type Query<P extends keyof paths> = NonNullable<
+  paths[P] extends { get: { parameters: { query?: infer Q } } } ? Q : never
+>;
+export type MapQuery = Query<"/api/project/explore/map">;
+export type SectionQuery = Query<"/api/project/explore/section">;
+
+/** A map is coloured by a per-sounding scalar, or by a statistic of a model at a depth layer (0-based). */
+export type MapSelector =
+  | { readonly scalar: string }
+  | { readonly model: number; readonly stat: string; readonly layer: number };
+
+export const MAP_URL = "/api/project/explore/map";
+export const SECTION_URL = "/api/project/explore/section";
+export const SUMMARY_URL = "/api/project/explore/summary";
+
+export const MAX_MAP_POINTS = 2_000_000;
+export const MAX_SECTION_SOUNDINGS = 20_000;
+export const MAX_SECTION_LAYERS = 1_000;
+/** Hard ceiling for any body: far above the contract's largest (about 80 MB), well below "unbounded". */
+export const MAX_BODY_BYTES = 128 * 1024 * 1024;
+const MAX_META_CHARS = 64 * 1024;
+const MAX_LABEL_CHARS = 500;
+
+export type ArrayErrorKind = "status" | "meta" | "body" | "network" | "aborted";
+
+/** Constant messages only: nothing from the server is echoed. `status` is the HTTP status when there was one. */
+export class ArrayError extends Error {
+  readonly kind: ArrayErrorKind;
+  readonly status: number | null;
+  constructor(kind: ArrayErrorKind, status: number | null = null) {
+    super(
+      kind === "status"
+        ? `request failed (HTTP ${status})`
+        : kind === "meta"
+          ? "invalid array header"
+          : kind === "body"
+            ? "invalid array body"
+            : kind === "aborted"
+              ? "request cancelled"
+              : "backend unavailable",
+    );
+    this.name = "ArrayError";
+    this.kind = kind;
+    this.status = status;
+  }
+}
+
+export function isAbort(e: unknown): boolean {
+  return (e instanceof ArrayError && e.kind === "aborted") || (e instanceof DOMException && e.name === "AbortError");
+}
+
+// ---- URL builders (query names are checked against the generated types) --------------------------
+
+function search(query: Record<string, string | number>): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(query)) p.set(k, String(v));
+  return p.toString();
+}
+
+export function mapUrl(path: string, sel: MapSelector): string {
+  const query: MapQuery =
+    "scalar" in sel ? { path, scalar: sel.scalar } : { path, model: sel.model, stat: sel.stat, layer: sel.layer };
+  return `${MAP_URL}?${search(query as Record<string, string | number>)}`;
+}
+
+export function sectionUrl(path: string, line: number, model: number, stat: string): string {
+  const query: SectionQuery = { path, line, model, stat };
+  return `${SECTION_URL}?${search(query)}`;
+}
+
+// ---- X-Array-Meta validation ----------------------------------------------------------------------
+
+export interface ColourMeta {
+  readonly clim: readonly [number, number];
+  readonly log: boolean;
+  readonly cmap: string;
+  readonly lut: readonly string[];
+  readonly label: string;
+  readonly colourSource: string;
+}
+
+export interface MapMeta extends ColourMeta {
+  readonly shape: readonly [4, number];
+  /** Point i of the body is sounding `i * stride` of the file. */
+  readonly stride: number;
+  readonly nTotal: number;
+}
+
+export interface SectionMeta extends ColourMeta {
+  readonly shape: readonly [number, number];
+  readonly line: number;
+  readonly nLayers: number;
+  readonly z: readonly number[] | null;
+  readonly zSource: "prior" | "none";
+}
+
+type Json = Record<string, unknown>;
+
+function fail(): never {
+  throw new ArrayError("meta");
+}
+
+const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
+const isInt = (v: unknown, min: number, max: number): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= min && v <= max;
+
+function parseJson(header: string | null): Json {
+  if (header === null || header.length === 0 || header.length > MAX_META_CHARS) fail();
+  let raw: unknown;
+  try {
+    raw = JSON.parse(header);
+  } catch {
+    fail();
+  }
+  if (!isObject(raw)) fail();
+  return raw;
+}
+
+function parseCommon(m: Json, shape: readonly number[]): ColourMeta {
+  if (m.dtype !== "float32" || m.endianness !== "little" || m.order !== "C") fail();
+  if (m.byteAlignment !== undefined && m.byteAlignment !== 4) fail();
+  const dims = m.shape;
+  if (!Array.isArray(dims) || dims.length !== shape.length) fail();
+  const { clim, log, lut, label, cmap } = m;
+  if (!Array.isArray(clim) || clim.length !== 2) fail();
+  const lo = clim[0];
+  const hi = clim[1];
+  if (typeof lo !== "number" || typeof hi !== "number" || !Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi) fail();
+  if (typeof log !== "boolean" || (log && !(lo > 0))) fail();
+  if (!Array.isArray(lut) || lut.length !== 256) fail();
+  for (const c of lut) if (typeof c !== "string" || !/^#[0-9a-fA-F]{6}$/.test(c)) fail();
+  if (typeof label !== "string" || label.length > MAX_LABEL_CHARS) fail();
+  if (typeof cmap !== "string" || cmap.length > 100) fail();
+  const source = m.colour_source;
+  if (source !== undefined && (typeof source !== "string" || source.length > MAX_LABEL_CHARS)) fail();
+  return {
+    clim: [lo, hi],
+    log,
+    cmap,
+    lut: lut as string[],
+    label,
+    colourSource: typeof source === "string" ? source : "",
+  };
+}
+
+function sameColumns(columns: unknown, names: readonly string[]): boolean {
+  return Array.isArray(columns) && columns.length >= names.length && names.every((n, i) => columns[i] === n);
+}
+
+export function parseMapMeta(header: string | null): MapMeta {
+  const m = parseJson(header);
+  const common = parseCommon(m, [4, 0]);
+  const shape = m.shape as unknown[];
+  if (shape[0] !== 4 || !isInt(shape[1], 1, MAX_MAP_POINTS)) fail();
+  if (!Array.isArray(m.columns) || m.columns.length !== 4 || !sameColumns(m.columns, ["x", "y", "value", "line_id"])) fail();
+  if (!isInt(m.stride, 1, MAX_MAP_POINTS) || !isInt(m.n_total, 1, 1e9)) fail();
+  if (m.n_total > shape[1] * m.stride || m.n_total <= (shape[1] - 1) * m.stride) fail();
+  if (shape[1] * 4 * 4 > MAX_BODY_BYTES) fail();
+  return { ...common, shape: [4, shape[1]], stride: m.stride, nTotal: m.n_total };
+}
+
+export function parseSectionMeta(header: string | null): SectionMeta {
+  const m = parseJson(header);
+  const common = parseCommon(m, [0, 0]);
+  const shape = m.shape as unknown[];
+  const nLayers = m.n_layers;
+  if (!isInt(shape[0], 1, MAX_SECTION_SOUNDINGS) || !isInt(nLayers, 1, MAX_SECTION_LAYERS) || shape[1] !== 3 + nLayers) fail();
+  if (!sameColumns(m.columns, ["distance", "elevation", "sounding_index"])) fail();
+  if (!isInt(m.line, -1e12, 1e12)) fail();
+  let z: number[] | null = null;
+  if (m.z !== null && m.z !== undefined) {
+    if (!Array.isArray(m.z) || m.z.length !== nLayers) fail();
+    for (const v of m.z) if (typeof v !== "number" || !Number.isFinite(v)) fail();
+    z = m.z as number[];
+  }
+  if (m.z_source !== undefined && m.z_source !== "prior" && m.z_source !== "none") fail();
+  if (z !== null && m.z_source === "none") fail();
+  if (shape[0] * shape[1] * 4 > MAX_BODY_BYTES) fail();
+  return { ...common, shape: [shape[0], shape[1]], line: m.line, nLayers, z, zSource: z === null ? "none" : "prior" };
+}
+
+/** Exact byte length the header announces; the body must match it. */
+export const bodyBytes = (shape: readonly number[]): number => shape.reduce((a, b) => a * b, 1) * 4;
+
+// ---- decoding --------------------------------------------------------------------------------------
+
+const HOST_LITTLE = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+
+/** Float32 view of little-endian bytes (a copy that swaps bytes on a big-endian host). */
+function floats(buffer: ArrayBuffer): Float32Array {
+  if (buffer.byteLength % 4 !== 0) throw new ArrayError("body");
+  if (HOST_LITTLE) return new Float32Array(buffer);
+  const view = new DataView(buffer);
+  const out = new Float32Array(buffer.byteLength / 4);
+  for (let i = 0; i < out.length; i++) out[i] = view.getFloat32(4 * i, true);
+  return out;
+}
+
+export interface MapArray {
+  readonly meta: MapMeta;
+  /** Number of points M. */
+  readonly n: number;
+  /** Absolute UTM metres in float32 (subtract an origin before use as WebGL coordinates). */
+  readonly x: Float32Array;
+  readonly y: Float32Array;
+  readonly value: Float32Array;
+  /** LINE of each point; NaN when the file has no LINE. */
+  readonly line: Float32Array;
+}
+
+export function decodeMap(meta: MapMeta, buffer: ArrayBuffer): MapArray {
+  if (buffer.byteLength !== bodyBytes(meta.shape)) throw new ArrayError("body");
+  const all = floats(buffer);
+  const n = meta.shape[1];
+  return {
+    meta,
+    n,
+    x: all.subarray(0, n),
+    y: all.subarray(n, 2 * n),
+    value: all.subarray(2 * n, 3 * n),
+    line: all.subarray(3 * n, 4 * n),
+  };
+}
+
+export interface SectionArray {
+  readonly meta: SectionMeta;
+  /** Number of soundings n (columns of the section). */
+  readonly n: number;
+  readonly nLayers: number;
+  /** Cumulative metres along the line, per sounding. */
+  readonly distance: Float32Array;
+  readonly elevation: Float32Array;
+  /** File index of each sounding (the selection's `focus`). */
+  readonly soundingIndex: Float32Array;
+  /** Value of layer `layer` of sounding `i` (row-major body). */
+  layerValue(i: number, layer: number): number;
+}
+
+export function decodeSection(meta: SectionMeta, buffer: ArrayBuffer): SectionArray {
+  if (buffer.byteLength !== bodyBytes(meta.shape)) throw new ArrayError("body");
+  const all = floats(buffer);
+  const [n, width] = meta.shape;
+  const distance = new Float32Array(n);
+  const elevation = new Float32Array(n);
+  const soundingIndex = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    distance[i] = all[i * width] as number;
+    elevation[i] = all[i * width + 1] as number;
+    soundingIndex[i] = all[i * width + 2] as number;
+  }
+  return {
+    meta,
+    n,
+    nLayers: meta.nLayers,
+    distance,
+    elevation,
+    soundingIndex,
+    layerValue: (i, layer) => (all[i * width + 3 + layer] as number),
+  };
+}
+
+// ---- fetching --------------------------------------------------------------------------------------
+
+/** Reads at most `expected` bytes; any more (or fewer) is an error. */
+async function readExactly(response: Response, expected: number): Promise<ArrayBuffer> {
+  if (expected > MAX_BODY_BYTES) throw new ArrayError("body");
+  const out = new Uint8Array(expected);
+  const reader = response.body?.getReader();
+  if (reader === undefined) throw new ArrayError("body");
+  let filled = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (filled + value.byteLength > expected) {
+        await reader.cancel().catch(() => undefined);
+        throw new ArrayError("body");
+      }
+      out.set(value, filled);
+      filled += value.byteLength;
+    }
+  } catch (e) {
+    if (e instanceof ArrayError) throw e;
+    throw wrapFetchError(e);
+  }
+  if (filled !== expected) throw new ArrayError("body");
+  return out.buffer;
+}
+
+function wrapFetchError(e: unknown): ArrayError {
+  if (e instanceof ArrayError) return e;
+  if (e instanceof DOMException && e.name === "AbortError") return new ArrayError("aborted");
+  return new ArrayError("network");
+}
+
+async function fetchRaw<M extends { shape: readonly number[] }>(
+  url: string,
+  parse: (header: string | null) => M,
+  signal: AbortSignal | undefined,
+): Promise<{ meta: M; buffer: ArrayBuffer }> {
+  let response: Response;
+  try {
+    response = await globalThis.fetch(url, { signal, cache: "no-store", headers: { Accept: "application/octet-stream" } });
+  } catch (e) {
+    throw wrapFetchError(e);
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new ArrayError("status", response.status);
+  }
+  const meta = parse(response.headers.get("X-Array-Meta"));
+  const buffer = await readExactly(response, bodyBytes(meta.shape));
+  return { meta, buffer };
+}
+
+export async function fetchMap(path: string, selector: MapSelector, signal?: AbortSignal): Promise<MapArray> {
+  const { meta, buffer } = await fetchRaw(mapUrl(path, selector), parseMapMeta, signal);
+  return decodeMap(meta, buffer);
+}
+
+export async function fetchSection(
+  path: string,
+  line: number,
+  model: number,
+  stat: string,
+  signal?: AbortSignal,
+): Promise<SectionArray> {
+  const { meta, buffer } = await fetchRaw(sectionUrl(path, line, model, stat), parseSectionMeta, signal);
+  return decodeSection(meta, buffer);
+}
+
+export async function fetchSummary(path: string, signal?: AbortSignal): Promise<ExploreSummary> {
+  try {
+    const { data, response } = await api.GET(SUMMARY_URL, { params: { query: { path } }, signal });
+    if (!response.ok || data === undefined) throw new ArrayError("status", response.status);
+    return data;
+  } catch (e) {
+    throw wrapFetchError(e);
+  }
+}
+
+/** Column of the section whose sounding is the file index `fileIndex`, or -1. */
+export function sectionColumnOf(section: SectionArray, fileIndex: number | null): number {
+  if (fileIndex === null) return -1;
+  for (let i = 0; i < section.n; i++) if (section.soundingIndex[i] === fileIndex) return i;
+  return -1;
+}

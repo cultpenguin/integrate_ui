@@ -1,0 +1,48 @@
+{
+ "parse": [
+  {
+   "input": "#0f172a",
+   "rgb": [
+    15,
+    23,
+    42
+   ]
+  },
+  {
+   "input": "#fff",
+   "rgb": [
+    255,
+    255,
+    255
+   ]
+  },
+  {
+   "input": "rgb(1, 2, 3)",
+   "rgb": [
+    1,
+    2,
+    3
+   ]
+  },
+  {
+   "input": "CanvasText",
+   "rgb": null
+  },
+  {
+   "input": "#12",
+   "rgb": null
+  },
+  {
+   "input": "#xyzxyz",
+   "rgb": null
+  }
+ ],
+ "muted": {
+  "input": "#475569",
+  "rgb": [
+   71,
+   85,
+   105
+  ]
+ }
+}

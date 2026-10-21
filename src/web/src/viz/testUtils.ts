@@ -1,0 +1,197 @@
+// Test support for the viz layer (not imported by product code): synthetic bodies and headers in the
+// backend's format, and stubs for canvas contexts and WebGL2 (jsdom has neither).
+import { vi } from "vitest";
+import type { MapArray, SectionArray } from "./arrays";
+import { decodeMap, decodeSection, parseMapMeta, parseSectionMeta } from "./arrays";
+
+export function rampLut(): string[] {
+  const h = (n: number): string => n.toString(16).padStart(2, "0");
+  return Array.from({ length: 256 }, (_, i) => `#${h(i)}${h(255 - i)}${h((7 * i) % 256)}`);
+}
+
+export interface MapSpec {
+  x: number[];
+  y: number[];
+  value: number[];
+  line: number[];
+  stride?: number;
+  nTotal?: number;
+  clim?: [number, number];
+  log?: boolean;
+  label?: string;
+}
+
+export function floatBytes(values: ArrayLike<number>): ArrayBuffer {
+  const f = new Float32Array(values.length);
+  for (let i = 0; i < values.length; i++) f[i] = values[i] as number;
+  return f.buffer;
+}
+
+export function mapMetaJson(spec: MapSpec): Record<string, unknown> {
+  const n = spec.x.length;
+  const stride = spec.stride ?? 1;
+  return {
+    dtype: "float32",
+    endianness: "little",
+    order: "C",
+    byteAlignment: 4,
+    shape: [4, n],
+    columns: ["x", "y", "value", "line_id"],
+    clim: spec.clim ?? [1, 100],
+    log: spec.log ?? false,
+    cmap: "ramp",
+    lut: rampLut(),
+    label: spec.label ?? "test value",
+    colour_source: "test",
+    stride,
+    n_total: spec.nTotal ?? n * stride,
+  };
+}
+
+export function mapBody(spec: MapSpec): ArrayBuffer {
+  return floatBytes([...spec.x, ...spec.y, ...spec.value, ...spec.line]);
+}
+
+export function makeMap(spec: MapSpec): MapArray {
+  return decodeMap(parseMapMeta(JSON.stringify(mapMetaJson(spec))), mapBody(spec));
+}
+
+export interface SectionSpec {
+  distance: number[];
+  elevation?: number[];
+  soundingIndex: number[];
+  /** `[sounding][layer]` */
+  values: number[][];
+  line?: number;
+  z?: number[] | null;
+  clim?: [number, number];
+  log?: boolean;
+}
+
+export function sectionMetaJson(spec: SectionSpec): Record<string, unknown> {
+  const n = spec.distance.length;
+  const layers = (spec.values[0] ?? []).length;
+  return {
+    dtype: "float32",
+    endianness: "little",
+    order: "C",
+    byteAlignment: 4,
+    shape: [n, 3 + layers],
+    columns: ["distance", "elevation", "sounding_index"],
+    clim: spec.clim ?? [1, 100],
+    log: spec.log ?? false,
+    cmap: "ramp",
+    lut: rampLut(),
+    label: "M1 Median, line 7",
+    colour_source: "test",
+    line: spec.line ?? 7,
+    n_layers: layers,
+    z: spec.z === undefined ? null : spec.z,
+    z_source: spec.z ? "prior" : "none",
+  };
+}
+
+export function sectionBody(spec: SectionSpec): ArrayBuffer {
+  const rows: number[] = [];
+  spec.distance.forEach((d, i) => {
+    rows.push(d, spec.elevation?.[i] ?? Number.NaN, spec.soundingIndex[i] as number, ...(spec.values[i] as number[]));
+  });
+  return floatBytes(rows);
+}
+
+export function makeSection(spec: SectionSpec): SectionArray {
+  return decodeSection(parseSectionMeta(JSON.stringify(sectionMetaJson(spec))), sectionBody(spec));
+}
+
+/** A fetch `Response` with a raw body and `X-Array-Meta`. */
+export function arrayResponse(meta: unknown, body: ArrayBuffer | Uint8Array, status = 200): Response {
+  const headers = new Headers({ "Content-Type": "application/octet-stream" });
+  if (meta !== undefined) headers.set("X-Array-Meta", typeof meta === "string" ? meta : JSON.stringify(meta));
+  return new Response(body as BodyInit, { status, headers });
+}
+
+export interface FakeCtx {
+  [key: string]: unknown;
+  putImageData: ReturnType<typeof vi.fn>;
+  fillText: ReturnType<typeof vi.fn>;
+  images: { width: number; height: number; data: Uint8ClampedArray }[];
+}
+
+export function fakeContext2d(): FakeCtx {
+  const images: FakeCtx["images"] = [];
+  const noop = (): void => undefined;
+  const base: Record<string, unknown> = {};
+  for (const name of [
+    "setTransform",
+    "clearRect",
+    "strokeRect",
+    "beginPath",
+    "moveTo",
+    "lineTo",
+    "stroke",
+    "arc",
+    "fillText",
+    "strokeText",
+    "save",
+    "restore",
+    "translate",
+    "rotate",
+    "fillRect",
+  ]) {
+    base[name] = vi.fn(noop);
+  }
+  base.createImageData = vi.fn((width: number, height: number) => {
+    const image = { width, height, data: new Uint8ClampedArray(width * height * 4) };
+    images.push(image);
+    return image;
+  });
+  base.putImageData = vi.fn();
+  return Object.assign(base, { images }) as FakeCtx;
+}
+
+/** A WebGL2 stand-in: constants are numbers, calls are spies, compile and link succeed. */
+export function fakeGl(): Record<string, unknown> {
+  const calls: Record<string, ReturnType<typeof vi.fn>> = {};
+  const lose = { loseContext: vi.fn() };
+  const target: Record<string, unknown> = { calls, lose };
+  return new Proxy(target, {
+    get(t, key: string) {
+      if (key in t) return t[key];
+      if (/^[A-Z][A-Z0-9_]*$/.test(key)) return key.length * 1000 + key.charCodeAt(1);
+      if (key === "getShaderParameter" || key === "getProgramParameter") return () => true;
+      if (key === "getExtension") return (name: string) => (name === "WEBGL_lose_context" ? lose : null);
+      if (key === "getAttribLocation") return (_p: unknown, name: string) => (name === "a_pos" ? 0 : 1);
+      if (key.startsWith("create")) {
+        const fn = vi.fn(() => ({ kind: key }));
+        calls[key] = fn;
+        return fn;
+      }
+      const fn = vi.fn();
+      calls[key] = fn;
+      t[key] = fn;
+      return fn;
+    },
+  });
+}
+
+export interface CanvasStub {
+  ctx2d: FakeCtx;
+  gl: Record<string, unknown> | null;
+  restore(): void;
+}
+
+/** Makes `canvas.getContext` return the fake 2D context, and `gl` (or null) for "webgl2". */
+export function stubCanvas(gl: Record<string, unknown> | null): CanvasStub {
+  const ctx2d = fakeContext2d();
+  const spy = vi
+    .spyOn(HTMLCanvasElement.prototype, "getContext")
+    .mockImplementation(((kind: string) => (kind === "2d" ? ctx2d : kind === "webgl2" ? gl : null)) as never);
+  return { ctx2d, gl, restore: () => spy.mockRestore() };
+}
+
+export function stubSize(width: number, height: number): () => void {
+  const spy = vi
+    .spyOn(Element.prototype, "getBoundingClientRect")
+    .mockReturnValue({ width, height, left: 0, top: 0, right: width, bottom: height, x: 0, y: 0, toJSON: () => ({}) });
+  return () => spy.mockRestore();
+}

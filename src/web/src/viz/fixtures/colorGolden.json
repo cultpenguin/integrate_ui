@@ -1,0 +1,318 @@
+{
+ "lut_rule": "rgb(i) = (i, 255 - i, (7 * i) mod 256) for i in 0..255, written as lowercase #rrggbb",
+ "formula": "t = (v-lo)/(hi-lo), or (ln v - ln lo)/(ln hi - ln lo) when log (non-positive v counts as t=0); clamp t to [0,1]; index = min(255, floor(t*256)); NaN = no data (hex null). lo == hi gives index 0.",
+ "cases": [
+  {
+   "name": "linear 0..100",
+   "clim": [
+    0,
+    100
+   ],
+   "log": false,
+   "samples": [
+    {
+     "value": -5,
+     "hex": "#00ff00"
+    },
+    {
+     "value": 0,
+     "hex": "#00ff00"
+    },
+    {
+     "value": 0.3906,
+     "hex": "#00ff00"
+    },
+    {
+     "value": 0.3907,
+     "hex": "#01fe07"
+    },
+    {
+     "value": 0.39063,
+     "hex": "#01fe07"
+    },
+    {
+     "value": 0.8,
+     "hex": "#02fd0e"
+    },
+    {
+     "value": 12.5,
+     "hex": "#20dfe0"
+    },
+    {
+     "value": 25,
+     "hex": "#40bfc0"
+    },
+    {
+     "value": 49.999,
+     "hex": "#7f8079"
+    },
+    {
+     "value": 50,
+     "hex": "#807f80"
+    },
+    {
+     "value": 99.6,
+     "hex": "#fe01f2"
+    },
+    {
+     "value": 99.61,
+     "hex": "#ff00f9"
+    },
+    {
+     "value": 99.9999,
+     "hex": "#ff00f9"
+    },
+    {
+     "value": 100,
+     "hex": "#ff00f9"
+    },
+    {
+     "value": 150,
+     "hex": "#ff00f9"
+    },
+    {
+     "value": null,
+     "hex": null
+    }
+   ]
+  },
+  {
+   "name": "linear negative range",
+   "clim": [
+    -80,
+    450
+   ],
+   "log": false,
+   "samples": [
+    {
+     "value": -100,
+     "hex": "#00ff00"
+    },
+    {
+     "value": -80,
+     "hex": "#00ff00"
+    },
+    {
+     "value": -79.9,
+     "hex": "#00ff00"
+    },
+    {
+     "value": 0,
+     "hex": "#26d90a"
+    },
+    {
+     "value": 123.456,
+     "hex": "#629dae"
+    },
+    {
+     "value": 449.9,
+     "hex": "#ff00f9"
+    },
+    {
+     "value": 450,
+     "hex": "#ff00f9"
+    },
+    {
+     "value": 1000000.0,
+     "hex": "#ff00f9"
+    },
+    {
+     "value": null,
+     "hex": null
+    }
+   ]
+  },
+  {
+   "name": "log 10..500",
+   "clim": [
+    10,
+    500
+   ],
+   "log": true,
+   "samples": [
+    {
+     "value": 1,
+     "hex": "#00ff00"
+    },
+    {
+     "value": 5,
+     "hex": "#00ff00"
+    },
+    {
+     "value": 9.99,
+     "hex": "#00ff00"
+    },
+    {
+     "value": 10,
+     "hex": "#00ff00"
+    },
+    {
+     "value": 10.5,
+     "hex": "#03fc15"
+    },
+    {
+     "value": 11,
+     "hex": "#06f92a"
+    },
+    {
+     "value": 20,
+     "hex": "#2dd23b"
+    },
+    {
+     "value": 31.6228,
+     "hex": "#4bb40d"
+    },
+    {
+     "value": 50,
+     "hex": "#6996df"
+    },
+    {
+     "value": 100,
+     "hex": "#96691a"
+    },
+    {
+     "value": 223.607,
+     "hex": "#cb348d"
+    },
+    {
+     "value": 499,
+     "hex": "#ff00f9"
+    },
+    {
+     "value": 500,
+     "hex": "#ff00f9"
+    },
+    {
+     "value": 501,
+     "hex": "#ff00f9"
+    },
+    {
+     "value": 100000.0,
+     "hex": "#ff00f9"
+    },
+    {
+     "value": null,
+     "hex": null
+    }
+   ]
+  },
+  {
+   "name": "log 1..2600",
+   "clim": [
+    1,
+    2600
+   ],
+   "log": true,
+   "samples": [
+    {
+     "value": 0,
+     "hex": "#00ff00"
+    },
+    {
+     "value": -3,
+     "hex": "#00ff00"
+    },
+    {
+     "value": 0.5,
+     "hex": "#00ff00"
+    },
+    {
+     "value": 1,
+     "hex": "#00ff00"
+    },
+    {
+     "value": 2,
+     "hex": "#16e99a"
+    },
+    {
+     "value": 3,
+     "hex": "#23dcf5"
+    },
+    {
+     "value": 10,
+     "hex": "#4ab506"
+    },
+    {
+     "value": 100,
+     "hex": "#956a13"
+    },
+    {
+     "value": 1000,
+     "hex": "#e01f20"
+    },
+    {
+     "value": 2599,
+     "hex": "#ff00f9"
+    },
+    {
+     "value": 2600,
+     "hex": "#ff00f9"
+    },
+    {
+     "value": null,
+     "hex": null
+    }
+   ]
+  },
+  {
+   "name": "log tiny range",
+   "clim": [
+    0.001,
+    1000.0
+   ],
+   "log": true,
+   "samples": [
+    {
+     "value": 1e-06,
+     "hex": "#00ff00"
+    },
+    {
+     "value": 0.001,
+     "hex": "#00ff00"
+    },
+    {
+     "value": 0.01,
+     "hex": "#2ad526"
+    },
+    {
+     "value": 1,
+     "hex": "#807f80"
+    },
+    {
+     "value": 10,
+     "hex": "#aa55a6"
+    },
+    {
+     "value": 1000.0,
+     "hex": "#ff00f9"
+    },
+    {
+     "value": 10000.0,
+     "hex": "#ff00f9"
+    }
+   ]
+  },
+  {
+   "name": "degenerate lo==hi linear",
+   "clim": [
+    5,
+    5
+   ],
+   "log": false,
+   "samples": [
+    {
+     "value": 4,
+     "hex": "#00ff00"
+    },
+    {
+     "value": 5,
+     "hex": "#00ff00"
+    },
+    {
+     "value": 6,
+     "hex": "#00ff00"
+    }
+   ]
+  }
+ ]
+}
