@@ -27,7 +27,8 @@ async function toDataUrl(blob: Blob): Promise<string> {
 
 const IDLE: FigureState = { status: "idle", url: null, call: null, error: null };
 
-export function useFigure(path: string | null): FigureState {
+/** `model` (PRIOR) and `dataKey` (DATA) come from the one selection in `useProject`; `null` is the default. */
+export function useFigure(path: string | null, model: number | null = null, dataKey: string | null = null): FigureState {
   const [state, setState] = useState<FigureState>(IDLE);
 
   useEffect(() => {
@@ -40,7 +41,7 @@ export function useFigure(path: string | null): FigureState {
     void (async () => {
       try {
         const { data, response } = await api.GET("/api/project/figure", {
-          params: { query: { path } },
+          params: { query: { path, ...(model === null ? {} : { model }), ...(dataKey === null ? {} : { data_key: dataKey }) } },
           parseAs: "blob",
         });
         if (!current) return;
@@ -59,7 +60,7 @@ export function useFigure(path: string | null): FigureState {
     return () => {
       current = false;
     };
-  }, [path]);
+  }, [path, model, dataKey]);
 
   return state;
 }

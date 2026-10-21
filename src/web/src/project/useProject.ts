@@ -24,6 +24,9 @@ interface State {
   scanStatus: Status;
   scanError: string | null;
   selectedFile: string | null;
+  /** The figure selectors of the selected file (part of the one selection); `null` means the default. */
+  model: number | null;
+  dataKey: string | null;
   inspection: H5Inspection | null;
   inspectionStatus: Status;
   inspectionError: string | null;
@@ -34,6 +37,8 @@ const BELOW_PROJECT = {
   scanStatus: "idle",
   scanError: null,
   selectedFile: null,
+  model: null,
+  dataKey: null,
   inspection: null,
   inspectionStatus: "idle",
   inspectionError: null,
@@ -66,7 +71,13 @@ export interface ProjectApi extends State {
   closeProject: () => Promise<void>;
   rescan: () => void;
   selectFile: (relativePath: string | null) => void;
+  /** PRIOR figure: the 1-based model index (`/M{index}`), 1..99. */
+  setModel: (index: number | null) => void;
+  /** DATA figure: the data group, `D1`, `D2`, ... */
+  setDataKey: (key: string | null) => void;
 }
+
+const DATA_KEY = /^D[0-9]{1,3}$/;
 
 export function useProject(): ProjectApi {
   const [state, setState] = useState<State>(INITIAL);
@@ -180,6 +191,8 @@ export function useProject(): ProjectApi {
         setState((s) => ({
           ...s,
           selectedFile: null,
+          model: null,
+          dataKey: null,
           inspection: null,
           inspectionStatus: "idle",
           inspectionError: null,
@@ -189,6 +202,8 @@ export function useProject(): ProjectApi {
       setState((s) => ({
         ...s,
         selectedFile: relativePath,
+        model: null,
+        dataKey: null,
         inspection: null,
         inspectionStatus: "loading",
         inspectionError: null,
@@ -212,5 +227,15 @@ export function useProject(): ProjectApi {
     [isCurrent],
   );
 
-  return { ...state, openProject, closeProject, rescan: loadScan, selectFile };
+  const setModel = useCallback((index: number | null) => {
+    if (index !== null && !(Number.isInteger(index) && index >= 1 && index <= 99)) return;
+    setState((s) => ({ ...s, model: index }));
+  }, []);
+
+  const setDataKey = useCallback((key: string | null) => {
+    if (key !== null && !DATA_KEY.test(key)) return;
+    setState((s) => ({ ...s, dataKey: key }));
+  }, []);
+
+  return { ...state, openProject, closeProject, rescan: loadScan, selectFile, setModel, setDataKey };
 }

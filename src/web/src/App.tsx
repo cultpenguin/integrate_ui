@@ -14,7 +14,7 @@ type State =
 
 function LibraryStatus({ library }: { library: Health["library"] }) {
   if (library.status === "ok") {
-    return <p className="app-status">integrate {library.version}</p>;
+    return <p className="app-footer">integrate {library.version}</p>;
   }
   return (
     <p className="app-status app-status--unavailable">
@@ -46,8 +46,13 @@ export default function App() {
       <h1 className="app-title">INTEGRATE UI</h1>
       {state.phase === "loading" && <p className="app-status">Connecting to the backend...</p>}
       {state.phase === "failed" && <p className="app-status app-status--unavailable">Backend unavailable</p>}
-      {state.phase === "ready" && <LibraryStatus library={state.health.library} />}
+      {state.phase === "ready" && state.health.library.status !== "ok" && (
+        <LibraryStatus library={state.health.library} />
+      )}
       {state.phase === "ready" && <ProjectView />}
+      {state.phase === "ready" && state.health.library.status === "ok" && (
+        <LibraryStatus library={state.health.library} />
+      )}
     </main>
   );
 }

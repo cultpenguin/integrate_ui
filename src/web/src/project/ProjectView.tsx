@@ -1,4 +1,5 @@
 import H5Browser from "./H5Browser";
+import FigureOptions from "./FigureOptions";
 import FigureSection from "./FigureSection";
 import H5Inspector from "./H5Inspector";
 import OpenProjectForm from "./OpenProjectForm";
@@ -8,9 +9,18 @@ import { useProject } from "./useProject";
 
 export default function ProjectView() {
   const p = useProject();
-  const figure = useFigure(p.selectedFile);
+  const figure = useFigure(p.selectedFile, p.model, p.dataKey);
   const fileName = p.selectedFile === null ? "" : (p.selectedFile.split("/").pop() ?? p.selectedFile);
-  const figureSection = <FigureSection figure={figure} fileName={fileName} />;
+  const options = (
+    <FigureOptions
+      inspection={p.inspection}
+      model={p.model}
+      dataKey={p.dataKey}
+      onModel={p.setModel}
+      onDataKey={p.setDataKey}
+    />
+  );
+  const figureSection = <FigureSection figure={figure} fileName={fileName} options={options} />;
 
   return (
     <section className="project" aria-label="Project">

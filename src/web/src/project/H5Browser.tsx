@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { Fragment, useId, useState } from "react";
 import type { components } from "../api/generated/schema";
 import { folderOf, formatModified, formatSize, safeText } from "./format";
 import type { H5FileList, Status } from "./useProject";
@@ -26,6 +26,21 @@ interface Props {
   onRescan: () => void;
 }
 
+/** Display only: a line break may follow `_` and `-` (never inside the extension); the accessible name stays the full name. */
+function BreakableName({ text }: { text: string }) {
+  const parts = text.split(/(?<=[_-])/);
+  return (
+    <>
+      {parts.map((part, index) => (
+        <Fragment key={index}>
+          {index > 0 && <wbr />}
+          {part}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
 function FileRow({
   file,
   selected,
@@ -46,10 +61,12 @@ function FileRow({
           aria-current={selected ? "true" : undefined}
           onClick={() => onSelectFile(file.path)}
         >
-          {name}
+          <BreakableName text={name} />
         </button>
       ) : (
-        <span className="entry-name">{name}</span>
+        <span className="entry-name">
+          <BreakableName text={name} />
+        </span>
       )}
       <span className="entry-meta">
         <span>{folder === "" ? "(project root)" : safeText(folder)}</span>

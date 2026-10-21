@@ -1,11 +1,22 @@
 import { safeText } from "./format";
+import type { ReactNode } from "react";
 import type { FigureState } from "./useFigure";
 
 /** The library figure of a file, with the exact library call as its caption. */
-export default function FigureSection({ figure, fileName }: { figure: FigureState; fileName: string }) {
+export default function FigureSection({
+  figure,
+  fileName,
+  options = null,
+}: {
+  figure: FigureState;
+  fileName: string;
+  /** The model or data key selector, once the inspection has told which choices exist. */
+  options?: ReactNode;
+}) {
   return (
     <section className="figure-section" aria-label="Figure">
       <h3 className="inspection-subheading">Figure</h3>
+      {options}
       {figure.status === "loading" && (
         <p role="status" aria-live="polite" className="app-status">
           Rendering figure with the INTEGRATE library (a few seconds)...
