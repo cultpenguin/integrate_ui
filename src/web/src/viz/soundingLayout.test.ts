@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { axisFromCentres } from "./sectionLayout";
-import { axisTicks, lineBandRings, lineVertices, makeScale, padRange, plusMinus, stepBandRings, stepVertices, valueRange } from "./soundingLayout";
+import { axisTicks, lineBandRings, lineVertices, makeScale, multiplicativeBand, padRange, plusMinus, stepBandRings, stepVertices, valueRange } from "./soundingLayout";
 
 describe("scales and ranges", () => {
   it("maps linearly and logarithmically, NaN for what cannot be placed, clamped at the edges", () => {
@@ -98,15 +98,29 @@ describe("polylines, steps and bands", () => {
     expect(lineBandRings([100, 100], [10, -1], 2, [0, 1], y)).toHaveLength(0);
   });
 
-  it("makes the model band as a stepped ring around the median", () => {
+  it("makes a stepped ring between lo and hi, one per run, never clamping", () => {
     const x = makeScale(0, 100, false, 0, 100);
-    const rings = stepBandRings([50, 60], [10, 20], [0, 10, 30], x);
+    const rings = stepBandRings([40, 40], [60, 80], [0, 10, 30], x);
     expect(rings).toEqual([[40, 0, 40, 10, 40, 10, 40, 30, 80, 30, 80, 10, 60, 10, 60, 0]]);
-    expect(stepBandRings([50, nan, 60], [10, 1, 10], [0, 1, 2, 3], x)).toHaveLength(2);
+    expect(stepBandRings([40, nan, 40], [60, 1, 60], [0, 1, 2, 3], x)).toHaveLength(2);
     expect(stepBandRings([nan], [nan], [0, 1], x)).toEqual([]);
+    expect(stepBandRings([70], [60], [0, 1], x)).toEqual([]); // lo > hi is not a band
+    const log = makeScale(1, 100, true, 0, 100);
+    expect(stepBandRings([0.5, 5], [2, 20], [0, 1, 2], log)).toHaveLength(1); // layer 0 (lo <= 0.. not <= 0): drawn from its true position
+    expect(stepBandRings([-1, 5], [2, 20], [0, 1, 2], log)).toHaveLength(1); // layer 0 dropped, layer 1 kept
+    expect((stepBandRings([-1, 5], [2, 20], [0, 1, 2], log)[0] as number[]).length).toBe(8);
     const { lo, hi } = plusMinus([5, nan], [1, 1]);
     expect([lo[0], hi[0]]).toEqual([4, 6]);
     expect(lo[1]).toBeNaN();
+  });
+
+  it("builds the log band as centre * base^(+-spread)", () => {
+    const { lo, hi } = multiplicativeBand([100, 10, nan], [1, 0.5, 1], 10);
+    expect([lo[0], hi[0]]).toEqual([10, 1000]);
+    expect(lo[1]).toBeCloseTo(10 / Math.sqrt(10));
+    expect(hi[1]).toBeCloseTo(10 * Math.sqrt(10));
+    expect(lo[2]).toBeNaN();
+    expect(multiplicativeBand([1], [1], Math.E).hi[0]).toBeCloseTo(Math.E);
   });
 
   it("lays layers out by depth like the section", () => {

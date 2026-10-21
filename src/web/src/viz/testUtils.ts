@@ -113,6 +113,8 @@ export interface SoundingSpec {
   median?: number[] | null;
   std?: number[] | null;
   z?: number[] | null;
+  logMean?: number[] | null;
+  logStd?: number[] | null;
   meta?: Record<string, unknown>;
 }
 
@@ -135,6 +137,8 @@ export function soundingParts(spec: SoundingSpec): { meta: Record<string, unknow
   add("post_median", spec.median, [l]);
   add("post_std", spec.std, [l]);
   add("z", spec.z, [l]);
+  add("post_logmean", spec.logMean, [l]);
+  add("post_logstd", spec.logStd, [l]);
   const meta = {
     dtype: "float32",
     endianness: "little",
@@ -148,6 +152,8 @@ export function soundingParts(spec: SoundingSpec): { meta: Record<string, unknow
     prior_found: nr > 0,
     has_stats: spec.median != null,
     has_std: spec.std != null,
+    has_log_stats: spec.logMean != null && spec.logStd != null,
+    log_base: spec.logMean != null ? "10" : "unknown",
     noise_source: spec.dStd != null ? "d_std" : "none",
     gates: null,
     nr_returned: nr,

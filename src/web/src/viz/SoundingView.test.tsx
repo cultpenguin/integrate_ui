@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DATA_NUMBER_BASE, LINES_PER_BATCH, SOUNDING_MARGIN, SoundingView, soundingSummary } from "./SoundingView";
+import { DATA_NUMBER_BASE, LINES_PER_BATCH, SOUNDING_MARGIN, SoundingView, bandMode, soundingSummary } from "./SoundingView";
 import { makeSounding, stubCanvas, stubSize, type CanvasStub, type SoundingSpec } from "./testUtils";
 
 const W = 500;
@@ -118,6 +118,49 @@ describe("SoundingView", () => {
     render(<SoundingView data={makeSounding(SPEC)} log />);
     await act(async () => undefined);
     expect(texts()).not.toContain("data number");
+  });
+
+  describe("the posterior band", () => {
+    const LOG: SoundingSpec = { ...SPEC, logMean: [11.5, 21, 33], logStd: [0.05, 0.1, 0.02] };
+    const dashes = (): unknown[] => fn("setLineDash").mock.calls.map((c) => JSON.stringify(c[0]));
+
+    it("chooses the band from the axis and the statistics", () => {
+      expect(bandMode(makeSounding(LOG), true)).toBe("log");
+      expect(bandMode(makeSounding(LOG), false)).toBe("std"); // linear axis: median +- std, nothing to clamp
+      expect(bandMode(makeSounding(SPEC), true)).toBe("std"); // no log statistics, all lower bounds > 0
+      expect(bandMode(makeSounding({ ...SPEC, median: [3, 22, 32], std: [5, 3, 4] }), true)).toBe("omitted");
+      expect(bandMode(makeSounding({ ...SPEC, median: [3, 22, 32], std: [5, 3, 4] }), false)).toBe("std");
+      expect(bandMode(makeSounding({ ...LOG, meta: { log_base: "unknown" } }), true)).toBe("std");
+      expect(bandMode(makeSounding({ ...SPEC, median: null, std: null }), true)).toBe("none");
+      expect(bandMode(makeSounding({ ...SPEC, median: null, std: null, logMean: [1, 2, 3], logStd: [0, 0, 0] }), false)).toBe("none");
+    });
+
+    it("draws the log band, the dotted geometric mean and the median, and says what the band is", async () => {
+      render(<SoundingView data={makeSounding(LOG)} log />);
+      await act(async () => undefined);
+      expect(fn("fill")).toHaveBeenCalledTimes(2); // data band + model band
+      expect(dashes()).toContain("[1,3]"); // geometric mean
+      expect(screen.getByText("posterior median")).toBeTruthy();
+      expect(screen.getByText("posterior geometric mean")).toBeTruthy();
+      expect(screen.getByText("geometric mean \u00d7/\u00f7 10^(1 std of log10)")).toBeTruthy();
+      expect(document.querySelector("[aria-live='polite']")?.textContent).toMatch(/geometric mean times and divided by 10\^\(1 standard deviation of log10\)/);
+    });
+
+    it("omits a band that would be clamped on the log axis and says so, but still draws the median", async () => {
+      const d = makeSounding({ ...SPEC, median: [3, 22, 32], std: [5, 3, 4] });
+      render(<SoundingView data={d} log />);
+      await act(async () => undefined);
+      expect(fn("fill")).toHaveBeenCalledTimes(1); // the data band only
+      expect(document.querySelector("[aria-live='polite']")?.textContent).toMatch(/band of median \+- 1 standard deviation is omitted because its lower edge reaches zero or below on the log axis/);
+      expect(screen.getByText("posterior median")).toBeTruthy();
+      expect(screen.queryByText("median +- 1 standard deviation")).toBeNull();
+    });
+
+    it("falls back to median +- std without log statistics and keeps the old no-statistics text", () => {
+      expect(soundingSummary(makeSounding(SPEC), true)).toMatch(/posterior median with a band of \+-1 standard deviation/);
+      expect(soundingSummary(makeSounding({ ...SPEC, median: null, std: null }), true)).toMatch(/no posterior statistics in this file/);
+      expect(soundingSummary(makeSounding({ ...SPEC, dStd: [1, 10, 100] }), true)).toMatch(/lower edge of the data band would be at or below zero/);
+    });
   });
 
   it("removes its listeners on unmount and draws nothing afterwards", async () => {

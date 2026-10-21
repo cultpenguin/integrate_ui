@@ -16,6 +16,8 @@ const SPEC: SoundingSpec = {
   median: [15, 25],
   std: [1, 2],
   z: [1, 5],
+  logMean: [14, 24],
+  logStd: [0.1, 0.2],
 };
 
 afterEach(() => vi.unstubAllGlobals());
@@ -42,6 +44,10 @@ describe("sounding meta and decoding", () => {
     expect(Array.from(d.modelRow(0))).toEqual([10, 20]);
     expect(() => d.modelRow(2)).toThrowError(RangeError);
     expect(() => d.dPredRow(-1)).toThrowError(RangeError);
+    expect(Array.from(d.logMean as Float32Array)).toEqual([14, 24]);
+    expect(Array.from(d.logStd as Float32Array).map((v) => Number(v.toFixed(3)))).toEqual([0.1, 0.2]);
+    expect(d.meta).toMatchObject({ hasLogStats: true, logBase: "10" });
+    expect(makeSounding({ ...SPEC, logMean: null, logStd: null }).meta).toMatchObject({ hasLogStats: false, logBase: "unknown" });
     expect(d.meta).toMatchObject({ ev: 720.1, chi2: 4.985, nUnique: 106, line: 7, noiseSource: "d_std", gates: null, hasStats: true });
   });
 
@@ -50,7 +56,7 @@ describe("sounding meta and decoding", () => {
     expect(d.dPred).toBeNull();
     expect(d.nr).toBe(0);
     expect(() => d.dPredRow(0)).toThrowError(RangeError);
-    const empty = parseSoundingMeta(header({ blocks: [], nr_returned: 0, n_gates: 0, n_layers: 0, has_stats: false }));
+    const empty = parseSoundingMeta(header({ blocks: [], nr_returned: 0, n_gates: 0, n_layers: 0, has_stats: false, has_log_stats: false }));
     expect(empty.shape).toEqual([0]);
     expect(decodeSounding(empty, new ArrayBuffer(0)).dObs).toBeNull();
   });
@@ -109,6 +115,15 @@ describe("sounding meta and decoding", () => {
     ["nr_returned negative", header({ nr_returned: -1 })],
     ["nr_returned NaN", header({ nr_returned: null })],
     ["n_layers missing", header({ n_layers: undefined })],
+    ["post_logmean without post_logstd", withBlocks(blocksOf().filter((b) => b.name !== "post_logstd"))],
+    ["log blocks but has_log_stats false", header({ has_log_stats: false })],
+    ["has_log_stats true but no log blocks", header({ blocks: blocksOf().filter((b) => !b.name.startsWith("post_log")) })],
+    ["has_log_stats missing", header({ has_log_stats: undefined })],
+    ["has_log_stats not boolean", header({ has_log_stats: 1 })],
+    ["log_base unknown value", header({ log_base: "2" })],
+    ["log_base missing", header({ log_base: undefined })],
+    ["log block of the wrong width", bad(8, { shape: [3] })],
+    ["log block 2-d", bad(7, { shape: [1, 2] })],
     ["unknown noise_source", header({ noise_source: "magic" })],
     ["noise_source missing", header({ noise_source: undefined })],
     ["data_found missing", header({ data_found: undefined })],

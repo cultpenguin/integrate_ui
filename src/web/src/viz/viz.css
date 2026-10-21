@@ -173,3 +173,7 @@
   border: 1px dashed var(--color-kind-data);
   background: color-mix(in srgb, var(--color-kind-data) 20%, transparent);
 }
+
+.viz-swatch--geomean {
+  border-top: 2px dotted var(--color-kind-data);
+}

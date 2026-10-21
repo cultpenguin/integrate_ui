@@ -210,12 +210,15 @@ export function parseSectionMeta(header: string | null): SectionMeta {
 }
 
 
-export const SOUNDING_BLOCKS = ["d_obs", "d_std", "d_pred", "models", "post_median", "post_std", "z"] as const;
+export const SOUNDING_BLOCKS = ["d_obs", "d_std", "d_pred", "models", "post_median", "post_std", "z", "post_logmean", "post_logstd"] as const;
 export type SoundingBlockName = (typeof SOUNDING_BLOCKS)[number];
 /** 1: `[G]` or `[L]`; 2: `[nr, G]` or `[nr, L]`. */
-const BLOCK_RANK: Record<SoundingBlockName, 1 | 2> = { d_obs: 1, d_std: 1, d_pred: 2, models: 2, post_median: 1, post_std: 1, z: 1 };
+const BLOCK_RANK: Record<SoundingBlockName, 1 | 2> = { d_obs: 1, d_std: 1, d_pred: 2, models: 2, post_median: 1, post_std: 1, z: 1, post_logmean: 1, post_logstd: 1 };
 const NOISE_SOURCES = ["d_std", "Cd", "none"] as const;
 export type NoiseSource = (typeof NOISE_SOURCES)[number];
+const LOG_BASES = ["e", "10", "unknown"] as const;
+/** Base of `LogStd` (the library writes decades: "10"); `LogMean` is always the geometric mean in model units. */
+export type LogBase = (typeof LOG_BASES)[number];
 
 export interface SoundingBlock {
   readonly name: SoundingBlockName;
@@ -234,6 +237,9 @@ export interface SoundingMeta {
   readonly dataFound: boolean;
   readonly priorFound: boolean;
   readonly hasStats: boolean;
+  /** `post_logmean` (geometric mean, model units) and `post_logstd` (std of log, base `logBase`) are present. */
+  readonly hasLogStats: boolean;
+  readonly logBase: LogBase;
   readonly noiseSource: NoiseSource;
   /** Rows of `d_pred` and `models` (0 when the PRIOR could not supply them). */
   readonly nrReturned: number;
@@ -280,6 +286,9 @@ export function parseSoundingMeta(header: string | null): SoundingMeta {
   const dataFound = requiredBool(m, "data_found");
   const priorFound = requiredBool(m, "prior_found");
   const hasStats = requiredBool(m, "has_stats");
+  const hasLogStats = requiredBool(m, "has_log_stats");
+  const logBase = m.log_base;
+  if (typeof logBase !== "string" || !(LOG_BASES as readonly string[]).includes(logBase)) fail();
   const line = optionalNumber(m, "line");
   if (line !== null && !Number.isSafeInteger(line)) fail();
   let gates: number[] | null = null;
@@ -314,6 +323,8 @@ export function parseSoundingMeta(header: string | null): SoundingMeta {
     if (cols !== (gatesOf(b.name) ? nGates : nLayers)) fail();
     if (b.shape.length === 2 && b.shape[0] !== nr) fail();
   }
+  // The two log blocks come together, and exactly when the meta says so.
+  if (seen.has("post_logmean") !== seen.has("post_logstd") || seen.has("post_logmean") !== hasLogStats) fail();
   // No overlap, nothing past the announced body, no gaps at the end: total = end of the last block.
   const sorted = [...blocks].sort((a, b) => a.offset - b.offset);
   let end = 0;
@@ -331,6 +342,8 @@ export function parseSoundingMeta(header: string | null): SoundingMeta {
     dataFound,
     priorFound,
     hasStats,
+    hasLogStats,
+    logBase: logBase as LogBase,
     noiseSource: noise as NoiseSource,
     nrReturned: nr,
     nGates,
@@ -437,6 +450,9 @@ export interface SoundingData {
   readonly postMedian: Float32Array | null;
   readonly postStd: Float32Array | null;
   readonly z: Float32Array | null;
+  /** Geometric mean of the posterior in model units (`LogMean`) and std of its log (`LogStd`, base `meta.logBase`) `[L]`. */
+  readonly logMean: Float32Array | null;
+  readonly logStd: Float32Array | null;
   /** Realizations returned (rows of `d_pred` and `models`). */
   readonly nr: number;
   /** Flat row-major `[nr * G]` and `[nr * L]`; null when absent. Row access is a subarray view. */
@@ -466,6 +482,8 @@ export function decodeSounding(meta: SoundingMeta, buffer: ArrayBuffer): Soundin
     postMedian: view("post_median"),
     postStd: view("post_std"),
     z: view("z"),
+    logMean: view("post_logmean"),
+    logStd: view("post_logstd"),
     nr: meta.nrReturned,
     dPred,
     models,

@@ -10,6 +10,7 @@ import {
   lineBandRings,
   lineVertices,
   makeScale,
+  multiplicativeBand,
   padRange,
   plusMinus,
   stepBandRings,
@@ -45,7 +46,7 @@ export interface SoundingViewProps {
 const num = (v: number | null): string => (v === null ? "n/a" : formatTick(v));
 
 /** Caption read by screen readers and shown below the panels; also states what is missing. */
-export function soundingSummary(d: SoundingData): string {
+export function soundingSummary(d: SoundingData, log = false): string {
   const m = d.meta;
   const parts = [
     `Sounding #${m.index}${m.line === null ? "" : ` on line ${m.line}`}: EV ${num(m.ev)}, CHI2 ${num(m.chi2)}, N accepted ${d.nr}` +
@@ -57,8 +58,43 @@ export function soundingSummary(d: SoundingData): string {
   } else if (d.dObs !== null) parts.push("Data panel: observed data with a band of +-2 standard deviations.");
   if (d.nr === 0) parts.push("No accepted realizations could be read (PRIOR file not found or unusable).");
   else parts.push(`${d.nr} accepted realizations drawn as predicted data and as models.`);
-  parts.push(m.hasStats ? "Model panel: posterior median with a band of +-1 standard deviation." : "Model panel: no posterior statistics in this file.");
+  parts.push(modelSentence(d, log));
+  if (d.dObs !== null && d.dStd !== null && m.noiseSource !== "none" && d.dObs.some((v, i) => v - BAND_K * ((d.dStd as Float32Array)[i] as number) <= 0)) {
+    parts.push("Where the lower edge of the data band would be at or below zero it is drawn to the bottom of the axis.");
+  }
   return parts.join(" ");
+}
+
+/**
+ * Which band the model panel draws, decided once for drawing, legend and caption.
+ * - "log": LogMean * 10^(+-LogStd) (the library's own statistics of a log-normal quantity; centred on the geometric mean, always > 0), log axis only
+ * - "std": median +- std, only where nothing needs clamping (always on a linear axis; on a log axis every lower bound > 0)
+ * - "omitted": median +- std would go to or below zero on the log axis: not drawn, and the caption says so
+ * - "none": no usable statistics for this axis
+ */
+export type BandMode = "log" | "std" | "omitted" | "none";
+
+export function bandMode(d: SoundingData, log: boolean): BandMode {
+  if (log && d.meta.hasLogStats && d.meta.logBase !== "unknown" && d.logMean !== null && d.logStd !== null) return "log";
+  const { postMedian: med, postStd: std } = d;
+  if (!d.meta.hasStats || med === null || std === null) return "none";
+  if (log && med.some((m, i) => Number.isFinite(m) && Number.isFinite(std[i] as number) && m - (std[i] as number) <= 0)) return "omitted";
+  return "std";
+}
+
+function modelSentence(d: SoundingData, log: boolean): string {
+  switch (bandMode(d, log)) {
+    case "log":
+      return "Model panel: posterior median, posterior geometric mean and a band of the geometric mean times and divided by 10^(1 standard deviation of log10).";
+    case "std":
+      return "Model panel: posterior median with a band of +-1 standard deviation.";
+    case "omitted":
+      return "Model panel: posterior median; the band of median +- 1 standard deviation is omitted because its lower edge reaches zero or below on the log axis.";
+    default:
+      return d.meta.hasLogStats || d.meta.hasStats
+        ? "Model panel: the posterior statistics cannot be drawn on this axis."
+        : "Model panel: no posterior statistics in this file.";
+  }
 }
 
 // ---- drawing ------------------------------------------------------------------------------------------
@@ -250,9 +286,16 @@ export function drawModelPanel(ctx: CanvasRenderingContext2D, w: number, h: numb
   const f = frameOf(w, h);
   if (f === null) return;
   const nl = d.meta.nLayers;
-  const stats = d.meta.hasStats && d.postMedian !== null && d.postStd !== null;
-  const pm = stats ? plusMinus(d.postMedian as Float32Array, d.postStd as Float32Array) : null;
-  const xr = valueRange([d.models, d.postMedian, pm?.lo ?? null, pm?.hi ?? null], log);
+  const mode = bandMode(d, log);
+  const hasMedian = d.meta.hasStats && d.postMedian !== null;
+  // The band: log statistics are centred on the geometric mean, median +- std on the median; nothing is clamped.
+  const band =
+    mode === "log"
+      ? multiplicativeBand(d.logMean as Float32Array, d.logStd as Float32Array, d.meta.logBase === "e" ? Math.E : 10)
+      : mode === "std"
+        ? plusMinus(d.postMedian as Float32Array, d.postStd as Float32Array)
+        : null;
+  const xr = valueRange([d.models, d.postMedian, d.logMean, band?.lo ?? null, band?.hi ?? null], log);
   if (nl === 0 || xr === null) {
     drawEmpty(ctx, w, h, t, "no model to show");
     return;
@@ -275,15 +318,15 @@ export function drawModelPanel(ctx: CanvasRenderingContext2D, w: number, h: numb
   ctx.save();
   clipTo(ctx, f);
   const buf = new Float64Array(6 * nl + 4);
-  if (stats && pm !== null) {
+  if (band !== null) {
     ctx.fillStyle = t.series;
     ctx.globalAlpha = 0.2;
-    fillRings(ctx, stepBandRings(d.postMedian as Float32Array, d.postStd as Float32Array, edgePx, xScale));
+    fillRings(ctx, stepBandRings(band.lo, band.hi, edgePx, xScale));
     ctx.globalAlpha = 1;
     ctx.strokeStyle = t.series;
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 3]);
-    for (const edge of [pm.lo, pm.hi]) {
+    for (const edge of [band.lo, band.hi]) {
       ctx.beginPath();
       appendPath(ctx, buf, stepVertices(edge, 0, nl, edgePx, xScale, buf));
       ctx.stroke();
@@ -298,7 +341,16 @@ export function drawModelPanel(ctx: CanvasRenderingContext2D, w: number, h: numb
     strokeBatches(ctx, d.nr, (r, out) => stepVertices(models, r * nl, nl, edgePx, xScale, out), buf);
     ctx.globalAlpha = 1;
   }
-  if (stats) {
+  if (mode === "log" && d.logMean !== null) {
+    ctx.strokeStyle = t.series; // geometric mean: thin dotted, the centre of the band
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([1, 3]);
+    ctx.beginPath();
+    appendPath(ctx, buf, stepVertices(d.logMean, 0, nl, edgePx, xScale, buf));
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  if (hasMedian) {
     ctx.strokeStyle = t.series;
     ctx.lineWidth = 2.5;
     ctx.beginPath();
@@ -372,9 +424,10 @@ export function SoundingView({ data, loading = false, error = null, log, title, 
   const drawModel = useCallback<Draw>((ctx, w, h, t) => (data === null ? undefined : drawModelPanel(ctx, w, h, data, t, log)), [data, log]);
 
   const name = title ?? (data === null ? "Sounding" : `Sounding #${data.meta.index}`);
-  const caption = data !== null ? soundingSummary(data) : loading ? "Loading sounding." : error !== null ? "" : "No sounding selected.";
+  const caption = data !== null ? soundingSummary(data, log) : loading ? "Loading sounding." : error !== null ? "" : "No sounding selected.";
   const hasBand = data !== null && data.dObs !== null && data.dStd !== null && data.meta.noiseSource !== "none";
-  const stats = data !== null && data.meta.hasStats;
+  const mode = data === null ? "none" : bandMode(data, log);
+  const hasMedian = data !== null && data.meta.hasStats && data.postMedian !== null;
 
   return (
     <div className="viz-view" aria-busy={loading}>
@@ -408,14 +461,22 @@ export function SoundingView({ data, loading = false, error = null, log, title, 
             </div>
             <div className="viz-sounding__panel">
               <p className="viz-sounding__panel-title">Model</p>
-              <div role="img" tabIndex={0} aria-label={`Model panel: ${data.nr} accepted model realizations${stats ? " and the posterior median" : ""}`} className="viz-sounding__plot">
+              <div role="img" tabIndex={0} aria-label={`Model panel: ${data.nr} accepted model realizations${hasMedian ? " and the posterior median" : ""}`} className="viz-sounding__plot">
                 <PlotCanvas draw={drawModel} height={height} />
               </div>
               <Legend
                 label="Legend of the model panel"
                 items={[
                   ...(data.nr > 0 ? [{ kind: "pred", text: `${data.nr} accepted realizations` }] : []),
-                  ...(stats ? [{ kind: "median", text: "posterior median" }, { kind: "band", text: "median +- 1 standard deviation" }] : []),
+                  ...(hasMedian ? [{ kind: "median", text: "posterior median" }] : []),
+                  ...(mode === "log"
+                    ? [
+                        { kind: "geomean", text: "posterior geometric mean" },
+                        { kind: "band", text: "geometric mean \u00d7/\u00f7 10^(1 std of log10)" },
+                      ]
+                    : mode === "std"
+                      ? [{ kind: "band", text: "median +- 1 standard deviation" }]
+                      : []),
                 ]}
               />
             </div>

@@ -162,34 +162,50 @@ export function lineBandRings(
   return rings;
 }
 
-/** Rings of the stepped band `median +- std` (layer l between `edgePx[l]` and `edgePx[l + 1]`), one per run of finite layers. */
-export function stepBandRings(median: ArrayLike<number>, std: ArrayLike<number>, edgePx: ArrayLike<number>, x: Scale): number[][] {
+/**
+ * Rings of a stepped band between `lo[l]` and `hi[l]` (layer l between `edgePx[l]` and `edgePx[l + 1]`), one per run of
+ * usable layers (finite, lo <= hi, lo > 0 on a log axis). Nothing is clamped: an unusable layer ends the run.
+ */
+export function stepBandRings(lo: ArrayLike<number>, hi: ArrayLike<number>, edgePx: ArrayLike<number>, x: Scale): number[][] {
   const rings: number[][] = [];
-  const n = Math.min(median.length, std.length);
+  const n = Math.min(lo.length, hi.length);
   let from = -1;
   const close = (to: number): void => {
     if (from < 0) return;
     const ring: number[] = [];
     for (let l = from; l < to; l++) {
-      const px = x.pxClamped((median[l] as number) - (std[l] as number));
+      const px = x.px(lo[l] as number);
       ring.push(px, edgePx[l] as number, px, edgePx[l + 1] as number);
     }
     for (let l = to - 1; l >= from; l--) {
-      const px = x.pxClamped((median[l] as number) + (std[l] as number));
+      const px = x.px(hi[l] as number);
       ring.push(px, edgePx[l + 1] as number, px, edgePx[l] as number);
     }
     rings.push(ring);
     from = -1;
   };
   for (let l = 0; l < n; l++) {
-    const m = median[l] as number;
-    const s = std[l] as number;
-    if (Number.isFinite(m) && Number.isFinite(s) && s >= 0 && (!x.log || m > 0)) {
+    const a = lo[l] as number;
+    const b = hi[l] as number;
+    if (Number.isFinite(a) && Number.isFinite(b) && a <= b && (!x.log || a > 0)) {
       if (from < 0) from = l;
     } else close(l);
   }
   close(n);
   return rings;
+}
+
+/** `centre * f^-s` and `centre * f^s` per layer (`f` = 10 for a spread in decades): the log band, always positive for centre > 0. */
+export function multiplicativeBand(centre: ArrayLike<number>, spread: ArrayLike<number>, base: number): { lo: Float64Array; hi: Float64Array } {
+  const n = Math.min(centre.length, spread.length);
+  const lo = new Float64Array(n);
+  const hi = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const f = base ** (spread[i] as number);
+    lo[i] = (centre[i] as number) / f;
+    hi[i] = (centre[i] as number) * f;
+  }
+  return { lo, hi };
 }
 
 /** `lo = median - std` and `hi = median + std` (NaN where either is NaN), for the dashed edges of the band. */
