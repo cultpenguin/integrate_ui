@@ -1,6 +1,7 @@
 """FastAPI application factory."""
 
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI
@@ -13,6 +14,7 @@ from integrate_ui.api.docs_page import mount_docs
 from integrate_ui.api.explore import router as explore_router
 from integrate_ui.api.fs import router as fs_router
 from integrate_ui.api.headers import SecurityHeadersMiddleware, server_error_handler
+from integrate_ui.api.jobs import router as jobs_router
 from integrate_ui.api.project import invalid_request_handler
 from integrate_ui.api.project import router as project_router
 from integrate_ui.api.schemas import HealthResponse, LibraryInfoModel
@@ -23,6 +25,7 @@ from integrate_ui.api.security import (
 )
 from integrate_ui.api.security import allowed_hosts as default_allowed_hosts
 from integrate_ui.api.web_ui import find_web_dist, mount_web_ui
+from integrate_ui.jobs.registry import JobRegistry
 from integrate_ui.project.service import ProjectService
 
 router = APIRouter(prefix="/api")
@@ -48,6 +51,7 @@ def health() -> HealthResponse:
 router.include_router(project_router)
 router.include_router(explore_router)
 router.include_router(fs_router)
+router.include_router(jobs_router)
 
 
 def _checked_hosts(allowed_hosts: Sequence[str] | None) -> list[str]:
@@ -67,6 +71,7 @@ def create_app(
     web_dist: Path | None = None,
     allowed_hosts: Sequence[str] | None = None,
     browse_filesystem: bool = True,
+    enable_jobs: bool = True,
 ) -> FastAPI:
     """Build the app. `web_dist` is the built UI directory; `None` looks for the bundled or repo build.
 
@@ -75,12 +80,22 @@ def create_app(
     middleware is installed on purpose: the UI is same-origin, so cross-origin callers get nothing.
     The API has no authentication: it is a local single-user tool, protected by the loopback `Host` allow-list.
     `browse_filesystem` turns `GET /api/fs/dirs` (the folder browser, see `api/fs.py`) on; off, it answers `404`.
+    `enable_jobs` turns the job routes (`/api/jobs`, see `api/jobs.py`) on; off, they answer `404`. Jobs run local
+    code on user-chosen files, so the CLI turns them off together with the folder browser on a network bind.
     Mutating `/api` requests must be `application/json` (see `JsonOnlyMutations`).
     Every HTTP response, errors included, carries the security headers and CSP (see `SecurityHeadersMiddleware`).
     The API docs live under `/api` so that every other path belongs to the web app; the Swagger page is
     self-hosted (`/api/docs`, assets under `/docs-assets/`), there is no ReDoc.
     """
+    jobs = JobRegistry()
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        jobs.shutdown()  # kill the workers, remove their temporary directories
+
     app = FastAPI(
+        lifespan=lifespan,
         title="integrate-ui",
         version=__version__,
         docs_url=None,  # our own self-hosted page (see `mount_docs`); no CDN, no ReDoc
@@ -91,6 +106,11 @@ def create_app(
     app.state.project = ProjectService()  # per app: two apps never share the open project
     app.state.figures = FigureRenderer()  # per app: the figure cache and the render limit
     app.state.browse_filesystem = browse_filesystem
+    app.state.enable_jobs = enable_jobs
+    app.state.jobs = jobs
+    app.state.project.add_listener(
+        jobs.clear
+    )  # a closed or replaced project: its jobs and files go
     # FastAPI's default 422 body echoes the submitted input (for `open`, an absolute path); answer a constant.
     app.add_exception_handler(RequestValidationError, invalid_request_handler)  # type: ignore[arg-type]
     app.add_exception_handler(

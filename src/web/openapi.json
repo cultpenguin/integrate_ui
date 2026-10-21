@@ -121,6 +121,24 @@
         "title": "ErrorDetail",
         "type": "object"
       },
+      "EstimateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "query": {
+            "$ref": "#/components/schemas/QuerySpec"
+          }
+        },
+        "required": [
+          "path",
+          "query"
+        ],
+        "title": "EstimateRequest",
+        "type": "object"
+      },
       "ExploreModel": {
         "properties": {
           "class_colours": {
@@ -513,6 +531,226 @@
         "title": "HealthResponse",
         "type": "object"
       },
+      "JobEstimate": {
+        "description": "What a query costs, from array shapes only (nothing is read): the UI confirms above 10 s (AGENT.md rule 9).",
+        "properties": {
+          "max_bytes": {
+            "description": "The server's limit for `prior_bytes + post_bytes` (409 above it).",
+            "title": "Max Bytes",
+            "type": "integer"
+          },
+          "n_layers": {
+            "description": "Layers of the largest model the query loads.",
+            "title": "N Layers",
+            "type": "integer"
+          },
+          "n_post": {
+            "title": "N Post",
+            "type": "integer"
+          },
+          "n_soundings": {
+            "title": "N Soundings",
+            "type": "integer"
+          },
+          "post_bytes": {
+            "description": "Bytes of the posterior `i_use` the library loads whole.",
+            "title": "Post Bytes",
+            "type": "integer"
+          },
+          "prior_bytes": {
+            "description": "Bytes of the PRIOR model arrays the library loads whole.",
+            "title": "Prior Bytes",
+            "type": "integer"
+          },
+          "seconds_max": {
+            "title": "Seconds Max",
+            "type": "number"
+          },
+          "seconds_min": {
+            "title": "Seconds Min",
+            "type": "number"
+          }
+        },
+        "required": [
+          "n_soundings",
+          "n_post",
+          "n_layers",
+          "prior_bytes",
+          "post_bytes",
+          "seconds_min",
+          "seconds_max",
+          "max_bytes"
+        ],
+        "title": "JobEstimate",
+        "type": "object"
+      },
+      "JobProgress": {
+        "properties": {
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "fraction": {
+            "title": "Fraction",
+            "type": "number"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "done",
+          "total",
+          "fraction"
+        ],
+        "title": "JobProgress",
+        "type": "object"
+      },
+      "JobRequest": {
+        "additionalProperties": false,
+        "description": "Start a job on a POST file of the open project (`path` is project-relative).",
+        "properties": {
+          "kind": {
+            "const": "query",
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "query": {
+            "$ref": "#/components/schemas/QuerySpec"
+          }
+        },
+        "required": [
+          "kind",
+          "path",
+          "query"
+        ],
+        "title": "JobRequest",
+        "type": "object"
+      },
+      "JobStatus": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Constant text: `library error`, `timed out`, ...",
+            "title": "Error"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "library_error",
+                  "timed_out",
+                  "out_of_memory",
+                  "cancelled"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "finished": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "UTC.",
+            "title": "Finished"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "query",
+            "title": "Kind",
+            "type": "string"
+          },
+          "library_call": {
+            "title": "Library Call",
+            "type": "string"
+          },
+          "n_soundings": {
+            "title": "N Soundings",
+            "type": "integer"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/JobProgress"
+          },
+          "question": {
+            "$ref": "#/components/schemas/QuerySpec"
+          },
+          "question_text": {
+            "title": "Question Text",
+            "type": "string"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueryResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "UTC.",
+            "title": "Started"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed",
+              "cancelled"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "state",
+          "progress",
+          "question",
+          "question_text",
+          "library_call",
+          "n_soundings"
+        ],
+        "title": "JobStatus",
+        "type": "object"
+      },
       "JsonValue": {
         "anyOf": [
           {
@@ -764,6 +1002,216 @@
         ],
         "title": "ProjectSummary",
         "type": "object"
+      },
+      "QueryConstraint": {
+        "additionalProperties": false,
+        "description": "One constraint of `integrate_query.query_probability`: the thickness (or value) of the prior model `im`.",
+        "properties": {
+          "classes": {
+            "anyOf": [
+              {
+                "items": {
+                  "maximum": 1000.0,
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                "maxItems": 64,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Class ids of a discrete model (`classes`); instead of a value comparison.",
+            "title": "Classes"
+          },
+          "depth_max": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Bottom of the depth window [m].",
+            "title": "Depth Max"
+          },
+          "depth_max_im": {
+            "anyOf": [
+              {
+                "maximum": 99.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dynamic bottom: a scalar prior model whose value is the depth.",
+            "title": "Depth Max Im"
+          },
+          "depth_min": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Top of the depth window [m].",
+            "title": "Depth Min"
+          },
+          "depth_min_im": {
+            "anyOf": [
+              {
+                "maximum": 99.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dynamic top: a scalar prior model whose value is the depth.",
+            "title": "Depth Min Im"
+          },
+          "im": {
+            "description": "The prior model `/M{im}` (the library's 1-based index).",
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Im",
+            "type": "integer"
+          },
+          "negate": {
+            "default": false,
+            "title": "Negate",
+            "type": "boolean"
+          },
+          "thickness_comparison": {
+            "default": ">",
+            "enum": [
+              ">",
+              "<",
+              ">=",
+              "<="
+            ],
+            "title": "Thickness Comparison",
+            "type": "string"
+          },
+          "thickness_mode": {
+            "default": "cumulative",
+            "enum": [
+              "cumulative",
+              "first_occurrence"
+            ],
+            "title": "Thickness Mode",
+            "type": "string"
+          },
+          "thickness_threshold": {
+            "default": 0.0,
+            "description": "[m]",
+            "maximum": 100000.0,
+            "minimum": 0.0,
+            "title": "Thickness Threshold",
+            "type": "number"
+          },
+          "value_comparison": {
+            "anyOf": [
+              {
+                "enum": [
+                  "<",
+                  ">"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Continuous model: compare the model value with `value_threshold`.",
+            "title": "Value Comparison"
+          },
+          "value_threshold": {
+            "anyOf": [
+              {
+                "maximum": 1000000000000.0,
+                "minimum": -1000000000000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Threshold"
+          }
+        },
+        "required": [
+          "im"
+        ],
+        "title": "QueryConstraint",
+        "type": "object"
+      },
+      "QueryResult": {
+        "description": "Summary of the probability P per sounding.",
+        "properties": {
+          "max": {
+            "title": "Max",
+            "type": "number"
+          },
+          "mean": {
+            "title": "Mean",
+            "type": "number"
+          },
+          "min": {
+            "title": "Min",
+            "type": "number"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "n_above_half": {
+            "description": "Soundings with P > 0.5.",
+            "title": "N Above Half",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "n",
+          "mean",
+          "n_above_half",
+          "min",
+          "max"
+        ],
+        "title": "QueryResult",
+        "type": "object"
+      },
+      "QuerySpec": {
+        "additionalProperties": false,
+        "description": "A probability query: the posterior realizations that satisfy ALL constraints (AND).",
+        "properties": {
+          "constraints": {
+            "items": {
+              "$ref": "#/components/schemas/QueryConstraint"
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "title": "Constraints",
+            "type": "array"
+          }
+        },
+        "required": [
+          "constraints"
+        ],
+        "title": "QuerySpec",
+        "type": "object"
       }
     }
   },
@@ -887,6 +1335,495 @@
           }
         },
         "summary": "Health"
+      }
+    },
+    "/api/jobs": {
+      "post": {
+        "description": "Start the probability query `query` on the POST file `path` (project-relative) in a worker process.\n\nAt most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted). Nothing is\nwritten into the project. Poll `GET /api/jobs/{id}`.",
+        "operationId": "start_job_api_jobs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not a posterior with the needed arrays and a PRIOR found as written inside the project (or it could not be read), the model is not in the PRIOR, or the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`)."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not an HDF5 file."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed request (constant body; the request is never echoed)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Too many jobs: every kept job is queued or running."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The INTEGRATE library cannot be imported."
+          }
+        },
+        "summary": "Start Job",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/api/jobs/estimate": {
+      "post": {
+        "description": "The cost of a probability query: soundings, realizations, bytes the library loads, a seconds range.\n\nFrom array shapes only (nothing is computed). The seconds come from a calibration on the library's examples\n(see `adapter/query_job.py`): a range, not a promise. The same checks as starting the job.",
+        "operationId": "estimate_job_api_jobs_estimate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EstimateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobEstimate"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not a posterior with the needed arrays and a PRIOR found as written inside the project (or it could not be read), the model is not in the PRIOR, or the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`)."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not an HDF5 file."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed request (constant body; the request is never echoed)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Too many jobs: every kept job is queued or running."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The INTEGRATE library cannot be imported."
+          }
+        },
+        "summary": "Estimate Job",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/api/jobs/{job_id}": {
+      "delete": {
+        "description": "Cancel a queued or running job (its process group is killed; it stays listed as `cancelled`).\n\nA finished job is removed (its temporary files too) and its last status returned. The request must carry\n`Content-Type: application/json` like every mutating `/api` request.",
+        "operationId": "cancel_job_api_jobs__job_id__delete",
+        "parameters": [
+          {
+            "description": "The job id.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "description": "The job id.",
+              "pattern": "^[0-9a-f]{16}$",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "No such job, no project is open, or jobs are off (non-loopback bind)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed job id."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          }
+        },
+        "summary": "Cancel Job",
+        "tags": [
+          "jobs"
+        ]
+      },
+      "get": {
+        "description": "State, progress `{done, total, fraction}`, error (constant text) and, when done, the summary of P.",
+        "operationId": "job_status_api_jobs__job_id__get",
+        "parameters": [
+          {
+            "description": "The job id.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "description": "The job id.",
+              "pattern": "^[0-9a-f]{16}$",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "No such job, no project is open, or jobs are off (non-loopback bind)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed job id."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          }
+        },
+        "summary": "Job Status",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/api/jobs/{job_id}/map": {
+      "get": {
+        "description": "The probability of a finished query job per sounding, for the map view.\n\nRaw little-endian float32, shape `[4, M]` (rows `x, y, value, line_id`, value = P), `X-Array-Meta` as in\n`explore/map`: `clim` `[0, 1]`, `kind` `continuous`, the library's `temperature` colormap (as `explore/map` for\n`stat=P`), `label` `P(...)` from the question. Above 200,000 soundings every `stride`-th sounding is served.",
+        "operationId": "job_map_api_jobs__job_id__map_get",
+        "parameters": [
+          {
+            "description": "The job id.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "description": "The job id.",
+              "pattern": "^[0-9a-f]{16}$",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Float32 `[4, M]`: x, y, P (probability, 0..1), line_id.",
+            "headers": {
+              "X-Array-Meta": {
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding). Never a path.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The job has no result, or the posterior changed since it started."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed job id."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The INTEGRATE library cannot be imported."
+          }
+        },
+        "summary": "Job Map",
+        "tags": [
+          "jobs"
+        ]
       }
     },
     "/api/project": {

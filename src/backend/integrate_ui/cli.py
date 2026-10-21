@@ -159,6 +159,11 @@ def browse_filesystem_enabled(host: str, allow_network: bool) -> bool:
     return is_loopback(host) or not allow_network
 
 
+def jobs_enabled(host: str, allow_network: bool) -> bool:
+    """Jobs run local code on user-chosen files with no authentication: off, like the folder browser, on a network bind."""
+    return is_loopback(host) or not allow_network
+
+
 def _serve(
     host: str,
     port: int,
@@ -196,7 +201,9 @@ def _serve(
             names.append(own.lower())
         # create the app before the "serving" line: a failing app never announces a server
         app = create_app(
-            allowed_hosts=names, browse_filesystem=browse_filesystem_enabled(host, allow_network)
+            allowed_hosts=names,
+            browse_filesystem=browse_filesystem_enabled(host, allow_network),
+            enable_jobs=jobs_enabled(host, allow_network),
         )
         if project is not None:
             try:

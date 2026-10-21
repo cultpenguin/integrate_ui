@@ -44,6 +44,103 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Job
+         * @description Start the probability query `query` on the POST file `path` (project-relative) in a worker process.
+         *
+         *     At most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted). Nothing is
+         *     written into the project. Poll `GET /api/jobs/{id}`.
+         */
+        post: operations["start_job_api_jobs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/estimate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Estimate Job
+         * @description The cost of a probability query: soundings, realizations, bytes the library loads, a seconds range.
+         *
+         *     From array shapes only (nothing is computed). The seconds come from a calibration on the library's examples
+         *     (see `adapter/query_job.py`): a range, not a promise. The same checks as starting the job.
+         */
+        post: operations["estimate_job_api_jobs_estimate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Job Status
+         * @description State, progress `{done, total, fraction}`, error (constant text) and, when done, the summary of P.
+         */
+        get: operations["job_status_api_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Cancel Job
+         * @description Cancel a queued or running job (its process group is killed; it stays listed as `cancelled`).
+         *
+         *     A finished job is removed (its temporary files too) and its last status returned. The request must carry
+         *     `Content-Type: application/json` like every mutating `/api` request.
+         */
+        delete: operations["cancel_job_api_jobs__job_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}/map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Job Map
+         * @description The probability of a finished query job per sounding, for the map view.
+         *
+         *     Raw little-endian float32, shape `[4, M]` (rows `x, y, value, line_id`, value = P), `X-Array-Meta` as in
+         *     `explore/map`: `clim` `[0, 1]`, `kind` `continuous`, the library's `temperature` colormap (as `explore/map` for
+         *     `stat=P`), `label` `P(...)` from the question. Above 200,000 soundings every `stride`-th sounding is served.
+         */
+        get: operations["job_map_api_jobs__job_id__map_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/project": {
         parameters: {
             query?: never;
@@ -338,6 +435,12 @@ export interface components {
             /** Detail */
             detail: string;
         };
+        /** EstimateRequest */
+        EstimateRequest: {
+            /** Path */
+            path: string;
+            query: components["schemas"]["QuerySpec"];
+        };
         /** ExploreModel */
         ExploreModel: {
             /**
@@ -482,6 +585,104 @@ export interface components {
              */
             status: "ok";
         };
+        /**
+         * JobEstimate
+         * @description What a query costs, from array shapes only (nothing is read): the UI confirms above 10 s (AGENT.md rule 9).
+         */
+        JobEstimate: {
+            /**
+             * Max Bytes
+             * @description The server's limit for `prior_bytes + post_bytes` (409 above it).
+             */
+            max_bytes: number;
+            /**
+             * N Layers
+             * @description Layers of the largest model the query loads.
+             */
+            n_layers: number;
+            /** N Post */
+            n_post: number;
+            /** N Soundings */
+            n_soundings: number;
+            /**
+             * Post Bytes
+             * @description Bytes of the posterior `i_use` the library loads whole.
+             */
+            post_bytes: number;
+            /**
+             * Prior Bytes
+             * @description Bytes of the PRIOR model arrays the library loads whole.
+             */
+            prior_bytes: number;
+            /** Seconds Max */
+            seconds_max: number;
+            /** Seconds Min */
+            seconds_min: number;
+        };
+        /** JobProgress */
+        JobProgress: {
+            /** Done */
+            done: number;
+            /** Fraction */
+            fraction: number;
+            /** Total */
+            total: number;
+        };
+        /**
+         * JobRequest
+         * @description Start a job on a POST file of the open project (`path` is project-relative).
+         */
+        JobRequest: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "query";
+            /** Path */
+            path: string;
+            query: components["schemas"]["QuerySpec"];
+        };
+        /** JobStatus */
+        JobStatus: {
+            /**
+             * Error
+             * @description Constant text: `library error`, `timed out`, ...
+             */
+            error?: string | null;
+            /** Error Code */
+            error_code?: ("library_error" | "timed_out" | "out_of_memory" | "cancelled") | null;
+            /**
+             * Finished
+             * @description UTC.
+             */
+            finished?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "query";
+            /** Library Call */
+            library_call: string;
+            /** N Soundings */
+            n_soundings: number;
+            progress: components["schemas"]["JobProgress"];
+            question: components["schemas"]["QuerySpec"];
+            /** Question Text */
+            question_text: string;
+            result?: components["schemas"]["QueryResult"] | null;
+            /**
+             * Started
+             * @description UTC.
+             */
+            started?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "running" | "done" | "failed" | "cancelled";
+        };
         JsonValue: string | number | boolean | components["schemas"]["JsonValue"][] | {
             [key: string]: components["schemas"]["JsonValue"];
         } | null;
@@ -552,6 +753,99 @@ export interface components {
             has_manifest: boolean;
             /** Name */
             name: string;
+        };
+        /**
+         * QueryConstraint
+         * @description One constraint of `integrate_query.query_probability`: the thickness (or value) of the prior model `im`.
+         */
+        QueryConstraint: {
+            /**
+             * Classes
+             * @description Class ids of a discrete model (`classes`); instead of a value comparison.
+             */
+            classes?: number[] | null;
+            /**
+             * Depth Max
+             * @description Bottom of the depth window [m].
+             */
+            depth_max?: number | null;
+            /**
+             * Depth Max Im
+             * @description Dynamic bottom: a scalar prior model whose value is the depth.
+             */
+            depth_max_im?: number | null;
+            /**
+             * Depth Min
+             * @description Top of the depth window [m].
+             */
+            depth_min?: number | null;
+            /**
+             * Depth Min Im
+             * @description Dynamic top: a scalar prior model whose value is the depth.
+             */
+            depth_min_im?: number | null;
+            /**
+             * Im
+             * @description The prior model `/M{im}` (the library's 1-based index).
+             */
+            im: number;
+            /**
+             * Negate
+             * @default false
+             */
+            negate: boolean;
+            /**
+             * Thickness Comparison
+             * @default >
+             * @enum {string}
+             */
+            thickness_comparison: ">" | "<" | ">=" | "<=";
+            /**
+             * Thickness Mode
+             * @default cumulative
+             * @enum {string}
+             */
+            thickness_mode: "cumulative" | "first_occurrence";
+            /**
+             * Thickness Threshold
+             * @description [m]
+             * @default 0
+             */
+            thickness_threshold: number;
+            /**
+             * Value Comparison
+             * @description Continuous model: compare the model value with `value_threshold`.
+             */
+            value_comparison?: ("<" | ">") | null;
+            /** Value Threshold */
+            value_threshold?: number | null;
+        };
+        /**
+         * QueryResult
+         * @description Summary of the probability P per sounding.
+         */
+        QueryResult: {
+            /** Max */
+            max: number;
+            /** Mean */
+            mean: number;
+            /** Min */
+            min: number;
+            /** N */
+            n: number;
+            /**
+             * N Above Half
+             * @description Soundings with P > 0.5.
+             */
+            n_above_half: number;
+        };
+        /**
+         * QuerySpec
+         * @description A probability query: the posterior realizations that satisfy ALL constraints (AND).
+         */
+        QuerySpec: {
+            /** Constraints */
+            constraints: components["schemas"]["QueryConstraint"][];
         };
     };
     responses: never;
@@ -648,6 +942,404 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    start_job_api_jobs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JobRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStatus"];
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file is not a posterior with the needed arrays and a PRIOR found as written inside the project (or it could not be read), the model is not in the PRIOR, or the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file is not an HDF5 file. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request (constant body; the request is never echoed). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Too many jobs: every kept job is queued or running. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The INTEGRATE library cannot be imported. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    estimate_job_api_jobs_estimate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EstimateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobEstimate"];
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file is not a posterior with the needed arrays and a PRIOR found as written inside the project (or it could not be read), the model is not in the PRIOR, or the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file is not an HDF5 file. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request (constant body; the request is never echoed). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Too many jobs: every kept job is queued or running. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The INTEGRATE library cannot be imported. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    job_status_api_jobs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The job id. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStatus"];
+                };
+            };
+            /** @description No such job, no project is open, or jobs are off (non-loopback bind). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed job id. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    cancel_job_api_jobs__job_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The job id. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStatus"];
+                };
+            };
+            /** @description No such job, no project is open, or jobs are off (non-loopback bind). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed job id. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    job_map_api_jobs__job_id__map_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The job id. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Float32 `[4, M]`: x, y, P (probability, 0..1), line_id. */
+            200: {
+                headers: {
+                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding). Never a path. */
+                    "X-Array-Meta"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The job has no result, or the posterior changed since it started. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed job id. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The INTEGRATE library cannot be imported. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
         };

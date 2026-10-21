@@ -38,8 +38,10 @@ from integrate_ui.adapter.h5 import (
     prepare_classification,
 )
 from integrate_ui.adapter.post_arrays import NotPosterior
+from integrate_ui.adapter.query_job import QueryTooLarge
 from integrate_ui.adapter.render import FigureFailed, FigureRenderer, FigureTimeout, NoFigure
 from integrate_ui.api.schemas import CloseResponse, ErrorDetail, OpenProjectRequest
+from integrate_ui.jobs.errors import NoJobResult, NoSuchJob, TooManyJobs
 from integrate_ui.project.paths import InvalidProjectPath
 from integrate_ui.project.scan import H5FileList, scan_h5_files
 from integrate_ui.project.service import NoProjectOpen, ProjectService, ProjectSummary
@@ -56,7 +58,11 @@ _ERRORS: tuple[tuple[type[BaseException], int, str], ...] = (
     (PermissionError, 403, "permission denied"),
     (NoProjectOpen, 404, "no project is open"),
     (NotHdf5, 415, "not an HDF5 file"),
+    (QueryTooLarge, 409, "prior model too large for a query on this machine"),
     (NotPosterior, 409, "not a posterior file with the needed arrays"),
+    (NoSuchJob, 404, "not found"),
+    (NoJobResult, 409, "the job has no result"),
+    (TooManyJobs, 429, "too many jobs"),
     (UnreadableHdf5, 409, "unreadable HDF5 file"),
     (LibraryUnavailable, 503, "library unavailable"),
     (NoFigure, 415, "no figure for this file type"),

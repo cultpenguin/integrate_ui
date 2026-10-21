@@ -15,6 +15,7 @@ Rules (ADR-0009, plan "project folder slice 1"):
 import os
 import stat
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -80,6 +81,15 @@ class ProjectService:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._state: tuple[ProjectRoot, ProjectManifest | None] | None = None
+        self._listeners: list[Callable[[], None]] = []
+
+    def add_listener(self, listener: Callable[[], None]) -> None:
+        """Call `listener()` after every successful `open` and after `close` (it must not raise)."""
+        self._listeners.append(listener)
+
+    def _changed(self) -> None:
+        for listener in self._listeners:
+            listener()
 
     def open(self, path: str) -> ProjectSummary:
         text = _check_open_path(path)
@@ -91,11 +101,14 @@ class ProjectService:
                 raise PermissionError("permission denied")
             manifest = _optional_manifest(root)
             self._state = (root, manifest)
-            return self._summary(root, manifest)
+            summary = self._summary(root, manifest)
+        self._changed()
+        return summary
 
     def close(self) -> None:
         with self._lock:
             self._state = None
+        self._changed()
 
     def current(self) -> tuple[ProjectRoot, ProjectManifest | None] | None:
         with self._lock:
