@@ -138,8 +138,11 @@ def test_a_full_sounding(opened: TestClient):
         "post_median",
         "post_std",
         "z",
+        "post_logmean",
+        "post_logstd",
     ]
     assert meta["data_found"] and meta["prior_found"] and meta["has_stats"] and meta["has_std"]
+    assert meta["has_log_stats"] is True and meta["log_base"] == "10"
     assert meta["nr_returned"] == 5 and meta["n_gates"] == G and meta["n_layers"] == L
     assert meta["index"] == i and meta["model"] == 1 and meta["gates"] is None
     assert meta["noise_source"] == "d_std" and meta["noise_model"] == "gaussian"
@@ -159,6 +162,9 @@ def test_a_full_sounding(opened: TestClient):
     np.testing.assert_allclose(b["post_median"], 10 + i + 0.5 * np.arange(L))
     np.testing.assert_allclose(b["post_std"], 10 + i + 0.5 * np.arange(L))
     np.testing.assert_allclose(b["z"], 2.5 * np.arange(L))
+    np.testing.assert_allclose(b["post_logmean"], 12 + i + 0.5 * np.arange(L))  # as stored
+    np.testing.assert_allclose(b["post_logstd"], 10 + i + 0.5 * np.arange(L))
+    assert b["post_logmean"].shape == b["post_logstd"].shape == (L,)
 
 
 def test_the_realizations_keep_the_stored_order_with_duplicates(opened: TestClient):
@@ -205,7 +211,15 @@ def test_missing_data_file_drops_only_its_blocks(opened: TestClient, folder: Pat
     (folder / "data.h5").unlink()
     meta, b = sounding(opened, index=2, nr=4)
     assert meta["data_found"] is False and meta["prior_found"] is True
-    assert set(b) == {"d_pred", "models", "post_median", "post_std", "z"}
+    assert set(b) == {
+        "d_pred",
+        "models",
+        "post_median",
+        "post_std",
+        "z",
+        "post_logmean",
+        "post_logstd",
+    }
     assert meta["n_gates"] == G and meta["noise_source"] == "none" and meta["noise_model"] is None
 
 
@@ -213,7 +227,7 @@ def test_missing_prior_file_drops_its_blocks_and_the_depths(opened: TestClient, 
     (folder / "prior.h5").unlink()
     meta, b = sounding(opened, index=2, nr=4)
     assert meta["prior_found"] is False and meta["data_found"] is True
-    assert set(b) == {"d_obs", "d_std", "post_median", "post_std"}
+    assert set(b) == {"d_obs", "d_std", "post_median", "post_std", "post_logmean", "post_logstd"}
     assert meta["nr_returned"] == 0 and meta["z_source"] == "none" and meta["n_layers"] == L
 
 
@@ -223,7 +237,10 @@ def test_missing_data_and_prior_still_serves_the_posterior_statistics(
     (folder / "prior.h5").unlink()
     (folder / "data.h5").unlink()
     meta, b = sounding(opened, index=2)
-    assert set(b) == {"post_median", "post_std"} and meta["has_stats"] is True
+    assert (
+        set(b) == {"post_median", "post_std", "post_logmean", "post_logstd"}
+        and meta["has_stats"] is True
+    )
     assert meta["EV"] == pytest.approx(-2)
 
 
@@ -240,7 +257,7 @@ def test_data_and_prior_outside_the_project_are_not_found(
     client = open_client(make_app, make_client, folder)
     meta, b = sounding(client, index=1)
     assert meta["data_found"] is False and meta["prior_found"] is False
-    assert set(b) == {"post_median", "post_std"}
+    assert set(b) == {"post_median", "post_std", "post_logmean", "post_logstd"}
 
 
 def test_a_symlinked_data_file_is_not_found(opened: TestClient, folder: Path, tmp_path: Path):
@@ -259,6 +276,30 @@ def test_missing_statistics_are_nan_and_flagged(
     assert meta["n_layers"] == L  # from the PRIOR's /M1
     assert b["post_median"].shape == (L,) and np.isnan(b["post_median"]).all()
     assert np.isnan(b["post_std"]).all() and b["models"].shape == (2, L)
+
+
+@pytest.mark.parametrize("missing", ["LogMean", "LogStd", "both"])
+def test_missing_log_statistics_omit_both_blocks(opened: TestClient, folder: Path, missing: str):
+    with h5py.File(folder / "post.h5", "a") as f:
+        for name in ("LogMean", "LogStd") if missing == "both" else (missing,):
+            del f[f"M1/{name}"]
+    meta, b = sounding(opened, index=4)
+    assert meta["has_log_stats"] is False and meta["log_base"] == "unknown"
+    assert [x["name"] for x in meta["blocks"]] == [
+        "d_obs",
+        "d_std",
+        "d_pred",
+        "models",
+        "post_median",
+        "post_std",
+        "z",
+    ]
+    assert meta["has_stats"] is True and meta["has_std"] is True and "post_logmean" not in b
+
+
+def test_a_discrete_model_has_no_log_statistics(opened: TestClient):
+    meta, b = sounding(opened, index=4, model=2)
+    assert meta["has_log_stats"] is False and "post_logmean" not in b
 
 
 def test_a_statistic_without_std_flags_it(opened: TestClient, folder: Path):
@@ -299,7 +340,15 @@ def test_a_posterior_without_i_use_still_shows_the_rest(opened: TestClient, fold
         del f["i_use"]
     meta, b = sounding(opened, index=7)
     assert meta["nr_returned"] == 0 and meta["prior_found"] is True
-    assert set(b) == {"d_obs", "d_std", "post_median", "post_std", "z"}
+    assert set(b) == {
+        "d_obs",
+        "d_std",
+        "post_median",
+        "post_std",
+        "z",
+        "post_logmean",
+        "post_logstd",
+    }
 
 
 def test_the_last_sounding_is_valid_and_the_one_after_is_a_constant_409(opened: TestClient):
@@ -432,6 +481,30 @@ def test_real_blocks_equal_what_the_library_reads(examples_client: TestClient, i
         assert meta["CHI2"] == pytest.approx(float(f["CHI2"][index][0]), rel=1e-6)
         assert meta["line"] == int(f["LINE"][index][0])
     assert listing() == before, "the examples folder must stay byte-identical"
+
+
+@needs_example
+@pytest.mark.parametrize("index", [0, 100, 5000, 11692])
+def test_real_log_statistics_are_geometric_mean_and_log10_std(
+    examples_client: TestClient, index: int
+):
+    """`LogMean = exp(mean(ln m))` (model units, not a log value) and `LogStd = std(log10 m)` over the stored
+    `i_use` realizations of the PRIOR (all 1000), recomputed here without the route."""
+    rel = EXAMPLE_POST.relative_to(EXAMPLES).as_posix()
+    meta, b = sounding(examples_client, rel, index=index, nr=500)
+    with h5py.File(EXAMPLE_POST, "r") as f:
+        ids = np.sort(np.unique(f["i_use"][index]))  # statistics do not depend on the order
+        prior = EXAMPLE_POST.parent / str(f.attrs["f5_prior"])
+    with h5py.File(prior, "r") as fp:
+        m = np.asarray(fp["M1"][ids.tolist()], dtype="f8")
+    with h5py.File(EXAMPLE_POST, "r") as f:
+        counts = np.bincount(f["i_use"][index], minlength=int(ids.max()) + 1)[ids]
+    m = np.repeat(m, counts, axis=0)  # duplicates count as often as they were drawn
+    assert m.shape[0] == 1000 and meta["has_log_stats"] and meta["log_base"] == "10"
+    np.testing.assert_allclose(b["post_logmean"], np.exp(np.log(m).mean(0)), rtol=2e-5)
+    np.testing.assert_allclose(b["post_logstd"], np.log10(m).std(0), rtol=2e-5)
+    assert b["post_logmean"].shape == b["post_logstd"].shape == (91,)
+    assert (b["post_logmean"] > 0).all() and (b["post_logstd"] >= 0).all()
 
 
 @needs_example

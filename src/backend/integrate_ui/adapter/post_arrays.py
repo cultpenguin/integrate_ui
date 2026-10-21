@@ -172,6 +172,8 @@ class SoundingMeta(BaseModel):
     prior_found: bool
     has_stats: bool
     has_std: bool
+    has_log_stats: bool
+    log_base: Literal["e", "10", "unknown"]
     noise_source: Literal["d_std", "Cd", "none"]
     noise_model: str | None
     z_source: Literal["prior", "none"]
@@ -845,7 +847,11 @@ def explore_sounding(
     from the DATA file named by `f5_data`; the accepted realizations are `/i_use[index, :nr]` of the POST file in
     the order stored (the order the library draws them: sampling order, duplicates kept, not sorted by
     likelihood); their predicted data are `/D1[i]` of the PRIOR file named by `f5_prior`, their models `/M{model}[i]`.
-    `post_median`/`post_std` are the POST file's `/M{model}/Median[index]`, `/Std[index]`. A missing DATA or PRIOR
+    `post_median`/`post_std` are the POST file's `/M{model}/Median[index]`, `/Std[index]`. When both `LogMean`
+    and `LogStd` are stored, `post_logmean`/`post_logstd` (last blocks) are their rows as stored: the library
+    (`integrate_posterior_stats`) writes `LogMean = exp(mean(ln m))`, the geometric mean in model units (not a
+    log value), and `LogStd = std(log10 m)` (a spread in decades), so the band is `LogMean * 10**(+-LogStd)`
+    and `meta.log_base` is "10". A missing DATA or PRIOR
     file (or a part of it) drops the blocks that need it and says so in the meta. Only row reads of at most `nr`
     rows. Raises `NotPosterior` for an index outside the file.
     """
@@ -878,6 +884,12 @@ def explore_sounding(
                 else None
             )
             std = _row(h5py, np, f, (f"M{model}", "Std"), index, layers) if "Std" in stats else None
+            log_mean, log_std = (
+                _row(h5py, np, f, (f"M{model}", name), index, layers) if name in stats else None
+                for name in ("LogMean", "LogStd")
+            )
+            if log_mean is None or log_std is None:
+                log_mean = log_std = None
             use_ds = _dataset(h5py, f, "i_use")
             first = None
             if use_ds is not None and use_ds.dtype.kind in "iu" and len(use_ds.shape) == 2:
@@ -959,6 +971,9 @@ def explore_sounding(
             blocks.append(("post_std", std if std is not None else nan_row))
         if z is not None:
             blocks.append(("z", z))
+        if log_mean is not None and log_std is not None:
+            blocks.append(("post_logmean", log_mean))
+            blocks.append(("post_logstd", log_std))
         described: list[ArrayBlock] = []
         offset = 0
         for name, array in blocks:
@@ -982,6 +997,9 @@ def explore_sounding(
             prior_found=prior is not None,
             has_stats=median is not None,
             has_std=std is not None,
+            has_log_stats=log_mean is not None,
+            # LogMean is the geometric mean in model units; LogStd is std(log10(m)): the base is of LogStd
+            log_base="10" if log_mean is not None else "unknown",
             noise_source=noise_source,  # type: ignore[arg-type]
             noise_model=noise_model,
             z_source="prior" if z is not None else "none",
