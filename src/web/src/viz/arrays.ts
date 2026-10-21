@@ -13,6 +13,7 @@ type Query<P extends keyof paths> = NonNullable<
 >;
 export type MapQuery = Query<"/api/project/explore/map">;
 export type SectionQuery = Query<"/api/project/explore/section">;
+export type SoundingQuery = Query<"/api/project/explore/sounding">;
 
 /** A map is coloured by a per-sounding scalar, or by a statistic of a model at a depth layer (0-based). */
 export type MapSelector =
@@ -22,12 +23,16 @@ export type MapSelector =
 export const MAP_URL = "/api/project/explore/map";
 export const SECTION_URL = "/api/project/explore/section";
 export const SUMMARY_URL = "/api/project/explore/summary";
+export const SOUNDING_URL = "/api/project/explore/sounding";
 
 export const MAX_MAP_POINTS = 2_000_000;
 export const MAX_SECTION_SOUNDINGS = 20_000;
 export const MAX_SECTION_LAYERS = 1_000;
 /** Hard ceiling for any body: far above the contract's largest (about 80 MB), well below "unbounded". */
 export const MAX_BODY_BYTES = 128 * 1024 * 1024;
+/** Bounds of the sounding route (nr 1..500; G and L at most 1000). */
+export const MAX_SOUNDING_NR = 500;
+export const MAX_SOUNDING_DIM = 1_000;
 const MAX_META_CHARS = 64 * 1024;
 const MAX_LABEL_CHARS = 500;
 
@@ -76,6 +81,21 @@ export function mapUrl(path: string, sel: MapSelector): string {
 export function sectionUrl(path: string, line: number, model: number, stat: string): string {
   const query: SectionQuery = { path, line, model, stat };
   return `${SECTION_URL}?${search(query)}`;
+}
+
+
+export interface SoundingRequest {
+  /** File index of the sounding (the selection's `focus`). */
+  index: number;
+  /** Accepted realizations to return (1..500, default 100). */
+  nr?: number;
+  /** Model number (1..99, default 1). */
+  model?: number;
+}
+
+export function soundingUrl(path: string, req: SoundingRequest): string {
+  const query: SoundingQuery = { path, index: req.index, nr: req.nr ?? 100, model: req.model ?? 1 };
+  return `${SOUNDING_URL}?${search(query)}`;
 }
 
 // ---- X-Array-Meta validation ----------------------------------------------------------------------
@@ -189,6 +209,144 @@ export function parseSectionMeta(header: string | null): SectionMeta {
   return { ...common, shape: [shape[0], shape[1]], line: m.line, nLayers, z, zSource: z === null ? "none" : "prior" };
 }
 
+
+export const SOUNDING_BLOCKS = ["d_obs", "d_std", "d_pred", "models", "post_median", "post_std", "z"] as const;
+export type SoundingBlockName = (typeof SOUNDING_BLOCKS)[number];
+/** 1: `[G]` or `[L]`; 2: `[nr, G]` or `[nr, L]`. */
+const BLOCK_RANK: Record<SoundingBlockName, 1 | 2> = { d_obs: 1, d_std: 1, d_pred: 2, models: 2, post_median: 1, post_std: 1, z: 1 };
+const NOISE_SOURCES = ["d_std", "Cd", "none"] as const;
+export type NoiseSource = (typeof NOISE_SOURCES)[number];
+
+export interface SoundingBlock {
+  readonly name: SoundingBlockName;
+  /** In float32 elements from the start of the body. */
+  readonly offset: number;
+  readonly shape: readonly number[];
+}
+
+export interface SoundingMeta {
+  /** `[total float32 elements]`, so the generic body reader applies. */
+  readonly shape: readonly [number];
+  readonly blocks: readonly SoundingBlock[];
+  readonly index: number;
+  readonly model: number;
+  readonly label: string;
+  readonly dataFound: boolean;
+  readonly priorFound: boolean;
+  readonly hasStats: boolean;
+  readonly noiseSource: NoiseSource;
+  /** Rows of `d_pred` and `models` (0 when the PRIOR could not supply them). */
+  readonly nrReturned: number;
+  readonly nGates: number;
+  readonly nLayers: number;
+  /** Gate positions (length G) or null: the library plots against the data number. */
+  readonly gates: readonly number[] | null;
+  /** Scalars of the sounding; null when absent. */
+  readonly ev: number | null;
+  readonly chi2: number | null;
+  readonly t: number | null;
+  readonly nUnique: number | null;
+  readonly x: number | null;
+  readonly y: number | null;
+  readonly line: number | null;
+  readonly elevation: number | null;
+}
+
+const blockSize = (shape: readonly number[]): number => shape.reduce((a, b) => a * b, 1);
+
+function optionalNumber(m: Json, key: string): number | null {
+  const v = m[key];
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "number" || !Number.isFinite(v)) fail();
+  return v;
+}
+
+function requiredBool(m: Json, key: string): boolean {
+  const v = m[key];
+  if (typeof v !== "boolean") fail();
+  return v;
+}
+
+export function parseSoundingMeta(header: string | null): SoundingMeta {
+  const m = parseJson(header);
+  if (m.dtype !== "float32" || m.endianness !== "little" || m.order !== "C") fail();
+  if (m.byteAlignment !== undefined && m.byteAlignment !== 4) fail();
+  const { nr_returned: nr, n_gates: nGates, n_layers: nLayers, label, noise_source: noise } = m;
+  if (!isInt(nr, 0, MAX_SOUNDING_NR) || !isInt(nGates, 0, MAX_SOUNDING_DIM) || !isInt(nLayers, 0, MAX_SOUNDING_DIM)) fail();
+  if (!isInt(m.index, 0, 2e9)) fail();
+  if (m.model !== undefined && !isInt(m.model, 1, 99)) fail();
+  if (typeof label !== "string" || label.length > MAX_LABEL_CHARS) fail();
+  if (typeof noise !== "string" || !(NOISE_SOURCES as readonly string[]).includes(noise)) fail();
+  const dataFound = requiredBool(m, "data_found");
+  const priorFound = requiredBool(m, "prior_found");
+  const hasStats = requiredBool(m, "has_stats");
+  const line = optionalNumber(m, "line");
+  if (line !== null && !Number.isSafeInteger(line)) fail();
+  let gates: number[] | null = null;
+  if (m.gates !== null && m.gates !== undefined) {
+    if (!Array.isArray(m.gates) || m.gates.length !== nGates) fail();
+    for (const v of m.gates) if (typeof v !== "number" || !Number.isFinite(v)) fail();
+    gates = m.gates as number[];
+  }
+
+  const raw = m.blocks;
+  if (!Array.isArray(raw) || raw.length > SOUNDING_BLOCKS.length) fail();
+  const blocks: SoundingBlock[] = [];
+  const seen = new Set<string>();
+  for (const b of raw as unknown[]) {
+    if (!isObject(b)) fail();
+    const name = b.name;
+    if (typeof name !== "string" || !(SOUNDING_BLOCKS as readonly string[]).includes(name) || seen.has(name)) fail();
+    seen.add(name);
+    const rank = BLOCK_RANK[name as SoundingBlockName];
+    const shape = b.shape;
+    if (!Array.isArray(shape) || shape.length !== rank) fail();
+    shape.forEach((d: unknown, k) => {
+      if (!isInt(d, 1, rank === 2 && k === 0 ? MAX_SOUNDING_NR : MAX_SOUNDING_DIM)) fail();
+    });
+    if (!isInt(b.offset, 0, MAX_BODY_BYTES / 4)) fail();
+    blocks.push({ name: name as SoundingBlockName, offset: b.offset, shape: shape as number[] });
+  }
+  // Every block must agree with the scalars: G gates, L layers, nr realizations.
+  const gatesOf = (n: SoundingBlockName): boolean => n === "d_obs" || n === "d_std" || n === "d_pred";
+  for (const b of blocks) {
+    const cols = b.shape[b.shape.length - 1] as number;
+    if (cols !== (gatesOf(b.name) ? nGates : nLayers)) fail();
+    if (b.shape.length === 2 && b.shape[0] !== nr) fail();
+  }
+  // No overlap, nothing past the announced body, no gaps at the end: total = end of the last block.
+  const sorted = [...blocks].sort((a, b) => a.offset - b.offset);
+  let end = 0;
+  for (const b of sorted) {
+    if (b.offset < end) fail();
+    end = b.offset + blockSize(b.shape);
+  }
+  if (end * 4 > MAX_BODY_BYTES) fail();
+  return {
+    shape: [end],
+    blocks,
+    index: m.index,
+    model: typeof m.model === "number" ? m.model : 1,
+    label,
+    dataFound,
+    priorFound,
+    hasStats,
+    noiseSource: noise as NoiseSource,
+    nrReturned: nr,
+    nGates,
+    nLayers,
+    gates,
+    ev: optionalNumber(m, "EV"),
+    chi2: optionalNumber(m, "CHI2"),
+    t: optionalNumber(m, "T"),
+    nUnique: optionalNumber(m, "N_UNIQUE"),
+    x: optionalNumber(m, "x"),
+    y: optionalNumber(m, "y"),
+    line,
+    elevation: optionalNumber(m, "elevation"),
+  };
+}
+
 /** Exact byte length the header announces; the body must match it. */
 export const bodyBytes = (shape: readonly number[]): number => shape.reduce((a, b) => a * b, 1) * 4;
 
@@ -269,6 +427,53 @@ export function decodeSection(meta: SectionMeta, buffer: ArrayBuffer): SectionAr
   };
 }
 
+
+export interface SoundingData {
+  readonly meta: SoundingMeta;
+  /** Observed data and its standard deviation `[G]`; null when the DATA file or the noise is missing. */
+  readonly dObs: Float32Array | null;
+  readonly dStd: Float32Array | null;
+  /** Posterior statistics `[L]` (NaN-filled when the file has none: see `meta.hasStats`) and layer depths. */
+  readonly postMedian: Float32Array | null;
+  readonly postStd: Float32Array | null;
+  readonly z: Float32Array | null;
+  /** Realizations returned (rows of `d_pred` and `models`). */
+  readonly nr: number;
+  /** Flat row-major `[nr * G]` and `[nr * L]`; null when absent. Row access is a subarray view. */
+  readonly dPred: Float32Array | null;
+  readonly models: Float32Array | null;
+  dPredRow(i: number): Float32Array;
+  modelRow(i: number): Float32Array;
+}
+
+export function decodeSounding(meta: SoundingMeta, buffer: ArrayBuffer): SoundingData {
+  if (buffer.byteLength !== bodyBytes(meta.shape)) throw new ArrayError("body");
+  const all = floats(buffer);
+  const view = (name: SoundingBlockName): Float32Array | null => {
+    const b = meta.blocks.find((x) => x.name === name);
+    return b === undefined ? null : all.subarray(b.offset, b.offset + blockSize(b.shape));
+  };
+  const dPred = view("d_pred");
+  const models = view("models");
+  const row = (flat: Float32Array | null, width: number, i: number): Float32Array => {
+    if (flat === null || !Number.isInteger(i) || i < 0 || i >= meta.nrReturned) throw new RangeError("no such realization");
+    return flat.subarray(i * width, (i + 1) * width);
+  };
+  return {
+    meta,
+    dObs: view("d_obs"),
+    dStd: view("d_std"),
+    postMedian: view("post_median"),
+    postStd: view("post_std"),
+    z: view("z"),
+    nr: meta.nrReturned,
+    dPred,
+    models,
+    dPredRow: (i) => row(dPred, meta.nGates, i),
+    modelRow: (i) => row(models, meta.nLayers, i),
+  };
+}
+
 // ---- fetching --------------------------------------------------------------------------------------
 
 /** Reads at most `expected` bytes; any more (or fewer) is an error. */
@@ -276,7 +481,10 @@ async function readExactly(response: Response, expected: number): Promise<ArrayB
   if (expected > MAX_BODY_BYTES) throw new ArrayError("body");
   const out = new Uint8Array(expected);
   const reader = response.body?.getReader();
-  if (reader === undefined) throw new ArrayError("body");
+  if (reader === undefined) {
+    if (expected === 0) return out.buffer; // no blocks at all: an empty body has no stream
+    throw new ArrayError("body");
+  }
   let filled = 0;
   try {
     for (;;) {
@@ -337,6 +545,11 @@ export async function fetchSection(
 ): Promise<SectionArray> {
   const { meta, buffer } = await fetchRaw(sectionUrl(path, line, model, stat), parseSectionMeta, signal);
   return decodeSection(meta, buffer);
+}
+
+export async function fetchSounding(path: string, req: SoundingRequest, signal?: AbortSignal): Promise<SoundingData> {
+  const { meta, buffer } = await fetchRaw(soundingUrl(path, req), parseSoundingMeta, signal);
+  return decodeSounding(meta, buffer);
 }
 
 export async function fetchSummary(path: string, signal?: AbortSignal): Promise<ExploreSummary> {

@@ -1,8 +1,8 @@
 // Test support for the viz layer (not imported by product code): synthetic bodies and headers in the
 // backend's format, and stubs for canvas contexts and WebGL2 (jsdom has neither).
 import { vi } from "vitest";
-import type { MapArray, SectionArray } from "./arrays";
-import { decodeMap, decodeSection, parseMapMeta, parseSectionMeta } from "./arrays";
+import type { MapArray, SectionArray, SoundingData } from "./arrays";
+import { decodeMap, decodeSection, decodeSounding, parseMapMeta, parseSectionMeta, parseSoundingMeta } from "./arrays";
 
 export function rampLut(): string[] {
   const h = (n: number): string => n.toString(16).padStart(2, "0");
@@ -103,6 +103,74 @@ export function makeSection(spec: SectionSpec): SectionArray {
   return decodeSection(parseSectionMeta(JSON.stringify(sectionMetaJson(spec))), sectionBody(spec));
 }
 
+export interface SoundingSpec {
+  dObs?: number[] | null;
+  dStd?: number[] | null;
+  /** `[realization][gate]` */
+  dPred?: number[][];
+  /** `[realization][layer]` */
+  models?: number[][];
+  median?: number[] | null;
+  std?: number[] | null;
+  z?: number[] | null;
+  meta?: Record<string, unknown>;
+}
+
+/** Header and body in the backend's format: blocks contiguous in the documented order. */
+export function soundingParts(spec: SoundingSpec): { meta: Record<string, unknown>; body: ArrayBuffer } {
+  const nr = spec.dPred?.length ?? spec.models?.length ?? 0;
+  const g = spec.dObs?.length ?? spec.dPred?.[0]?.length ?? 0;
+  const l = spec.models?.[0]?.length ?? spec.median?.length ?? 0;
+  const blocks: { name: string; offset: number; shape: number[] }[] = [];
+  const flat: number[] = [];
+  const add = (name: string, values: number[] | null | undefined, shape: number[]): void => {
+    if (values === null || values === undefined) return;
+    blocks.push({ name, offset: flat.length, shape });
+    flat.push(...values);
+  };
+  add("d_obs", spec.dObs, [g]);
+  add("d_std", spec.dStd, [g]);
+  add("d_pred", spec.dPred?.flat(), [nr, g]);
+  add("models", spec.models?.flat(), [nr, l]);
+  add("post_median", spec.median, [l]);
+  add("post_std", spec.std, [l]);
+  add("z", spec.z, [l]);
+  const meta = {
+    dtype: "float32",
+    endianness: "little",
+    order: "C",
+    byteAlignment: 4,
+    blocks,
+    index: 12,
+    model: 1,
+    label: "Sounding 12, line 7, dB/dt",
+    data_found: spec.dObs != null,
+    prior_found: nr > 0,
+    has_stats: spec.median != null,
+    has_std: spec.std != null,
+    noise_source: spec.dStd != null ? "d_std" : "none",
+    gates: null,
+    nr_returned: nr,
+    n_gates: g,
+    n_layers: l,
+    EV: 720.1,
+    CHI2: 4.985,
+    T: 23.7,
+    N_UNIQUE: 106,
+    x: 599482.4,
+    y: 6189488,
+    line: 7,
+    elevation: 20.7,
+    ...spec.meta,
+  };
+  return { meta, body: floatBytes(flat) };
+}
+
+export function makeSounding(spec: SoundingSpec): SoundingData {
+  const { meta, body } = soundingParts(spec);
+  return decodeSounding(parseSoundingMeta(JSON.stringify(meta)), body);
+}
+
 /** A fetch `Response` with a raw body and `X-Array-Meta`. */
 export function arrayResponse(meta: unknown, body: ArrayBuffer | Uint8Array, status = 200): Response {
   const headers = new Headers({ "Content-Type": "application/octet-stream" });
@@ -137,6 +205,11 @@ export function fakeContext2d(): FakeCtx {
     "translate",
     "rotate",
     "fillRect",
+    "fill",
+    "clip",
+    "rect",
+    "closePath",
+    "setLineDash",
   ]) {
     base[name] = vi.fn(noop);
   }
