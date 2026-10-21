@@ -7,7 +7,11 @@
 // point count is not valid for that map and views ignore it.
 import { useSyncExternalStore } from "react";
 
-export type RegionSource = "lasso" | "rect" | "range";
+/** "decision": the coherent area found by a region job. */
+export type RegionSource = "lasso" | "rect" | "range" | "decision";
+
+export const regionSourceLabel = (source: RegionSource): string =>
+  source === "rect" ? "box" : source === "lasso" ? "lasso" : source === "range" ? "value range" : "coherent area from the decision";
 
 export interface Region {
   /** One byte per map point, 1 = selected. Never mutated after `setRegion` (a new region gets a new array). */

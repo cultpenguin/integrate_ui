@@ -6,7 +6,7 @@ import type { MapArray } from "./arrays";
 import { classOf } from "./lut";
 import { regionExtent, summariseRegion, type RegionSummary } from "./regionStats";
 import { valueRangeMask } from "./regionSelect";
-import { clearRegion, setRegion, useSelection } from "./selection";
+import { clearRegion, regionSourceLabel, setRegion, useSelection } from "./selection";
 import { PlotCanvas, type Draw } from "./SoundingView";
 import { formatTick, niceTicks } from "./ticks";
 import "./viz.css";
@@ -109,7 +109,7 @@ export function RegionPanel({ map, height = 140 }: RegionPanelProps) {
       ? "No region selected. Draw one on the map with the Lasso or Box tool, or select by value range below."
       : `Region of ${summary.n} soundings on ${lineText}` +
         (summary.nNoLine > 0 ? ` (${summary.nNoLine} without a line)` : "") +
-        ` out of ${map.n} on the map, selected by ${region.source === "rect" ? "box" : region.source === "lasso" ? "lasso" : "value range"}.` +
+        ` out of ${map.n} on the map, selected by ${regionSourceLabel(region.source)}.` +
         (extent === null ? "" : ` Extent: x ${Math.round(extent.minX)} to ${Math.round(extent.maxX)} m, y ${Math.round(extent.minY)} to ${Math.round(extent.maxY)} m.`) +
         (!categorical && summary.min !== null && summary.median !== null && summary.max !== null
           ? ` ${map.meta.label}: minimum ${f(summary.min)}, median ${f(summary.median)}, maximum ${f(summary.max)}` +

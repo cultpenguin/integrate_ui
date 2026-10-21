@@ -6,7 +6,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type Keyboard
 import type { MapArray } from "./arrays";
 import { buildGridIndex, nearestPoint, type GridIndex } from "./gridIndex";
 import { colourPoints, DIM_ALPHA, REGION_DIM_ALPHA, describeValue, lutToRgba } from "./lut";
-import { clear, clearRegion, setFocus, setRegion, useSelection, type Region } from "./selection";
+import { clear, clearRegion, regionSourceLabel, setFocus, setRegion, useSelection, type Region } from "./selection";
 import { combineMasks, polygonMask, rectMask, type CombineMode } from "./regionSelect";
 import { formatTick } from "./ticks";
 import { readTokens, useThemeVersion } from "./tokens";
@@ -37,6 +37,13 @@ export interface MapViewProps {
   map: MapArray;
   /** The tool that is active at the start (default "pan"). The buttons and the keys P, L and B change it. */
   initialTool?: MapTool;
+  /**
+   * Outline of a region in DATA coordinates (absolute UTM metres, the map's own coordinates): rings of `[x, y]`, exterior
+   * first then holes. Drawn on the overlay with a two-tone stroke (halo and line), correct under pan, zoom and dpr.
+   */
+  outline?: { rings: number[][][] } | null;
+  /** A position in data coordinates (a seed) drawn as a cross. */
+  marker?: { x: number; y: number } | null;
   /** Called when the region of the shared selection changes (null: no valid region for this map). */
   onRegionChange?: (region: Region | null) => void;
   /** CSS height of the stage in pixels (the width follows the container). Default 420. */
@@ -110,7 +117,7 @@ interface RegionGesture {
   cancelled: boolean;
 }
 
-export function MapView({ map, initialTool = "pan", onRegionChange, height = 420, createRenderer = createPointsRenderer }: MapViewProps) {
+export function MapView({ map, initialTool = "pan", onRegionChange, outline = null, marker = null, height = 420, createRenderer = createPointsRenderer }: MapViewProps) {
   const selection = useSelection();
   const theme = useThemeVersion();
   const summaryId = useId();
@@ -130,6 +137,8 @@ export function MapView({ map, initialTool = "pan", onRegionChange, height = 420
   const gestureRef = useRef<RegionGesture | null>(null);
   const scratchRef = useRef<Uint8Array | null>(null);
   const onRegionChangeRef = useRef(onRegionChange);
+  const outlineRef = useRef(outline);
+  const markerRef = useRef(marker);
 
   const prepared = useMemo(() => prepareMap(map), [map]);
   const scale = useMemo(() => {
@@ -151,6 +160,8 @@ export function MapView({ map, initialTool = "pan", onRegionChange, height = 420
     selRef.current = selection;
     toolRef.current = tool;
     onRegionChangeRef.current = onRegionChange;
+    outlineRef.current = outline;
+    markerRef.current = marker;
   });
   // A region is valid for this map when it has one byte per point (the same file keeps its point order).
   const regionMask = selection.region !== undefined && selection.region.mask.length === map.n ? selection.region.mask : null;
@@ -227,6 +238,42 @@ export function MapView({ map, initialTool = "pan", onRegionChange, height = 420
         twoTone(() => {
           ctx.beginPath();
           ctx.arc(px, py, POINT_CSS_PX * 2, 0, 2 * Math.PI);
+          ctx.stroke();
+        }, 2);
+      }
+      // region outline (data coordinates -> origin-subtracted -> screen, computed in place) and the seed cross
+      const [ox, oy] = preparedRef.current.origin;
+      const o = outlineRef.current;
+      if (o !== null) {
+        const k0 = view.scale;
+        const trace = (): void => {
+          ctx.beginPath();
+          for (const ring of o.rings) {
+            ring.forEach((pt, i) => {
+              const px = w / 2 + ((pt[0] as number) - ox - view.cx) * k0;
+              const py = h / 2 - ((pt[1] as number) - oy - view.cy) * k0;
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            });
+            ctx.closePath();
+          }
+        };
+        twoTone(() => {
+          trace();
+          ctx.stroke();
+        }, 2.5);
+      }
+      const mk = markerRef.current;
+      if (mk !== null && Number.isFinite(mk.x) && Number.isFinite(mk.y)) {
+        const px = w / 2 + (mk.x - ox - view.cx) * view.scale;
+        const py = h / 2 - (mk.y - oy - view.cy) * view.scale;
+        const arm = POINT_CSS_PX * 2;
+        twoTone(() => {
+          ctx.beginPath();
+          ctx.moveTo(px - arm, py);
+          ctx.lineTo(px + arm, py);
+          ctx.moveTo(px, py - arm);
+          ctx.lineTo(px, py + arm);
           ctx.stroke();
         }, 2);
       }
@@ -537,7 +584,7 @@ export function MapView({ map, initialTool = "pan", onRegionChange, height = 420
   // The focus marker and the line highlight are overlay-only: redraw without recolouring.
   useEffect(() => {
     schedule();
-  }, [selection.focus, selection.line, schedule]);
+  }, [selection.focus, selection.line, outline, marker, schedule]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
     const { w, h } = sizeRef.current;
@@ -620,7 +667,7 @@ export function MapView({ map, initialTool = "pan", onRegionChange, height = 420
         (selection.line === null ? "" : ` on line ${selection.line}`) +
         (fp >= 0 && !Number.isNaN(focusValue) ? `, value ${describeValue(map.meta, focusValue, formatTick)}` : fp >= 0 ? ", no data" : "") +
         ".") +
-    (region === null ? "" : ` Region: ${region.count} of ${map.n} points selected by ${region.source === "rect" ? "box" : region.source === "lasso" ? "lasso" : "value range"}; the others are dimmed.`);
+    (region === null ? "" : ` Region: ${region.count} of ${map.n} points selected by ${regionSourceLabel(region.source)}; the others are dimmed.`);
 
   const toolButton = (t: MapTool, label: string, key: string) => (
     <button type="button" className="viz-tool" aria-pressed={tool === t} aria-keyshortcuts={key} onClick={() => setTool(t)}>

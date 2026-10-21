@@ -23,6 +23,7 @@ export type MapSelector =
 export const MAP_URL = "/api/project/explore/map";
 export const SECTION_URL = "/api/project/explore/section";
 export const SUMMARY_URL = "/api/project/explore/summary";
+export const JOBS_URL = "/api/jobs";
 export const SOUNDING_URL = "/api/project/explore/sounding";
 
 export const MAX_MAP_POINTS = 2_000_000;
@@ -105,6 +106,20 @@ export function soundingUrl(path: string, req: SoundingRequest): string {
   const query: SoundingQuery = { path, index: req.index, nr: req.nr ?? 100, model: req.model ?? 1 };
   return `${SOUNDING_URL}?${search(query)}`;
 }
+
+// Result routes of a job (probability map, region mask, region outline): the id comes from the backend but is
+// checked before it goes into a path (no `/`, no `..`).
+const JOB_ID = /^[A-Za-z0-9_-]{1,100}$/;
+
+function jobUrl(jobId: string, what: "map" | "region" | "polygon"): string {
+  if (!JOB_ID.test(jobId)) throw new ArrayError("status", 404);
+  return `${JOBS_URL}/${jobId}/${what}`;
+}
+
+/** Same arrays and `X-Array-Meta` as `explore/map`, for the probability map of a finished job. */
+export const jobMapUrl = (jobId: string): string => jobUrl(jobId, "map");
+export const jobMaskUrl = (jobId: string): string => jobUrl(jobId, "region");
+export const jobPolygonUrl = (jobId: string): string => jobUrl(jobId, "polygon");
 
 // ---- X-Array-Meta validation ----------------------------------------------------------------------
 
@@ -649,6 +664,117 @@ export async function fetchSection(
 export async function fetchSounding(path: string, req: SoundingRequest, signal?: AbortSignal): Promise<SoundingData> {
   const { meta, buffer } = await fetchRaw(soundingUrl(path, req), parseSoundingMeta, signal);
   return decodeSounding(meta, buffer);
+}
+
+export async function fetchJobMap(jobId: string, signal?: AbortSignal): Promise<MapArray> {
+  const { meta, buffer } = await fetchRaw(jobMapUrl(jobId), parseMapMeta, signal);
+  return decodeMap(meta, buffer);
+}
+
+// ---- region mask and outline of a decision job -------------------------------------------------------
+
+/** Mask over the FILE soundings (never decimated): `mask[i] === 1` for sounding i in the region. */
+export interface JobMask {
+  readonly mask: Uint8Array;
+  readonly n: number;
+  readonly nTrue: number;
+}
+
+export const MAX_MASK_POINTS = 50_000_000;
+
+export function parseMaskMeta(header: string | null): { n: number; nTrue: number } {
+  const m = parseJson(header);
+  if (m.dtype !== "uint8" || m.order !== "C") fail();
+  if (m.endianness !== undefined && m.endianness !== "little") fail();
+  if (m.byteAlignment !== undefined && m.byteAlignment !== 1) fail();
+  const shape = m.shape;
+  if (!Array.isArray(shape) || shape.length !== 1 || !isInt(shape[0], 1, MAX_MASK_POINTS)) fail();
+  const n = shape[0];
+  if (!isInt(m.n_true, 0, n) || m.stride !== 1) fail(); // always the file index space
+  if (m.n_total !== undefined && m.n_total !== n) fail();
+  return { n, nTrue: m.n_true };
+}
+
+export async function fetchJobMask(jobId: string, signal?: AbortSignal): Promise<JobMask> {
+  const url = jobMaskUrl(jobId);
+  let response: Response;
+  try {
+    response = await globalThis.fetch(url, { signal, cache: "no-store", headers: { Accept: "application/octet-stream" } });
+  } catch (e) {
+    throw wrapFetchError(e);
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new ArrayError("status", response.status);
+  }
+  const { n, nTrue } = parseMaskMeta(response.headers.get("X-Array-Meta"));
+  const mask = new Uint8Array(await readExactly(response, n));
+  let ones = 0;
+  for (let i = 0; i < n; i++) {
+    const v = mask[i] as number;
+    if (v > 1) throw new ArrayError("body"); // a mask holds 0 and 1 only
+    ones += v;
+  }
+  if (ones !== nTrue) throw new ArrayError("body");
+  return { mask, n, nTrue };
+}
+
+/** Rings of the region outline: exterior first, then holes; closed; `[x, y]` in absolute UTM metres. */
+export interface JobPolygon {
+  readonly rings: number[][][];
+}
+
+export const MAX_POLYGON_VERTICES = 5_000;
+const MAX_POLYGON_RINGS = 1_000;
+const MAX_POLYGON_CHARS = 4 * 1024 * 1024;
+
+export function parsePolygon(text: string): JobPolygon {
+  if (text.length > MAX_POLYGON_CHARS) throw new ArrayError("body");
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new ArrayError("body");
+  }
+  if (!isObject(raw) || !Array.isArray(raw.rings) || raw.rings.length < 1 || raw.rings.length > MAX_POLYGON_RINGS) throw new ArrayError("body");
+  if (raw.n_vertices !== undefined && !isInt(raw.n_vertices, 0, 1e9)) throw new ArrayError("body");
+  let total = 0;
+  const rings: number[][][] = [];
+  for (const ring of raw.rings as unknown[]) {
+    if (!Array.isArray(ring) || ring.length < 3) throw new ArrayError("body");
+    total += ring.length;
+    if (total > MAX_POLYGON_VERTICES) throw new ArrayError("body");
+    const out: number[][] = [];
+    for (const p of ring as unknown[]) {
+      if (!Array.isArray(p) || p.length !== 2) throw new ArrayError("body");
+      const [x, y] = p as unknown[];
+      if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) throw new ArrayError("body");
+      out.push([x, y]);
+    }
+    rings.push(out);
+  }
+  return { rings };
+}
+
+export async function fetchJobPolygon(jobId: string, signal?: AbortSignal): Promise<JobPolygon> {
+  const url = jobPolygonUrl(jobId);
+  let response: Response;
+  try {
+    response = await globalThis.fetch(url, { signal, cache: "no-store", headers: { Accept: "application/json" } });
+  } catch (e) {
+    throw wrapFetchError(e);
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new ArrayError("status", response.status);
+  }
+  let text: string;
+  try {
+    text = await response.text();
+  } catch (e) {
+    throw wrapFetchError(e);
+  }
+  return parsePolygon(text);
 }
 
 export async function fetchSummary(path: string, signal?: AbortSignal): Promise<ExploreSummary> {

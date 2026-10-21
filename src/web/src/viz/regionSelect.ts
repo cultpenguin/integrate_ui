@@ -3,6 +3,7 @@
 // picking grid (candidates come from the grid cells under the polygon's bounding box, and the edges are
 // bucketed by grid row, so a point is tested against the few edges that cross its row, not all of them).
 import type { GridIndex } from "./gridIndex";
+import { clearRegion, setRegion } from "./selection";
 
 export type CombineMode = "replace" | "add" | "subtract";
 
@@ -244,4 +245,43 @@ export function soundingsInRegion(
     }
   }
   return { inRegion, tested, inside };
+}
+
+/**
+ * A FILE-index mask (one byte per sounding of the file, as a decision job returns it) as a MAP-point mask: map point i
+ * is file sounding `i * stride` (identity for stride 1), so point i is selected when `fileMask[i * stride] === 1`.
+ * `nTotal` is the number of soundings of the file; a mask of another length is refused (null). With stride > 1 the
+ * soundings between the map's points cannot be shown, so `count` can be smaller than the mask's own count.
+ */
+export function regionFromFileMask(
+  fileMask: Uint8Array,
+  mapMeta: { stride: number; nTotal: number },
+  pointCount: number,
+): { mask: Uint8Array; count: number; source: "decision" } | null {
+  const { stride, nTotal } = mapMeta;
+  if (!Number.isInteger(stride) || stride < 1 || !Number.isInteger(pointCount) || pointCount < 0) return null;
+  if (fileMask.length !== nTotal || (pointCount > 0 && (pointCount - 1) * stride >= nTotal)) return null;
+  const mask = new Uint8Array(pointCount);
+  let count = 0;
+  for (let i = 0; i < pointCount; i++) {
+    if (fileMask[i * stride] === 1) {
+      mask[i] = 1;
+      count++;
+    }
+  }
+  return { mask, count, source: "decision" };
+}
+
+/**
+ * Puts a decision job's FILE mask into the shared selection as the region (source "decision"). Returns the number of
+ * map points selected; 0 (and no region) when the mask does not fit this map or no map point is in it.
+ */
+export function setDecisionRegion(fileMask: Uint8Array, mapMeta: { stride: number; nTotal: number }, pointCount: number): number {
+  const r = regionFromFileMask(fileMask, mapMeta, pointCount);
+  if (r === null || r.count === 0) {
+    clearRegion();
+    return 0;
+  }
+  setRegion(r.mask, r.count, "decision");
+  return r.count;
 }

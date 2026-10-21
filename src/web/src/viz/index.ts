@@ -1,7 +1,9 @@
 // Public surface of the Tier-2 viz layer. Task 3's Explore panel imports from here only.
-export { ArrayError, fetchMap, fetchSection, fetchSounding, fetchSummary, isAbort } from "./arrays";
+export { ArrayError, fetchJobMap, fetchJobMask, fetchJobPolygon, fetchMap, fetchSection, fetchSounding, fetchSummary, isAbort, jobMapUrl } from "./arrays";
 export type {
   ClassInfo,
+  JobMask,
+  JobPolygon,
   ColourMeta,
   ExploreSummary,
   MapArray,
@@ -25,10 +27,10 @@ export { RegionPanel } from "./RegionPanel";
 export type { RegionPanelProps } from "./RegionPanel";
 export { regionExtent, summariseRegion } from "./regionStats";
 export type { Extent, Histogram, RegionSummary } from "./regionStats";
-export { soundingsInRegion, valueRangeMask } from "./regionSelect";
+export { regionFromFileMask, setDecisionRegion, soundingsInRegion, valueRangeMask } from "./regionSelect";
 export { SectionView } from "./SectionView";
 export type { SectionViewProps } from "./SectionView";
 export { SoundingView } from "./SoundingView";
 export type { SoundingViewProps } from "./SoundingView";
-export { clear, clearRegion, getSelection, setFocus, setLine, setRegion, useSelection } from "./selection";
+export { clear, clearRegion, getSelection, setFocus, setLine, regionSourceLabel, setRegion, useSelection } from "./selection";
 export type { Region, RegionSource, Selection } from "./selection";
