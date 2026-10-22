@@ -9,7 +9,29 @@ import "./viz.css";
 
 export interface ColourbarProps {
   /** The colour part of the map or section meta (`label`, `clim`, `log`, `lut`). */
-  meta: Pick<ColourMeta, "label" | "clim" | "log" | "lut"> & Partial<Pick<ColourMeta, "kind" | "classes">>;
+  meta: Pick<ColourMeta, "label" | "clim" | "log" | "lut"> &
+    Partial<Pick<ColourMeta, "kind" | "classes" | "colourSource" | "colourDefinedInPrior" | "climDefined" | "cmapDefined">>;
+}
+
+/**
+ * Where the limits and colours of a model statistic come from: the PRIOR's `/M<k>` attributes (`clim`, `cmap`) or the
+ * library default. Said only for the scales that follow the PRIOR (Median, Mean, ...: `colour_source` names
+ * `h5_get_clim_cmap(PRIOR, '/M<k>')`, or the library default when there is no PRIOR); other scales (EV, T, Entropy, P, Std,
+ * class legends) have their own fixed rules and get nothing, and so does a server that did not send the flags.
+ * The model number comes from the `colour_source` text only; without it nothing is guessed.
+ */
+export function colourSourceText(meta: ColourbarProps["meta"]): string | null {
+  const { colourDefinedInPrior: any, climDefined: lim, cmapDefined: map, colourSource: source } = meta;
+  if (any === undefined || source === undefined) return null;
+  const priorScale = /h5_get_clim_cmap\(PRIOR/.test(source);
+  if (!priorScale && !source.startsWith("get_colormap_and_limits('default')")) return null;
+  const k = /'\/M(\d+)'/.exec(source)?.[1];
+  const model = k === undefined ? "PRIOR" : `PRIOR M${k}`;
+  const range = `${formatTick(meta.clim[0])} to ${formatTick(meta.clim[1])}`;
+  if (lim === true && map === true) return `Limits and colours from ${model}: ${range}`;
+  if (lim === true) return `Limits from ${model} (${range}); colours: library default`;
+  if (map === true) return `Colours from ${model}; limits: library default (${range})`;
+  return `Library default (the PRIOR defines no colour limits or colours${k === undefined ? "" : ` for M${k}`}): ${range}`;
 }
 
 export function colourbarTicks(clim: readonly [number, number], log: boolean): { value: number; position: number }[] {
@@ -48,9 +70,11 @@ function ContinuousBar({ meta }: ColourbarProps) {
   }, [meta.lut]);
 
   const ticks = colourbarTicks(meta.clim, meta.log);
+  const source = colourSourceText(meta);
   return (
     <div className="viz-colourbar">
       <span className="viz-colourbar__label">{meta.label}</span>
+      {source !== null && <span className="viz-colourbar__source">{source}</span>}
       <div className="viz-colourbar__ramp">
         <canvas
           ref={canvasRef}

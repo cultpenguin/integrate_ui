@@ -292,3 +292,21 @@
   height: var(--space-2);
   border: 2px solid var(--color-accent);
 }
+
+.viz-swatch--prior {
+  border-top: 2px solid var(--color-kind-prior);
+  opacity: 0.8;
+}
+
+.viz-sounding__option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--size-text-sm);
+  color: var(--color-text-muted);
+}
+
+.viz-colourbar__source {
+  color: var(--color-text-muted);
+  font-size: var(--size-text-sm);
+}

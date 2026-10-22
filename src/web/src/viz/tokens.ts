@@ -12,6 +12,8 @@ export interface VizTokens {
   accent: string;
   /** The data/model series colour of the sounding view: legible on both themes (the accent is not on dark). */
   series: string;
+  /** The PRIOR type colour (the library draws prior data in wheat). */
+  prior: string;
   font: string;
   fontSizePx: number;
 }
@@ -31,6 +33,7 @@ export function readTokens(): VizTokens {
     surfaceRaised: get("--color-surface-raised", "Canvas"),
     accent: get("--color-accent", "Highlight"),
     series: get("--color-kind-data", "Highlight"),
+    prior: get("--color-kind-prior", "Mark"),
     font: get("--font-sans", "sans-serif"),
     fontSizePx: Number.isFinite(size) && size > 0 ? size : 12,
   };

@@ -49,7 +49,7 @@ export interface SoundingViewProps {
 const num = (v: number | null): string => (v === null ? "n/a" : formatTick(v));
 
 /** Caption read by screen readers and shown below the panels; also states what is missing. */
-export function soundingSummary(d: SoundingData, log = false): string {
+export function soundingSummary(d: SoundingData, log = false, showPrior = true): string {
   const m = d.meta;
   const parts = [
     `Sounding #${m.index}${m.line === null ? "" : ` on line ${m.line}`}: EV ${num(m.ev)}, CHI2 ${num(m.chi2)}, N accepted ${d.nr}` +
@@ -61,6 +61,13 @@ export function soundingSummary(d: SoundingData, log = false): string {
   } else if (d.dObs !== null) parts.push("Data panel: observed data with a band of +-2 standard deviations.");
   if (d.nr === 0) parts.push("No accepted realizations could be read (PRIOR file not found or unusable).");
   else parts.push(`${d.nr} accepted realizations drawn as predicted data and as models.`);
+  if (d.nrPrior > 0) {
+    parts.push(
+      showPrior
+        ? `${d.nrPrior} prior data curves (a random sample of the prior) are drawn behind the data.`
+        : `A random sample of ${d.nrPrior} prior data curves is available and hidden.`,
+    );
+  }
   parts.push(modelSentence(d, log));
   if (d.dObs !== null && d.dStd !== null && m.noiseSource !== "none" && d.dObs.some((v, i) => v - BAND_K * ((d.dStd as Float32Array)[i] as number) <= 0)) {
     parts.push("Where the lower edge of the data band would be at or below zero it is drawn to the bottom of the axis.");
@@ -239,7 +246,12 @@ function strokeBatches(ctx: CanvasRenderingContext2D, rows: number, vertices: (r
   }
 }
 
-export function drawDataPanel(ctx: CanvasRenderingContext2D, w: number, h: number, d: SoundingData, t: VizTokens): void {
+/**
+ * Data panel. Order, back to front: the random prior sample (thin, faint, the PRIOR type colour), the posterior
+ * realizations' predicted data (grey), the +-2 std band of the observed data, the observed data. `showPrior` off leaves the
+ * prior curves out of the drawing AND out of the y range (the axis then fits what is drawn).
+ */
+export function drawDataPanel(ctx: CanvasRenderingContext2D, w: number, h: number, d: SoundingData, t: VizTokens, showPrior = true): void {
   const f = frameOf(w, h);
   if (f === null) return;
   const g = d.meta.nGates;
@@ -247,7 +259,7 @@ export function drawDataPanel(ctx: CanvasRenderingContext2D, w: number, h: numbe
   // Observed data +- 2 std, as plot_data_prior_post: the extreme values decide the (log) axis, <= 0 and NaN are skipped.
   const upper = hasBand ? Float64Array.from(d.dObs as Float32Array, (v, i) => v + BAND_K * ((d.dStd as Float32Array)[i] as number)) : null;
   const lower = hasBand ? Float64Array.from(d.dObs as Float32Array, (v, i) => v - BAND_K * ((d.dStd as Float32Array)[i] as number)) : null;
-  const yr = valueRange([d.dPred, d.dObs, upper, lower], true);
+  const yr = valueRange([d.dPred, d.dObs, upper, lower, showPrior ? d.dPrior : null], true);
   if (g === 0 || yr === null) {
     drawEmpty(ctx, w, h, t, "no data to show");
     return;
@@ -269,6 +281,22 @@ export function drawDataPanel(ctx: CanvasRenderingContext2D, w: number, h: numbe
   ctx.save();
   clipTo(ctx, f);
   const buf = new Float64Array(4 * g + 4);
+  if (showPrior && d.dPrior !== null && d.nrPrior > 0) {
+    const prior = d.dPrior;
+    ctx.strokeStyle = t.prior;
+    ctx.globalAlpha = 0.2;
+    ctx.lineWidth = 1;
+    strokeBatches(ctx, d.nrPrior, (r, out) => lineVertices(prior, r * g, g, xPx, yScale, out), buf);
+    ctx.globalAlpha = 1;
+  }
+  if (d.dPred !== null && d.nr > 0) {
+    const pred = d.dPred;
+    ctx.strokeStyle = t.text;
+    ctx.globalAlpha = 0.25;
+    ctx.lineWidth = 1;
+    strokeBatches(ctx, d.nr, (r, out) => lineVertices(pred, r * g, g, xPx, yScale, out), buf);
+    ctx.globalAlpha = 1;
+  }
   if (hasBand) {
     ctx.fillStyle = t.series;
     ctx.globalAlpha = 0.2;
@@ -283,14 +311,6 @@ export function drawDataPanel(ctx: CanvasRenderingContext2D, w: number, h: numbe
       ctx.stroke();
     }
     ctx.setLineDash([]);
-  }
-  if (d.dPred !== null && d.nr > 0) {
-    const pred = d.dPred;
-    ctx.strokeStyle = t.text;
-    ctx.globalAlpha = 0.25;
-    ctx.lineWidth = 1;
-    strokeBatches(ctx, d.nr, (r, out) => lineVertices(pred, r * g, g, xPx, yScale, out), buf);
-    ctx.globalAlpha = 1;
   }
   if (d.dObs !== null) {
     ctx.strokeStyle = t.series;
@@ -554,13 +574,16 @@ function Legend({ label, items }: { label: string; items: readonly { kind: strin
 
 export function SoundingView({ data, loading = false, error = null, log, title, height = 300 }: SoundingViewProps) {
   const captionId = useId();
-  const drawData = useCallback<Draw>((ctx, w, h, t) => (data === null ? undefined : drawDataPanel(ctx, w, h, data, t)), [data]);
+  const [showPrior, setShowPrior] = useState(true);
+  const prior = data !== null && data.nrPrior > 0;
+  const drawData = useCallback<Draw>((ctx, w, h, t) => (data === null ? undefined : drawDataPanel(ctx, w, h, data, t, showPrior)), [data, showPrior]);
+  const priorId = useId();
   const drawClasses = useCallback<Draw>((ctx, w, h, t) => (data === null ? undefined : drawClassPanel(ctx, w, h, data, t)), [data]);
   const drawProbability = useCallback<Draw>((ctx, w, h, t) => (data === null ? undefined : drawProbabilityPanel(ctx, w, h, data, t)), [data]);
   const drawModel = useCallback<Draw>((ctx, w, h, t) => (data === null ? undefined : drawModelPanel(ctx, w, h, data, t, log)), [data, log]);
 
   const name = title ?? (data === null ? "Sounding" : `Sounding #${data.meta.index}`);
-  const caption = data !== null ? soundingSummary(data, log) : loading ? "Loading sounding." : error !== null ? "" : "No sounding selected.";
+  const caption = data !== null ? soundingSummary(data, log, showPrior) : loading ? "Loading sounding." : error !== null ? "" : "No sounding selected.";
   const hasBand = data !== null && data.dObs !== null && data.dStd !== null && data.meta.noiseSource !== "none";
   const mode = data === null ? "none" : bandMode(data, log);
   const hasMedian = data !== null && data.meta.hasStats && data.postMedian !== null;
@@ -583,7 +606,7 @@ export function SoundingView({ data, loading = false, error = null, log, title, 
           <div className="viz-sounding__panels">
             <div className="viz-sounding__panel">
               <p className="viz-sounding__panel-title">Data</p>
-              <div role="img" tabIndex={0} aria-label={`Data panel: observed data and ${data.nr} predicted data curves`} className="viz-sounding__plot">
+              <div role="img" tabIndex={0} aria-label={`Data panel: observed data and ${data.nr} predicted data curves${prior && showPrior ? ` over a prior sample of ${data.nrPrior} curves` : ""}`} className="viz-sounding__plot">
                 <PlotCanvas draw={drawData} height={height} />
               </div>
               <Legend
@@ -592,8 +615,15 @@ export function SoundingView({ data, loading = false, error = null, log, title, 
                   ...(data.dObs !== null ? [{ kind: "obs", text: "observed data" }] : []),
                   ...(hasBand ? [{ kind: "band", text: "observed data +- 2 standard deviations" }] : []),
                   ...(data.nr > 0 ? [{ kind: "pred", text: `predicted data of ${data.nr} accepted realizations` }] : []),
+                  ...(prior && showPrior ? [{ kind: "prior", text: `prior data (random sample of ${data.nrPrior})` }] : []),
                 ]}
               />
+              {prior && (
+                <div className="viz-sounding__option">
+                  <input id={priorId} type="checkbox" checked={showPrior} onChange={(e) => setShowPrior(e.target.checked)} />
+                  <label htmlFor={priorId}>Show prior data sample</label>
+                </div>
+              )}
             </div>
             {data.meta.kind === "categorical" ? (
               <>

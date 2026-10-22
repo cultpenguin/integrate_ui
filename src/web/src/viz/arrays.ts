@@ -100,10 +100,13 @@ export interface SoundingRequest {
   nr?: number;
   /** Model number (1..99, default 1). */
   model?: number;
+  /** Random prior data curves to return (0..500). Omitted: the server default (100) applies; 0 asks for none. */
+  nrPrior?: number;
 }
 
 export function soundingUrl(path: string, req: SoundingRequest): string {
   const query: SoundingQuery = { path, index: req.index, nr: req.nr ?? 100, model: req.model ?? 1 };
+  if (req.nrPrior !== undefined) query.nr_prior = Math.max(0, Math.min(MAX_SOUNDING_NR, Math.floor(req.nrPrior)));
   return `${SOUNDING_URL}?${search(query)}`;
 }
 
@@ -141,6 +144,13 @@ export interface ColourMeta {
   readonly classes: readonly ClassInfo[] | null;
   readonly label: string;
   readonly colourSource: string;
+  /**
+   * Whether the PRIOR's `/M<k>` defines the colour limits (`clim`) and/or the colours (`cmap`) of this scale. Undefined when
+   * the server did not say (an older server or a test stub): nothing may be claimed then.
+   */
+  readonly colourDefinedInPrior?: boolean;
+  readonly climDefined?: boolean;
+  readonly cmapDefined?: boolean;
 }
 
 export interface MapMeta extends ColourMeta {
@@ -209,6 +219,9 @@ function parseKind(m: Json): { kind: "continuous" | "categorical"; classes: Clas
   return { kind: "continuous", classes: null };
 }
 
+/** A flag that an older server may not send: anything but a boolean is "not said" (never an error). */
+const optionalBool = (v: unknown): boolean | undefined => (typeof v === "boolean" ? v : undefined);
+
 function parseCommon(m: Json, shape: readonly number[]): ColourMeta {
   if (m.dtype !== "float32" || m.endianness !== "little" || m.order !== "C") fail();
   if (m.byteAlignment !== undefined && m.byteAlignment !== 4) fail();
@@ -237,6 +250,9 @@ function parseCommon(m: Json, shape: readonly number[]): ColourMeta {
     classes,
     label,
     colourSource: typeof source === "string" ? source : "",
+    colourDefinedInPrior: optionalBool(m.colour_defined_in_prior),
+    climDefined: optionalBool(m.clim_defined),
+    cmapDefined: optionalBool(m.cmap_defined),
   };
 }
 
@@ -277,10 +293,10 @@ export function parseSectionMeta(header: string | null): SectionMeta {
 }
 
 
-export const SOUNDING_BLOCKS = ["d_obs", "d_std", "d_pred", "models", "post_median", "post_std", "z", "post_logmean", "post_logstd", "post_mode", "post_entropy", "post_p"] as const;
+export const SOUNDING_BLOCKS = ["d_obs", "d_std", "d_pred", "models", "post_median", "post_std", "z", "post_logmean", "post_logstd", "post_mode", "post_entropy", "post_p", "d_prior"] as const;
 export type SoundingBlockName = (typeof SOUNDING_BLOCKS)[number];
 /** 1: `[G]` or `[L]`; 2: `[nr, G]` or `[nr, L]`. */
-const BLOCK_RANK: Record<SoundingBlockName, 1 | 2> = { d_obs: 1, d_std: 1, d_pred: 2, models: 2, post_median: 1, post_std: 1, z: 1, post_logmean: 1, post_logstd: 1, post_mode: 1, post_entropy: 1, post_p: 2 };
+const BLOCK_RANK: Record<SoundingBlockName, 1 | 2> = { d_obs: 1, d_std: 1, d_pred: 2, models: 2, post_median: 1, post_std: 1, z: 1, post_logmean: 1, post_logstd: 1, post_mode: 1, post_entropy: 1, post_p: 2, d_prior: 2 };
 const NOISE_SOURCES = ["d_std", "Cd", "none"] as const;
 export type NoiseSource = (typeof NOISE_SOURCES)[number];
 const LOG_BASES = ["e", "10", "unknown"] as const;
@@ -313,6 +329,18 @@ export interface SoundingMeta {
   readonly noiseSource: NoiseSource;
   /** Rows of `d_pred` and `models` (0 when the PRIOR could not supply them). */
   readonly nrReturned: number;
+  /** Rows of `d_prior` (random PRIOR data curves); 0 when there is none (block absent). */
+  readonly nrPriorReturned: number;
+  readonly priorSampleSeed: number | null;
+  readonly priorSampleSource: "random" | null;
+  /** The colour scale the server used for this model (read-only information; undefined when the server did not send it). */
+  readonly clim?: readonly [number, number];
+  readonly log?: boolean;
+  readonly cmap?: string;
+  readonly colourSource?: string;
+  readonly colourDefinedInPrior?: boolean;
+  readonly climDefined?: boolean;
+  readonly cmapDefined?: boolean;
   readonly nGates: number;
   readonly nLayers: number;
   /** Gate positions (length G) or null: the library plots against the data number. */
@@ -341,6 +369,23 @@ function requiredBool(m: Json, key: string): boolean {
   const v = m[key];
   if (typeof v !== "boolean") fail();
   return v;
+}
+
+/** The colour scale fields of a sounding meta, each only when well formed (never an error: they are information). */
+function soundingColours(m: Json): Partial<Pick<SoundingMeta, "clim" | "log" | "cmap" | "colourSource" | "colourDefinedInPrior" | "climDefined" | "cmapDefined">> {
+  const out: { -readonly [K in keyof SoundingMeta]?: SoundingMeta[K] } = {};
+  const { clim } = m;
+  if (Array.isArray(clim) && clim.length === 2 && clim.every((v) => typeof v === "number" && Number.isFinite(v))) out.clim = [clim[0] as number, clim[1] as number];
+  if (typeof m.log === "boolean") out.log = m.log;
+  if (typeof m.cmap === "string" && m.cmap.length <= 100) out.cmap = m.cmap;
+  if (typeof m.colour_source === "string" && m.colour_source.length <= MAX_LABEL_CHARS) out.colourSource = m.colour_source;
+  const a = optionalBool(m.colour_defined_in_prior);
+  const b = optionalBool(m.clim_defined);
+  const c = optionalBool(m.cmap_defined);
+  if (a !== undefined) out.colourDefinedInPrior = a;
+  if (b !== undefined) out.climDefined = b;
+  if (c !== undefined) out.cmapDefined = c;
+  return out;
 }
 
 export function parseSoundingMeta(header: string | null): SoundingMeta {
@@ -388,13 +433,21 @@ export function parseSoundingMeta(header: string | null): SoundingMeta {
     blocks.push({ name: name as SoundingBlockName, offset: b.offset, shape: shape as number[] });
   }
   // Every block must agree with the scalars: G gates, L layers, nr realizations.
-  const gatesOf = (n: SoundingBlockName): boolean => n === "d_obs" || n === "d_std" || n === "d_pred";
+  const gatesOf = (n: SoundingBlockName): boolean => n === "d_obs" || n === "d_std" || n === "d_pred" || n === "d_prior";
+  // The random prior sample: a missing field means "none"; rows must match `nr_prior_returned` and 0 rows has no block.
+  const nrPrior = m.nr_prior_returned === undefined ? 0 : m.nr_prior_returned;
+  if (!isInt(nrPrior, 0, MAX_SOUNDING_NR)) fail();
+  if (m.prior_sample_seed !== undefined && m.prior_sample_seed !== null && !isInt(m.prior_sample_seed, 0, 2 ** 53 - 1)) fail();
+  if (m.prior_sample_source !== undefined && m.prior_sample_source !== null && m.prior_sample_source !== "random") fail();
   for (const b of blocks) {
     const cols = b.shape[b.shape.length - 1] as number;
     if (cols !== (gatesOf(b.name) ? nGates : nLayers)) fail();
-    if (b.shape.length === 2 && b.name !== "post_p" && b.shape[0] !== nr) fail();
+    if (b.name === "d_prior") {
+      if (b.shape[0] !== nrPrior) fail();
+    } else if (b.shape.length === 2 && b.name !== "post_p" && b.shape[0] !== nr) fail();
     if (b.name === "post_p" && b.shape[0] !== (classes?.length ?? -1)) fail(); // one row per class
   }
+  if ((nrPrior > 0) !== seen.has("d_prior")) fail();
   // Discrete: mode and entropy come together, P may be missing, and no continuous statistics; continuous: none of them.
   const discrete = ["post_mode", "post_entropy", "post_p"].some((n) => seen.has(n));
   if (seen.has("post_mode") !== seen.has("post_entropy") || (seen.has("post_p") && !seen.has("post_mode"))) fail();
@@ -425,6 +478,10 @@ export function parseSoundingMeta(header: string | null): SoundingMeta {
     classes,
     noiseSource: noise as NoiseSource,
     nrReturned: nr,
+    nrPriorReturned: nrPrior,
+    priorSampleSeed: typeof m.prior_sample_seed === "number" ? m.prior_sample_seed : null,
+    priorSampleSource: m.prior_sample_source === "random" ? "random" : null,
+    ...soundingColours(m),
     nGates,
     nLayers,
     gates,
@@ -541,6 +598,10 @@ export interface SoundingData {
   /** Flat row-major `[nr * G]` and `[nr * L]`; null when absent. Row access is a subarray view. */
   readonly dPred: Float32Array | null;
   readonly models: Float32Array | null;
+  /** Random PRIOR data curves, flat `[nrPrior * G]` (null when there is none); the library draws them as "d_prior". */
+  readonly dPrior: Float32Array | null;
+  readonly nrPrior: number;
+  dPriorRow(i: number): Float32Array;
   /** Probability of the class with index `c` (position in `meta.classes`) over the layers, a view `[L]`. */
   postPRow(c: number): Float32Array;
   dPredRow(i: number): Float32Array;
@@ -557,6 +618,7 @@ export function decodeSounding(meta: SoundingMeta, buffer: ArrayBuffer): Soundin
   const dPred = view("d_pred");
   const postP = view("post_p");
   const models = view("models");
+  const dPrior = view("d_prior");
   const row = (flat: Float32Array | null, width: number, i: number): Float32Array => {
     if (flat === null || !Number.isInteger(i) || i < 0 || i >= meta.nrReturned) throw new RangeError("no such realization");
     return flat.subarray(i * width, (i + 1) * width);
@@ -576,6 +638,12 @@ export function decodeSounding(meta: SoundingMeta, buffer: ArrayBuffer): Soundin
     nr: meta.nrReturned,
     dPred,
     models,
+    dPrior,
+    nrPrior: meta.nrPriorReturned,
+    dPriorRow: (i) => {
+      if (dPrior === null || !Number.isInteger(i) || i < 0 || i >= meta.nrPriorReturned) throw new RangeError("no such prior curve");
+      return dPrior.subarray(i * meta.nGates, (i + 1) * meta.nGates);
+    },
     postPRow: (c) => {
       const n = meta.classes?.length ?? 0;
       if (postP === null || !Number.isInteger(c) || c < 0 || c >= n) throw new RangeError("no such class");

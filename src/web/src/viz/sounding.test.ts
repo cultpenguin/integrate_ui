@@ -189,3 +189,80 @@ describe("fetchSounding", () => {
     expect((e as Error).message).not.toContain("secret");
   });
 });
+
+describe("prior data sample (d_prior)", () => {
+  const WITH: SoundingSpec = { ...SPEC, dPrior: [[10, 20, 30], [11, 21, 31], [12, 22, 32], [13, 23, 33]] };
+  const meta = (patch: Record<string, unknown> = {}): Record<string, unknown> => ({ ...soundingParts(WITH).meta, ...patch });
+  const hdr = (patch: Record<string, unknown> = {}): string => JSON.stringify(meta(patch));
+  const blocks = (): { name: string; offset: number; shape: number[] }[] => structuredClone(soundingParts(WITH).meta.blocks as never);
+
+  it("decodes the last block as flat curves with row views, and the sample fields", () => {
+    const d = makeSounding(WITH);
+    expect(d.nrPrior).toBe(4);
+    expect(d.dPrior).toHaveLength(12);
+    expect(Array.from(d.dPriorRow(2))).toEqual([12, 22, 32]);
+    expect(d.dPriorRow(1).buffer).toBe((d.dObs as Float32Array).buffer);
+    expect(d.meta).toMatchObject({ nrPriorReturned: 4, priorSampleSeed: 12345, priorSampleSource: "random" });
+    expect(blocks().at(-1)?.name).toBe("d_prior");
+    expect(() => d.dPriorRow(4)).toThrowError(RangeError);
+    expect(() => d.dPriorRow(-1)).toThrowError(RangeError);
+  });
+
+  it("has no block for 0 rows, and an older server without the fields means no sample", () => {
+    const none = makeSounding(SPEC);
+    expect(none.dPrior).toBeNull();
+    expect(none.nrPrior).toBe(0);
+    expect(() => none.dPriorRow(0)).toThrowError(RangeError);
+    const old = { ...soundingParts(SPEC).meta };
+    delete old.nr_prior_returned;
+    delete old.prior_sample_seed;
+    delete old.prior_sample_source;
+    expect(parseSoundingMeta(JSON.stringify(old)).nrPriorReturned).toBe(0);
+  });
+
+  const hostile: [string, string][] = [
+    ["wrong width", hdr({ blocks: blocks().map((b) => (b.name === "d_prior" ? { ...b, shape: [4, 2] } : b)) })],
+    ["wrong rows", hdr({ nr_prior_returned: 3 })],
+    ["1-d block", hdr({ blocks: blocks().map((b) => (b.name === "d_prior" ? { ...b, shape: [12] } : b)) })],
+    ["rows reported but no block", hdr({ blocks: blocks().filter((b) => b.name !== "d_prior") })],
+    ["block present but 0 rows reported", hdr({ nr_prior_returned: 0 })],
+    ["negative rows", hdr({ nr_prior_returned: -1 })],
+    ["fractional rows", hdr({ nr_prior_returned: 4.5 })],
+    ["NaN rows", hdr({ nr_prior_returned: null })],
+    ["501 rows", hdr({ nr_prior_returned: 501, blocks: blocks().map((b) => (b.name === "d_prior" ? { ...b, shape: [501, 3] } : b)) })],
+    ["huge shape", hdr({ blocks: blocks().map((b) => (b.name === "d_prior" ? { ...b, shape: [4, 2 ** 53] } : b)) })],
+    ["overlapping the previous block", hdr({ blocks: blocks().map((b) => (b.name === "d_prior" ? { ...b, offset: 5 } : b)) })],
+    ["unknown source", hdr({ prior_sample_source: "file" })],
+    ["seed a string", hdr({ prior_sample_seed: "7" })],
+    ["seed negative", hdr({ prior_sample_seed: -1 })],
+    ["duplicate block", hdr({ blocks: [...blocks(), { name: "d_prior", offset: 1e5, shape: [4, 3] }] })],
+  ];
+  it.each(hostile)("rejects a prior sample: %s", (_n, h) => {
+    expect(() => parseSoundingMeta(h)).toThrowError(ArrayError);
+  });
+
+  it("refuses a body whose length differs", () => {
+    const { meta: m, body } = soundingParts(WITH);
+    expect(() => decodeSounding(parseSoundingMeta(JSON.stringify(m)), body.slice(0, body.byteLength - 4))).toThrowError(ArrayError);
+  });
+
+  it("asks for nr_prior only when the caller does (0 asks for none), within 0..500", () => {
+    expect(soundingUrl("p.h5", { index: 5 })).not.toContain("nr_prior");
+    expect(soundingUrl("p.h5", { index: 5, nrPrior: 0 })).toBe("/api/project/explore/sounding?path=p.h5&index=5&nr=100&model=1&nr_prior=0");
+    expect(soundingUrl("p.h5", { index: 5, nrPrior: 50 })).toContain("nr_prior=50");
+    expect(soundingUrl("p.h5", { index: 5, nrPrior: 9999 })).toContain("nr_prior=500");
+    expect(soundingUrl("p.h5", { index: 5, nrPrior: -3 })).toContain("nr_prior=0");
+  });
+
+  it("reads the colour scale fields when well formed and ignores them when not (never an error)", () => {
+    const ok = parseSoundingMeta(
+      hdr({ clim: [0.1, 2600], log: true, cmap: "M1 colormap of the PRIOR", colour_source: "h5_get_clim_cmap(PRIOR, '/M1')", colour_defined_in_prior: true, clim_defined: true, cmap_defined: false }),
+    );
+    expect(ok).toMatchObject({ clim: [0.1, 2600], log: true, colourDefinedInPrior: true, climDefined: true, cmapDefined: false });
+    const bad = parseSoundingMeta(hdr({ clim: [null, 2], log: "yes", cmap: 5, colour_source: {}, colour_defined_in_prior: "yes", clim_defined: 1 }));
+    expect(bad.clim).toBeUndefined();
+    expect(bad.log).toBeUndefined();
+    expect(bad.colourDefinedInPrior).toBeUndefined();
+    expect(bad.climDefined).toBeUndefined();
+  });
+});

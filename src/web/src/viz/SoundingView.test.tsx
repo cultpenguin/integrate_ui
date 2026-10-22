@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DATA_NUMBER_BASE, LINES_PER_BATCH, SOUNDING_MARGIN, SoundingView, bandMode, soundingSummary } from "./SoundingView";
 import { CLASSES, makeSounding, hexColour, stubCanvas, stubSize, type CanvasStub, type SoundingSpec } from "./testUtils";
@@ -256,5 +256,85 @@ describe("SoundingView with a discrete model", () => {
     render(<SoundingView data={makeSounding({ ...DISC, p: null, entropy: [Number.NaN, Number.NaN, Number.NaN] })} log />);
     await act(async () => undefined);
     expect(texts()).toContain("no probability statistics");
+  });
+});
+
+describe("SoundingView with a prior data sample", () => {
+  const PRIOR_ROWS = Array.from({ length: 3 }, (_, k) => [1e5 * (k + 1), 2e5 * (k + 1), 3e5 * (k + 1)]);
+  const WITH: SoundingSpec = { ...SPEC, dPrior: PRIOR_ROWS };
+  /** The stroke style, alpha and width at each stroke() call, in order. */
+  const strokes = (): string[] => {
+    const log: string[] = [];
+    (stub.ctx2d.stroke as ReturnType<typeof vi.fn>).mockImplementation(() => {
+      log.push(`${String(stub.ctx2d.strokeStyle)}|${String(stub.ctx2d.globalAlpha)}|${String(stub.ctx2d.lineWidth)}`);
+    });
+    return log;
+  };
+  const yTicks = (): string[] => texts().filter((t): t is string => typeof t === "string" && /^1e\d$/.test(t));
+
+  it("draws the prior sample first, then the predicted data, then the band and the observed data", async () => {
+    const log = strokes();
+    render(<SoundingView data={makeSounding(WITH)} log />);
+    await act(async () => undefined);
+    const prior = log.findIndex((l) => l.startsWith("Mark|0.2|1")); // the prior colour token (jsdom fallback), faint and thin
+    const pred = log.findIndex((l) => l.startsWith("CanvasText|0.25|1"));
+    const band = log.findIndex((l) => l.startsWith("Highlight|1|1"));
+    const obs = log.findIndex((l) => l.startsWith("Highlight|1|2.5"));
+    expect(prior).toBeGreaterThanOrEqual(0);
+    expect(prior).toBeLessThan(pred);
+    expect(pred).toBeLessThan(band);
+    expect(band).toBeLessThan(obs);
+  });
+
+  it("shows the legend entry, a labelled checkbox (default on) and mentions the sample in the caption and aria text", async () => {
+    render(<SoundingView data={makeSounding(WITH)} log />);
+    await act(async () => undefined);
+    expect(screen.getByText("prior data (random sample of 3)")).toBeTruthy();
+    const box = screen.getByLabelText("Show prior data sample") as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    expect(screen.getByRole("img", { name: /Data panel: observed data and 3 predicted data curves over a prior sample of 3 curves/ })).toBeTruthy();
+    expect(document.querySelector("[aria-live='polite']")?.textContent).toMatch(/3 prior data curves \(a random sample of the prior\) are drawn behind the data\./);
+  });
+
+  it("the y axis covers the prior sample while it is shown and fits what is drawn when it is hidden; the strokes follow", async () => {
+    const log = strokes();
+    render(<SoundingView data={makeSounding(WITH)} log />);
+    await act(async () => undefined);
+    expect(yTicks()).toContain("1e5"); // the prior curves reach 9e5: the axis runs up to there
+    expect(log.some((l) => l.startsWith("Mark|"))).toBe(true);
+    fn("fillText").mockClear();
+    log.length = 0;
+    fireEvent.click(screen.getByLabelText("Show prior data sample"));
+    await act(async () => undefined);
+    expect(yTicks()).not.toContain("1e5"); // fitted to observed + predicted data (about 1 to 300)
+    expect(log.some((l) => l.startsWith("Mark|"))).toBe(false);
+    expect(screen.queryByText("prior data (random sample of 3)")).toBeNull();
+    expect(document.querySelector("[aria-live='polite']")?.textContent).toMatch(/random sample of 3 prior data curves is available and hidden/);
+    fireEvent.click(screen.getByLabelText("Show prior data sample"));
+    await act(async () => undefined);
+    expect(screen.getByText("prior data (random sample of 3)")).toBeTruthy();
+  });
+
+  it("has neither checkbox, legend entry nor caption sentence without a sample, and works for a discrete sounding too", async () => {
+    const { unmount } = render(<SoundingView data={makeSounding(SPEC)} log />);
+    await act(async () => undefined);
+    expect(screen.queryByLabelText("Show prior data sample")).toBeNull();
+    expect(document.querySelector("[aria-live='polite']")?.textContent).not.toMatch(/prior data curves/);
+    unmount();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const disc = makeSounding({ dObs: [1, 10, 100], dStd: [0.1, 1, 10], dPred: [[1, 10, 100]], models: [[1, 2, 3]], z: [1, 5, 15], classes: CLASSES, mode: [1, 2, 2], entropy: [0.1, 0.5, 0.9], p: CLASSES.map(() => [0.1, 0.1, 0.1]), dPrior: PRIOR_ROWS });
+    render(<SoundingView data={disc} log />);
+    await act(async () => undefined);
+    expect(screen.getByLabelText("Show prior data sample")).toBeTruthy();
+    expect(screen.getByText("prior data (random sample of 3)")).toBeTruthy();
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("batches the prior strokes like the predicted data (500 curves: ten strokes, not 500)", async () => {
+    const log = strokes();
+    const many = Array.from({ length: 500 }, (_, k) => [1 + k, 2 + k, 3 + k]);
+    render(<SoundingView data={makeSounding({ ...SPEC, dPrior: many })} log />);
+    await act(async () => undefined);
+    expect(log.filter((l) => l.startsWith("Mark|0.2")).length).toBe(Math.ceil(500 / LINES_PER_BATCH));
   });
 });

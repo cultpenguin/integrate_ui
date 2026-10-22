@@ -16,13 +16,30 @@ export const CLASSES: ClassInfo[] = CLASS_LUT.map((colour, i) => ({ id: i + 1, n
 /** `#rrggbb` of a number (tests use this instead of colour literals). */
 export const hexColour = (n: number): string => `#${n.toString(16).padStart(6, "0")}`;
 
+export interface ColourSourceSpec {
+  /** The backend's `colour_source` text; with `climDefined`/`cmapDefined` the flags of the PRIOR attributes are sent too. */
+  colourSource?: string;
+  climDefined?: boolean;
+  cmapDefined?: boolean;
+}
+
+/** `colour_defined_in_prior`, `clim_defined`, `cmap_defined` as the backend sends them (nothing when the spec leaves them out). */
+export function colourFlags(spec: ColourSourceSpec): Record<string, unknown> {
+  if (spec.climDefined === undefined && spec.cmapDefined === undefined) return {};
+  return {
+    colour_defined_in_prior: spec.climDefined === true || spec.cmapDefined === true,
+    clim_defined: spec.climDefined === true,
+    cmap_defined: spec.cmapDefined === true,
+  };
+}
+
 export interface CategoricalSpec {
   /** Categorical: `lut` has one colour per entry (default CLASS_LUT) and `clim` the class range. */
   classes?: ClassInfo[];
   lut?: string[];
 }
 
-export interface MapSpec extends CategoricalSpec {
+export interface MapSpec extends CategoricalSpec, ColourSourceSpec {
   x: number[];
   y: number[];
   value: number[];
@@ -57,7 +74,8 @@ export function mapMetaJson(spec: MapSpec): Record<string, unknown> {
     kind: spec.classes ? "categorical" : "continuous",
     classes: spec.classes ?? null,
     label: spec.label ?? "test value",
-    colour_source: "test",
+    colour_source: spec.colourSource ?? "test",
+    ...colourFlags(spec),
     stride,
     n_total: spec.nTotal ?? n * stride,
   };
@@ -71,7 +89,7 @@ export function makeMap(spec: MapSpec): MapArray {
   return decodeMap(parseMapMeta(JSON.stringify(mapMetaJson(spec))), mapBody(spec));
 }
 
-export interface SectionSpec extends CategoricalSpec {
+export interface SectionSpec extends CategoricalSpec, ColourSourceSpec {
   distance: number[];
   elevation?: number[];
   soundingIndex: number[];
@@ -100,7 +118,8 @@ export function sectionMetaJson(spec: SectionSpec): Record<string, unknown> {
     kind: spec.classes ? "categorical" : "continuous",
     classes: spec.classes ?? null,
     label: "M1 Median, line 7",
-    colour_source: "test",
+    colour_source: spec.colourSource ?? "test",
+    ...colourFlags(spec),
     line: spec.line ?? 7,
     n_layers: layers,
     z: spec.z === undefined ? null : spec.z,
@@ -137,6 +156,8 @@ export interface SoundingSpec {
   mode?: number[] | null;
   entropy?: number[] | null;
   p?: number[][] | null;
+  /** Random prior data curves `[curve][gate]` (the last block, as the backend sends it). */
+  dPrior?: number[][];
   meta?: Record<string, unknown>;
 }
 
@@ -164,6 +185,7 @@ export function soundingParts(spec: SoundingSpec): { meta: Record<string, unknow
   add("post_mode", spec.mode, [l]);
   add("post_entropy", spec.entropy, [l]);
   add("post_p", spec.p?.flat(), [spec.p?.length ?? 0, l]);
+  if (spec.dPrior !== undefined && spec.dPrior.length > 0) add("d_prior", spec.dPrior.flat(), [spec.dPrior.length, g]);
   const meta = {
     dtype: "float32",
     endianness: "little",
@@ -184,6 +206,9 @@ export function soundingParts(spec: SoundingSpec): { meta: Record<string, unknow
     noise_source: spec.dStd != null ? "d_std" : "none",
     gates: null,
     nr_returned: nr,
+    nr_prior_returned: spec.dPrior?.length ?? 0,
+    prior_sample_seed: spec.dPrior !== undefined && spec.dPrior.length > 0 ? 12345 : null,
+    prior_sample_source: spec.dPrior !== undefined && spec.dPrior.length > 0 ? "random" : null,
     n_gates: g,
     n_layers: l,
     EV: 720.1,
