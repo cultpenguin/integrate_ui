@@ -452,6 +452,11 @@ export interface paths {
          *     A discrete model (`kind: categorical`, `classes` in the meta) returns its class ids in `models` and the stored
          *     `Mode`, `Entropy` and `P` rows as `post_mode`, `post_entropy`, `post_p` (classes on the first axis, in the order
          *     of the PRIOR's `class_id`) instead of the median and std blocks.
+         *
+         *     The last block `d_prior [nr_prior_returned, G]` is a random sample of the PRIOR's `/D1` rows (as the library's
+         *     "d_prior" lines): distinct rows, the same sample for the same request (`prior_sample_seed` in the meta, derived
+         *     from the POST path, the PRIOR's size and mtime, the sounding and `nr_prior`), clipped to the prior size and the
+         *     body size cap; omitted (`nr_prior_returned` 0) when the PRIOR or its `/D1` is missing or does not fit `d_obs`.
          */
         get: operations["explore_sounding_route_api_project_explore_sounding_get"];
         put?: never;
@@ -3254,6 +3259,8 @@ export interface operations {
                 nr?: number;
                 /** @description The model `/M{model}`. */
                 model?: number;
+                /** @description Random PRIOR realizations (`/D1` rows) for the block `d_prior`; 0 = none. */
+                nr_prior?: number;
             };
             header?: never;
             path?: never;
@@ -3261,7 +3268,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Float32 blocks (see `blocks` in `X-Array-Meta`): d_obs [G], d_std [G], d_pred [nr, G], models [nr, L], post_median [L], post_std [L], z [L] (a discrete model: post_mode [L], post_entropy [L], post_p [classes, L] instead of post_median and post_std, kind 'categorical', classes); blocks whose source is missing are left out. */
+            /** @description Float32 blocks (see `blocks` in `X-Array-Meta`): d_obs [G], d_std [G], d_pred [nr, G], models [nr, L], post_median [L], post_std [L], z [L], d_prior [nr_prior, G] last (a discrete model: post_mode [L], post_entropy [L], post_p [classes, L] instead of post_median and post_std, kind 'categorical', classes); blocks whose source is missing are left out. */
             200: {
                 headers: {
                     /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding). Never a path. */

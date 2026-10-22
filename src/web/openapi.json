@@ -4936,7 +4936,7 @@
     },
     "/api/project/explore/sounding": {
       "get": {
-        "description": "The observed data with its noise, the data predicted by the accepted prior realizations, their models and\nthe posterior statistic for ONE sounding, as the library's `plot_data_prior_post` reads them.\n\nOne raw little-endian float32 body; `X-Array-Meta.blocks` lists `{name, offset (float32 elements), shape}`.\nThe DATA and PRIOR files are those named by the POST file (`f5_data`, `f5_prior`) next to it; when one is not\nfound inside the project the blocks that need it are left out and `data_found` / `prior_found` are false\n(still 200). Realizations are `i_use[index, :nr]` in stored order (duplicates kept), clipped so that the body\nstays near 2 MB (`nr_returned` says how many). An index outside the file is the constant `409`.\n\nA discrete model (`kind: categorical`, `classes` in the meta) returns its class ids in `models` and the stored\n`Mode`, `Entropy` and `P` rows as `post_mode`, `post_entropy`, `post_p` (classes on the first axis, in the order\nof the PRIOR's `class_id`) instead of the median and std blocks.",
+        "description": "The observed data with its noise, the data predicted by the accepted prior realizations, their models and\nthe posterior statistic for ONE sounding, as the library's `plot_data_prior_post` reads them.\n\nOne raw little-endian float32 body; `X-Array-Meta.blocks` lists `{name, offset (float32 elements), shape}`.\nThe DATA and PRIOR files are those named by the POST file (`f5_data`, `f5_prior`) next to it; when one is not\nfound inside the project the blocks that need it are left out and `data_found` / `prior_found` are false\n(still 200). Realizations are `i_use[index, :nr]` in stored order (duplicates kept), clipped so that the body\nstays near 2 MB (`nr_returned` says how many). An index outside the file is the constant `409`.\n\nA discrete model (`kind: categorical`, `classes` in the meta) returns its class ids in `models` and the stored\n`Mode`, `Entropy` and `P` rows as `post_mode`, `post_entropy`, `post_p` (classes on the first axis, in the order\nof the PRIOR's `class_id`) instead of the median and std blocks.\n\nThe last block `d_prior [nr_prior_returned, G]` is a random sample of the PRIOR's `/D1` rows (as the library's\n\"d_prior\" lines): distinct rows, the same sample for the same request (`prior_sample_seed` in the meta, derived\nfrom the POST path, the PRIOR's size and mtime, the sounding and `nr_prior`), clipped to the prior size and the\nbody size cap; omitted (`nr_prior_returned` 0) when the PRIOR or its `/D1` is missing or does not fit `d_obs`.",
         "operationId": "explore_sounding_route_api_project_explore_sounding_get",
         "parameters": [
           {
@@ -4990,6 +4990,20 @@
               "title": "Model",
               "type": "integer"
             }
+          },
+          {
+            "description": "Random PRIOR realizations (`/D1` rows) for the block `d_prior`; 0 = none.",
+            "in": "query",
+            "name": "nr_prior",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Random PRIOR realizations (`/D1` rows) for the block `d_prior`; 0 = none.",
+              "maximum": 500,
+              "minimum": 0,
+              "title": "Nr Prior",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -5002,7 +5016,7 @@
                 }
               }
             },
-            "description": "Float32 blocks (see `blocks` in `X-Array-Meta`): d_obs [G], d_std [G], d_pred [nr, G], models [nr, L], post_median [L], post_std [L], z [L] (a discrete model: post_mode [L], post_entropy [L], post_p [classes, L] instead of post_median and post_std, kind 'categorical', classes); blocks whose source is missing are left out.",
+            "description": "Float32 blocks (see `blocks` in `X-Array-Meta`): d_obs [G], d_std [G], d_pred [nr, G], models [nr, L], post_median [L], post_std [L], z [L], d_prior [nr_prior, G] last (a discrete model: post_mode [L], post_entropy [L], post_p [classes, L] instead of post_median and post_std, kind 'categorical', classes); blocks whose source is missing are left out.",
             "headers": {
               "X-Array-Meta": {
                 "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding). Never a path.",

@@ -30,6 +30,7 @@ line_id`, point `i` is sounding `i * stride` of the file. Section: `[n, 3 + L]` 
 """
 
 import contextlib
+import hashlib
 import importlib
 import io
 import logging
@@ -66,6 +67,7 @@ MAX_MODEL = 99
 MAX_SOUNDING_REALIZATIONS = 500
 MAX_SOUNDING_ELEMENTS = 500_000  # float32 elements of d_pred + models: about 2 MB
 MAX_SOUNDING_WIDTH = 1000  # gates, or layers
+MAX_PRIOR_SAMPLE = 500
 INFO_CACHE_ENTRIES = 4
 LUT_SIZE = 256
 
@@ -204,6 +206,9 @@ class SoundingMeta(BaseModel):
     z_source: Literal["prior", "none"]
     gates: list[float] | None
     nr_returned: int
+    nr_prior_returned: int = 0
+    prior_sample_seed: int | None = None
+    prior_sample_source: Literal["random"] | None = None
     n_gates: int | None
     n_layers: int | None
     EV: float | None
@@ -1101,6 +1106,51 @@ def _rows(np: Any, ds: Any, indices: Any) -> Any:
     return _finite32(np, ds[unique, :])[inverse.ravel()]
 
 
+def prior_sample_seed(key: str, size: int, mtime_ns: int, index: int, nr_prior: int) -> int:
+    """The seed of the random prior sample: the first 6 bytes (a JSON-safe integer) of the SHA-256 of
+    `"{key}\\0{size}\\0{mtime_ns}\\0{index}\\0{nr_prior}"` (project-relative POST path, size and `st_mtime_ns` of
+    the PRIOR file, sounding index, REQUESTED `nr_prior`), so the same request draws the same sample."""
+    text = f"{key}\0{size}\0{mtime_ns}\0{index}\0{nr_prior}"
+    return int.from_bytes(hashlib.sha256(text.encode()).digest()[:6], "big")
+
+
+def prior_sample_indices(np: Any, seed: int, n_prior: int, count: int) -> Any:
+    """`count` distinct rows of `range(n_prior)` in draw order: `default_rng(seed).choice(n_prior, count,
+    replace=False)` (the library draws `np.random.randint(0, N, nr)`: unseeded and with replacement)."""
+    return np.random.default_rng(seed).choice(n_prior, size=count, replace=False)
+
+
+def _prior_sample(
+    h5py: Any,
+    np: Any,
+    prior: Path,
+    gates: int | None,
+    *,
+    key: str,
+    index: int,
+    nr_prior: int,
+    budget: int,
+) -> tuple[Any, int] | None:
+    """`(rows [k, G] float32, seed)` of random PRIOR `/D1` realizations, or None (no `/D1`, wrong width, none
+    wanted). `k <= nr_prior`, the prior size and `budget // G` (float32 elements left of the body size cap)."""
+    if nr_prior <= 0:
+        return None
+    stat = prior.stat()
+    with h5py.File(str(prior), "r") as fp:
+        ds = _dataset(h5py, fp, "D1")
+        if ds is None or not _numeric(ds) or len(ds.shape) != 2:
+            return None
+        n_prior, width = int(ds.shape[0]), int(ds.shape[1])
+        if not 1 <= width <= MAX_SOUNDING_WIDTH or gates not in (None, width):
+            return None
+        count = min(nr_prior, MAX_PRIOR_SAMPLE, n_prior, budget // width)
+        if count < 1:
+            return None
+        seed = prior_sample_seed(key, stat.st_size, stat.st_mtime_ns, index, nr_prior)
+        draw = prior_sample_indices(np, seed, n_prior, count)
+        return _rows(np, ds, draw), seed
+
+
 def explore_sounding(
     path: Path,
     find_file: FindPrior,
@@ -1108,6 +1158,8 @@ def explore_sounding(
     index: int,
     nr: int = 100,
     model: int = 1,
+    nr_prior: int = 0,
+    sample_key: str | None = None,
 ) -> ArrayResult:
     """The data and models of one sounding of a posterior as one float32 body (blocks in `meta.blocks`).
 
@@ -1122,6 +1174,11 @@ def explore_sounding(
     and `meta.log_base` is "10". A missing DATA or PRIOR
     file (or a part of it) drops the blocks that need it and says so in the meta. Only row reads of at most `nr`
     rows. Raises `NotPosterior` for an index outside the file.
+
+    `nr_prior > 0` adds the last block `d_prior [k, G]`: random PRIOR `/D1` rows, as the library draws its "d_prior"
+    lines, but distinct and reproducible: seed `prior_sample_seed(sample_key, prior size, prior mtime_ns, index,
+    nr_prior)` (`sample_key` = the project-relative POST path), rows `prior_sample_indices(seed, N_prior, k)`.
+    `k` is clipped to the prior size and so that the body stays within `MAX_SOUNDING_ELEMENTS`.
     """
 
     def work(h5py: Any, np: Any) -> ArrayResult:
@@ -1233,6 +1290,20 @@ def explore_sounding(
             z_list = _prior_depth(h5py, np, prior, model, n_layers)[1]
             z = None if z_list is None else np.asarray(z_list, dtype=np.float32)
 
+        sample = None
+        if prior is not None:
+            used = sum(int(a.size) for a in (d_pred, models) if a is not None)
+            sample = _prior_sample(
+                h5py,
+                np,
+                prior,
+                int(d_obs.size) if d_obs is not None else None,
+                key=sample_key if sample_key is not None else path.name,
+                index=index,
+                nr_prior=nr_prior,
+                budget=max(0, MAX_SOUNDING_ELEMENTS - used),
+            )
+
         blocks: list[tuple[str, Any]] = []
         if d_obs is not None:
             blocks.append(("d_obs", d_obs))
@@ -1257,6 +1328,8 @@ def explore_sounding(
         if log_mean is not None and log_std is not None:
             blocks.append(("post_logmean", log_mean))
             blocks.append(("post_logstd", log_std))
+        if sample is not None:
+            blocks.append(("d_prior", sample[0]))
         described: list[ArrayBlock] = []
         offset = 0
         for name, array in blocks:
@@ -1291,6 +1364,9 @@ def explore_sounding(
             z_source="prior" if z is not None else "none",
             gates=None,  # the library plots against the data number 0..n_gates-1, it has no gate times here
             nr_returned=nr_returned,
+            nr_prior_returned=int(sample[0].shape[0]) if sample is not None else 0,
+            prior_sample_seed=sample[1] if sample is not None else None,
+            prior_sample_source="random" if sample is not None else None,
             n_gates=n_gates,
             n_layers=n_layers,
             EV=scalars["EV"],

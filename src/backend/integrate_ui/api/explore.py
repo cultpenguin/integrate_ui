@@ -253,7 +253,7 @@ def explore_section_route(
     responses={
         **_binary(
             "Float32 blocks (see `blocks` in `X-Array-Meta`): d_obs [G], d_std [G], d_pred [nr, G], models [nr, L], "
-            "post_median [L], post_std [L], z [L] (a discrete model: post_mode [L], post_entropy [L], post_p [classes, L] "
+            "post_median [L], post_std [L], z [L], d_prior [nr_prior, G] last (a discrete model: post_mode [L], post_entropy [L], post_p [classes, L] "
             "instead of post_median and post_std, kind 'categorical', classes); blocks whose source is missing are left out."
         ),
         **_COMMON,
@@ -269,6 +269,14 @@ def explore_sounding_route(
         int, Query(ge=1, le=500, description="Accepted realizations to return (first of i_use).")
     ] = 100,
     model: Annotated[int, Query(ge=1, le=99, description="The model `/M{model}`.")] = 1,
+    nr_prior: Annotated[
+        int,
+        Query(
+            ge=0,
+            le=500,
+            description="Random PRIOR realizations (`/D1` rows) for the block `d_prior`; 0 = none.",
+        ),
+    ] = 100,
 ) -> Response:
     """The observed data with its noise, the data predicted by the accepted prior realizations, their models and
     the posterior statistic for ONE sounding, as the library's `plot_data_prior_post` reads them.
@@ -282,10 +290,21 @@ def explore_sounding_route(
     A discrete model (`kind: categorical`, `classes` in the meta) returns its class ids in `models` and the stored
     `Mode`, `Entropy` and `P` rows as `post_mode`, `post_entropy`, `post_p` (classes on the first axis, in the order
     of the PRIOR's `class_id`) instead of the median and std blocks.
+
+    The last block `d_prior [nr_prior_returned, G]` is a random sample of the PRIOR's `/D1` rows (as the library's
+    "d_prior" lines): distinct rows, the same sample for the same request (`prior_sample_seed` in the meta, derived
+    from the POST path, the PRIOR's size and mtime, the sounding and `nr_prior`), clipped to the prior size and the
+    body size cap; omitted (`nr_prior_returned` 0) when the PRIOR or its `/D1` is missing or does not fit `d_obs`.
     """
     with _mapped():
         file = service.resolve_file(path)
         result = explore_sounding(
-            file, _prior_finder(service, path), index=index, nr=nr, model=model
+            file,
+            _prior_finder(service, path),
+            index=index,
+            nr=nr,
+            model=model,
+            nr_prior=nr_prior,
+            sample_key=PurePosixPath(path).as_posix(),
         )
     return _array(result)

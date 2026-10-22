@@ -9,6 +9,9 @@ response) is active for every test here.
 import importlib
 import json
 import math
+import os
+import subprocess
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -104,7 +107,9 @@ def sounding(
 
 
 def fetch(client: TestClient, path: str = "post.h5", **query: object) -> httpx.Response:
-    return client.get(URL, params={"path": path, **query})
+    return client.get(
+        URL, params={"path": path, "nr_prior": 0, **query}
+    )  # the sample has its own tests
 
 
 def decode(response: httpx.Response) -> tuple[dict, dict[str, np.ndarray]]:
@@ -374,6 +379,9 @@ def test_the_last_sounding_is_valid_and_the_one_after_is_a_constant_409(opened: 
         {"index": 1, "model": 0},
         {"index": 1, "model": 100},
         {"index": 1, "model": "a"},
+        {"index": 1, "nr_prior": -1},
+        {"index": 1, "nr_prior": 501},
+        {"index": 1, "nr_prior": "a"},
     ],
 )
 def test_malformed_queries_are_a_constant_422(opened: TestClient, query: dict):
@@ -571,4 +579,217 @@ def test_real_samsoe_reads_slices_of_the_big_prior(examples_client: TestClient):
         np.testing.assert_array_equal(b["d_pred"], ref["d_pred"].astype("f4"))
         np.testing.assert_array_equal(b["d_obs"], ref["d_obs"].astype("f4"))
     assert time.perf_counter() - started < 120
+    assert listing() == before
+
+
+# ---- the sample of prior data (`d_prior`) ----
+
+
+def expected_prior_rows(
+    root: Path,
+    prior: Path,
+    index: int,
+    nr_prior: int,
+    count: int | None = None,
+    key: str = "post.h5",
+) -> tuple[int, np.ndarray]:
+    """The documented derivation, written out: (seed, the PRIOR /D1 rows in draw order, read one by one)."""
+    stat = prior.stat()
+    seed = post_arrays.prior_sample_seed(key, stat.st_size, stat.st_mtime_ns, index, nr_prior)
+    with h5py.File(prior, "r") as f:
+        n = f["D1"].shape[0]
+        draw = np.random.default_rng(seed).choice(n, size=count or min(nr_prior, n), replace=False)
+        return seed, np.array([f["D1"][int(i), :] for i in draw], dtype="f4")
+
+
+def test_the_prior_sample_is_random_prior_rows_after_all_other_blocks(
+    opened: TestClient, folder: Path
+):
+    i = 13
+    meta, b = sounding(opened, index=i, nr=5, nr_prior=12)
+    names = [x["name"] for x in meta["blocks"]]
+    assert names[-1] == "d_prior" and names[:-1] == [
+        "d_obs",
+        "d_std",
+        "d_pred",
+        "models",
+        "post_median",
+        "post_std",
+        "z",
+        "post_logmean",
+        "post_logstd",
+    ]
+    assert b["d_prior"].shape == (12, G) and b["d_prior"].dtype == np.float32
+    assert meta["nr_prior_returned"] == 12 and meta["prior_sample_source"] == "random"
+    seed, rows = expected_prior_rows(folder, folder / "prior.h5", i, 12)
+    assert meta["prior_sample_seed"] == seed and 0 <= seed < 2**48
+    np.testing.assert_array_equal(b["d_prior"], rows)
+    assert len({int(r[0] // 100) for r in b["d_prior"]}) == 12  # distinct prior rows
+    assert not np.array_equal(b["d_prior"][:5], b["d_pred"][:5])
+
+
+def test_the_default_is_100_clipped_to_the_prior_size(opened: TestClient):
+    meta, b = sounding(opened, index=2, nr_prior=100)
+    assert meta["nr_prior_returned"] == NP and b["d_prior"].shape == (NP, G)
+    assert sorted(int(r[0] // 100) for r in b["d_prior"]) == list(range(NP))  # all, shuffled
+    response = opened.get(URL, params={"path": "post.h5", "index": 2})  # no nr_prior: 100
+    assert decode(response)[0]["nr_prior_returned"] == NP
+
+
+def test_the_same_request_gives_the_same_sample_others_do_not(opened: TestClient):
+    first = sounding(opened, index=4, nr=3, nr_prior=7)
+    again = sounding(opened, index=4, nr=3, nr_prior=7)
+    assert first[0] == again[0]
+    np.testing.assert_array_equal(first[1]["d_prior"], again[1]["d_prior"])
+    for other in ({"index": 5, "nr_prior": 7}, {"index": 4, "nr_prior": 8}):
+        meta, b = sounding(opened, nr=3, **other)
+        assert meta["prior_sample_seed"] != first[0]["prior_sample_seed"]
+        assert not np.array_equal(b["d_prior"][:7], first[1]["d_prior"])
+
+
+def test_the_sample_is_the_same_in_another_process(folder: Path):
+    code = (
+        "import hashlib, sys, pathlib;"
+        "from integrate_ui.adapter.post_arrays import explore_sounding;"
+        "root = pathlib.Path(sys.argv[1]);"
+        "r = explore_sounding(root / 'post.h5', lambda n: root / (n + '.h5') if n == 'data' else root / n,"
+        " index=9, nr=2, nr_prior=6, sample_key='post.h5');"
+        "print(r.meta.prior_sample_seed, hashlib.sha256(r.body).hexdigest())"
+    )
+    here = subprocess.run(
+        [sys.executable, "-I", "-c", code, str(folder)], capture_output=True, text=True, check=True
+    ).stdout
+    there = subprocess.run(
+        [sys.executable, "-I", "-c", code, str(folder)],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "PYTHONHASHSEED": "12345"},
+    ).stdout
+    assert here == there and here.split()[0].isdigit()
+
+
+def test_a_changed_prior_file_or_path_changes_the_sample(opened: TestClient, folder: Path):
+    before = sounding(opened, index=4, nr_prior=6)[0]["prior_sample_seed"]
+    prior = folder / "prior.h5"
+    stat = prior.stat()
+    os.utime(prior, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+    assert sounding(opened, index=4, nr_prior=6)[0]["prior_sample_seed"] != before
+    assert post_arrays.prior_sample_seed("a.h5", 1, 2, 3, 4) != post_arrays.prior_sample_seed(
+        "b.h5", 1, 2, 3, 4
+    )
+    assert post_arrays.prior_sample_seed("a.h5", 1, 2, 3, 4) == post_arrays.prior_sample_seed(
+        "a.h5", 1, 2, 3, 4
+    )
+
+
+def test_a_posterior_in_a_subfolder_keys_the_sample_on_its_project_relative_path(
+    make_app: MakeApp, make_client: MakeClient, tmp_path: Path
+):
+    root = tmp_path / "proj"
+    (root / "sub").mkdir(parents=True)
+    manifest(root)
+    make_trio(root / "sub")
+    client = open_client(make_app, make_client, root)
+    _meta, b = sounding(client, "sub/post.h5", index=1, nr_prior=5)
+    _, rows = expected_prior_rows(root, root / "sub" / "prior.h5", 1, 5, key="sub/post.h5")
+    np.testing.assert_array_equal(b["d_prior"], rows)
+
+
+def test_no_sample_requested_means_no_block(opened: TestClient):
+    meta, b = sounding(opened, index=1, nr_prior=0)
+    assert "d_prior" not in b and meta["nr_prior_returned"] == 0
+    assert meta["prior_sample_seed"] is None and meta["prior_sample_source"] is None
+    assert meta["prior_found"] is True
+
+
+def test_the_sample_is_clipped_to_the_body_size_cap(
+    opened: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(post_arrays, "MAX_SOUNDING_ELEMENTS", 3 * (G + L) + 4 * G + 1)
+    meta, b = sounding(opened, index=1, nr=3, nr_prior=10)
+    assert meta["nr_returned"] == 3 and meta["nr_prior_returned"] == 4
+    assert b["d_prior"].shape == (4, G)
+    capped = ("d_pred", "models", "d_prior")  # what the cap counts
+    assert sum(b[n].size for n in capped) <= 3 * (G + L) + 4 * G + 1
+    monkeypatch.setattr(post_arrays, "MAX_SOUNDING_ELEMENTS", 3 * (G + L))  # nothing left
+    meta, b = sounding(opened, index=1, nr=3, nr_prior=10)
+    assert "d_prior" not in b and meta["nr_prior_returned"] == 0
+
+
+def test_missing_prior_file_has_no_sample(opened: TestClient, folder: Path):
+    (folder / "prior.h5").unlink()
+    meta, b = sounding(opened, index=1, nr_prior=10)
+    assert meta["prior_found"] is False and "d_prior" not in b and meta["nr_prior_returned"] == 0
+    assert meta["prior_sample_seed"] is None
+
+
+def test_a_prior_without_d1_or_of_another_width_has_no_sample(opened: TestClient, folder: Path):
+    with h5py.File(folder / "prior.h5", "a") as f:
+        data = f["D1"][...]
+        del f["D1"]
+    meta, b = sounding(opened, index=1, nr_prior=10)
+    assert "d_prior" not in b and meta["nr_prior_returned"] == 0 and meta["prior_found"] is True
+    with h5py.File(folder / "prior.h5", "a") as f:
+        f["D1"] = np.hstack([data, data[:, :1]])  # G + 1 gates, d_obs has G
+    meta, b = sounding(opened, index=1, nr_prior=10)
+    assert "d_prior" not in b and meta["nr_prior_returned"] == 0
+    assert meta["prior_sample_seed"] is None and meta["prior_found"] is True
+
+
+def test_without_a_data_file_the_sample_has_the_width_of_the_prior(
+    opened: TestClient, folder: Path
+):
+    (folder / "data.h5").unlink()
+    meta, b = sounding(opened, index=1, nr_prior=5)
+    assert meta["data_found"] is False and b["d_prior"].shape == (5, G)
+
+
+def test_the_sample_is_independent_of_the_posterior_realizations(opened: TestClient):
+    a = sounding(opened, index=1, nr=2, nr_prior=5)[1]["d_prior"]
+    b = sounding(opened, index=1, nr=8, nr_prior=5)[1]["d_prior"]
+    np.testing.assert_array_equal(a, b)
+
+
+def test_the_sample_reads_only_nr_prior_rows(opened: TestClient, monkeypatch: pytest.MonkeyPatch):
+    sizes: list[int] = []
+    real = h5py.Dataset.__getitem__
+
+    def recording(self: h5py.Dataset, args: object):
+        result = real(self, args)
+        if self.name == "/D1" and self.file.filename.endswith("prior.h5"):
+            sizes.append(len(result))
+        return result
+
+    monkeypatch.setattr(h5py.Dataset, "__getitem__", recording)
+    sounding(opened, index=1, nr=1, nr_prior=9)
+    assert max(sizes) <= 9
+
+
+@needs_example
+@pytest.mark.parametrize("index", [0, 7000])
+def test_real_prior_sample_equals_direct_reads_with_the_documented_seed(
+    examples_client: TestClient, index: int
+):
+    rel = EXAMPLE_POST.relative_to(EXAMPLES).as_posix()
+    started = time.perf_counter()
+    meta, b = sounding(examples_client, rel, index=index, nr=100, nr_prior=100)
+    elapsed = time.perf_counter() - started
+    seed, rows = expected_prior_rows(EXAMPLES, EXAMPLE_PRIOR, index, 100, key=rel)
+    assert meta["nr_prior_returned"] == 100 and meta["prior_sample_seed"] == seed
+    np.testing.assert_array_equal(b["d_prior"], rows)
+    assert b["d_prior"].shape == (100, meta["n_gates"]) and elapsed < 10
+
+
+@needs_samsoe
+def test_real_samsoe_prior_sample_is_quick_and_equals_direct_reads(examples_client: TestClient):
+    rel = SAMSOE.relative_to(EXAMPLES).as_posix()
+    with h5py.File(SAMSOE, "r") as f:
+        prior = SAMSOE.parent / str(f.attrs["f5_prior"])
+    before = listing()
+    started = time.perf_counter()
+    _meta, b = sounding(examples_client, rel, index=70_000, nr=1, nr_prior=100)
+    assert time.perf_counter() - started < 20
+    _, rows = expected_prior_rows(EXAMPLES, prior, 70_000, 100, key=rel)
+    np.testing.assert_array_equal(b["d_prior"], rows)
     assert listing() == before

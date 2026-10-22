@@ -386,7 +386,9 @@ def test_sounding_of_a_discrete_model(tmp_path: Path, make_app: MakeApp, make_cl
         "post_entropy",
         "post_p",
         "z",
+        "d_prior",  # D1 does not depend on the model: the default sample of 100 (20 stored rows)
     ]
+    assert meta["nr_prior_returned"] == b["d_prior"].shape[0] > 0
     assert meta["kind"] == "categorical" and meta["model"] == 2 and meta["n_layers"] == L2
     assert meta["has_stats"] is True and meta["has_log_stats"] is False and meta["has_std"] is False
     assert meta["classes"] == [
