@@ -16,13 +16,14 @@ probability map as a job with progress/cancel -> coherent area (`find_coherent_a
 (`region_volumes`) -> session comparison -> JSON/Markdown export). Owner removed "Copy as Python" (rule 10 in AGENT.md still
 mentions it: needs an ADR + owner to change).
 
-**In progress when this note was written (not pushed):** ADR-0010 (`a9cdd3f`, committed locally) and the backend for "Save to
-project" (agent `a1d47081c8769bb08`, uncommitted work in the tree: `project/results.py` or similar, `/api/project/decisions*`,
-`/api/project/lineage`, `serve --read-only`, `ProjectSummary.can_save`). Resume: read
-`.superpowers/sdd/2026-10-21-web-project-view/progress.md`, check `git status` / `git log origin/main..HEAD`, finish or redo the backend task
-(spec = ADR-0010 + the task text in the ledger), then the web part: "Save to project" button in the Decision tab, a "Saved decisions"
-list (load onto the map without re-running, compare, delete, staleness badge `current / inputs changed / input missing`), hide save
-buttons when `can_save` is false.
+**Done and pushed (`origin/main` = `257f3c5`, CI green): the backend of "Save to project"** (ADR-0010, corrected to match the code):
+`POST/GET/DELETE /api/project/decisions*`, `GET /api/project/lineage`, saved map/region/polygon routes, staleness
+(`current / inputs_changed / input_missing`), `serve --read-only`, `ProjectSummary.can_save`. Records are `decisions/<slug>-<ts>-<hex>.json`
++ `.npz`. **NOT done: the web part.** Next step: in the Decision tab a "Save to project" button (title + notes), a "Saved decisions"
+list for the open POST file (load onto the map without re-running via `/decisions/{id}/map|region|polygon`, add to the comparison,
+delete, staleness badge), hide the save buttons when `can_save` is false, and add `can_save: true` to `testBackend.ts` so the
+`json_schema_extra` hook on `ProjectSummary` can go. Open small questions: parent-delete policy (children keep a dangling
+`parent_id`), save returns 200 not 201.
 
 **Next ideas (owner chooses):** QC panel (CHI2 / evidence), layout design pass (dock) by the ux-architect, natural-language
 questions (`query_from_text`, needs an LLM key per request), hypothesis probabilities, real-GPU timing run (needs the owner's
