@@ -208,6 +208,10 @@ def test_only_row_reads_of_at_most_nr_rows(opened: TestClient, monkeypatch: pyte
         sizes.append(int(np.size(result)))
         return result
 
+    # the scale of the PRIOR model is read once, from its first rows (cached): not what this test is about
+    monkeypatch.setattr(
+        post_arrays, "_prior_model_facts", lambda *a: ("resistivity", 10.0, 500.0, False)
+    )
     monkeypatch.setattr(h5py.Dataset, "__getitem__", recording)
     meta, _ = sounding(opened, index=9, nr=3)
     assert meta["nr_returned"] == 3
@@ -570,6 +574,7 @@ def test_real_example_is_quick(examples_client: TestClient):
 
 
 @needs_samsoe
+@pytest.mark.slow
 def test_real_samsoe_reads_slices_of_the_big_prior(examples_client: TestClient):
     rel = SAMSOE.relative_to(EXAMPLES).as_posix()
     before = listing()
@@ -649,6 +654,7 @@ def test_the_same_request_gives_the_same_sample_others_do_not(opened: TestClient
         assert not np.array_equal(b["d_prior"][:7], first[1]["d_prior"])
 
 
+@pytest.mark.slow
 def test_the_sample_is_the_same_in_another_process(folder: Path):
     code = (
         "import hashlib, sys, pathlib;"
@@ -827,7 +833,8 @@ def test_a_prior_without_clim_and_cmap_is_flagged_as_the_library_default(opened:
     for name, meta in colour_view(opened).items():
         assert [meta[k] for k in FLAGS] == [False, False, False], name
         assert meta["clim"] == [10.0, 500.0] and meta["log"] is True and meta["cmap"] == "jet", name
-        assert meta["colour_source"] == "h5_get_clim_cmap(PRIOR, '/M1')", name
+        assert meta["colour_source"].startswith("h5_get_clim_cmap(PRIOR, '/M1')"), name
+        assert meta["colour_rule"] == "library_default", name
         assert len(meta["lut"]) == 256
 
 
@@ -843,7 +850,9 @@ def test_the_scale_defined_in_the_prior_is_followed_by_all_three_routes(
         assert meta["colour_defined_in_prior"] is True, name
         assert (meta["clim_defined"], meta["cmap_defined"]) == (clim, cmap), name
         assert meta["clim"] == ([0.1, 2600.0] if clim else [10.0, 500.0]), name
-        assert meta["log"] is True and meta["colour_source"] == "h5_get_clim_cmap(PRIOR, '/M1')"
+        assert meta["log"] is True and meta["colour_source"].startswith(
+            "h5_get_clim_cmap(PRIOR, '/M1')"
+        )
     assert views["sounding"]["lut"] == views["map"]["lut"] == views["section"]["lut"]
     if cmap:
         assert (

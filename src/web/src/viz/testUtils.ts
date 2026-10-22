@@ -21,12 +21,16 @@ export interface ColourSourceSpec {
   colourSource?: string;
   climDefined?: boolean;
   cmapDefined?: boolean;
+  /** The backend's `colour_rule` (`prior_attrs` | `library_default` | `prior_values` | `data_range`). */
+  colourRule?: string;
 }
 
 /** `colour_defined_in_prior`, `clim_defined`, `cmap_defined` as the backend sends them (nothing when the spec leaves them out). */
 export function colourFlags(spec: ColourSourceSpec): Record<string, unknown> {
-  if (spec.climDefined === undefined && spec.cmapDefined === undefined) return {};
+  const rule = spec.colourRule === undefined ? {} : { colour_rule: spec.colourRule };
+  if (spec.climDefined === undefined && spec.cmapDefined === undefined) return rule;
   return {
+    ...rule,
     colour_defined_in_prior: spec.climDefined === true || spec.cmapDefined === true,
     clim_defined: spec.climDefined === true,
     cmap_defined: spec.cmapDefined === true,

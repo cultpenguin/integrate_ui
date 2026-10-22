@@ -260,6 +260,7 @@ def test_status_and_map_meta_formats(opened: TestClient, folder: Path):
         "label": status["question_text"],
         "colour_source": "get_colormap_and_limits('temperature'), clim (0, 1)",
         "colour_defined_in_prior": False, "clim_defined": False, "cmap_defined": False,
+        "colour_rule": "",
         "kind": "continuous", "classes": None, "stride": 1, "n_total": N,
     }  # fmt: skip
     assert meta["lut"] == lut_of(cmap)
@@ -344,6 +345,7 @@ def test_a_prior_that_is_not_a_regular_file_inside_the_project_is_a_constant_409
     assert not app.state.jobs._jobs
 
 
+@pytest.mark.slow
 def test_a_prior_named_without_extension_is_found_like_explore_does(
     opened: TestClient, folder: Path
 ):
@@ -688,6 +690,7 @@ def test_at_most_two_run_the_others_queue_and_a_full_registry_refuses(
     app.state.jobs.shutdown()
 
 
+@pytest.mark.slow
 def test_finished_jobs_are_evicted_least_recently_used_first_with_their_files(
     opened: TestClient, app: FastAPI, fake
 ):
@@ -830,6 +833,7 @@ def direct_query(
 
 
 @needs_library_files
+@pytest.mark.slow
 def test_real_discrete_fixture_matches_a_direct_library_call(
     real,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
@@ -856,6 +860,7 @@ def test_real_discrete_fixture_matches_a_direct_library_call(
 
 
 @needs_example
+@pytest.mark.slow
 def test_real_post_type0_continuous_value_threshold(
     make_app: MakeApp, make_client: MakeClient, monkeypatch: pytest.MonkeyPatch
 ):

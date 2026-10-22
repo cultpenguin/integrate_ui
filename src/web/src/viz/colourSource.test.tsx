@@ -72,3 +72,14 @@ describe("where the colour scale comes from", () => {
     expect(meta({ colourSource: PRIOR })).toMatchObject({ colourDefinedInPrior: undefined, climDefined: undefined, cmapDefined: undefined });
   });
 });
+
+describe("colourSourceText for models whose PRIOR defines no scale", () => {
+  it("says the limits come from the range of the PRIOR's values, with the scale", () => {
+    const m = meta({ colourSource: "range of the PRIOR's M3 values (linear); the PRIOR defines no clim", colourRule: "prior_values", clim: [1, 30], log: false });
+    expect(colourSourceText(m)).toBe("Limits from the range of the PRIOR's M3 values (it defines none): 1 to 30, linear scale");
+  });
+  it("says the shown values were used when there is no PRIOR scale", () => {
+    const m = meta({ colourSource: "get_colormap_and_limits('default'), range of the values, no PRIOR found", colourRule: "data_range", clim: [10, 59], log: false });
+    expect(colourSourceText(m)).toBe("Limits from the values shown (no PRIOR scale available): 10 to 59, linear scale");
+  });
+});

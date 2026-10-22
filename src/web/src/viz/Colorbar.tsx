@@ -10,7 +10,7 @@ import "./viz.css";
 export interface ColourbarProps {
   /** The colour part of the map or section meta (`label`, `clim`, `log`, `lut`). */
   meta: Pick<ColourMeta, "label" | "clim" | "log" | "lut"> &
-    Partial<Pick<ColourMeta, "kind" | "classes" | "colourSource" | "colourDefinedInPrior" | "climDefined" | "cmapDefined">>;
+    Partial<Pick<ColourMeta, "kind" | "classes" | "colourSource" | "colourDefinedInPrior" | "climDefined" | "cmapDefined" | "colourRule">>;
 }
 
 /**
@@ -21,7 +21,15 @@ export interface ColourbarProps {
  * The model number comes from the `colour_source` text only; without it nothing is guessed.
  */
 export function colourSourceText(meta: ColourbarProps["meta"]): string | null {
-  const { colourDefinedInPrior: any, climDefined: lim, cmapDefined: map, colourSource: source } = meta;
+  const { colourDefinedInPrior: any, climDefined: lim, cmapDefined: map, colourSource: source, colourRule: rule } = meta;
+  if (rule === "prior_values" || rule === "data_range") {
+    const k = /M(\d+)/.exec(source ?? "")?.[1];
+    const scale = meta.log ? "log scale" : "linear scale";
+    const range = `${formatTick(meta.clim[0])} to ${formatTick(meta.clim[1])}, ${scale}`;
+    return rule === "prior_values"
+      ? `Limits from the range of the PRIOR's${k === undefined ? "" : ` M${k}`} values (it defines none): ${range}`
+      : `Limits from the values shown (no PRIOR scale available): ${range}`;
+  }
   if (any === undefined || source === undefined) return null;
   const priorScale = /h5_get_clim_cmap\(PRIOR/.test(source);
   if (!priorScale && !source.startsWith("get_colormap_and_limits('default')")) return null;

@@ -151,6 +151,8 @@ export interface ColourMeta {
   readonly colourDefinedInPrior?: boolean;
   readonly climDefined?: boolean;
   readonly cmapDefined?: boolean;
+  /** Which rule chose the scale: `prior_attrs` | `library_default` | `prior_values` | `data_range` (undefined: not said). */
+  readonly colourRule?: string;
 }
 
 export interface MapMeta extends ColourMeta {
@@ -253,6 +255,7 @@ function parseCommon(m: Json, shape: readonly number[]): ColourMeta {
     colourDefinedInPrior: optionalBool(m.colour_defined_in_prior),
     climDefined: optionalBool(m.clim_defined),
     cmapDefined: optionalBool(m.cmap_defined),
+    colourRule: optionalRule(m.colour_rule),
   };
 }
 
@@ -341,6 +344,8 @@ export interface SoundingMeta {
   readonly colourDefinedInPrior?: boolean;
   readonly climDefined?: boolean;
   readonly cmapDefined?: boolean;
+  /** Which rule chose the scale: `prior_attrs` | `library_default` | `prior_values` | `data_range` (undefined: not said). */
+  readonly colourRule?: string;
   readonly nGates: number;
   readonly nLayers: number;
   /** Gate positions (length G) or null: the library plots against the data number. */
@@ -372,7 +377,14 @@ function requiredBool(m: Json, key: string): boolean {
 }
 
 /** The colour scale fields of a sounding meta, each only when well formed (never an error: they are information). */
-function soundingColours(m: Json): Partial<Pick<SoundingMeta, "clim" | "log" | "cmap" | "colourSource" | "colourDefinedInPrior" | "climDefined" | "cmapDefined">> {
+const COLOUR_RULES = new Set(["prior_attrs", "library_default", "prior_values", "data_range"]);
+
+/** The rule that chose a colour scale, only when it is one we know (never an error: it is information). */
+function optionalRule(v: unknown): string | undefined {
+  return typeof v === "string" && COLOUR_RULES.has(v) ? v : undefined;
+}
+
+function soundingColours(m: Json): Partial<Pick<SoundingMeta, "clim" | "log" | "cmap" | "colourSource" | "colourDefinedInPrior" | "climDefined" | "cmapDefined" | "colourRule">> {
   const out: { -readonly [K in keyof SoundingMeta]?: SoundingMeta[K] } = {};
   const { clim } = m;
   if (Array.isArray(clim) && clim.length === 2 && clim.every((v) => typeof v === "number" && Number.isFinite(v))) out.clim = [clim[0] as number, clim[1] as number];
@@ -385,6 +397,8 @@ function soundingColours(m: Json): Partial<Pick<SoundingMeta, "clim" | "log" | "
   if (a !== undefined) out.colourDefinedInPrior = a;
   if (b !== undefined) out.climDefined = b;
   if (c !== undefined) out.cmapDefined = c;
+  const rule = optionalRule(m.colour_rule);
+  if (rule !== undefined) out.colourRule = rule;
   return out;
 }
 

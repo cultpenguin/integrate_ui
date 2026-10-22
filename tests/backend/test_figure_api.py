@@ -452,6 +452,7 @@ def real_project(
         (EXAMPLE_DATA, "DATA", "plot_data"),
     ],
 )
+@pytest.mark.slow
 def test_real_prior_and_data_figures(
     real_project: tuple[TestClient, Path], source: Path, kind: str, needle: str
 ):
@@ -468,6 +469,7 @@ def test_real_prior_and_data_figures(
 
 
 @needs_post_example
+@pytest.mark.slow
 def test_real_post_figure_read_only_in_the_examples_folder(
     make_app: MakeApp, make_client: MakeClient
 ):
@@ -488,6 +490,7 @@ def make_post_with_reference(path: Path, reference: str) -> None:
         handle.attrs["f5_prior"] = reference
 
 
+@pytest.mark.slow
 def test_a_post_referencing_a_missing_or_outside_file_is_409(
     opened: TestClient, folder: Path, tmp_path: Path
 ):
@@ -629,6 +632,7 @@ def test_malformed_selectors_are_the_constant_422(
 
 
 @needs_examples
+@pytest.mark.slow
 def test_real_prior_models_differ_and_the_header_names_the_model(
     real_project: tuple[TestClient, Path],
 ):
@@ -657,6 +661,7 @@ def test_real_prior_models_differ_and_the_header_names_the_model(
 
 
 @needs_examples
+@pytest.mark.slow
 def test_real_data_key_selects_a_group_or_is_409_when_missing(
     real_project: tuple[TestClient, Path],
 ):
@@ -711,6 +716,7 @@ def test_the_cache_tells_soundings_apart(opened: TestClient, fake: Fake):
 
 
 @needs_examples
+@pytest.mark.slow
 def test_real_sounding_selects_a_window_of_soundings(real_project: tuple[TestClient, Path]):
     client, root = real_project
     shutil.copy(

@@ -42,6 +42,10 @@ from test_jobs_decision import (
     volume_body,
 )
 
+# The module-scoped `world` below runs four real worker jobs; under pytest-xdist all tests of the module go to
+# one worker (`--dist loadgroup`), so it is built once, not once per worker.
+pytestmark = pytest.mark.xdist_group("decisions_save")
+
 MakeApp = Callable[..., FastAPI]
 MakeClient = Callable[..., TestClient]
 STEM = re.compile(r"^[a-z0-9][a-z0-9_-]{0,100}$")

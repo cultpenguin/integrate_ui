@@ -255,6 +255,7 @@ def test_names_are_sanitised(tmp_path: Path):
     assert len(result.datasets) == 2
 
 
+@pytest.mark.slow
 def test_dataset_cap(tmp_path: Path):
     path = tmp_path / "many.h5"
     with h5py.File(path, "w") as f:

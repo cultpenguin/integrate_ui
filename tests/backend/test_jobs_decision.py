@@ -165,6 +165,7 @@ def queried(opened: TestClient) -> str:
 # -- the probability (histogram) -----------------------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_the_probability_summary_has_a_histogram(opened: TestClient, queried: str):
     result = opened.get(f"/api/jobs/{queried}").json()["result"]
     assert result["histogram"] == [N - len(HIGH)] + [0] * 18 + [
@@ -191,6 +192,7 @@ def p_of(opened: TestClient, job_id: str) -> np.ndarray:
     return np.frombuffer(served.content, "<f4").reshape(meta["shape"])[2].astype(float)
 
 
+@pytest.mark.slow
 def test_a_coherent_area_from_a_seed_is_the_block(opened: TestClient, queried: str, folder: Path):
     status = done(opened, region_body(queried, 1.0, seed_index=SEED))
     assert status["kind"] == "region" and status["parent"] == queried
@@ -228,6 +230,7 @@ def test_a_coherent_area_from_a_seed_is_the_block(opened: TestClient, queried: s
     assert result["n_edge_dropped"] == int((~direct["good"]).sum())
 
 
+@pytest.mark.slow
 def test_the_default_seed_is_the_maximum_of_p_and_the_seed_is_always_in(
     opened: TestClient, queried: str
 ):
@@ -242,6 +245,7 @@ def test_the_default_seed_is_the_maximum_of_p_and_the_seed_is_always_in(
     assert alone["n"] == 1 and alone["seed"] == ISLAND
 
 
+@pytest.mark.slow
 def test_p_min_and_the_area_cap(opened: TestClient, queried: str):
     everything = done(opened, region_body(queried, 0.0, seed_index=SEED))["region_result"]
     assert everything["n"] == 35 and everything["area_m2"] == pytest.approx(
@@ -254,6 +258,7 @@ def test_p_min_and_the_area_cap(opened: TestClient, queried: str):
     ]
 
 
+@pytest.mark.slow
 def test_a_dropped_seed_fails_with_a_constant_text(opened: TestClient, queried: str):
     status = finish(opened, region_body(queried, 0.5, seed_index=RING))
     assert (status["state"], status["error"], status["error_code"]) == (
@@ -266,6 +271,7 @@ def test_a_dropped_seed_fails_with_a_constant_text(opened: TestClient, queried: 
     assert opened.get(f"/api/jobs/{status['id']}/polygon").json() == NO_RESULT
 
 
+@pytest.mark.slow
 def test_the_mask_is_in_file_indices_even_when_the_map_is_decimated(
     opened: TestClient, queried: str, monkeypatch: pytest.MonkeyPatch
 ):
@@ -310,6 +316,7 @@ def test_region_requests_are_validated(opened: TestClient, app: FastAPI, queried
     assert len(app.state.jobs._jobs) == 1  # nothing was started
 
 
+@pytest.mark.slow
 def test_the_parent_must_be_a_finished_query_job(opened: TestClient, queried: str, fake):
     region = done(opened, region_body(queried, 1.0, seed_index=SEED))["id"]
     assert (
@@ -329,6 +336,7 @@ def test_the_parent_must_be_a_finished_query_job(opened: TestClient, queried: st
     assert opened.get(f"/api/jobs/{queried}/polygon").json() == NOT_FOUND
 
 
+@pytest.mark.slow
 def test_a_region_job_keeps_its_input_when_the_parent_goes_away(
     opened: TestClient, queried: str, fake
 ):
@@ -373,6 +381,7 @@ def independent_volumes(
     return pct, volumes, float(cell_area[mask].sum())
 
 
+@pytest.mark.slow
 def test_volume_over_a_region_job_equals_the_hand_numbers_and_the_library(
     opened: TestClient, queried: str, folder: Path
 ):
@@ -406,6 +415,7 @@ def test_volume_over_a_region_job_equals_the_hand_numbers_and_the_library(
     assert result["area_m2"] == pytest.approx(area)
 
 
+@pytest.mark.slow
 def test_a_lasso_volume_equals_the_region_volume_on_the_same_mask(
     opened: TestClient, queried: str, folder: Path
 ):
@@ -443,6 +453,7 @@ def test_a_lasso_volume_equals_the_region_volume_on_the_same_mask(
     )
 
 
+@pytest.mark.slow
 def test_volume_percentiles_and_a_metric_without_a_value(opened: TestClient, queried: str):
     status = done(opened, volume_body(queried, {"indices": BLOCK}, percentiles=[50.0]))
     assert status["volume_result"]["percentiles"] == [50.0]
@@ -453,6 +464,7 @@ def test_volume_percentiles_and_a_metric_without_a_value(opened: TestClient, que
     assert zero["volumes_m3"] == [0.0, 0.0, 0.0] and zero["n_nan"] == 0
 
 
+@pytest.mark.slow
 def test_volume_requests_are_validated(
     opened: TestClient, app: FastAPI, queried: str, folder: Path
 ):
@@ -502,6 +514,7 @@ def test_volume_requests_are_validated(
     assert opened.get(f"/api/jobs/{volume}/map").json() == NO_RESULT
 
 
+@pytest.mark.slow
 def test_estimates_for_all_kinds(opened: TestClient, queried: str):
     region = done(opened, region_body(queried, 1.0, seed_index=SEED))["id"]
 
@@ -706,6 +719,7 @@ Checked with the field team.
 """
 
 
+@pytest.mark.slow
 def test_the_decision_record_holds_the_jobs_results_and_provenance(
     opened: TestClient, jobs: dict, tmp_path: Path
 ):
@@ -759,6 +773,7 @@ def test_the_decision_record_holds_the_jobs_results_and_provenance(
     assert "<" not in re.sub(r"`[^`]*`", "", shown) and "http" not in shown  # no HTML
 
 
+@pytest.mark.slow
 def test_records_of_a_lasso_and_of_a_query_alone(opened: TestClient, queried: str):
     alone = record_of(opened, query_job=queried).json()
     assert alone["region"] is None and alone["volume"] is None and alone["volume_metric"] is None
@@ -776,6 +791,7 @@ def test_records_of_a_lasso_and_of_a_query_alone(opened: TestClient, queried: st
     }
 
 
+@pytest.mark.slow
 def test_record_errors_are_constant(opened: TestClient, jobs: dict, folder: Path):
     assert record_of(opened, query_job=ID).json() == NOT_FOUND
     assert record_of(opened, **{**jobs, "region_job": ID}).json() == NOT_FOUND
@@ -815,6 +831,7 @@ def test_the_record_route_is_off_with_the_jobs(
     assert client.get(f"/api/jobs/{ID}/polygon").json() == NOT_FOUND
 
 
+@pytest.mark.slow
 def test_the_project_folder_is_not_written(opened: TestClient, folder: Path, queried: str):
     before = listing(folder)
     region = done(opened, region_body(queried, 1.0, seed_index=SEED))["id"]
@@ -877,6 +894,7 @@ def run_chain(
 
 
 @needs_library_files
+@pytest.mark.slow
 def test_real_discrete_fixture_chain_matches_direct_library_calls(
     real,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
@@ -921,6 +939,7 @@ def test_real_discrete_fixture_chain_matches_direct_library_calls(
 
 
 @needs_example
+@pytest.mark.slow
 def test_real_post_type0_chain_with_a_continuous_metric(
     make_app: MakeApp, make_client: MakeClient, monkeypatch: pytest.MonkeyPatch
 ):

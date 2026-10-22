@@ -30,6 +30,8 @@ line_id`, point `i` is sounding `i * stride` of the file. Section: `[n, 3 + L]` 
 """
 
 import contextlib
+import dataclasses
+import functools
 import hashlib
 import importlib
 import io
@@ -88,6 +90,12 @@ COLUMNS_MAP = ["x", "y", "value", "line_id"]
 COLUMNS_SECTION = ["distance", "elevation", "sounding_index"]
 SOURCE_PRIOR = "h5_get_clim_cmap(PRIOR, '/M{k}')"
 SOURCE_DEFAULT = "get_colormap_and_limits('default'), range of the values"
+SOURCE_RESISTIVITY = (
+    "h5_get_clim_cmap(PRIOR, '/M{k}'): the library default for resistivity, [10, 500], jet, log"
+)
+SOURCE_PRIOR_VALUES = "range of the PRIOR's M{k} values ({scale}); the PRIOR defines no clim"
+LOG_MIN_RATIO = 100.0  # log scale only when the limits span 2 or more orders of magnitude (plot_prior_stats docstring)
+PRIOR_SCALE_ROWS = 20000  # the first rows of a PRIOR model array are a fair sample (realizations are independent draws)
 
 
 class NotPosterior(Exception):
@@ -161,6 +169,7 @@ class ArrayMeta(BaseModel):
     colour_defined_in_prior: bool = False
     clim_defined: bool = False
     cmap_defined: bool = False
+    colour_rule: str = ""
     kind: Literal["continuous", "categorical"] = "continuous"
     classes: list[ClassInfo] | None = None
 
@@ -206,6 +215,7 @@ class SoundingMeta(BaseModel):
     colour_defined_in_prior: bool
     clim_defined: bool
     cmap_defined: bool
+    colour_rule: str = ""
     has_stats: bool
     has_std: bool
     has_log_stats: bool
@@ -298,6 +308,9 @@ class _Colours:
         False  # the PRIOR's `/M{k}` has a `clim` attribute and it is what `clim` is
     )
     cmap_defined: bool = False  # the same for the `cmap` attribute
+    rule: str = (
+        ""  # which rule chose the scale: prior_attrs | library_default | prior_values | data_range
+    )
 
 
 FindPrior = Callable[[str], Path | None]
@@ -736,6 +749,137 @@ def _defined_in_prior(prior: Path | None, model: int) -> tuple[bool, bool]:
         return False, False
 
 
+@functools.lru_cache(maxsize=64)
+def _prior_model_facts(
+    path: str, mtime_ns: int, size: int, model: int
+) -> tuple[str, float, float, bool] | None:
+    """`(name, min, max, integer_valued)` of the PRIOR's `/M{model}` (first rows only, finite values); None if unreadable."""
+    del mtime_ns, size  # only part of the cache key: a rewritten PRIOR is read again
+    try:
+        np = importlib.import_module("numpy")
+        h5py = importlib.import_module("h5py")
+        with h5py.File(path, "r") as f:
+            ds = f[f"M{model}"]
+            raw = ds.attrs.get("name", "")
+            name = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+            rows = ds[: min(int(ds.shape[0]), PRIOR_SCALE_ROWS)] if ds.ndim else ds[()]
+        values = np.asarray(rows, dtype=float).ravel()
+        values = values[np.isfinite(values)]
+        if values.size == 0:
+            return None
+        return (
+            name,
+            float(values.min()),
+            float(values.max()),
+            bool(np.all(values == np.rint(values))),
+        )
+    except Exception:  # noqa: BLE001 - not readable: the caller falls back to the shown values
+        return None
+
+
+def _model_scale(
+    np: Any,
+    plot: Any,
+    named: Callable[[Any], tuple[Any, str]],
+    prior: Path | None,
+    model: int,
+    finite: Any,
+    values: Any,
+    helper: Callable[..., _Colours],
+) -> _Colours:
+    """Colormap, limits and log/linear for a continuous model's statistic (Median, Mean, LogMean, HarmonicMean).
+
+    The rule, in order (the library's `plot_feature_2d` would use `h5_get_clim_cmap` for EVERY model, which gives
+    [10, 500] and a log scale even for a model such as 'Number of layers'; that is wrong for those models):
+    1. the PRIOR's `/M{k}` defines `clim` (and `cmap`): use them; log only if the limits span more than 2 decades;
+    2. no `clim` and the model is a resistivity (its name says so): the library default, [10, 500], jet, log;
+    3. any other model: the range of the PRIOR's own values, linear (log only if all positive and more than 2 decades
+       and not integer-valued, as `plot_prior_stats` decides, with its docstring's threshold);
+    4. no PRIOR: the range of the values shown.
+    """
+    clim_defined, cmap_defined = _defined_in_prior(prior, model)
+    facts = None
+    if prior is not None:
+        try:
+            st = prior.stat()
+            facts = _prior_model_facts(str(prior), st.st_mtime_ns, st.st_size, model)
+        except OSError:
+            facts = None
+
+    unusable = ""
+    if prior is not None and clim_defined:
+        try:
+            clim, cmap = plot.h5_get_clim_cmap(str(prior), f"/M{model}")
+            limits = [float(clim[0]), float(clim[1])]
+            if not all(math.isfinite(v) for v in limits) or limits[1] <= limits[0]:
+                raise ValueError("bad clim")
+            cmap, name = named(cmap)
+            if name in ("colormap", "from_list"):
+                name = f"M{model} colormap of the PRIOR"
+            log = limits[0] > 0 and limits[1] / limits[0] >= LOG_MIN_RATIO
+            return _Colours(
+                cmap,
+                name,
+                limits,
+                log,
+                SOURCE_PRIOR.format(k=model),
+                clim_defined=True,
+                cmap_defined=cmap_defined,
+                rule="prior_attrs",
+            )
+        except Exception:
+            logger.warning("the PRIOR colours could not be read", exc_info=True)
+            unusable = ", the PRIOR's colours are not usable"
+
+    is_resistivity = facts is not None and "resistiv" in facts[0].lower()
+    if prior is not None and facts is not None and is_resistivity:
+        cmap, name = named(plot.h5_get_clim_cmap(str(prior), f"/M{model}")[1])
+        low, high = (
+            10.0,
+            500.0,
+        )  # the library default of h5_get_clim_cmap for a model that defines none
+        return _Colours(
+            cmap,
+            name,
+            [low, high],
+            True,
+            SOURCE_RESISTIVITY.format(k=model) + unusable,
+            clim_defined=False,
+            cmap_defined=cmap_defined,
+            rule="library_default",
+        )
+
+    if facts is not None:
+        _, low, high, integer = facts
+        if integer:
+            low, high = math.floor(low), math.ceil(high)
+        if high <= low:
+            low, high = low - 0.5, high + 0.5
+        log = (not integer) and low > 0 and high / low >= LOG_MIN_RATIO
+        cmap, name = named("jet")
+        return _Colours(
+            cmap,
+            name,
+            [float(low), float(high)],
+            log,
+            SOURCE_PRIOR_VALUES.format(k=model, scale="log" if log else "linear") + unusable,
+            cmap_defined=cmap_defined,
+            rule="prior_values",
+        )
+
+    positive = finite[finite > 0]
+    source = SOURCE_DEFAULT + (
+        ", no PRIOR found" if prior is None else unusable or ", the PRIOR has no usable model"
+    )
+    if positive.size and float(finite.max()) / float(positive.min()) >= LOG_MIN_RATIO:
+        low = float(positive.min())
+        high = float(finite.max())
+        colours = helper("default", source, [low, high], True)
+    else:
+        colours = helper("default", source, _data_range(np, values), False)
+    return dataclasses.replace(colours, rule="data_range")
+
+
 def _colours(
     np: Any,
     *,
@@ -823,44 +967,8 @@ def _colours(
                 [0.0, high if high > 0 else 1.0],
                 False,
             )
-        # Median, Mean, LogMean, HarmonicMean: the PRIOR's colours, log scale (plot_feature_2d uselog=1)
-        if prior is not None:
-            try:
-                clim, cmap = plot.h5_get_clim_cmap(str(prior), f"/M{model}")
-                limits = [float(clim[0]), float(clim[1])]
-                if not all(math.isfinite(v) for v in limits) or limits[1] <= limits[0]:
-                    raise ValueError("bad clim")
-                cmap, name = named(cmap)
-                if name == "colormap" or name == "from_list":
-                    name = f"M{model} colormap of the PRIOR"
-                low = limits[0]
-                if (
-                    low <= 0
-                ):  # LogNorm needs a positive bound: the smallest positive value, as plot_xy does
-                    positive = finite[finite > 0]
-                    low = float(positive.min()) if positive.size else 1e-10
-                    limits = [low, max(limits[1], low * 10)]
-                clim_defined, cmap_defined = _defined_in_prior(prior, model)
-                return _Colours(
-                    cmap,
-                    name,
-                    limits,
-                    True,
-                    SOURCE_PRIOR.format(k=model),
-                    clim_defined=clim_defined,
-                    cmap_defined=cmap_defined,
-                )
-            except Exception:
-                logger.warning("the PRIOR colours could not be read", exc_info=True)
-        positive = finite[finite > 0]
-        source = SOURCE_DEFAULT + (
-            ", no PRIOR found" if prior is None else ", the PRIOR's colours are not usable"
-        )
-        if positive.size:  # plot_xy's LogNorm: from the smallest positive value
-            low = float(positive.min())
-            high = float(finite.max())
-            return helper("default", source, [low, high if high > low else low * 10], True)
-        return helper("default", source, _data_range(np, values), False)
+        # Median, Mean, LogMean, HarmonicMean: the scale of the PRIOR's model (see `_model_scale`)
+        return _model_scale(np, plot, named, prior, model, finite, values, helper)
 
     return _library(call)
 
@@ -886,6 +994,7 @@ def _meta_fields(np: Any, colours: _Colours, label: str) -> dict[str, Any]:
         "colour_defined_in_prior": colours.clim_defined or colours.cmap_defined,
         "clim_defined": colours.clim_defined,
         "cmap_defined": colours.cmap_defined,
+        "colour_rule": colours.rule,
     }
     if colours.classes is not None:
         fields["kind"] = "categorical"

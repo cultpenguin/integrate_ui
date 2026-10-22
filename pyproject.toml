@@ -28,6 +28,7 @@ integrate-ui = "integrate_ui.cli:main"
 [dependency-groups]
 dev = [
     "pytest",
+    "pytest-xdist",
     "httpx",
     "ruff",
     "pyyaml",
@@ -47,6 +48,11 @@ path = "tools/hatch_build.py"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# loadgroup: like xdist's default `load`, and keeps the tests of one `xdist_group` on one worker
+addopts = ["--strict-markers", "--dist", "loadgroup"]
+markers = [
+    "slow: takes about 3 s or more (a real library run, a worker process per step, a real timeout); CI runs it, `-m 'not slow'` leaves it out of the fast loop",
+]
 
 [tool.ruff]
 line-length = 100

@@ -165,6 +165,17 @@ browser runs. The compiled UI does not need Node or npm at run time, so npm is a
 a contributor builds the UI once, and a release ships the compiled files inside the Python package.
 The desktop shell will start `integrate-ui serve --port 0`, see [ADR-0004](docs/decisions/ADR-0004-desktop-shell.md).
 
+### Running the tests
+
+```bash
+uv run pytest -n auto -m "not slow" -q   # the fast loop while developing (a few seconds to about a minute)
+uv run pytest -n auto -W error -q        # everything, as CI runs it (about 70 s on 16 threads)
+npm --prefix src/web test                # web tests (about 20 s)
+```
+
+The backend tests run in parallel (`pytest-xdist`); tests that start a library run or a worker process carry the `slow`
+marker, so the fast loop leaves them out. Run the full command before pushing.
+
 ## Projects
 
 Any existing folder can be opened as the project: no manifest is needed and nothing is written to the folder on open.

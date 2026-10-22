@@ -98,7 +98,7 @@ jobs:
           PY
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run pytest -W error
+      - run: uv run pytest -W error -n auto
 
   web:
     runs-on: ubuntu-24.04

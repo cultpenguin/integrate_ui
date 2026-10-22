@@ -145,6 +145,7 @@ def test_post_unknown_empty_and_nested(opened: TestClient):
     assert nested.status_code == 200 and nested.json()["file_name"] == "nested.h5"
 
 
+@pytest.mark.slow
 def test_many_datasets_are_truncated(opened: TestClient, folder: Path):
     fx.make_many(folder / "many.h5", MAX_DATASETS + 1000)
     body = inspect(opened, "many.h5").json()

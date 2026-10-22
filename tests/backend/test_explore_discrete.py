@@ -438,20 +438,8 @@ def test_sounding_of_a_discrete_model_without_statistics_arrays(
 # -- the real posterior (written by the library) -----------------------------------------------------------
 
 
-@pytest.fixture(scope="session")
-def real_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Folder with `post.h5`, `prior.h5`, `data.h5`: prebuilt (INTEGRATE_UI_DISCRETE_POST) or made by the library."""
-    prebuilt = os.environ.get("INTEGRATE_UI_DISCRETE_POST")
-    if prebuilt:
-        post = Path(prebuilt)
-        if not (post.is_file() and (post.parent / "prior.h5").is_file()):
-            pytest.skip(
-                "INTEGRATE_UI_DISCRETE_POST does not name a post.h5 next to prior.h5, data.h5"
-            )
-        return post.parent
-    if not (SOURCE_DATA.is_file() and SOURCE_PRIOR.is_file()):
-        pytest.skip("library examples not found")
-    out = tmp_path_factory.mktemp("real_discrete")
+def build_real_discrete(out: Path) -> None:
+    """`data.h5` (300 soundings of the library example), `prior.h5` and the `post.h5` the library makes of them."""
     n = 300
     with h5py.File(SOURCE_DATA, "r") as source, h5py.File(out / "data.h5", "w") as target:
 
@@ -476,7 +464,25 @@ def real_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
             )  # fmt: skip
     finally:
         os.chdir(here)
-    return out
+
+
+@pytest.fixture(scope="session")
+def real_dir(build_once: Callable[[str, Callable[[Path], None]], Path]) -> Path:
+    """Folder with `post.h5`, `prior.h5`, `data.h5`: prebuilt (INTEGRATE_UI_DISCRETE_POST) or made by the library.
+
+    Built once per test run (not once per xdist worker) and read-only: tests copy from it.
+    """
+    prebuilt = os.environ.get("INTEGRATE_UI_DISCRETE_POST")
+    if prebuilt:
+        post = Path(prebuilt)
+        if not (post.is_file() and (post.parent / "prior.h5").is_file()):
+            pytest.skip(
+                "INTEGRATE_UI_DISCRETE_POST does not name a post.h5 next to prior.h5, data.h5"
+            )
+        return post.parent
+    if not (SOURCE_DATA.is_file() and SOURCE_PRIOR.is_file()):
+        pytest.skip("library examples not found")
+    return build_once("real_discrete", build_real_discrete)
 
 
 @pytest.fixture
