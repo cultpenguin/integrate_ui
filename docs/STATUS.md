@@ -1,9 +1,9 @@
 # STATUS — handoff note
 
-Last updated: 2026-10-22 (see "Progress note 2026-10-22" first; the rest is older) (ADR-0008 and ADR-0009 accepted and applied; built UI served and bundled in the wheel; local-server hardening parts 1 and 2 pushed, part 3 and the CSP gate local). Read this first when resuming; then `AGENT.md`, `docs/ROADMAP.md` and `docs/PLAN.md`.
+Last updated: 2026-10-22, evening (see "Progress note 2026-10-22" first; the rest is older) (ADR-0008 and ADR-0009 accepted and applied; built UI served and bundled in the wheel; local-server hardening parts 1 and 2 pushed, part 3 and the CSP gate local). Read this first when resuming; then `AGENT.md`, `docs/ROADMAP.md` and `docs/PLAN.md`.
 Everything below the line "Historical notes" is older and kept for the record; where it contradicts this top, this top wins.
 
-## Progress note 2026-10-22 (supersedes the older "Where we are" below where they differ)
+## Progress note 2026-10-22, updated at the end of the day (supersedes the older "Where we are" below where they differ)
 
 **What works today (all pushed to `origin/main`, CI green on `2182ff2`):** `uv run integrate-ui serve [FOLDER]` serves the web UI and API
 on loopback. No token (ADR-0009 update), no project manifest needed. In the browser: a "Choose folder..." button (in-page folder
@@ -16,14 +16,34 @@ probability map as a job with progress/cancel -> coherent area (`find_coherent_a
 (`region_volumes`) -> session comparison -> JSON/Markdown export). Owner removed "Copy as Python" (rule 10 in AGENT.md still
 mentions it: needs an ADR + owner to change).
 
-**Done and pushed (`origin/main` = `257f3c5`, CI green): the backend of "Save to project"** (ADR-0010, corrected to match the code):
-`POST/GET/DELETE /api/project/decisions*`, `GET /api/project/lineage`, saved map/region/polygon routes, staleness
-(`current / inputs_changed / input_missing`), `serve --read-only`, `ProjectSummary.can_save`. Records are `decisions/<slug>-<ts>-<hex>.json`
-+ `.npz`. **NOT done: the web part.** Next step: in the Decision tab a "Save to project" button (title + notes), a "Saved decisions"
-list for the open POST file (load onto the map without re-running via `/decisions/{id}/map|region|polygon`, add to the comparison,
-delete, staleness badge), hide the save buttons when `can_save` is false, and add `can_save: true` to `testBackend.ts` so the
-`json_schema_extra` hook on `ProjectSummary` can go. Open small questions: parent-delete policy (children keep a dangling
-`parent_id`), save returns 200 not 201.
+**Pushed since the note above (`origin/main` = `f477df5`, CI green on all four jobs):**
+- Sounding view: a random sample of PRIOR data is drawn dim behind the posterior curves (`nr_prior`, block `d_prior`, deterministic
+  seed; checkbox "Show prior data sample"); posterior predicted data drawn stronger (`PRIOR_ALPHA`, `POSTERIOR_ALPHA` in `SoundingView.tsx`).
+- **Colour scale per model** (`adapter/post_arrays.py::_model_scale`, tests `tests/backend/test_colour_scale_rule.py`): the PRIOR's
+  `clim`/`cmap` when it defines them (log only if the limits span >= 2 decades); a resistivity without clim keeps the library default
+  (10-500, jet, log); any other continuous model (number of layers, altitude...) gets the range of the PRIOR's own values, linear
+  unless >= 2 decades and not integer-valued; no PRIOR: the shown values. The metas carry `colour_rule`, `colour_defined_in_prior`,
+  `clim_defined`, `cmap_defined`; the colourbar caption says which rule applied (the example PRIORs define no clim/cmap, so
+  resistivity shows the library default 10-500). The library's own `plot_feature_2d` uses [10,500] log for EVERY continuous model:
+  worth an upstream request (not yet written into `docs/parity/upstream-requests.md`).
+- **Fast tests:** `pytest-xdist`, `slow` marker, shared fixtures, BLAS thread limit: full backend suite 440 s -> ~70 s
+  (`uv run pytest -n auto -W error -q`), fast loop `uv run pytest -n auto -m "not slow" -q` ~33 s, web tests ~22 s. CI runs `-n auto`.
+- Backend of "Save to project" (ADR-0010, corrected to match the code): `POST/GET/DELETE /api/project/decisions*`,
+  `GET /api/project/lineage`, saved map/region/polygon routes, staleness (`current / inputs_changed / input_missing`),
+  `serve --read-only`, `ProjectSummary.can_save`.
+
+**NOT done: the web part of "Save to project".** Next step: in the Decision tab a "Save to project" button (title + notes), a
+"Saved decisions" list for the open POST file (load onto the map without re-running via `/decisions/{id}/map|region|polygon`, add to
+the comparison, delete, staleness badge), hide the save buttons when `can_save` is false, and add `can_save: true` to
+`testBackend.ts` so the `json_schema_extra` hook on `ProjectSummary` can go. Small open questions: parent-delete policy
+(children keep a dangling `parent_id`), save returns 200 not 201.
+
+**How work is run now (owner decision, 2026-10-22):** the lead agent does small and medium changes DIRECTLY (edit, targeted tests,
+one real-browser screenshot for visual changes, commit); sub-agents only for large, well-separated work and they are stopped
+if they run long (the owner measured and complained about agent wall time). Gate before a push: the full backend command above
++ `npm --prefix src/web run typecheck && npm --prefix src/web test && npm --prefix src/web run build`. Push only on the word "push"
+(fast-forward, no file > 1 MB, then wait for CI on the pushed head: look the run up by `--commit <sha>`, a plain "latest run" can be
+the previous push).
 
 **Next ideas (owner chooses):** QC panel (CHI2 / evidence), layout design pass (dock) by the ux-architect, natural-language
 questions (`query_from_text`, needs an LLM key per request), hypothesis probabilities, real-GPU timing run (needs the owner's
