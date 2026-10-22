@@ -186,17 +186,18 @@ describe("MapView", () => {
     expect(getSelection().focus).toBeNull();
   });
 
-  it("dims the points of other lines when a line is selected and highlights nothing without a match", async () => {
+  it("does not dim other lines when a line is selected (the line is drawn on the overlay instead)", async () => {
     const r = makeRenderer();
     render(<MapView map={MAP} createRenderer={r.factory} />);
     await flush();
     act(() => setFocus(3, 2));
     await flush();
-    const alpha = Array.from({ length: 5 }, (_, i) => (r.get().colours.at(-1) as Uint8Array)[4 * i + 3]);
-    expect(alpha).toEqual([130, 130, 130, 255, 255]);
-    act(() => setFocus(3, 99)); // a line that no point has: nothing is dimmed
+    const alpha = (): (number | undefined)[] => Array.from({ length: 5 }, (_, i) => (r.get().colours.at(-1) as Uint8Array)[4 * i + 3]);
+    expect(alpha()).toEqual([255, 255, 255, 255, 255]);
+    act(() => setFocus(3, 99)); // a line that no point has
     await flush();
-    expect(Array.from({ length: 5 }, (_, i) => (r.get().colours.at(-1) as Uint8Array)[4 * i + 3])).toEqual([255, 255, 255, 255, 255]);
+    expect(alpha()).toEqual([255, 255, 255, 255, 255]);
+    expect(screen.getByText(/Selected line 99 has no sounding on this map\./)).toBeTruthy();
   });
 
   it("has a text alternative and a keyboard path", () => {

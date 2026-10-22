@@ -247,13 +247,13 @@ describe("MapView region tools", () => {
     fireEvent.pointerUp(stageOf(container), { clientX: path.at(-1)![0], clientY: path.at(-1)![1], pointerId: 1, button: 0 });
   });
 
-  it("lets the region win over the line highlight and survives a new map of the same file, but not one of another size", async () => {
+  it("keeps full colour for a selected line, lets only the region dim, and survives a new map of the same file, but not one of another size", async () => {
     const r = makeRenderer();
     const { rerender } = render(<MapView map={MAP} createRenderer={r.factory} />);
     await flush();
     act(() => setFocus(3, 2)); // line 2 highlighted: row 1 bright
     await flush();
-    expect(alphas(r).filter((a) => a === 255)).toHaveLength(10);
+    expect(alphas(r).filter((a) => a === 255)).toHaveLength(100); // the line does not dim anything
     const mask = new Uint8Array(100);
     mask[0] = 1;
     mask[55] = 1;

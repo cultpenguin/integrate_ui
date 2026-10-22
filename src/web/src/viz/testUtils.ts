@@ -246,6 +246,7 @@ export function fakeContext2d(): FakeCtx {
   ]) {
     base[name] = vi.fn(noop);
   }
+  base.measureText = vi.fn((text: string) => ({ width: text.length * 6 }));
   base.createImageData = vi.fn((width: number, height: number) => {
     const image = { width, height, data: new Uint8ClampedArray(width * height * 4) };
     images.push(image);

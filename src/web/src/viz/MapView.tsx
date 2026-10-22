@@ -7,6 +7,7 @@ import type { MapArray } from "./arrays";
 import { buildGridIndex, nearestPoint, type GridIndex } from "./gridIndex";
 import { colourPoints, DIM_ALPHA, REGION_DIM_ALPHA, describeValue, lutToRgba } from "./lut";
 import { clear, clearRegion, regionSourceLabel, setFocus, setRegion, useSelection, type Region } from "./selection";
+import { lineSegments, placeLabel, type LineSegments } from "./lineSegments";
 import { combineMasks, polygonMask, rectMask, type CombineMode } from "./regionSelect";
 import { formatTick } from "./ticks";
 import { readTokens, useThemeVersion } from "./tokens";
@@ -117,6 +118,32 @@ interface RegionGesture {
   cancelled: boolean;
 }
 
+const FOCUS_RING_PX = 7; // 14 px across, whatever the zoom
+
+/** Text with a halo (surface colour) so it reads on any map colour; the box is kept inside the canvas. */
+function drawLabel(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  ax: number,
+  ay: number,
+  w: number,
+  h: number,
+  tokens: { font: string; fontSizePx: number; text: string; surfaceRaised: string },
+  away: number,
+  below = false,
+): void {
+  ctx.font = `${tokens.fontSizePx}px ${tokens.font}`;
+  const tw = ctx.measureText?.(text)?.width ?? text.length * tokens.fontSizePx * 0.6;
+  const { x, y } = placeLabel(ax, ay, tw, tokens.fontSizePx, w, h, away, away, 2, below);
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = tokens.surfaceRaised;
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = tokens.text;
+  ctx.fillText(text, x, y);
+}
+
 export function MapView({ map, initialTool = "pan", onRegionChange, outline = null, marker = null, height = 420, createRenderer = createPointsRenderer }: MapViewProps) {
   const selection = useSelection();
   const theme = useThemeVersion();
@@ -137,6 +164,7 @@ export function MapView({ map, initialTool = "pan", onRegionChange, outline = nu
   const gestureRef = useRef<RegionGesture | null>(null);
   const scratchRef = useRef<Uint8Array | null>(null);
   const onRegionChangeRef = useRef(onRegionChange);
+  const lineRef = useRef<LineSegments | null>(null);
   const outlineRef = useRef(outline);
   const markerRef = useRef(marker);
 
@@ -166,6 +194,14 @@ export function MapView({ map, initialTool = "pan", onRegionChange, outline = nu
   // A region is valid for this map when it has one byte per point (the same file keeps its point order).
   const regionMask = selection.region !== undefined && selection.region.mask.length === map.n ? selection.region.mask : null;
   const region = regionMask === null ? null : (selection.region ?? null);
+  // Where the selected line runs (computed once per line and map; the overlay only reads it)
+  const line = useMemo(
+    () => (selection.line === null ? null : lineSegments(prepared.wx, prepared.wy, map.line, selection.line, map.meta.stride)),
+    [prepared, map, selection.line],
+  );
+  useEffect(() => {
+    lineRef.current = line;
+  }, [line]);
 
   const schedule = useCallback(() => {
     if (rafRef.current !== null) return;
@@ -216,30 +252,51 @@ export function MapView({ map, initialTool = "pan", onRegionChange, outline = nu
         ctx.lineWidth = width;
         draw();
       };
-      if (sel.line !== null) {
+      const ls = lineRef.current;
+      if (sel.line !== null && ls !== null && ls.count > 0) {
+        // the selected line: polylines through its soundings in file order, broken where they were not flown contiguously
         const path = (): void => {
           ctx.beginPath();
-          let pen = false;
-          for (let i = 0; i < m.n; i++) {
-            if (m.line[i] !== sel.line) continue;
-            const [px, py] = toScreen(view, wx[i] as number, wy[i] as number, w, h);
-            if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
-            if (pen) ctx.lineTo(px, py);
-            else ctx.moveTo(px, py);
-            pen = true;
+          for (const run of ls.runs) {
+            if (run.length === 1) {
+              const [px, py] = toScreen(view, wx[run[0] as number] as number, wy[run[0] as number] as number, w, h);
+              ctx.moveTo(px + POINT_CSS_PX * 1.5, py);
+              ctx.arc(px, py, POINT_CSS_PX * 1.5, 0, 2 * Math.PI);
+              continue;
+            }
+            for (let k = 0; k < run.length; k++) {
+              const i = run[k] as number;
+              const px = w / 2 + ((wx[i] as number) - view.cx) * view.scale;
+              const py = h / 2 - ((wy[i] as number) - view.cy) * view.scale;
+              if (k === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
           }
           ctx.stroke();
         };
-        twoTone(path, 1);
+        twoTone(path, 3);
+        const first = (ls.runs[0] as Uint32Array)[0] as number;
+        const [fx, fy] = toScreen(view, wx[first] as number, wy[first] as number, w, h);
+        if (fx >= 0 && fx <= w && fy >= 0 && fy <= h) drawLabel(ctx, `line ${sel.line}`, fx, fy, w, h, tokens, 8, true); // below the anchor: it never covers the focus label
       }
       const fp = pointOfSounding(m, sel.focus);
       if (fp >= 0 && Number.isFinite(wx[fp])) {
         const [px, py] = toScreen(view, wx[fp] as number, wy[fp] as number, w, h);
-        twoTone(() => {
-          ctx.beginPath();
-          ctx.arc(px, py, POINT_CSS_PX * 2, 0, 2 * Math.PI);
-          ctx.stroke();
-        }, 2);
+        if (px >= 0 && px <= w && py >= 0 && py <= h) {
+          // the focus: a ring of constant screen size with a crosshair, above the line (only while it is in view)
+          const r = FOCUS_RING_PX;
+          twoTone(() => {
+            ctx.beginPath();
+            ctx.arc(px, py, r, 0, 2 * Math.PI);
+            for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+              ctx.moveTo(px + dx * (r + 2), py + dy * (r + 2));
+              ctx.lineTo(px + dx * (r + 10), py + dy * (r + 10));
+            }
+            ctx.stroke();
+          }, 2);
+          const lid = m.line[fp] as number;
+          drawLabel(ctx, `sounding #${sel.focus}${Number.isFinite(lid) ? `, line ${lid}` : sel.line !== null ? `, line ${sel.line}` : ""}`, px, py, w, h, tokens, r + 8);
+        }
       }
       // region outline (data coordinates -> origin-subtracted -> screen, computed in place) and the seed cross
       const [ox, oy] = preparedRef.current.origin;
@@ -567,11 +624,11 @@ export function MapView({ map, initialTool = "pan", onRegionChange, outline = nu
 
   // Colours follow the data, the selected line and the theme.
   useEffect(() => {
-    const dim = selection.line !== null && map.line.includes(selection.line) ? selection.line : null;
-    colourPoints(map.value, map.line, scale, readTokens(), dim, rgba, regionMask === null ? DIM_ALPHA : REGION_DIM_ALPHA, regionMask); // a region wins over the line highlight
+    // Only a region dims points; the selected line and the focus are overlay-only (no recolour, no upload).
+    colourPoints(map.value, map.line, scale, readTokens(), null, rgba, regionMask === null ? DIM_ALPHA : REGION_DIM_ALPHA, regionMask);
     rendererRef.current?.setColours(rgba);
     schedule();
-  }, [map, scale, rgba, selection.line, regionMask, theme, schedule]);
+  }, [map, scale, rgba, regionMask, theme, schedule]);
 
   // A region of another length does not belong to this map: drop it. Others are told when the region changes.
   useEffect(() => {
@@ -584,7 +641,7 @@ export function MapView({ map, initialTool = "pan", onRegionChange, outline = nu
   // The focus marker and the line highlight are overlay-only: redraw without recolouring.
   useEffect(() => {
     schedule();
-  }, [selection.focus, selection.line, outline, marker, schedule]);
+  }, [selection.focus, selection.line, line, outline, marker, schedule]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
     const { w, h } = sizeRef.current;
@@ -667,6 +724,11 @@ export function MapView({ map, initialTool = "pan", onRegionChange, outline = nu
         (selection.line === null ? "" : ` on line ${selection.line}`) +
         (fp >= 0 && !Number.isNaN(focusValue) ? `, value ${describeValue(map.meta, focusValue, formatTick)}` : fp >= 0 ? ", no data" : "") +
         ".") +
+    (selection.line === null
+      ? ""
+      : line !== null && line.count > 0
+        ? ` Selected line ${selection.line} with ${line.count} soundings${map.meta.stride > 1 ? " shown" : ""} is drawn on the map.`
+        : ` Selected line ${selection.line} has no sounding on this map.`) +
     (region === null ? "" : ` Region: ${region.count} of ${map.n} points selected by ${regionSourceLabel(region.source)}; the others are dimmed.`);
 
   const toolButton = (t: MapTool, label: string, key: string) => (

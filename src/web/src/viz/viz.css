@@ -40,6 +40,8 @@
 
 .viz-overlay {
   pointer-events: none;
+  /* above the points canvas (the renderer appends its canvas after this one) */
+  z-index: 1;
 }
 
 .viz-summary,
