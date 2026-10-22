@@ -1,7 +1,42 @@
 # STATUS — handoff note
 
-Last updated: 2026-10-21 (ADR-0008 and ADR-0009 accepted and applied; built UI served and bundled in the wheel; local-server hardening parts 1 and 2 pushed, part 3 and the CSP gate local). Read this first when resuming; then `AGENT.md`, `docs/ROADMAP.md` and `docs/PLAN.md`.
+Last updated: 2026-10-22 (see "Progress note 2026-10-22" first; the rest is older) (ADR-0008 and ADR-0009 accepted and applied; built UI served and bundled in the wheel; local-server hardening parts 1 and 2 pushed, part 3 and the CSP gate local). Read this first when resuming; then `AGENT.md`, `docs/ROADMAP.md` and `docs/PLAN.md`.
 Everything below the line "Historical notes" is older and kept for the record; where it contradicts this top, this top wins.
+
+## Progress note 2026-10-22 (supersedes the older "Where we are" below where they differ)
+
+**What works today (all pushed to `origin/main`, CI green on `2182ff2`):** `uv run integrate-ui serve [FOLDER]` serves the web UI and API
+on loopback. No token (ADR-0009 update), no project manifest needed. In the browser: a "Choose folder..." button (in-page folder
+browser, recent folders), an automatic scan of the folder for HDF5 files grouped as PRIOR / DATA / POSTERIOR (foldable panel and
+foldable groups, type buttons), an inspector (type, attributes, datasets, PRIOR models), the library's own Tier-1 figure per file
+(model / data key / sounding selectors), and for POST files an **Explore** tab (WebGL2 map with pan/zoom/lasso/box/value-range
+regions, section, sounding view with data, realizations and posterior band, discrete models: Mode / Entropy / class probability,
+selected line and focus point drawn on the map, no layout shift while loading) and a **Decision** tab (question form ->
+probability map as a job with progress/cancel -> coherent area (`find_coherent_area`) or lasso region -> volumes p5/p50/p95
+(`region_volumes`) -> session comparison -> JSON/Markdown export). Owner removed "Copy as Python" (rule 10 in AGENT.md still
+mentions it: needs an ADR + owner to change).
+
+**In progress when this note was written (not pushed):** ADR-0010 (`a9cdd3f`, committed locally) and the backend for "Save to
+project" (agent `a1d47081c8769bb08`, uncommitted work in the tree: `project/results.py` or similar, `/api/project/decisions*`,
+`/api/project/lineage`, `serve --read-only`, `ProjectSummary.can_save`). Resume: read
+`.superpowers/sdd/2026-10-21-web-project-view/progress.md`, check `git status` / `git log origin/main..HEAD`, finish or redo the backend task
+(spec = ADR-0010 + the task text in the ledger), then the web part: "Save to project" button in the Decision tab, a "Saved decisions"
+list (load onto the map without re-running, compare, delete, staleness badge `current / inputs changed / input missing`), hide save
+buttons when `can_save` is false.
+
+**Next ideas (owner chooses):** QC panel (CHI2 / evidence), layout design pass (dock) by the ux-architect, natural-language
+questions (`query_from_text`, needs an LLM key per request), hypothesis probabilities, real-GPU timing run (needs the owner's
+machine), sounding curve through the library (upstream request drafted in `docs/parity/upstream-requests.md`).
+
+**Owner preferences learned (follow them):** fast and simple; no ceremony (no per-task review rounds: gate + a real browser run +
+the controller looks at the screenshots); no tokens/auth; no "Copy as Python"; never push without the word "push"
+(then: fast-forward, check no file > 1 MB, wait for CI on the pushed head); ask one precise question at a time.
+
+**Known gaps / risks:** SAMSOE-size priors (2,000,000 realizations) exceed the 4 GiB query limit; library plots default
+`hardcopy=True` and `plot_profile` writes into POST files (we avoid both, upstream requests drafted); Windows is untested (drive
+letters, hidden attribute); timings were measured with software WebGL (no GPU here); ADR-0004/5/6/7 are still "Proposed"
+although ADR-0005 (WebGL2 map) and ADR-0007 (raw arrays) are followed in the code; `integrate_module/examples/integrate_project.json`
+("S") is a stray file created by one of our early test runs (git-ignored there; the owner may delete it).
 
 ## Where we are
 **Phase 0 is done** (13 tasks, all on `main`; each task was reviewed on its own, and a final whole-branch review was made; its fixes are in the commits `style(spikes): ruff format` and `docs: phase 0 final review fixes`). The repository is scaffolded.
