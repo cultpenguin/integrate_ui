@@ -9,13 +9,15 @@ export const FILE_KINDS: readonly FileKind[] = ["PRIOR", "DATA", "POST", "FORWAR
 export const STORAGE_KEY = "integrate_ui_file_list";
 
 export interface FileBrowserPrefs {
-  /** The folded type groups (the same state as a type button that is off). */
+  /** Types whose button is off: the group is not shown at all. */
+  hidden: readonly FileKind[];
+  /** Groups of types that are on but folded from their heading: only the heading line shows. */
   folded: readonly FileKind[];
   /** Do not fold the whole panel when a file is picked. */
   keepOpen: boolean;
 }
 
-const DEFAULTS: FileBrowserPrefs = { folded: [], keepOpen: false };
+const DEFAULTS: FileBrowserPrefs = { hidden: [], folded: [], keepOpen: false };
 
 export function loadPrefs(): FileBrowserPrefs {
   try {
@@ -23,9 +25,9 @@ export function loadPrefs(): FileBrowserPrefs {
     if (raw === null) return DEFAULTS;
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return DEFAULTS;
-    const { folded, keepOpen } = parsed as { folded?: unknown; keepOpen?: unknown };
-    const kinds = Array.isArray(folded) ? FILE_KINDS.filter((k) => folded.includes(k)) : [];
-    return { folded: kinds, keepOpen: keepOpen === true };
+    const { hidden, folded, keepOpen } = parsed as { hidden?: unknown; folded?: unknown; keepOpen?: unknown };
+    const known = (v: unknown): FileKind[] => (Array.isArray(v) ? FILE_KINDS.filter((k) => v.includes(k)) : []);
+    return { hidden: known(hidden), folded: known(folded), keepOpen: keepOpen === true };
   } catch {
     return DEFAULTS;
   }
@@ -44,8 +46,11 @@ export interface FileBrowserUi extends FileBrowserPrefs {
   open: boolean;
   setOpen: (open: boolean) => void;
   setKeepOpen: (keep: boolean) => void;
+  /** The type button: show or hide the whole group. */
   toggleKind: (kind: FileKind) => void;
-  /** All groups unfolded (`true`) or all folded (`false`). */
+  /** The group heading: fold or unfold the rows of a group that is shown. */
+  toggleFold: (kind: FileKind) => void;
+  /** All groups shown and unfolded (`true`), or none shown (`false`). */
   setAll: (shown: boolean) => void;
   /** Call when the user picked a file: folds the panel unless "Keep files open" is on. */
   afterSelect: () => void;
@@ -58,15 +63,14 @@ export function useFileBrowserUi(): FileBrowserUi {
   useEffect(() => savePrefs(prefs), [prefs]);
 
   const setKeepOpen = useCallback((keepOpen: boolean) => setPrefs((p) => ({ ...p, keepOpen })), []);
-  const toggleKind = useCallback(
-    (kind: FileKind) =>
-      setPrefs((p) => ({ ...p, folded: p.folded.includes(kind) ? p.folded.filter((k) => k !== kind) : FILE_KINDS.filter((k) => k === kind || p.folded.includes(k)) })),
-    [],
-  );
-  const setAll = useCallback((shown: boolean) => setPrefs((p) => ({ ...p, folded: shown ? [] : FILE_KINDS })), []);
+  const flip = (list: readonly FileKind[], kind: FileKind): FileKind[] =>
+    FILE_KINDS.filter((k) => (k === kind ? !list.includes(k) : list.includes(k)));
+  const toggleKind = useCallback((kind: FileKind) => setPrefs((p) => ({ ...p, hidden: flip(p.hidden, kind) })), []);
+  const toggleFold = useCallback((kind: FileKind) => setPrefs((p) => ({ ...p, folded: flip(p.folded, kind) })), []);
+  const setAll = useCallback((shown: boolean) => setPrefs((p) => ({ ...p, hidden: shown ? [] : FILE_KINDS, folded: shown ? [] : p.folded })), []);
   const afterSelect = useCallback(() => {
     if (!prefs.keepOpen) setOpen(false);
   }, [prefs.keepOpen]);
 
-  return { ...prefs, open, setOpen, setKeepOpen, toggleKind, setAll, afterSelect };
+  return { ...prefs, open, setOpen, setKeepOpen, toggleKind, toggleFold, setAll, afterSelect };
 }

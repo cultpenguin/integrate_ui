@@ -22,7 +22,7 @@ function open() {
   return backend;
 }
 
-const stored = () => JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null") as { folded: string[]; keepOpen: boolean } | null;
+const stored = () => JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null") as { hidden: string[]; folded: string[]; keepOpen: boolean } | null;
 
 describe("foldable file list", () => {
   let errorSpy: ReturnType<typeof vi.spyOn>;
@@ -39,7 +39,7 @@ describe("foldable file list", () => {
   async function render0(keepOpen: boolean | null = null) {
     open();
     if (keepOpen === null) localStorage.removeItem(STORAGE_KEY); // the default: fold after a pick
-    else localStorage.setItem(STORAGE_KEY, JSON.stringify({ folded: [], keepOpen }));
+    else localStorage.setItem(STORAGE_KEY, JSON.stringify({ hidden: [], folded: [], keepOpen }));
     const view = render(<ProjectView />);
     await screen.findByRole("button", { name: "PRIOR_a.h5" });
     return view;
@@ -103,38 +103,54 @@ describe("foldable file list", () => {
     expect((screen.getByRole("checkbox", { name: "Keep files open" }) as HTMLInputElement).checked).toBe(true);
   });
 
-  it("folds a type group with its heading button: count stays, rows go, chip follows (one state)", async () => {
+  it("folds a group with its heading button: the heading and count stay, the rows go, the type button is untouched", async () => {
     await render0(true);
     const prior = within(screen.getByRole("heading", { name: "PRIOR (2)" })).getByRole("button");
     expect(prior.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("button", { name: "PRIOR (2)", pressed: true })).toBeTruthy(); // the type button
 
     fireEvent.click(prior);
-    expect(screen.getAllByRole("button", { name: "PRIOR (2)" })).toHaveLength(2);
+    expect(prior.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByRole("heading", { name: "PRIOR (2)" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "PRIOR_a.h5" })).toBeNull();
     expect(screen.getByRole("button", { name: "DATA_a.h5" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "PRIOR (2)", pressed: false })).toBeTruthy();
-    expect(within(screen.getByRole("region", { name: "PRIOR" })).getByRole("button").getAttribute("aria-expanded")).toBe("false");
-    expect(stored()?.folded).toEqual(["PRIOR"]);
+    expect(screen.getByRole("button", { name: "PRIOR (2)", pressed: true })).toBeTruthy();
+    expect(stored()).toMatchObject({ hidden: [], folded: ["PRIOR"] });
 
-    fireEvent.click(screen.getByRole("button", { name: "PRIOR (2)", pressed: false }));
+    fireEvent.click(prior);
     expect(screen.getByRole("button", { name: "PRIOR_a.h5" })).toBeTruthy();
     expect(stored()?.folded).toEqual([]);
   });
 
-  it("shows only POSTERIOR files with the type buttons, and All restores everything", async () => {
+  it("removes the heading of a group completely when its type button is off, and brings it back when on", async () => {
+    await render0(true);
+    expect(screen.getByRole("heading", { name: "DATA (1)" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "DATA (1)", pressed: true }));
+    expect(screen.queryByRole("heading", { name: "DATA (1)" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "DATA" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "DATA_a.h5" })).toBeNull();
+    expect(screen.getByRole("button", { name: "DATA (1)", pressed: false })).toBeTruthy(); // the way back
+    expect(screen.getByRole("heading", { name: "PRIOR (2)" })).toBeTruthy();
+    expect(stored()).toMatchObject({ hidden: ["DATA"], folded: [] });
+
+    fireEvent.click(screen.getByRole("button", { name: "DATA (1)", pressed: false }));
+    expect(screen.getByRole("heading", { name: "DATA (1)" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "DATA_a.h5" })).toBeTruthy();
+  });
+
+  it("shows only the POSTERIOR heading and rows with the type buttons, and All restores everything", async () => {
     await render0(true);
     fireEvent.click(screen.getByRole("button", { name: "None" }));
-    expect(screen.queryByRole("button", { name: "POST_a.h5" })).toBeNull();
+    expect(screen.queryAllByRole("heading", { level: 3 })).toHaveLength(0);
     expect(screen.getByText("No files match (check the type buttons and the filter)")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "POSTERIOR (3)", pressed: false }));
+    expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["POSTERIOR (3)"]);
     expect(screen.getByRole("button", { name: "POST_a.h5" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "PRIOR_a.h5" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "DATA_a.h5" })).toBeNull();
     expect(screen.queryByText(/No files match/)).toBeNull();
-    expect(stored()?.folded).toEqual(["PRIOR", "DATA", "FORWARD", "UNKNOWN"]);
+    expect(stored()?.hidden).toEqual(["PRIOR", "DATA", "FORWARD", "UNKNOWN"]);
 
     fireEvent.click(screen.getByRole("button", { name: "All" }));
+    expect(screen.getAllByRole("heading", { level: 3 })).toHaveLength(3);
     expect(screen.getByRole("button", { name: "PRIOR_a.h5" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "DATA_a.h5" })).toBeTruthy();
   });
@@ -143,8 +159,10 @@ describe("foldable file list", () => {
     await render0(true);
     fireEvent.click(screen.getByRole("button", { name: "DATA (1)", pressed: true }));
     fireEvent.change(screen.getByRole("textbox", { name: "Filter by name" }), { target: { value: "_b" } });
-    expect(screen.getAllByRole("button", { name: "PRIOR (1)" })).toHaveLength(2);
-    expect(screen.getAllByRole("button", { name: "POSTERIOR (1)" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "PRIOR (1)" })).toHaveLength(2); // the type button and the group heading
+    expect(screen.queryByRole("heading", { name: "DATA (0)" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "PRIOR (1)" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "POSTERIOR (1)" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "POST_b.h5" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "POST_a.h5" })).toBeNull();
 
@@ -156,24 +174,27 @@ describe("foldable file list", () => {
     await render0(true);
     fireEvent.click(screen.getByRole("button", { name: "PRIOR_b.h5" }));
     await screen.findByRole("heading", { name: "sub/PRIOR_b.h5" });
-    fireEvent.click(screen.getByRole("button", { name: "PRIOR (2)", pressed: true }));
+    fireEvent.click(within(screen.getByRole("heading", { name: "PRIOR (2)" })).getByRole("button"));
     expect(screen.queryByRole("button", { name: "PRIOR_b.h5" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Hide files" }));
     expect(screen.getByText("Selected: PRIOR_b.h5")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "sub/PRIOR_b.h5" })).toBeTruthy(); // still selected and shown
     fireEvent.click(screen.getByRole("button", { name: "Show files" }));
-    fireEvent.click(screen.getByRole("button", { name: "PRIOR (2)", pressed: false }));
+    fireEvent.click(within(screen.getByRole("heading", { name: "PRIOR (2)" })).getByRole("button"));
     expect(screen.getByRole("button", { name: "PRIOR_b.h5" }).getAttribute("aria-current")).toBe("true");
   });
 
-  it("remembers the folded groups, and works with corrupt or unavailable storage", async () => {
+  it("remembers hidden and folded groups, and works with corrupt or unavailable storage", async () => {
     const first = await render0(true);
     fireEvent.click(screen.getByRole("button", { name: "DATA (1)", pressed: true }));
+    fireEvent.click(within(screen.getByRole("heading", { name: "PRIOR (2)" })).getByRole("button"));
     first.unmount();
     open();
     const second = render(<ProjectView />);
-    await screen.findByRole("button", { name: "PRIOR_a.h5" });
-    expect(screen.queryByRole("button", { name: "DATA_a.h5" })).toBeNull();
+    await screen.findByRole("heading", { name: "PRIOR (2)" });
+    expect(screen.queryByRole("heading", { name: "DATA (1)" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "PRIOR_a.h5" })).toBeNull();
+    expect(within(screen.getByRole("heading", { name: "PRIOR (2)" })).getByRole("button").getAttribute("aria-expanded")).toBe("false");
     second.unmount();
 
     localStorage.setItem(STORAGE_KEY, "{not json");
@@ -196,6 +217,7 @@ describe("foldable file list", () => {
     await screen.findByRole("button", { name: "PRIOR_a.h5" });
     fireEvent.click(screen.getByRole("button", { name: "POSTERIOR (3)", pressed: true }));
     expect(screen.queryByRole("button", { name: "POST_a.h5" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "POSTERIOR (3)" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "PRIOR_a.h5" })); // default: folds after the pick
     expect(await screen.findByRole("button", { name: "Show files" })).toBeTruthy();
   });
@@ -205,12 +227,15 @@ describe("loadPrefs", () => {
   afterEach(() => localStorage.clear());
 
   it("validates what it reads", () => {
-    expect(loadPrefs()).toEqual({ folded: [], keepOpen: false });
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ folded: ["POST", "NOPE", 3, "POST", "PRIOR"], keepOpen: true }));
-    expect(loadPrefs()).toEqual({ folded: ["PRIOR", "POST"], keepOpen: true });
-    for (const raw of ["null", "[]", '"x"', "7", '{"folded":"PRIOR","keepOpen":"yes"}']) {
+    expect(loadPrefs()).toEqual({ hidden: [], folded: [], keepOpen: false });
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ hidden: ["DATA", "DATA", "X"], folded: ["POST", "NOPE", 3, "POST", "PRIOR"], keepOpen: true }),
+    );
+    expect(loadPrefs()).toEqual({ hidden: ["DATA"], folded: ["PRIOR", "POST"], keepOpen: true });
+    for (const raw of ["null", "[]", '"x"', "7", '{"folded":"PRIOR","hidden":5,"keepOpen":"yes"}']) {
       localStorage.setItem(STORAGE_KEY, raw);
-      expect(loadPrefs()).toEqual({ folded: [], keepOpen: false });
+      expect(loadPrefs()).toEqual({ hidden: [], folded: [], keepOpen: false });
     }
   });
 });

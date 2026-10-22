@@ -84,6 +84,7 @@ function FileRow({
 function Groups({
   files,
   counts,
+  hidden,
   folded,
   selectedFile,
   onToggle,
@@ -91,6 +92,7 @@ function Groups({
 }: {
   files: H5File[];
   counts: Record<FileType, number>;
+  hidden: readonly FileType[];
   folded: readonly FileType[];
   selectedFile: string | null;
   onToggle: (type: FileType) => void;
@@ -101,7 +103,7 @@ function Groups({
     <>
       {GROUPS.map((group) => {
         const count = counts[group.type];
-        if (count === 0) return null;
+        if (count === 0 || hidden.includes(group.type)) return null;
         const isFolded = folded.includes(group.type);
         const rows = files.filter((f) => f.file_type === group.type);
         const listId = `${base}-${group.type}`;
@@ -154,8 +156,9 @@ export default function H5Browser({ scan, status, error, selectedFile, onSelectF
   const matching = needle === "" ? all : all.filter((f) => f.path.toLowerCase().includes(needle));
   const counts = Object.fromEntries(FILE_KINDS.map((k) => [k, matching.filter((f) => f.file_type === k).length])) as Record<FileType, number>;
   const present = FILE_KINDS.filter((k) => all.some((f) => f.file_type === k));
-  // Rows of folded groups are not listed; the cut applies to what is listed (API order: PRIOR, DATA, POST, ...).
-  const listed = matching.filter((f) => !ui.folded.includes(f.file_type));
+  // Rows of hidden types and folded groups are not listed; the cut applies to what is listed (API order).
+  const inShownGroups = matching.filter((f) => !ui.hidden.includes(f.file_type));
+  const listed = inShownGroups.filter((f) => !ui.folded.includes(f.file_type));
   const shown = listed.slice(0, visible);
   const remaining = listed.length - shown.length;
   const selectedName = selectedFile === null ? null : (selectedFile.split("/").pop() ?? selectedFile);
@@ -220,7 +223,7 @@ export default function H5Browser({ scan, status, error, selectedFile, onSelectF
                   key={g.type}
                   type="button"
                   className={`chip ${g.className}`}
-                  aria-pressed={!ui.folded.includes(g.type)}
+                  aria-pressed={!ui.hidden.includes(g.type)}
                   onClick={() => ui.toggleKind(g.type)}
                 >
                   {`${g.title} (${counts[g.type]})`}
@@ -248,13 +251,14 @@ export default function H5Browser({ scan, status, error, selectedFile, onSelectF
         {scan !== null && (
           <>
             {all.length === 0 && <p className="app-status">No HDF5 files found in this folder</p>}
-            {all.length > 0 && listed.length === 0 && <p className="app-status">No files match (check the type buttons and the filter)</p>}
+            {all.length > 0 && inShownGroups.length === 0 && <p className="app-status">No files match (check the type buttons and the filter)</p>}
             <Groups
               files={shown}
               counts={counts}
+              hidden={ui.hidden}
               folded={ui.folded}
               selectedFile={selectedFile}
-              onToggle={ui.toggleKind}
+              onToggle={ui.toggleFold}
               onSelectFile={onSelectFile}
             />
             {remaining > 0 && (

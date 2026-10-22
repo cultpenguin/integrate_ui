@@ -68,7 +68,7 @@ export function stubBackend(overrides: Record<string, Handler>) {
   // Most tests click one file after another: keep the file list open unless a test chose otherwise.
   try {
     if (globalThis.localStorage.getItem(STORAGE_KEY) === null) {
-      globalThis.localStorage.setItem(STORAGE_KEY, JSON.stringify({ folded: [], keepOpen: true }));
+      globalThis.localStorage.setItem(STORAGE_KEY, JSON.stringify({ hidden: [], folded: [], keepOpen: true }));
     }
   } catch {
     // no storage in this test
