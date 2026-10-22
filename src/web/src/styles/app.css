@@ -851,3 +851,25 @@ input:focus-visible {
   gap: var(--space-2) var(--space-3);
   margin-left: auto;
 }
+
+/* Loading never moves the figure: a badge in the corner of its container, after a delay */
+
+.explore-view,
+.figure-frame,
+.viz-view {
+  position: relative;
+}
+
+.loading-badge {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  z-index: 2;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font-size: var(--size-text-sm);
+  pointer-events: none;
+}

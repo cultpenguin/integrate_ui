@@ -20,6 +20,7 @@ import {
   valueRange,
   type Scale,
 } from "./soundingLayout";
+import { LoadingBadge } from "../ui/loading";
 import { formatTick } from "./ticks";
 import { readTokens, useThemeVersion, type VizTokens } from "./tokens";
 import "./viz.css";
@@ -573,7 +574,7 @@ export function SoundingView({ data, loading = false, error = null, log, title, 
             {error}
           </p>
         )}
-        {loading && (
+        {loading && data === null && (
           <p className="viz-notice" role="status">
             Loading sounding.
           </p>
@@ -656,6 +657,7 @@ export function SoundingView({ data, loading = false, error = null, log, title, 
       <p id={captionId} className="viz-summary" aria-live="polite">
         {caption}
       </p>
+      <LoadingBadge active={loading && data !== null} label="Loading the sounding…" />
     </div>
   );
 }

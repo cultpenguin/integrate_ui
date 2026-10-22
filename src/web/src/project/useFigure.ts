@@ -2,7 +2,7 @@
 // (one selection model): this hook only follows the path it is given. A late answer for a file the
 // user already left is dropped. The PNG becomes a `data:` URL, not a `blob:` URL: the page's
 // Content-Security-Policy allows `img-src 'self' data:` only, and a data URL needs no revoking.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import { statusMessage } from "./errors";
 import type { Status } from "./useProject";
@@ -35,14 +35,20 @@ export function useFigure(
   sounding: number | null = null,
 ): FigureState {
   const [state, setState] = useState<FigureState>(IDLE);
+  const lastPath = useRef<string | null>(null);
 
   useEffect(() => {
     if (path === null) {
+      lastPath.current = null;
       setState(IDLE);
       return;
     }
     let current = true;
-    setState({ status: "loading", url: null, call: null, error: null });
+    // A new selector of the same file keeps its figure on screen until the next one is there (no flicker);
+    // another file never shows the figure of the previous one.
+    const sameFile = lastPath.current === path;
+    lastPath.current = path;
+    setState((s) => ({ status: "loading", url: sameFile ? s.url : null, call: sameFile ? s.call : null, error: null }));
     void (async () => {
       try {
         const { data, response } = await api.GET("/api/project/figure", {

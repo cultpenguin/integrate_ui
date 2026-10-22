@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { Colorbar, MapView, RegionPanel, SectionView, SoundingView, describeValue, setLine } from "../viz";
 import { safeText } from "./format";
+import { LoadingBadge } from "../ui/loading";
 import { defaultClass, defaultStat, type ExploreApi } from "./useExplore";
 
 const STAT_LABEL: Record<string, string> = {
@@ -93,11 +94,12 @@ export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
           {data.lines_truncated && <p className="hint">Only the first lines are listed.</p>}
           <div className="explore-views">
             <div className="explore-view">
-              {map.status === "loading" && (
+              {map.status === "loading" && map.data === null && (
                 <p role="status" aria-live="polite" className="hint">
                   Loading the map...
                 </p>
               )}
+              <LoadingBadge active={map.status === "loading" && map.data !== null} label="Loading the map…" />
               {map.error !== null && (
                 <p role="alert" className="app-status app-status--unavailable">
                   {map.error}
@@ -113,11 +115,12 @@ export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
             </div>
             {data.lines.length > 0 && data.models.length > 0 && (
               <div className="explore-view">
-                {section.status === "loading" && (
+                {section.status === "loading" && section.data === null && (
                   <p role="status" aria-live="polite" className="hint">
                     Loading the section...
                   </p>
                 )}
+                <LoadingBadge active={section.status === "loading" && section.data !== null} label="Loading the section…" />
                 {section.error !== null && (
                   <p role="alert" className="app-status app-status--unavailable">
                     {section.error}
@@ -263,6 +266,9 @@ function ModelControls({ explore, ids }: { explore: ExploreApi; ids: { model: st
           step={1}
           value={layer}
           onChange={(e) => explore.setColour({ layer: Number(e.target.value) })}
+          onPointerUp={explore.commitLayer}
+          onKeyUp={explore.commitLayer}
+          onBlur={explore.commitLayer}
           aria-valuetext={`layer ${layer}, ${depthText(model.depth.z, layer)}`}
         />
         <span>{`layer ${layer}, ${depthText(model.depth.z, layer)}`}</span>

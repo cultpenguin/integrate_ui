@@ -753,6 +753,109 @@ describe("ExplorePanel", () => {
       await waitFor(() => expect(screen.queryByRole("tablist", { name: "View of this posterior" })).toBeNull());
     });
   });
+
+
+  describe("loading without layout shift", () => {
+    const mapCalls = (calls: { path: string }[]) => calls.filter((c) => c.path === "/api/project/explore/map").length;
+
+    it("moves the label at once, asks for the map once for a quick drag, and at once on release", async () => {
+      const { calls } = open();
+      render(<ProjectView />);
+      await select();
+      await screen.findByRole("img", { name: "map: Median L10 M1" });
+      const slider = screen.getByRole("slider", { name: "Depth layer" });
+      const before = mapCalls(calls);
+
+      for (let layer = 11; layer <= 20; layer += 1) fireEvent.change(slider, { target: { value: String(layer) } });
+      expect(screen.getByText("layer 19, depth 47.5 m")).toBeTruthy(); // the label follows immediately (clamped to the 20 layers)
+      expect(mapCalls(calls)).toBe(before); // no request yet
+      await screen.findByRole("img", { name: "map: Median L19 M1" });
+      expect(mapCalls(calls)).toBe(before + 1);
+
+      fireEvent.change(slider, { target: { value: "3" } });
+      fireEvent.pointerUp(slider); // released: no waiting for the pause
+      await waitFor(() => expect(mapCalls(calls)).toBe(before + 2));
+      await screen.findByRole("img", { name: "map: Median L3 M1" });
+    });
+
+    it("keeps the same map element and the same layout while the next map loads, and shows the badge only after 400 ms", async () => {
+      const slow: Deferred<Response> = deferred();
+      open({
+        "GET /api/project/explore/map": (c) =>
+          c.query.get("layer") === "5" ? slow.promise : mapResponse(`${c.query.get("stat")} L${c.query.get("layer")} M1`),
+      });
+      const { container } = render(<ProjectView />);
+      await select();
+      const map = await screen.findByRole("img", { name: "map: Median L10 M1" });
+      const view = map.parentElement as HTMLElement;
+      const childrenBefore = Array.from(view.children).map((n) => n.tagName + n.className);
+
+      fireEvent.change(screen.getByRole("slider", { name: "Depth layer" }), { target: { value: "5" } });
+      fireEvent.pointerUp(screen.getByRole("slider", { name: "Depth layer" }));
+      await new Promise((resolve) => setTimeout(resolve, 150)); // the request is out; well under 400 ms
+      expect(screen.getByRole("img", { name: "map: Median L10 M1" })).toBe(map); // still there, same node
+      expect(screen.queryByText("Loading the map…")).toBeNull();
+      expect(screen.queryByText("Loading the map...")).toBeNull();
+      expect(container.querySelector(".loading-badge")).toBeNull();
+
+      await waitFor(() => expect(screen.getByText("Loading the map…", { selector: ".visually-hidden" })).toBeTruthy(), { timeout: 1500 });
+      expect(container.querySelector(".loading-badge")?.textContent).toBe("Loading the map…");
+      expect(screen.getByRole("img", { name: "map: Median L10 M1" })).toBe(map);
+      // Same children in the same order, plus only the layout-free live region and the overlay badge.
+      const staying = Array.from(view.children).filter((n) => !n.matches(".visually-hidden, .loading-badge"));
+      expect(staying.map((n) => n.tagName + n.className)).toEqual(childrenBefore.filter((x) => !x.includes("visually-hidden")));
+      expect(view.children[0]).toBe(view.firstElementChild);
+      expect(map.parentElement).toBe(view);
+
+      slow.resolve(mapResponse("Median L5 M1"));
+      await screen.findByRole("img", { name: "map: Median L5 M1" });
+      expect(container.querySelector(".loading-badge")).toBeNull();
+      expect(screen.getByRole("img", { name: "map: Median L5 M1" }).parentElement).toBe(view);
+    });
+
+    it("drops a late map of a layer the user already left", async () => {
+      const slow: Deferred<Response> = deferred();
+      open({
+        "GET /api/project/explore/map": (c) =>
+          c.query.get("layer") === "5" ? slow.promise : mapResponse(`${c.query.get("stat")} L${c.query.get("layer")} M1`),
+      });
+      render(<ProjectView />);
+      await select();
+      await screen.findByRole("img", { name: "map: Median L10 M1" });
+      const slider = screen.getByRole("slider", { name: "Depth layer" });
+      fireEvent.change(slider, { target: { value: "5" } });
+      fireEvent.pointerUp(slider);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      fireEvent.change(slider, { target: { value: "7" } });
+      fireEvent.pointerUp(slider);
+      await screen.findByRole("img", { name: "map: Median L7 M1" });
+
+      await act(async () => {
+        slow.resolve(mapResponse("stale layer 5"));
+        await slow.promise;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(screen.queryByRole("img", { name: "map: stale layer 5" })).toBeNull();
+      expect(screen.getByRole("img", { name: "map: Median L7 M1" })).toBeTruthy();
+    });
+
+    it("applies the same behaviour to the other controls: the statistic keeps the previous map and the sounding keeps its panels", async () => {
+      const slow: Deferred<Response> = deferred();
+      open({
+        "GET /api/project/explore/map": (c) =>
+          c.query.get("stat") === "Mean" ? slow.promise : mapResponse(`${c.query.get("stat")} L${c.query.get("layer")} M1`),
+      });
+      const { container } = render(<ProjectView />);
+      await select();
+      const map = await screen.findByRole("img", { name: "map: Median L10 M1" });
+      fireEvent.change(screen.getByRole("combobox", { name: "Statistic" }), { target: { value: "Mean" } });
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(screen.getByRole("img", { name: "map: Median L10 M1" })).toBe(map);
+      expect(container.querySelector(".loading-badge")).toBeNull();
+      slow.resolve(mapResponse("Mean L10 M1"));
+      await screen.findByRole("img", { name: "map: Mean L10 M1" });
+    });
+  });
 });
 
 function cleanup2() {

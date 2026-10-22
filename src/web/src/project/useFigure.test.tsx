@@ -65,6 +65,33 @@ describe("useFigure", () => {
     expect(result.current).toEqual({ status: "idle", url: null, call: null, error: null });
   });
 
+  it("keeps the figure of the same file on screen while another selector loads, but never the figure of another file", async () => {
+    const slow: Deferred<Response> = deferred();
+    stubBackend({
+      "GET /api/project/figure": (c) => (c.query.get("model") === "2" || c.query.get("path") === "b.h5" ? slow.promise : pngResponse(`call-${c.query.toString()}`)),
+    });
+    const { result, rerender } = renderHook(({ path, model }) => useFigure(path, model), {
+      initialProps: { path: "a.h5", model: null as number | null },
+    });
+    await waitFor(() => expect(result.current.status).toBe("ok"));
+    const url = result.current.url;
+    expect(url).toMatch(/^data:image\/png/);
+
+    rerender({ path: "a.h5", model: 2 });
+    expect(result.current.status).toBe("loading");
+    expect(result.current.url).toBe(url); // same file, other model: the old figure stays
+    expect(result.current.call).toBe("call-path=a.h5");
+
+    rerender({ path: "b.h5", model: null });
+    expect(result.current.status).toBe("loading");
+    expect(result.current.url).toBeNull(); // another file: never show the previous file's figure
+    await act(async () => {
+      slow.resolve(pngResponse("late"));
+      await slow.promise;
+    });
+  });
+
+
   it("drops a late figure for a file the user already left", async () => {
     const slow: Deferred<Response> = deferred();
     stubBackend({

@@ -2,7 +2,7 @@
 // selected line. The selection (line, focus) lives only in the viz store (one selection model); this
 // hook reads it and resets it when the file changes or closes. Every request carries an AbortSignal,
 // so an answer for a file, colour or line the user already left is never applied.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrayError,
   clear,
@@ -28,7 +28,8 @@ export interface Loaded<T> {
   error: string | null;
 }
 
-const MAP_DELAY_MS = 80;
+/** A drag of the depth slider moves the label at once but asks for the map only when it pauses. */
+const LAYER_DEBOUNCE_MS = 120;
 /** Arrow-key stepping through soundings: only the one the user stops on is fetched. */
 const SOUNDING_DELAY_MS = 120;
 const SOUNDING_REALIZATIONS = 100;
@@ -50,6 +51,8 @@ export interface ExploreApi {
   summary: Loaded<ExploreSummary>;
   colour: Colour | null;
   setColour: (patch: Partial<Colour>) => void;
+  /** Ask for the map of the layer now (the slider was released or a key step ended). */
+  commitLayer: () => void;
   map: Loaded<MapArray>;
   section: Loaded<SectionArray>;
   /** The data and models of the focus sounding; the previous one stays while the next loads. */
@@ -99,12 +102,25 @@ export function useExplore(path: string | null): ExploreApi {
   const selection = useSelection();
   const [summary, setSummary] = useState<Loaded<ExploreSummary>>(IDLE);
   const [colour, setColourState] = useState<Colour | null>(null);
+  // The layer the map is requested for: follows `colour.layer` after a short pause (or at once on release).
+  const [committedLayer, setCommittedLayer] = useState<number | null>(null);
+  const colourRef = useRef<Colour | null>(null);
+  colourRef.current = colour;
+  const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearCommitTimer = useCallback(() => {
+    if (commitTimer.current !== null) clearTimeout(commitTimer.current);
+    commitTimer.current = null;
+  }, []);
+  useEffect(() => clearCommitTimer, [clearCommitTimer]);
   const [map, setMap] = useState<Loaded<MapArray>>(IDLE);
+  const mapStatusRef = useRef<Status>("idle");
+  mapStatusRef.current = map.status;
   const [section, setSection] = useState<Loaded<SectionArray>>(IDLE);
   const [sounding, setSounding] = useState<Loaded<SoundingData>>(IDLE);
 
   useEffect(() => {
     setColourState(null);
+    setCommittedLayer(null);
     setMap(IDLE);
     setSection(IDLE);
     setSounding(IDLE);
@@ -118,7 +134,9 @@ export function useExplore(path: string | null): ExploreApi {
       (data) => {
         if (controller.signal.aborted) return;
         setSummary({ status: "ok", data, error: null });
-        setColourState(initialColour(data));
+        const initial = initialColour(data);
+        setColourState(initial);
+        setCommittedLayer(initial?.layer ?? null);
         const first = data.lines[0];
         if (getSelection().line === null && first !== undefined) setLine(first.id);
       },
@@ -132,7 +150,7 @@ export function useExplore(path: string | null): ExploreApi {
     };
   }, [path]);
 
-  const layer = colour?.layer ?? 0;
+  const layer = committedLayer ?? colour?.layer ?? 0;
   const mode = colour?.mode;
   const model = colour?.model;
   const stat = colour?.stat;
@@ -148,23 +166,17 @@ export function useExplore(path: string | null): ExploreApi {
         : { model: model ?? 1, stat: stat ?? "Median", layer, ...(classId === undefined ? {} : { classId }) };
     const controller = new AbortController();
     setMap((m) => ({ status: "loading", data: m.data, error: null }));
-    // A short delay collapses a drag of the layer slider into one request.
-    const timer = setTimeout(() => {
-      fetchMap(path, selector, controller.signal).then(
-        (data) => {
-          if (!controller.signal.aborted) setMap({ status: "ok", data, error: null });
-        },
-        (error: unknown) => {
-          if (!isAbort(error) && !controller.signal.aborted) {
-            setMap({ status: "error", data: null, error: exploreText(error) });
-          }
-        },
-      );
-    }, MAP_DELAY_MS);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
+    fetchMap(path, selector, controller.signal).then(
+      (data) => {
+        if (!controller.signal.aborted) setMap({ status: "ok", data, error: null });
+      },
+      (error: unknown) => {
+        if (!isAbort(error) && !controller.signal.aborted) {
+          setMap({ status: "error", data: null, error: exploreText(error) });
+        }
+      },
+    );
+    return () => controller.abort();
   }, [path, summaryData, mode, model, stat, classId, scalar, layer]);
 
   const line = selection.line;
@@ -223,7 +235,24 @@ export function useExplore(path: string | null): ExploreApi {
   return {
     summary,
     colour,
-    setColour: (patch) => setColourState((c) => (c === null ? c : { ...c, ...patch })),
+    setColour: (patch) => {
+      setColourState((c) => (c === null ? c : { ...c, ...patch }));
+      if (patch.layer === undefined) return;
+      const layerValue = patch.layer;
+      clearCommitTimer();
+      if (Object.keys(patch).length === 1) {
+        commitTimer.current = setTimeout(() => setCommittedLayer(layerValue), LAYER_DEBOUNCE_MS);
+      } else {
+        setCommittedLayer(layerValue); // a change of model also changes the layer range: no waiting
+      }
+    },
+    commitLayer: () => {
+      // Released or a key step ended: ask now, unless a request is already out (then the pending pause does it).
+      if (mapStatusRef.current === "loading" && commitTimer.current !== null) return;
+      clearCommitTimer();
+      const c = colourRef.current;
+      if (c !== null) setCommittedLayer(c.layer);
+    },
     map,
     section,
     sounding,
