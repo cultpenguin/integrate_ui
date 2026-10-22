@@ -1,6 +1,7 @@
-import { Fragment, useId, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import type { components } from "../api/generated/schema";
 import { folderOf, formatModified, formatSize, safeText } from "./format";
+import { FILE_KINDS, type FileBrowserUi } from "./fileBrowserUi";
 import type { H5FileList, Status } from "./useProject";
 
 type H5File = components["schemas"]["H5File"];
@@ -24,6 +25,8 @@ interface Props {
   selectedFile: string | null;
   onSelectFile: (relativePath: string) => void;
   onRescan: () => void;
+  /** Fold state of the panel and its groups (lives in the parent: the layout depends on it). */
+  ui: FileBrowserUi;
 }
 
 /** Display only: a line break may follow `_` and `-` (never inside the extension); the accessible name stays the full name. */
@@ -80,31 +83,48 @@ function FileRow({
 
 function Groups({
   files,
+  counts,
+  folded,
   selectedFile,
+  onToggle,
   onSelectFile,
 }: {
   files: H5File[];
+  counts: Record<FileType, number>;
+  folded: readonly FileType[];
   selectedFile: string | null;
+  onToggle: (type: FileType) => void;
   onSelectFile: (path: string) => void;
 }) {
+  const base = useId();
   return (
     <>
       {GROUPS.map((group) => {
+        const count = counts[group.type];
+        if (count === 0) return null;
+        const isFolded = folded.includes(group.type);
         const rows = files.filter((f) => f.file_type === group.type);
-        if (rows.length === 0) return null;
+        const listId = `${base}-${group.type}`;
         return (
           <section key={group.type} className="file-group" aria-label={group.title}>
-            <h3 className={`file-group-title ${group.className}`}>{`${group.title} (${rows.length})`}</h3>
-            <ul className="entry-list">
-              {rows.map((file) => (
-                <FileRow
-                  key={file.path}
-                  file={file}
-                  selected={selectedFile === file.path}
-                  onSelectFile={onSelectFile}
-                />
-              ))}
-            </ul>
+            <h3 className={`file-group-title ${group.className}`}>
+              <button
+                type="button"
+                className={`group-toggle${isFolded ? " group-toggle--folded" : ""}`}
+                aria-expanded={!isFolded}
+                aria-controls={listId}
+                onClick={() => onToggle(group.type)}
+              >
+                {`${group.title} (${count})`}
+              </button>
+            </h3>
+            {!isFolded && (
+              <ul className="entry-list" id={listId}>
+                {rows.map((file) => (
+                  <FileRow key={file.path} file={file} selected={selectedFile === file.path} onSelectFile={onSelectFile} />
+                ))}
+              </ul>
+            )}
           </section>
         );
       })}
@@ -112,67 +132,143 @@ function Groups({
   );
 }
 
-export default function H5Browser({ scan, status, error, selectedFile, onSelectFile, onRescan }: Props) {
+export default function H5Browser({ scan, status, error, selectedFile, onSelectFile, onRescan, ui }: Props) {
   const [visible, setVisible] = useState(PAGE);
   const [filter, setFilter] = useState("");
   const filterId = useId();
+  const bodyId = useId();
+  const keepId = useId();
+  const filterRef = useRef<HTMLInputElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const userToggled = useRef(false);
+
+  // After the user opens the panel again, focus goes to the filter box (or the toggle when there is none).
+  useEffect(() => {
+    if (!ui.open || !userToggled.current) return;
+    userToggled.current = false;
+    (filterRef.current ?? toggleRef.current)?.focus();
+  }, [ui.open]);
 
   const needle = filter.trim().toLowerCase();
   const all = scan?.files ?? [];
   const matching = needle === "" ? all : all.filter((f) => f.path.toLowerCase().includes(needle));
-  // The cut is applied in the API's order (PRIOR, DATA, POST, FORWARD, UNKNOWN, then path).
-  const shown = matching.slice(0, visible);
-  const remaining = matching.length - shown.length;
+  const counts = Object.fromEntries(FILE_KINDS.map((k) => [k, matching.filter((f) => f.file_type === k).length])) as Record<FileType, number>;
+  const present = FILE_KINDS.filter((k) => all.some((f) => f.file_type === k));
+  // Rows of folded groups are not listed; the cut applies to what is listed (API order: PRIOR, DATA, POST, ...).
+  const listed = matching.filter((f) => !ui.folded.includes(f.file_type));
+  const shown = listed.slice(0, visible);
+  const remaining = listed.length - shown.length;
+  const selectedName = selectedFile === null ? null : (selectedFile.split("/").pop() ?? selectedFile);
+  const toggleLabel = ui.open ? "Hide files" : "Show files";
 
   return (
-    <section className="file-browser" aria-label="HDF5 files">
+    <section className={`file-browser${ui.open ? "" : " file-browser--folded"}`} aria-label="HDF5 files">
       <div className="file-browser-head">
-      <div className="file-browser-bar">
-        <h2 className="project-heading">HDF5 files</h2>
-        <button type="button" className="button" disabled={status === "loading"} onClick={onRescan}>
-          Rescan
-        </button>
-      </div>
-      {scan !== null && scan.files.length > 0 && (
-        <div className="field">
-          <label htmlFor={filterId}>Filter by name</label>
-          <input
-            id={filterId}
-            type="text"
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-            autoComplete="off"
-            spellCheck={false}
-          />
-        </div>
-      )}
-      </div>
-      {status === "loading" && (
-        <p role="status" className="app-status">
-          Scanning the folder for HDF5 files... (the first scan can take a few seconds)
-        </p>
-      )}
-      {error !== null && (
-        <p role="alert" className="app-status app-status--unavailable">
-          {error}
-        </p>
-      )}
-      {scan !== null && (
-        <>
-          {scan.files.length === 0 && <p className="app-status">No HDF5 files found in this folder</p>}
-          {scan.files.length > 0 && matching.length === 0 && <p className="app-status">No file matches the filter</p>}
-          <Groups files={shown} selectedFile={selectedFile} onSelectFile={onSelectFile} />
-          {remaining > 0 && (
-            <p className="app-status">
-              {`showing first ${shown.length} of ${matching.length}`}{" "}
-              <button type="button" className="link-button" onClick={() => setVisible(visible + PAGE)}>
-                Show {Math.min(PAGE, remaining)} more
-              </button>
-            </p>
+        <div className="file-browser-bar">
+          <h2 className="project-heading">{`HDF5 files${all.length > 0 ? ` (${all.length})` : ""}`}</h2>
+          {!ui.open && selectedName !== null && (
+            <span className="file-browser-selected" title={safeText(selectedFile ?? "", 500)}>
+              {`Selected: ${safeText(selectedName)}`}
+            </span>
           )}
-          {scan.truncated && <p className="app-status">Scan stopped early (limit reached)</p>}
-        </>
-      )}
+          <span className="file-browser-actions">
+            {ui.open && (
+              <>
+                <span className="check">
+                  <input id={keepId} type="checkbox" checked={ui.keepOpen} onChange={(e) => ui.setKeepOpen(e.target.checked)} />
+                  <label htmlFor={keepId}>Keep files open</label>
+                </span>
+                <button type="button" className="button" disabled={status === "loading"} onClick={onRescan}>
+                  Rescan
+                </button>
+              </>
+            )}
+            <button
+              ref={toggleRef}
+              type="button"
+              className="button"
+              aria-expanded={ui.open}
+              aria-controls={bodyId}
+              onClick={() => {
+                userToggled.current = !ui.open;
+                ui.setOpen(!ui.open);
+              }}
+            >
+              {toggleLabel}
+            </button>
+          </span>
+        </div>
+      </div>
+      <div id={bodyId} className="file-browser-body" hidden={!ui.open}>
+        {scan !== null && all.length > 0 && (
+          <div className="file-browser-tools">
+            <div className="field">
+              <label htmlFor={filterId}>Filter by name</label>
+              <input
+                ref={filterRef}
+                id={filterId}
+                type="text"
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </div>
+            <div role="group" aria-label="Show file types" className="type-chips">
+              {GROUPS.filter((g) => present.includes(g.type)).map((g) => (
+                <button
+                  key={g.type}
+                  type="button"
+                  className={`chip ${g.className}`}
+                  aria-pressed={!ui.folded.includes(g.type)}
+                  onClick={() => ui.toggleKind(g.type)}
+                >
+                  {`${g.title} (${counts[g.type]})`}
+                </button>
+              ))}
+              <button type="button" className="link-button" onClick={() => ui.setAll(true)}>
+                All
+              </button>
+              <button type="button" className="link-button" onClick={() => ui.setAll(false)}>
+                None
+              </button>
+            </div>
+          </div>
+        )}
+        {status === "loading" && (
+          <p role="status" className="app-status">
+            Scanning the folder for HDF5 files... (the first scan can take a few seconds)
+          </p>
+        )}
+        {error !== null && (
+          <p role="alert" className="app-status app-status--unavailable">
+            {error}
+          </p>
+        )}
+        {scan !== null && (
+          <>
+            {all.length === 0 && <p className="app-status">No HDF5 files found in this folder</p>}
+            {all.length > 0 && listed.length === 0 && <p className="app-status">No files match (check the type buttons and the filter)</p>}
+            <Groups
+              files={shown}
+              counts={counts}
+              folded={ui.folded}
+              selectedFile={selectedFile}
+              onToggle={ui.toggleKind}
+              onSelectFile={onSelectFile}
+            />
+            {remaining > 0 && (
+              <p className="app-status">
+                {`showing first ${shown.length} of ${listed.length}`}{" "}
+                <button type="button" className="link-button" onClick={() => setVisible(visible + PAGE)}>
+                  Show {Math.min(PAGE, remaining)} more
+                </button>
+              </p>
+            )}
+            {scan.truncated && <p className="app-status">Scan stopped early (limit reached)</p>}
+          </>
+        )}
+      </div>
     </section>
   );
 }

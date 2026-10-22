@@ -213,7 +213,7 @@ describe("ProjectView", () => {
       expect(screen.getByRole("button", { name: "DATA_a.h5" })).toBeTruthy();
 
       fireEvent.change(screen.getByRole("textbox", { name: "Filter by name" }), { target: { value: "zzz" } });
-      expect(screen.getByText("No file matches the filter")).toBeTruthy();
+      expect(screen.getByText("No files match (check the type buttons and the filter)")).toBeTruthy();
     });
 
     it("marks the selected file with aria-current and asks for its project-relative path", async () => {

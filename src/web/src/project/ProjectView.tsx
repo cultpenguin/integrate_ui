@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import DecisionPanel from "./decision/DecisionPanel";
 import { useRecords } from "./decision/useDecision";
 import ExplorePanel from "./ExplorePanel";
+import { useFileBrowserUi } from "./fileBrowserUi";
 import H5Browser from "./H5Browser";
 import FigureOptions from "./FigureOptions";
 import FigureSection from "./FigureSection";
@@ -15,6 +16,7 @@ import { useProject } from "./useProject";
 
 export default function ProjectView() {
   const p = useProject();
+  const filesUi = useFileBrowserUi();
   const fileType = p.scan?.files.find((f) => f.path === p.selectedFile)?.file_type;
   const isPost = fileType === "POST";
   const explore = useExplore(isPost ? p.selectedFile : null);
@@ -97,14 +99,18 @@ export default function ProjectView() {
               Close project
             </button>
           </header>
-          <div className={isPost ? "project-body project-body--wide" : "project-body"}>
+          <div className={`project-body${isPost ? " project-body--wide" : ""}${filesUi.open ? "" : " project-body--folded"}`}>
             <H5Browser
               scan={p.scan}
               status={p.scanStatus}
               error={p.scanError}
               selectedFile={p.selectedFile}
-              onSelectFile={p.selectFile}
+              onSelectFile={(path) => {
+                p.selectFile(path);
+                filesUi.afterSelect();
+              }}
               onRescan={p.rescan}
+              ui={filesUi}
             />
             {p.selectedFile !== null && (
               <section className="inspection" aria-label="Selected file">

@@ -2,6 +2,7 @@
 // and answers per "METHOD /path" route, with controllable (deferred) responses.
 import { vi } from "vitest";
 import type { components } from "../api/generated/schema";
+import { STORAGE_KEY } from "./fileBrowserUi";
 
 export type ProjectSummary = components["schemas"]["ProjectSummary"];
 export type H5File = components["schemas"]["H5File"];
@@ -64,6 +65,14 @@ function patternHandler(routes: Record<string, Handler>, method: string, pathnam
 }
 
 export function stubBackend(overrides: Record<string, Handler>) {
+  // Most tests click one file after another: keep the file list open unless a test chose otherwise.
+  try {
+    if (globalThis.localStorage.getItem(STORAGE_KEY) === null) {
+      globalThis.localStorage.setItem(STORAGE_KEY, JSON.stringify({ folded: [], keepOpen: true }));
+    }
+  } catch {
+    // no storage in this test
+  }
   // Tests that do not look at the figure get a successful one.
   const routes: Record<string, Handler> = { "GET /api/project/figure": () => pngResponse(), ...overrides };
   const calls: Recorded[] = [];

@@ -722,3 +722,132 @@ input:focus-visible {
   color: var(--color-text);
   font: inherit;
 }
+
+/* Foldable file list: a slim strip when folded, the viewer takes the whole width */
+
+.file-browser-bar {
+  flex-wrap: wrap;
+}
+
+.file-browser-selected {
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text-muted);
+  font-size: var(--size-text-sm);
+}
+
+.file-browser-body[hidden] {
+  display: none;
+}
+
+.file-browser-body {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.file-browser--folded {
+  max-height: none;
+  overflow: visible;
+  padding-block: var(--space-2);
+}
+
+.file-browser--folded .file-browser-head {
+  position: static;
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+  background: none;
+}
+
+.project-body.project-body--folded {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.file-browser-tools {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.type-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.chip {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-left-width: var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--size-text-sm);
+  cursor: pointer;
+}
+
+.chip.badge--prior {
+  border-left-color: var(--color-kind-prior);
+}
+
+.chip.badge--data {
+  border-left-color: var(--color-kind-data);
+}
+
+.chip.badge--post {
+  border-left-color: var(--color-kind-post);
+}
+
+.chip.badge--forward {
+  border-left-color: var(--color-kind-forward);
+}
+
+.chip[aria-pressed="true"] {
+  font-weight: 700;
+  background: var(--color-surface);
+  border-top-color: var(--color-text);
+  border-right-color: var(--color-text);
+  border-bottom-color: var(--color-text);
+}
+
+.chip[aria-pressed="false"] {
+  color: var(--color-text-muted);
+  text-decoration: line-through;
+}
+
+.group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.group-toggle::before {
+  content: "";
+  border: var(--space-1) solid transparent;
+  border-top-color: currentcolor;
+  border-bottom-width: 0;
+}
+
+.group-toggle--folded::before {
+  border: var(--space-1) solid transparent;
+  border-left-color: currentcolor;
+  border-right-width: 0;
+}
+
+.file-browser-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2) var(--space-3);
+  margin-left: auto;
+}

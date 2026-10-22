@@ -62,7 +62,7 @@ only. The optional `PROJECT_DIR` is resolved against the current directory; if i
 opens: there is nothing to create and nothing is written to your folder when you open it. The UI scans the folder (and
 its subfolders) once for HDF5 files and lists them under PRIOR, DATA, POSTERIOR, FORWARD and "Unknown / unreadable"
 (a group with no files is not shown), each with its folder, size and date; **Rescan** scans again and the filter box
-narrows the list by name. Click a file to see the INTEGRATE library's own figure for it (PRIOR, DATA and POSTERIOR files; rendered by the
+narrows the list by name. The whole file list folds into a slim strip (it folds by itself when you pick a file, unless "Keep files open" is ticked, so the viewer gets the full width, and "Show files" opens it again), and each type group folds from its heading or with the type buttons above the list (for example only POSTERIOR); the choice is remembered in this browser. Click a file to see the INTEGRATE library's own figure for it (PRIOR, DATA and POSTERIOR files; rendered by the
 library in a separate process, a few seconds the first time, with the exact library call as the caption) and, under
 "File details", its type, size, attributes, datasets with shape and type, and the PRIOR model parameters. **Explore (POSTERIOR files).** Click a POSTERIOR file that holds posterior statistics and an interactive map appears above the
 library figure: one dot per sounding, coloured by a statistic of a model at a depth layer ("Colour by", Model, Statistic and the
