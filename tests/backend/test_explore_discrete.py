@@ -626,3 +626,40 @@ def test_real_requests_leave_the_folder_unchanged(real):
         fetch(client, kind, **query)
     client.get("/api/project/explore/sounding", params={"path": "post.h5", "index": 4, "model": 2})
     assert listing(root) == before
+
+
+# -- colour scale of the sounding --------------------------------------------------------------------------
+
+FLAGS = ("colour_defined_in_prior", "clim_defined", "cmap_defined")
+
+
+def test_sounding_of_a_discrete_model_has_the_class_scale_and_flags_the_prior_cmap(
+    tmp_path: Path, make_app: MakeApp, make_client: MakeClient
+):
+    root = tmp_path / "proj"
+    root.mkdir()
+    manifest(root)
+    add_discrete_model_to_trio(root)
+    client = make_client(make_app())
+    assert client.post("/api/project/open", json={"path": str(root)}).status_code == 200
+
+    def sounding_meta() -> dict:
+        query = {"path": "post.h5", "index": 3, "model": 2, "nr": 2}
+        return decode(client.get("/api/project/explore/sounding", params=query))[0]
+
+    meta = sounding_meta()
+    assert meta["kind"] == "categorical" and meta["clim"] == [0.5, 3.5] and meta["log"] is False
+    assert (meta["colour_defined_in_prior"], meta["clim_defined"], meta["cmap_defined"]) == (
+        True,
+        False,  # the class limits come from the ids, not from a `clim` attribute
+        True,
+    )
+    assert meta["colour_source"].startswith("h5_get_clim_cmap(PRIOR, '/M2')")
+    assert len(meta["lut"]) == 3 == len(meta["classes"])
+    m = served(fetch(client, "map", model=2, stat="Mode", layer=1))[0]
+    assert (m["clim"], m["lut"], m["colour_defined_in_prior"]) == (meta["clim"], meta["lut"], True)
+    with h5py.File(root / "prior.h5", "a") as f:
+        del f["M2"].attrs["cmap"]
+    meta = sounding_meta()
+    assert [meta[k] for k in FLAGS] == [False] * 3
+    assert meta["colour_source"].startswith("get_colormap_and_limits('discrete')")

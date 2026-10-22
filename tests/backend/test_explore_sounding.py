@@ -35,6 +35,8 @@ from test_explore_api import (  # noqa: F401 - the autouse recorder fixture must
     needs_samsoe,
     no_secret_in_any_response,
 )
+from test_explore_api import array as map_array
+from test_explore_api import fetch as map_fetch
 
 MakeClient = Callable[..., TestClient]
 MakeApp = Callable[..., FastAPI]
@@ -793,3 +795,94 @@ def test_real_samsoe_prior_sample_is_quick_and_equals_direct_reads(examples_clie
     _, rows = expected_prior_rows(EXAMPLES, prior, 70_000, 100, key=rel)
     np.testing.assert_array_equal(b["d_prior"], rows)
     assert listing() == before
+
+
+# ---- the colour scale follows the PRIOR (`h5_get_clim_cmap(PRIOR, '/M<k>')`) ----
+
+PALETTE = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])  # (3, n_colours)
+
+
+def set_prior_colours(
+    folder: Path, *, clim: bool = False, cmap: bool = False, model: str = "M1"
+) -> None:
+    with h5py.File(folder / "prior.h5", "a") as f:
+        if clim:
+            f[model].attrs["clim"] = np.array([0.1, 2600.0])
+        if cmap:
+            f[model].attrs["cmap"] = PALETTE
+
+
+def colour_view(client: TestClient) -> dict[str, dict]:
+    """The colour fields of the three routes for M1 (sounding, map of Median, section of Median)."""
+    out = {"sounding": sounding(client, index=3)[0]}
+    out["map"] = map_array(map_fetch(client, "map", model=1, stat="Median", layer=2))[0]
+    out["section"] = map_array(map_fetch(client, "section", line=1, model=1, stat="Median"))[0]
+    return out
+
+
+FLAGS = ("colour_defined_in_prior", "clim_defined", "cmap_defined")
+
+
+def test_a_prior_without_clim_and_cmap_is_flagged_as_the_library_default(opened: TestClient):
+    for name, meta in colour_view(opened).items():
+        assert [meta[k] for k in FLAGS] == [False, False, False], name
+        assert meta["clim"] == [10.0, 500.0] and meta["log"] is True and meta["cmap"] == "jet", name
+        assert meta["colour_source"] == "h5_get_clim_cmap(PRIOR, '/M1')", name
+        assert len(meta["lut"]) == 256
+
+
+@pytest.mark.parametrize(
+    ("clim", "cmap"), [(True, False), (False, True), (True, True)], ids=["clim", "cmap", "both"]
+)
+def test_the_scale_defined_in_the_prior_is_followed_by_all_three_routes(
+    opened: TestClient, folder: Path, clim: bool, cmap: bool
+):
+    set_prior_colours(folder, clim=clim, cmap=cmap)
+    views = colour_view(opened)
+    for name, meta in views.items():
+        assert meta["colour_defined_in_prior"] is True, name
+        assert (meta["clim_defined"], meta["cmap_defined"]) == (clim, cmap), name
+        assert meta["clim"] == ([0.1, 2600.0] if clim else [10.0, 500.0]), name
+        assert meta["log"] is True and meta["colour_source"] == "h5_get_clim_cmap(PRIOR, '/M1')"
+    assert views["sounding"]["lut"] == views["map"]["lut"] == views["section"]["lut"]
+    if cmap:
+        assert (
+            views["sounding"]["lut"][0] == "#ff0000" and views["sounding"]["lut"][-1] == "#0000ff"
+        )
+
+
+def test_without_a_prior_the_fallback_is_said_and_nothing_is_defined(
+    opened: TestClient, folder: Path
+):
+    (folder / "prior.h5").unlink()
+    meta = sounding(opened, index=3)[0]
+    assert meta["prior_found"] is False and [meta[k] for k in FLAGS] == [False] * 3
+    assert meta["colour_source"].startswith("get_colormap_and_limits('default')")
+    assert meta["colour_source"].endswith("no PRIOR found")
+    assert meta["clim"][0] < meta["clim"][1] and isinstance(meta["log"], bool)
+    assert meta["cmap"] == "default" and len(meta["lut"]) == 256
+    for kind, query in (("map", {"layer": 2}), ("section", {"line": 1})):
+        m = map_array(map_fetch(opened, kind, model=1, stat="Median", **query))[0]
+        assert [m[k] for k in FLAGS] == [False] * 3 and m["colour_source"].endswith(
+            "no PRIOR found"
+        )
+
+
+def test_an_unusable_clim_in_the_prior_is_not_reported_as_defined(opened: TestClient, folder: Path):
+    with h5py.File(folder / "prior.h5", "a") as f:
+        f["M1"].attrs["clim"] = np.array([5.0, 5.0])
+    meta = sounding(opened, index=3)[0]
+    assert [meta[k] for k in FLAGS] == [False] * 3
+    assert meta["colour_source"].endswith("the PRIOR's colours are not usable")
+
+
+@needs_example
+def test_real_example_prior_defines_no_colours_so_the_library_default_shows(
+    examples_client: TestClient,
+):
+    rel = EXAMPLE_POST.relative_to(EXAMPLES).as_posix()
+    meta = sounding(examples_client, rel, index=100)[0]
+    assert [meta[k] for k in FLAGS] == [False] * 3
+    assert meta["clim"] == [10.0, 500.0] and meta["cmap"] == "jet" and meta["log"] is True
+    m = map_array(map_fetch(examples_client, "map", rel, model=1, stat="Median", layer=3))[0]
+    assert (m["clim"], m["lut"], m["colour_defined_in_prior"]) == (meta["clim"], meta["lut"], False)

@@ -323,7 +323,10 @@ def test_map_statistic_without_the_prior_uses_the_library_default(opened: TestCl
     assert meta["lut"] == lut_of(default_cmap) and meta["cmap"] == "default"
     assert meta["clim"] == pytest.approx([10.0, 59.0]) and meta["log"] is True
     assert meta["label"] == "M1 Median, layer 0"
-    assert meta["colour_source"] == "get_colormap_and_limits('default'), range of the values"
+    assert meta["colour_source"] == (
+        "get_colormap_and_limits('default'), range of the values, no PRIOR found"
+    )
+    assert meta["colour_defined_in_prior"] is False
 
 
 def test_uncertainty_statistics_use_the_librarys_std_colours(opened: TestClient):

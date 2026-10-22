@@ -48,7 +48,9 @@ HEADER_TEXT = (
     "'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) "
     "or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks "
     "[{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the "
-    "sounding (sounding). Never a path."
+    "sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model). "
+    "colour_defined_in_prior, clim_defined, cmap_defined say whether the PRIOR's /M{k} defines the colour scale "
+    "(false: library default or data range). Never a path."
 )
 
 router = APIRouter(prefix="/project/explore", tags=["explore"], responses=_RESPONSES)

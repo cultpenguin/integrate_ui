@@ -158,6 +158,9 @@ class ArrayMeta(BaseModel):
     lut: list[str]
     label: str
     colour_source: str
+    colour_defined_in_prior: bool = False
+    clim_defined: bool = False
+    cmap_defined: bool = False
     kind: Literal["continuous", "categorical"] = "continuous"
     classes: list[ClassInfo] | None = None
 
@@ -195,6 +198,14 @@ class SoundingMeta(BaseModel):
     label: str
     data_found: bool
     prior_found: bool
+    clim: list[float]
+    log: bool
+    cmap: str
+    lut: list[str]
+    colour_source: str
+    colour_defined_in_prior: bool
+    clim_defined: bool
+    cmap_defined: bool
     has_stats: bool
     has_std: bool
     has_log_stats: bool
@@ -251,6 +262,9 @@ class _ClassTable:
     cmap_name: str
     source: str
     origin: Literal["prior", "assumed"]
+    cmap_from_prior: bool = (
+        False  # the colours are the PRIOR's `cmap` attribute, not the library's palette
+    )
 
     @property
     def clim(self) -> list[float]:
@@ -280,6 +294,10 @@ class _Colours:
     source: str
     lut: list[str] | None = None  # categorical: the colours of the classes instead of 256 samples
     classes: list[ClassInfo] | None = None
+    clim_defined: bool = (
+        False  # the PRIOR's `/M{k}` has a `clim` attribute and it is what `clim` is
+    )
+    cmap_defined: bool = False  # the same for the `cmap` attribute
 
 
 FindPrior = Callable[[str], Path | None]
@@ -606,6 +624,7 @@ def _class_table(
                 f"M{model} classes of the PRIOR",
                 f"h5_get_clim_cmap(PRIOR, '/M{model}'), clim [min id - 0.5, max id + 0.5] as plot_feature_2d",
                 origin,
+                cmap_from_prior=True,
             )
         base, _ = plot.get_colormap_and_limits("discrete")
         palette = [to_hex(c) for c in getattr(base, "colors", [])] or ["#808080"]
@@ -699,6 +718,22 @@ def _data_range(np: Any, values: Any) -> list[float]:
         return [0.0, 1.0]
     low, high = float(finite.min()), float(finite.max())
     return [low, high if high > low else low + 1.0]
+
+
+def _defined_in_prior(prior: Path | None, model: int) -> tuple[bool, bool]:
+    """`(clim, cmap)`: whether the PRIOR's `/M{model}` carries those attributes (read only; False when unreadable)."""
+    if prior is None:
+        return False, False
+    try:
+        h5py = importlib.import_module("h5py")
+        with h5py.File(str(prior), "r") as f:
+            node = f.get(f"M{model}", getlink=True)
+            if not isinstance(node, h5py.HardLink):
+                return False, False
+            attrs = f[f"M{model}"].attrs
+            return "clim" in attrs, "cmap" in attrs
+    except Exception:  # noqa: BLE001 - not readable: nothing is defined
+        return False, False
 
 
 def _colours(
@@ -805,15 +840,27 @@ def _colours(
                     positive = finite[finite > 0]
                     low = float(positive.min()) if positive.size else 1e-10
                     limits = [low, max(limits[1], low * 10)]
-                return _Colours(cmap, name, limits, True, SOURCE_PRIOR.format(k=model))
+                clim_defined, cmap_defined = _defined_in_prior(prior, model)
+                return _Colours(
+                    cmap,
+                    name,
+                    limits,
+                    True,
+                    SOURCE_PRIOR.format(k=model),
+                    clim_defined=clim_defined,
+                    cmap_defined=cmap_defined,
+                )
             except Exception:
                 logger.warning("the PRIOR colours could not be read", exc_info=True)
         positive = finite[finite > 0]
+        source = SOURCE_DEFAULT + (
+            ", no PRIOR found" if prior is None else ", the PRIOR's colours are not usable"
+        )
         if positive.size:  # plot_xy's LogNorm: from the smallest positive value
             low = float(positive.min())
             high = float(finite.max())
-            return helper("default", SOURCE_DEFAULT, [low, high if high > low else low * 10], True)
-        return helper("default", SOURCE_DEFAULT, _data_range(np, values), False)
+            return helper("default", source, [low, high if high > low else low * 10], True)
+        return helper("default", source, _data_range(np, values), False)
 
     return _library(call)
 
@@ -836,6 +883,9 @@ def _meta_fields(np: Any, colours: _Colours, label: str) -> dict[str, Any]:
         "lut": colours.lut if colours.lut is not None else _lut(np, colours.cmap),
         "label": label,
         "colour_source": colours.source,
+        "colour_defined_in_prior": colours.clim_defined or colours.cmap_defined,
+        "clim_defined": colours.clim_defined,
+        "cmap_defined": colours.cmap_defined,
     }
     if colours.classes is not None:
         fields["kind"] = "categorical"
@@ -853,6 +903,7 @@ def _categorical(table: _ClassTable) -> _Colours:
         table.source,
         lut=table.table,
         classes=table.classes(),
+        cmap_defined=table.cmap_from_prior,  # the class limits come from the ids, not from a `clim` attribute
     )
 
 
@@ -1341,7 +1392,21 @@ def explore_sounding(
             if first is not None and (d_pred is not None or models is not None)
             else 0
         )
-        classes = _class_table(np, prior, model, n_classes, mode).classes() if is_discrete else None
+        if is_discrete:
+            table = _class_table(np, prior, model, n_classes, mode)
+            colours, classes = _categorical(table), table.classes()
+        else:
+            shown = [a.ravel() for a in (models, median) if a is not None]
+            colours = _colours(
+                np,
+                scalar=None,
+                stat="Median",
+                model=model,
+                values=np.concatenate(shown) if shown else np.zeros(0, dtype=np.float32),
+                prior=prior,
+            )
+            classes = None
+        colour_fields = _meta_fields(np, colours, "")
         label = f"Sounding {index}" + (f", line {int(line)}" if line is not None else "")
         if label_parts:
             label += ", " + " ".join(label_parts)
@@ -1352,6 +1417,7 @@ def explore_sounding(
             label=label,
             data_found=d_obs is not None,
             prior_found=prior is not None,
+            **{k: v for k, v in colour_fields.items() if k not in ("label", "kind", "classes")},
             has_stats=(mode if is_discrete else median) is not None,
             has_std=std is not None,
             has_log_stats=log_mean is not None,

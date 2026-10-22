@@ -259,6 +259,7 @@ def test_status_and_map_meta_formats(opened: TestClient, folder: Path):
         "clim": [0.0, 1.0], "log": False, "cmap": "hot_r", "lut": None,
         "label": status["question_text"],
         "colour_source": "get_colormap_and_limits('temperature'), clim (0, 1)",
+        "colour_defined_in_prior": False, "clim_defined": False, "cmap_defined": False,
         "kind": "continuous", "classes": None, "stride": 1, "n_total": N,
     }  # fmt: skip
     assert meta["lut"] == lut_of(cmap)
