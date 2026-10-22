@@ -295,7 +295,7 @@
 
 .viz-swatch--prior {
   border-top: 2px solid var(--color-kind-prior);
-  opacity: 0.8;
+  opacity: 0.55; /* the sample is drawn dim: the legend swatch matches */
 }
 
 .viz-sounding__option {

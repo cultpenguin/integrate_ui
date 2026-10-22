@@ -276,8 +276,8 @@ describe("SoundingView with a prior data sample", () => {
     const log = strokes();
     render(<SoundingView data={makeSounding(WITH)} log />);
     await act(async () => undefined);
-    const prior = log.findIndex((l) => l.startsWith("Mark|0.2|1")); // the prior colour token (jsdom fallback), faint and thin
-    const pred = log.findIndex((l) => l.startsWith("CanvasText|0.25|1"));
+    const prior = log.findIndex((l) => l.startsWith("Mark|0.08|1")); // the prior colour token (jsdom fallback), faint and thin
+    const pred = log.findIndex((l) => l.startsWith("CanvasText|0.4|1"));
     const band = log.findIndex((l) => l.startsWith("Highlight|1|1"));
     const obs = log.findIndex((l) => l.startsWith("Highlight|1|2.5"));
     expect(prior).toBeGreaterThanOrEqual(0);
@@ -335,6 +335,6 @@ describe("SoundingView with a prior data sample", () => {
     const many = Array.from({ length: 500 }, (_, k) => [1 + k, 2 + k, 3 + k]);
     render(<SoundingView data={makeSounding({ ...SPEC, dPrior: many })} log />);
     await act(async () => undefined);
-    expect(log.filter((l) => l.startsWith("Mark|0.2")).length).toBe(Math.ceil(500 / LINES_PER_BATCH));
+    expect(log.filter((l) => l.startsWith("Mark|0.08")).length).toBe(Math.ceil(500 / LINES_PER_BATCH));
   });
 });

@@ -28,6 +28,9 @@ import "./viz.css";
 export const SOUNDING_MARGIN = { left: 72, right: 12, top: 8, bottom: 38 } as const;
 /** Realizations stroked per path: one state change per batch, and overlap between batches still shows density. */
 export const LINES_PER_BATCH = 50;
+/** Opacity of the prior data sample (dim) and of the posterior realizations' predicted data in the data panel. */
+const PRIOR_ALPHA = 0.08;
+const POSTERIOR_ALPHA = 0.4;
 const BAND_K = 2; // plot_data_prior_post draws d_obs +- 2 * d_std
 /** The library plots `plot_data_prior_post` against the 0-based index (`Data #`): the Tier-1 comparison wins (owner decision). */
 export const DATA_NUMBER_BASE = 0;
@@ -284,7 +287,7 @@ export function drawDataPanel(ctx: CanvasRenderingContext2D, w: number, h: numbe
   if (showPrior && d.dPrior !== null && d.nrPrior > 0) {
     const prior = d.dPrior;
     ctx.strokeStyle = t.prior;
-    ctx.globalAlpha = 0.2;
+    ctx.globalAlpha = PRIOR_ALPHA; // dim: the prior sample is context, the posterior must stand out from it
     ctx.lineWidth = 1;
     strokeBatches(ctx, d.nrPrior, (r, out) => lineVertices(prior, r * g, g, xPx, yScale, out), buf);
     ctx.globalAlpha = 1;
@@ -292,7 +295,7 @@ export function drawDataPanel(ctx: CanvasRenderingContext2D, w: number, h: numbe
   if (d.dPred !== null && d.nr > 0) {
     const pred = d.dPred;
     ctx.strokeStyle = t.text;
-    ctx.globalAlpha = 0.25;
+    ctx.globalAlpha = POSTERIOR_ALPHA;
     ctx.lineWidth = 1;
     strokeBatches(ctx, d.nr, (r, out) => lineVertices(pred, r * g, g, xPx, yScale, out), buf);
     ctx.globalAlpha = 1;
