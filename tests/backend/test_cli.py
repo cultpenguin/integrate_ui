@@ -393,6 +393,21 @@ def test_allow_network_is_a_plain_flag_off_by_default():
     )
 
 
+def test_read_only_reaches_the_app_and_turns_saving_off(
+    spies, served, tmp_path, capsys: pytest.CaptureFixture[str]
+):
+    assert build_parser().parse_args(["serve"]).read_only is False
+    assert build_parser().parse_args(["serve", "--read-only"]).read_only is True
+    assert _run(["serve", str(tmp_path), "--port", "0", "--read-only"], capsys)[0] == 0
+    assert spies["app"][0]["read_only"] is True
+    from fastapi.testclient import TestClient
+
+    ((config, _),) = served
+    client = TestClient(config.app, base_url="http://localhost")
+    assert client.get("/api/project").json()["can_save"] is False
+    assert client.post("/api/project/decisions", json={"query_job": "0" * 16}).status_code == 403
+
+
 # host as typed, host shown in the refusal line
 NON_LOOPBACK = [
     ("0.0.0.0", "0.0.0.0"),
@@ -634,6 +649,7 @@ def test_a_project_dir_is_open_at_startup_and_nothing_is_written(
         "name": "my data",
         "folder_name": "my data",
         "has_manifest": False,
+        "can_save": True,
     }
     out, err = capsys.readouterr()
     assert out == f"integrate-ui serving on http://127.0.0.1:{sockets[0][1]}\n"  # no path printed

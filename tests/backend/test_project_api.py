@@ -140,7 +140,12 @@ def test_open_a_plain_folder_writes_nothing_and_reports_the_summary(
     (folder / "a.h5").write_bytes(b"")
     response = client.post("/api/project/open", json=open_body(str(folder)))
     assert response.status_code == 200
-    assert response.json() == {"name": "proj", "folder_name": "proj", "has_manifest": False}
+    assert response.json() == {
+        "name": "proj",
+        "folder_name": "proj",
+        "has_manifest": False,
+        "can_save": True,
+    }
     assert [p.name for p in folder.iterdir()] == ["a.h5"]
 
 
@@ -148,7 +153,12 @@ def test_open_a_folder_with_a_manifest(client: TestClient, project: Path):
     before = (project / "integrate_project.json").read_bytes()
     response = client.post("/api/project/open", json=open_body(str(project)))
     assert response.status_code == 200
-    assert response.json() == {"name": "demo", "folder_name": "proj", "has_manifest": True}
+    assert response.json() == {
+        "name": "demo",
+        "folder_name": "proj",
+        "has_manifest": True,
+        "can_save": True,
+    }
     assert (project / "integrate_project.json").read_bytes() == before
 
 
@@ -232,7 +242,12 @@ def test_a_bad_manifest_opens_without_one(client: TestClient, folder: Path, text
     (folder / "integrate_project.json").write_text(text)
     response = client.post("/api/project/open", json=open_body(str(folder)))
     assert response.status_code == 200
-    assert response.json() == {"name": "proj", "folder_name": "proj", "has_manifest": False}
+    assert response.json() == {
+        "name": "proj",
+        "folder_name": "proj",
+        "has_manifest": False,
+        "can_save": True,
+    }
     assert (folder / "integrate_project.json").read_text() == text
 
 
@@ -446,6 +461,7 @@ def test_openapi_documents_the_routes_models_and_errors():
         "name",
         "folder_name",
         "has_manifest",
+        "can_save",
     }
     assert set(components["OpenProjectRequest"]["properties"]) == {"path"}
     text = json.dumps(schema)

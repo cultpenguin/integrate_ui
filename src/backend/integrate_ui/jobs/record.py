@@ -4,9 +4,12 @@ registry holds, never an array or a file. File BASE NAMES only; no folder, no ab
 """
 
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import NamedTuple
 
 from integrate_ui import __version__
 from integrate_ui.adapter.library import library_info
+from integrate_ui.adapter.query_worker import MASK, RESULT
 from integrate_ui.jobs.errors import InvalidJobRequest, NoJobResult
 from integrate_ui.jobs.models import (
     DecisionRecord,
@@ -17,6 +20,18 @@ from integrate_ui.jobs.models import (
     VolumeJobRequest,
 )
 from integrate_ui.jobs.registry import Job, JobRegistry
+from integrate_ui.project.paths import ProjectRoot
+from integrate_ui.project.results import ArraySource
+from integrate_ui.project.results_models import (
+    SavedArrays,
+    SaveDecisionRequest,
+    SavedInput,
+    SavedInputs,
+    SavedQuestion,
+    SavedRecord,
+    SavedRegion,
+)
+from integrate_ui.project.text import clean_text
 
 
 def _cell(text: object) -> str:
@@ -34,21 +49,41 @@ def _number(value: float | None, unit: str = "") -> str:
     return f"{value:,.0f}{unit}" if abs(value) >= 1000 else f"{value:.4g}{unit}"
 
 
-def build_record(registry: JobRegistry, request: RecordRequest) -> DecisionRecord:
-    """The record of the finished jobs named by `request` (`NoSuchJob`, `NoJobResult`, `InvalidJobRequest`)."""
-    query = _done(registry, request.query_job, "query")
-    region = _done(registry, request.region_job, "region") if request.region_job else None
-    volume = _done(registry, request.volume_job, "volume") if request.volume_job else None
+class FinishedJobs(NamedTuple):
+    """The finished jobs of one decision, checked to belong together (same POST, the volume of the region)."""
+
+    query: Job
+    region: Job | None
+    volume: Job | None
+
+
+def finished_jobs(
+    registry: JobRegistry, query_job: str, region_job: str | None, volume_job: str | None
+) -> FinishedJobs:
+    """The finished jobs by id (`NoSuchJob`, `NoJobResult`, `InvalidJobRequest`)."""
+    query = _done(registry, query_job, "query")
+    region = _done(registry, region_job, "region") if region_job else None
+    volume = _done(registry, volume_job, "volume") if volume_job else None
     for other in (region, volume):
         if other is not None and other.post != query.post:
             raise InvalidJobRequest("jobs of different posteriors")
+    if volume is not None:
+        assert isinstance(volume.request, VolumeJobRequest)
+        if region is not None and volume.request.region.from_region_job not in (None, region.id):
+            raise InvalidJobRequest("the volume is not of this region")
+    return FinishedJobs(query, region, volume)
+
+
+def build_record(registry: JobRegistry, request: RecordRequest) -> DecisionRecord:
+    """The record of the finished jobs named by `request` (`NoSuchJob`, `NoJobResult`, `InvalidJobRequest`)."""
+    query, region, volume = finished_jobs(
+        registry, request.query_job, request.region_job, request.volume_job
+    )
     assert isinstance(query.request, QueryJobRequest) and query.result is not None
     metric = None
     if volume is not None:
         assert isinstance(volume.request, VolumeJobRequest)
         metric = volume.request.metric
-        if region is not None and volume.request.region.from_region_job not in (None, region.id):
-            raise InvalidJobRequest("the volume is not of this region")
     info = library_info()
     record_region = None
     if region is not None and region.region_result is not None:
@@ -186,3 +221,106 @@ def markdown(record: DecisionRecord) -> str:
     if record.notes.strip():
         lines += ["", "## Notes", "", "```text", record.notes.strip().replace("```", "'''"), "```"]
     return "\n".join(lines) + "\n"
+
+
+def _inside(root: ProjectRoot, file: Path) -> str:
+    """The project-relative `/` path of the real file `file`; `InvalidJobRequest` when it is not inside."""
+    try:
+        return file.relative_to(root.path).as_posix()
+    except ValueError:
+        raise InvalidJobRequest("the file is not in the open project") from None
+
+
+def build_saved(
+    registry: JobRegistry, root: ProjectRoot, body: SaveDecisionRequest
+) -> tuple[SavedRecord, ArraySource]:
+    """The record to save (`id`, `created` and `arrays` are set by the store) and where its arrays come from.
+
+    The jobs belong to the open project (the registry is cleared when the project changes); the POST is checked to
+    be unchanged since the query ran (`NotPosterior`), the paths are made project-relative from the real files.
+    """
+    query, region, volume = finished_jobs(
+        registry, body.query_job, body.region_job, body.volume_job
+    )
+    assert isinstance(query.request, QueryJobRequest) and query.result is not None
+    registry.ensure_unchanged(query)
+    if volume is not None:
+        assert isinstance(volume.request, VolumeJobRequest)
+        if volume.request.region.from_region_job is not None and region is None:
+            raise InvalidJobRequest("the volume needs its region job")
+    plan, info = query.plan, library_info()
+    inputs = SavedInputs(
+        post=SavedInput(path=_inside(root, query.post), size=query.stat[0], mtime_ns=query.stat[1])
+    )
+    if plan.prior_target is not None and plan.prior_stat is not None:
+        inputs.prior = SavedInput(
+            path=_inside(root, plan.prior_target),
+            size=plan.prior_stat[0],
+            mtime_ns=plan.prior_stat[1],
+        )
+    if plan.data_target is not None and plan.data_stat is not None:
+        inputs.data = SavedInput(
+            path=_inside(root, plan.data_target), size=plan.data_stat[0], mtime_ns=plan.data_stat[1]
+        )
+    saved_region = None
+    source = ArraySource(p_file=query.private / RESULT, n=plan.n_soundings)
+    if region is not None and region.region_result is not None and region.polygon is not None:
+        r = region.region_result
+        saved_region = SavedRegion(
+            kind="coherent",
+            n=r.n,
+            area_m2=r.area_m2,
+            p_min=r.p_min,
+            seed=r.seed,
+            max_area_m2=r.max_area_m2,
+            polygon_vertices=r.n_vertices,
+            simplify_tolerance_m=r.simplify_tolerance_m,
+        )
+        source = ArraySource(
+            source.p_file,
+            source.n,
+            mask_file=region.private / MASK,
+            rings=tuple(tuple((p[0], p[1]) for p in ring) for ring in region.polygon.rings),
+        )
+    elif volume is not None and volume.volume_result is not None:
+        assert isinstance(volume.request, VolumeJobRequest)
+        v = volume.volume_result
+        saved_region = SavedRegion(kind="indices", n=v.n_in_region, area_m2=v.area_m2)
+        indices = volume.request.region.indices
+        assert indices is not None
+        source = ArraySource(source.p_file, source.n, mask_indices=tuple(indices))
+    metric = volume.request.metric if volume is not None else None  # type: ignore[union-attr]
+    percentiles = volume.request.percentiles if volume is not None else None  # type: ignore[union-attr]
+    text = query.request.query.describe()
+    title = clean_text(body.title).strip() or text[:120]
+    record = SavedRecord(
+        id="pending",
+        title=title,
+        notes=body.notes,
+        created=datetime.now(UTC),
+        question=SavedQuestion(
+            constraints=query.request.query.constraints,
+            metric=metric,
+            percentiles=percentiles,
+            text=text,
+        ),
+        probability=query.result,
+        region=saved_region,
+        volumes=volume.volume_result if volume else None,
+        inputs=inputs,
+        n_soundings=plan.n_soundings,
+        n_post=plan.n_post,
+        app_version=__version__,
+        library_version=info.version,
+        library_git_sha=info.git_sha,
+        library_calls=[
+            *query.calls(),
+            *(region.calls() if region else []),
+            *(volume.calls() if volume else []),
+        ],
+        parent_id=body.parent_id,
+        arrays=SavedArrays(
+            file="pending.npz", n=plan.n_soundings, has_region_mask=False, n_rings=0
+        ),
+    )
+    return record, source

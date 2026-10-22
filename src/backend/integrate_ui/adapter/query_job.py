@@ -80,6 +80,13 @@ class QueryPlan:
     prior_link: str | None = None  # `f5_prior` as written: the name the worker lays a symlink at
     prior_target: Path | None = None  # the real PRIOR file (a regular file inside the project)
     data_name: str | None = None  # base name of `f5_data`, for the record only
+    prior_stat: tuple[int, int] | None = (
+        None  # (size, mtime_ns) of the PRIOR when planned (lineage)
+    )
+    data_target: Path | None = (
+        None  # the DATA file named by `f5_data`, when it is inside the project
+    )
+    data_stat: tuple[int, int] | None = None
 
 
 def max_query_bytes() -> int:
@@ -174,6 +181,9 @@ def _plan(
         if prior_bytes + post_bytes > limit:
             raise QueryTooLarge("prior model too large")
         low, high = seconds(info.n, n_post, n_layers, prior_bytes + post_bytes)
+        prior_info = prior.stat()
+        data = find_prior(info.f5_data) if info.f5_data else None  # same resolver as the PRIOR
+        data_info = data.stat() if data is not None else None
         return QueryPlan(
             info.n,
             n_post,
@@ -186,6 +196,9 @@ def _plan(
             prior_link=info.f5_prior,
             prior_target=prior,
             data_name=_base_name(info.f5_data),
+            prior_stat=(prior_info.st_size, prior_info.st_mtime_ns),
+            data_target=data,
+            data_stat=None if data_info is None else (data_info.st_size, data_info.st_mtime_ns),
         )
 
     return _run(post, work)
@@ -246,13 +259,18 @@ def worker_environment(config_dir: Path) -> dict[str, str]:
 
 def probability_map(post: Path, p_file: Path, label: str) -> ArrayResult:
     """`[4, M]` float32 rows `x, y, P, line_id` (strided above the cap) with the colours of `explore/map?stat=P`."""
+    return probability_map_of(post, lambda np, n: np.load(p_file, allow_pickle=False), label)
+
+
+def probability_map_of(post: Path, load_p: Callable[[Any, int], Any], label: str) -> ArrayResult:
+    """`probability_map` for any source of P: `load_p(numpy, n_soundings)` returns the array (a saved decision's)."""
 
     def work(h5py: Any, np: Any) -> ArrayResult:
         info = _info(h5py, post)
         if not info.geometry:
             raise NotPosterior("no geometry")
         stride = max(1, -(-info.n // MAX_MAP_POINTS))
-        p = np.load(p_file, allow_pickle=False)
+        p = load_p(np, info.n)
         if p.shape != (info.n,):
             raise NotPosterior("the posterior changed")
         values = np.asarray(p[::stride], dtype=np.float64)

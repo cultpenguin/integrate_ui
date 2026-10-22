@@ -18,6 +18,7 @@ from integrate_ui.api.headers import SecurityHeadersMiddleware, server_error_han
 from integrate_ui.api.jobs import router as jobs_router
 from integrate_ui.api.project import invalid_request_handler
 from integrate_ui.api.project import router as project_router
+from integrate_ui.api.results import router as results_router
 from integrate_ui.api.schemas import HealthResponse, LibraryInfoModel
 from integrate_ui.api.security import (
     AllowedHostMiddleware,
@@ -54,6 +55,7 @@ router.include_router(explore_router)
 router.include_router(fs_router)
 router.include_router(jobs_router)
 router.include_router(decision_router)
+router.include_router(results_router)
 
 
 def _checked_hosts(allowed_hosts: Sequence[str] | None) -> list[str]:
@@ -74,6 +76,7 @@ def create_app(
     allowed_hosts: Sequence[str] | None = None,
     browse_filesystem: bool = True,
     enable_jobs: bool = True,
+    read_only: bool = False,
 ) -> FastAPI:
     """Build the app. `web_dist` is the built UI directory; `None` looks for the bundled or repo build.
 
@@ -84,6 +87,8 @@ def create_app(
     `browse_filesystem` turns `GET /api/fs/dirs` (the folder browser, see `api/fs.py`) on; off, it answers `404`.
     `enable_jobs` turns the job routes (`/api/jobs`, see `api/jobs.py`) on; off, they answer `404`. Jobs run local
     code on user-chosen files, so the CLI turns them off together with the folder browser on a network bind.
+    Saving decision results into the project (`api/results.py`, ADR-0010) is the only write into a project folder; it is
+    off (constant `403`) with `read_only` and whenever jobs are off.
     Mutating `/api` requests must be `application/json` (see `JsonOnlyMutations`).
     Every HTTP response, errors included, carries the security headers and CSP (see `SecurityHeadersMiddleware`).
     The API docs live under `/api` so that every other path belongs to the web app; the Swagger page is
@@ -105,7 +110,11 @@ def create_app(
         openapi_url="/api/openapi.json",
         swagger_ui_oauth2_redirect_url=None,
     )
-    app.state.project = ProjectService()  # per app: two apps never share the open project
+    writes_enabled = enable_jobs and not read_only
+    app.state.project = ProjectService(
+        writes_enabled
+    )  # per app: two apps never share the open project
+    app.state.writes_enabled = writes_enabled
     app.state.figures = FigureRenderer()  # per app: the figure cache and the render limit
     app.state.browse_filesystem = browse_filesystem
     app.state.enable_jobs = enable_jobs

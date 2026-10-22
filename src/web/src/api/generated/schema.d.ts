@@ -256,6 +256,125 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/project/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Decisions
+         * @description The saved decisions, newest first (at most 500, then `truncated`), each with its status.
+         */
+        get: operations["list_decisions_api_project_decisions_get"];
+        put?: never;
+        /**
+         * Save Decision
+         * @description Save the results of the finished jobs into the project (the explicit user action; nothing else writes).
+         *
+         *     Reuses the results the jobs hold (probability, region mask, outline, volumes); the jobs must belong to the open
+         *     project and to the same POST file, and the POST must be unchanged since the query ran. Creates `decisions/` on
+         *     the first save. Writes `<slug>-<YYYYMMDD>-<HHMMSS>-<4 hex>.json` (readable JSON, schema `integrate-ui-decision/1`)
+         *     and `.npz` (`P` float32, the region mask packed as bits, the outline rings as float64) atomically; never
+         *     overwrites. `title` (at most 120 characters, default the question) only shapes the file name; `parent_id` names
+         *     a saved decision this one is derived from.
+         */
+        post: operations["save_decision_api_project_decisions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/decisions/{record_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Decision
+         * @description The full record (the JSON file) plus `path`, `status` and the status per input file.
+         */
+        get: operations["get_decision_api_project_decisions__record_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Decision
+         * @description Remove a saved decision: only its `.json` (which must be a record of this app) and `.npz` in `decisions/`.
+         */
+        delete: operations["delete_decision_api_project_decisions__record_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/decisions/{record_id}/map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Decision Map
+         * @description The saved probability per sounding with the POST's coordinates, for the map view, without re-running.
+         *
+         *     The same body and `X-Array-Meta` as `GET /api/jobs/{id}/map`. The coordinates are read from the POST file now: a
+         *     changed POST is served as long as it still has the same number of soundings (see the record's `status`); `409`
+         *     otherwise, `404` when the file is gone.
+         */
+        get: operations["decision_map_api_project_decisions__record_id__map_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/decisions/{record_id}/polygon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Decision Polygon
+         * @description The saved outline of a coherent area, like `GET /api/jobs/{id}/polygon`; `404` without one.
+         */
+        get: operations["decision_polygon_api_project_decisions__record_id__polygon_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/decisions/{record_id}/region": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Decision Region
+         * @description The saved region mask (raw uint8, FILE indices, `X-Array-Meta` with `n_true`); `404` without a region.
+         */
+        get: operations["decision_region_api_project_decisions__record_id__region_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/project/explore/map": {
         parameters: {
             query?: never;
@@ -442,6 +561,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/project/lineage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Project Lineage
+         * @description Files and saved decisions with how they relate, computed from the saved records (no index file).
+         *
+         *     Nodes: `file` (POST, PRIOR, DATA a record used; `exists`, `status`) and `decision`; edges: an input file to the
+         *     decision that used it, and a parent decision to the one derived from it. At most 2000 nodes (`truncated`).
+         */
+        get: operations["project_lineage_api_project_lineage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/project/open": {
         parameters: {
             query?: never;
@@ -474,6 +616,16 @@ export interface components {
              */
             closed: true;
         };
+        /** DecisionList */
+        DecisionList: {
+            /**
+             * Decisions
+             * @description Newest first, at most 500.
+             */
+            decisions: components["schemas"]["DecisionSummary"][];
+            /** Truncated */
+            truncated: boolean;
+        };
         /** DecisionRecord */
         DecisionRecord: {
             /**
@@ -496,6 +648,51 @@ export interface components {
             region: components["schemas"]["RecordRegion"] | null;
             volume: components["schemas"]["VolumeResult"] | null;
             volume_metric: components["schemas"]["QueryMetric"] | null;
+        };
+        /**
+         * DecisionSummary
+         * @description One saved decision in a list (and the answer of a save).
+         */
+        DecisionSummary: {
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Id */
+            id: string;
+            /** N Soundings */
+            n_soundings: number;
+            /** Parent Id */
+            parent_id: string | null;
+            /**
+             * Path
+             * @description Project-relative path of the JSON file.
+             */
+            path: string;
+            /**
+             * Post
+             * @description Project-relative path of the POST file.
+             */
+            post: string;
+            /** Probability Mean */
+            probability_mean: number;
+            /** Question Text */
+            question_text: string;
+            region: components["schemas"]["SavedRegion"] | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "current" | "inputs_changed" | "input_missing";
+            /** Title */
+            title: string;
+            volumes: components["schemas"]["VolumeResult"] | null;
+        };
+        /** DeleteResult */
+        DeleteResult: {
+            /** Deleted */
+            deleted: string;
         };
         /** DepthAxis */
         DepthAxis: {
@@ -818,6 +1015,62 @@ export interface components {
             /** Id */
             id: number;
         };
+        /** Lineage */
+        Lineage: {
+            /** Edges */
+            edges: components["schemas"]["LineageEdge"][];
+            /** Nodes */
+            nodes: components["schemas"]["LineageNode"][];
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** LineageEdge */
+        LineageEdge: {
+            /**
+             * From
+             * @description The node it comes from (an input, or the parent).
+             */
+            from: string;
+            /** Role */
+            role?: ("post" | "prior" | "data") | null;
+            /** To */
+            to: string;
+        };
+        /** LineageNode */
+        LineageNode: {
+            /**
+             * Exists
+             * @description Files: is it still there.
+             */
+            exists?: boolean | null;
+            /**
+             * Id
+             * @description `file:<path>` or `decision:<id>`.
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "file" | "decision";
+            /**
+             * Path
+             * @description Files: project-relative path.
+             */
+            path?: string | null;
+            /** Role */
+            role?: ("post" | "prior" | "data") | null;
+            /**
+             * Status
+             * @description Decisions: the record status. Files: `input_missing` when gone, `inputs_changed` when a record that used it saw another size or mtime, else `current`.
+             */
+            status?: ("current" | "inputs_changed" | "input_missing") | null;
+            /**
+             * Title
+             * @description Decisions: the title.
+             */
+            title?: string | null;
+        };
         /**
          * OpenProjectRequest
          * @description `path` is the only absolute path the API accepts (ADR-0009): any existing folder opens.
@@ -856,6 +1109,11 @@ export interface components {
         };
         /** ProjectSummary */
         ProjectSummary: {
+            /**
+             * Can Save
+             * @description Saving decision results into the project works: writes are on (not `--read-only`, jobs on) and the folder is writable. The UI hides the save buttons otherwise.
+             */
+            can_save?: boolean;
             /** Folder Name */
             folder_name: string;
             /** Has Manifest */
@@ -1189,6 +1447,178 @@ export interface components {
             x_center: number;
             /** Y Center */
             y_center: number;
+        };
+        /**
+         * SaveDecisionRequest
+         * @description Save the results of finished jobs (of the same POST, of the open project) into the project.
+         */
+        SaveDecisionRequest: {
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
+            /**
+             * Parent Id
+             * @description A saved decision this one is derived from.
+             */
+            parent_id?: string | null;
+            /** Query Job */
+            query_job: string;
+            /** Region Job */
+            region_job?: string | null;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /** Volume Job */
+            volume_job?: string | null;
+        };
+        /** SavedArrays */
+        SavedArrays: {
+            /**
+             * File
+             * @description Base name of the array file next to the JSON.
+             */
+            file: string;
+            /** Has Region Mask */
+            has_region_mask: boolean;
+            /**
+             * N
+             * @description Length of `P` and of the region mask: soundings of the FILE.
+             */
+            n: number;
+            /** N Rings */
+            n_rings: number;
+        };
+        /**
+         * SavedDecision
+         * @description The record as read back, with what is computed now.
+         */
+        SavedDecision: {
+            /** App Version */
+            app_version: string;
+            arrays: components["schemas"]["SavedArrays"];
+            /**
+             * Created
+             * Format: date-time
+             * @description UTC.
+             */
+            created: string;
+            /**
+             * Id
+             * @description The record id: its file stem.
+             */
+            id: string;
+            /**
+             * Input Status
+             * @description Status per input: `post`, `prior`, `data`.
+             */
+            input_status: {
+                [key: string]: "current" | "inputs_changed" | "input_missing";
+            };
+            inputs: components["schemas"]["SavedInputs"];
+            /**
+             * Library Calls
+             * @description The exact library calls, in order.
+             */
+            library_calls: string[];
+            /** Library Git Sha */
+            library_git_sha: string | null;
+            /** Library Version */
+            library_version: string | null;
+            /** N Post */
+            n_post: number;
+            /** N Soundings */
+            n_soundings: number;
+            /** Notes */
+            notes: string;
+            /** Parent Id */
+            parent_id?: string | null;
+            /** Path */
+            path: string;
+            probability: components["schemas"]["QueryResult"];
+            question: components["schemas"]["SavedQuestion"];
+            region: components["schemas"]["SavedRegion"] | null;
+            /**
+             * Schema
+             * @description Always `integrate-ui-decision/1`.
+             * @default integrate-ui-decision/1
+             * @constant
+             */
+            schema: "integrate-ui-decision/1";
+            /**
+             * Status
+             * @description `current`; `inputs_changed` (size or mtime of an input differs); `input_missing`.
+             * @enum {string}
+             */
+            status: "current" | "inputs_changed" | "input_missing";
+            /** Title */
+            title: string;
+            volumes: components["schemas"]["VolumeResult"] | null;
+        };
+        /**
+         * SavedInput
+         * @description An input file as it was when the jobs ran: project-relative path and fingerprint.
+         */
+        SavedInput: {
+            /** Mtime Ns */
+            mtime_ns: number;
+            /**
+             * Path
+             * @description Project-relative, `/` separators.
+             */
+            path: string;
+            /** Size */
+            size: number;
+        };
+        /** SavedInputs */
+        SavedInputs: {
+            /** @description Only when the DATA file named by the POST is inside the project. */
+            data?: components["schemas"]["SavedInput"] | null;
+            post: components["schemas"]["SavedInput"];
+            prior?: components["schemas"]["SavedInput"] | null;
+        };
+        /** SavedQuestion */
+        SavedQuestion: {
+            /** Constraints */
+            constraints: components["schemas"]["QueryConstraint"][];
+            /** @description The percentile metric of the volume. */
+            metric?: components["schemas"]["QueryMetric"] | null;
+            /** Percentiles */
+            percentiles?: number[] | null;
+            /** Text */
+            text: string;
+        };
+        /** SavedRegion */
+        SavedRegion: {
+            /** Area M2 */
+            area_m2: number;
+            /**
+             * Kind
+             * @description `coherent`: `find_coherent_area`; `indices`: a hand drawn set of soundings.
+             * @enum {string}
+             */
+            kind: "coherent" | "indices";
+            /** Max Area M2 */
+            max_area_m2?: number | null;
+            /**
+             * N
+             * @description Soundings in the region.
+             */
+            n: number;
+            /** P Min */
+            p_min?: number | null;
+            /** Polygon Vertices */
+            polygon_vertices?: number | null;
+            /**
+             * Seed
+             * @description Seed sounding (FILE index).
+             */
+            seed?: number | null;
+            /** Simplify Tolerance M */
+            simplify_tolerance_m?: number | null;
         };
         /**
          * VolumeJobRequest
@@ -2075,6 +2505,532 @@ export interface operations {
             };
         };
     };
+    list_decisions_api_project_decisions_get: {
+        parameters: {
+            query?: {
+                /** @description Only decisions of this POST file (project-relative). */
+                post?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionList"];
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed id. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    save_decision_api_project_decisions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionSummary"];
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description `saving is disabled on this server` (--read-only or jobs off), or the folder is not writable. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description A job is not finished or of the wrong kind, the posterior changed since it ran, the project holds 500 saved decisions, or `decisions/` is not a real directory. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The record would be larger than 20 MB (or its JSON larger than 1 MiB). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request (constant body; the request is never echoed). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    get_decision_api_project_decisions__record_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of a saved decision. */
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedDecision"];
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed id. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    delete_decision_api_project_decisions__record_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of a saved decision. */
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteResult"];
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description `saving is disabled on this server` (--read-only or jobs off), or the folder is not writable. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed id. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    decision_map_api_project_decisions__record_id__map_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of a saved decision. */
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Float32 `[4, M]`: x, y, P (probability, 0..1), line_id. Same as `GET /api/jobs/{id}/map`. */
+            200: {
+                headers: {
+                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding). Never a path. */
+                    "X-Array-Meta"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The saved arrays are damaged or do not match the POST file. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed id. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    decision_polygon_api_project_decisions__record_id__polygon_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of a saved decision. */
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegionPolygon"];
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The saved arrays are damaged or do not match the POST file. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed id. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    decision_region_api_project_decisions__record_id__region_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of a saved decision. */
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Uint8 `[N]`: 1 where the sounding is in the region; index i is sounding i of the FILE. Same as `GET /api/jobs/{id}/region`. */
+            200: {
+                headers: {
+                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding). Never a path. */
+                    "X-Array-Meta"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The saved arrays are damaged or do not match the POST file. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed id. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
     explore_map_route_api_project_explore_map_get: {
         parameters: {
             query: {
@@ -2730,6 +3686,62 @@ export interface operations {
             };
             /** @description The INTEGRATE library cannot be imported. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    project_lineage_api_project_lineage_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Lineage"];
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

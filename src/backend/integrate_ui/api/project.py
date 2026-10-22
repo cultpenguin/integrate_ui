@@ -40,9 +40,11 @@ from integrate_ui.adapter.h5 import (
 from integrate_ui.adapter.post_arrays import NotPosterior
 from integrate_ui.adapter.query_job import QueryTooLarge
 from integrate_ui.adapter.render import FigureFailed, FigureRenderer, FigureTimeout, NoFigure
+from integrate_ui.adapter.results_io import BadArrays
 from integrate_ui.api.schemas import CloseResponse, ErrorDetail, OpenProjectRequest
 from integrate_ui.jobs.errors import InvalidJobRequest, NoJobResult, NoSuchJob, TooManyJobs
 from integrate_ui.project.paths import InvalidProjectPath
+from integrate_ui.project.results import ResultTooLarge, TooManyRecords, UnsafeResultsFolder
 from integrate_ui.project.scan import H5FileList, scan_h5_files
 from integrate_ui.project.service import NoProjectOpen, ProjectService, ProjectSummary
 
@@ -52,6 +54,10 @@ INVALID_REQUEST_DETAIL = "invalid request"
 
 
 _ERRORS: tuple[tuple[type[BaseException], int, str], ...] = (
+    (UnsafeResultsFolder, 409, "the results folder cannot be used"),  # before InvalidProjectPath
+    (ResultTooLarge, 413, "the result is too large"),
+    (TooManyRecords, 409, "too many saved decisions"),
+    (BadArrays, 409, "the saved arrays are damaged"),  # before NotPosterior
     (InvalidProjectPath, 400, "invalid path"),  # includes PathOutsideProject
     (NotADirectoryError, 400, "invalid path"),  # a file given as `dir`
     (FileNotFoundError, 404, "not found"),

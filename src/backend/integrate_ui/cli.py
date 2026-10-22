@@ -90,6 +90,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="allow --host to be a non-loopback address or name: this exposes the UI and the API "
         "to the network, and the API has no authentication",
     )
+    serve.add_argument(
+        "--read-only",
+        action="store_true",
+        help="never write into the project: saving decision results is refused (403) and the UI hides it",
+    )
     return parser
 
 
@@ -170,6 +175,7 @@ def _serve(
     extra_hosts: list[str],
     allow_network: bool = False,
     project_dir: str | None = None,
+    read_only: bool = False,
 ) -> int:
     try:
         project = _project_dir(project_dir)  # before any bind: a bad folder binds nothing
@@ -204,6 +210,7 @@ def _serve(
             allowed_hosts=names,
             browse_filesystem=browse_filesystem_enabled(host, allow_network),
             enable_jobs=jobs_enabled(host, allow_network),
+            read_only=read_only,
         )
         if project is not None:
             try:
@@ -237,5 +244,12 @@ def _serve(
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "serve":
-        return _serve(args.host, args.port, args.allowed_host, args.allow_network, args.project_dir)
+        return _serve(
+            args.host,
+            args.port,
+            args.allowed_host,
+            args.allow_network,
+            args.project_dir,
+            args.read_only,
+        )
     return 0

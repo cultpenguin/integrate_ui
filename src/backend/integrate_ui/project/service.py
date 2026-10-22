@@ -17,8 +17,9 @@ import stat
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from integrate_ui.project.manifest import (
     ManifestError,
@@ -31,6 +32,7 @@ from integrate_ui.project.paths import (
     ProjectRoot,
     validate_relative_path,
 )
+from integrate_ui.project.results import can_write
 from integrate_ui.project.text import clean_text
 
 
@@ -38,10 +40,27 @@ class NoProjectOpen(Exception):
     """No project is open."""
 
 
+def _can_save_optional(schema: dict[str, Any]) -> None:
+    """Make `can_save` an optional field without a default in the generated contract (the TS type is `can_save?`).
+
+    The server always sends it; the web mock of a summary predates the field. Remove this (and let the web mock carry
+    `can_save`) once web-dev has updated it.
+    """
+    schema["required"] = [name for name in schema.get("required", []) if name != "can_save"]
+    schema["properties"]["can_save"].pop("default", None)
+
+
 class ProjectSummary(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_can_save_optional)
+
     name: str
     folder_name: str
     has_manifest: bool
+    can_save: bool = Field(
+        default=True,
+        description="Saving decision results into the project works: writes are on (not `--read-only`, jobs on) "
+        "and the folder is writable. The UI hides the save buttons otherwise.",
+    )
 
 
 def _scrubbed(exc: OSError) -> OSError:
@@ -78,7 +97,10 @@ def _optional_manifest(root: ProjectRoot) -> ProjectManifest | None:
 class ProjectService:
     """Holds `None` or one open project. Thread-safe: `open` and `close` are serialised by a lock."""
 
-    def __init__(self) -> None:
+    def __init__(self, allow_writes: bool = True) -> None:
+        self._allow_writes = (
+            allow_writes  # False: `--read-only` or jobs off; `can_save` is then never true
+        )
         self._lock = threading.Lock()
         self._state: tuple[ProjectRoot, ProjectManifest | None] | None = None
         self._listeners: list[Callable[[], None]] = []
@@ -165,11 +187,11 @@ class ProjectService:
                 raise NoProjectOpen("no project is open")
             return self._state
 
-    @staticmethod
-    def _summary(root: ProjectRoot, manifest: ProjectManifest | None) -> ProjectSummary:
+    def _summary(self, root: ProjectRoot, manifest: ProjectManifest | None) -> ProjectSummary:
         folder_name = clean_text(root.path.name) or "root"
         return ProjectSummary(
             name=folder_name if manifest is None else manifest.name,
             folder_name=folder_name,
             has_manifest=manifest is not None,
+            can_save=self._allow_writes and can_write(root),
         )
