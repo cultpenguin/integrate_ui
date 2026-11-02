@@ -34,3 +34,25 @@ export { SoundingView } from "./SoundingView";
 export type { SoundingViewProps } from "./SoundingView";
 export { clear, clearRegion, getSelection, setFocus, setLine, regionSourceLabel, setRegion, useSelection } from "./selection";
 export type { Region, RegionSource, Selection } from "./selection";
+// 3D Voronoi view (ADR-0011, docs/design/view-3d.md). vtk.js is loaded lazily inside Voronoi3dView.
+export { fetchVoronoi3d } from "./voronoi3d/decode";
+export {
+  defaultVoronoi3dView,
+  rebaseVoronoi3dView,
+  sliceSliderSpec,
+  thresholdExtent,
+  thresholdSliderScale,
+  voronoi3dColour,
+} from "./voronoi3d/colour";
+export type { ThresholdSliderScale } from "./voronoi3d/colour";
+export { Voronoi3dView, VORONOI3D_KEY_HINT } from "./voronoi3d/Voronoi3dView";
+export { VORONOI3D_CONTEXT_LOST, VORONOI3D_NO_WEBGL, VORONOI3D_TOO_MANY_FACES } from "./voronoi3d/webgl";
+export type {
+  Voronoi3dCamera,
+  Voronoi3dCameraCommand,
+  Voronoi3dData,
+  Voronoi3dHover,
+  Voronoi3dMeta,
+  Voronoi3dViewProps,
+  Voronoi3dViewState,
+} from "./voronoi3d/types";

@@ -310,3 +310,51 @@
   color: var(--color-text-muted);
   font-size: var(--size-text-sm);
 }
+
+/* 3D view (voronoi3d/Voronoi3dView.tsx): the vtk.js canvas fills the wrapper; the 2D overlay, the badge and the
+   loading text never take pointer events (the interactor listens on the host). */
+.viz3d {
+  position: relative;
+  width: 100%;
+  height: clamp(480px, 70vh, 900px);
+  background: var(--color-surface);
+}
+
+.viz3d__host {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  cursor: grab;
+}
+
+.viz3d__host:active {
+  cursor: grabbing;
+}
+
+.viz3d__overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.viz3d__badge {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  pointer-events: none;
+  color: var(--color-text);
+  font-size: var(--size-text-sm);
+  text-shadow:
+    0 0 2px var(--color-surface),
+    0 0 2px var(--color-surface),
+    0 0 4px var(--color-surface);
+}
+
+.viz3d__loading {
+  position: absolute;
+  inset: auto var(--space-3) var(--space-3) auto;
+  margin: 0;
+  pointer-events: none;
+}

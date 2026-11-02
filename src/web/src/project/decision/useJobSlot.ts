@@ -7,14 +7,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
-import { JOBS_DISABLED, JOB_FAILURE, RESULT_EXPIRED, statusMessage } from "../errors";
+import { JOBS_DISABLED, JOB_FAILURE, RESULT_EXPIRED, statusMessage, type RequestKind } from "../errors";
 
 export type JobStatus = components["schemas"]["JobStatus"];
 export type JobEstimate = components["schemas"]["JobEstimate"];
 export type JobBody =
   | components["schemas"]["QueryJobRequest"]
   | components["schemas"]["RegionJobRequest"]
-  | components["schemas"]["VolumeJobRequest"];
+  | components["schemas"]["VolumeJobRequest"]
+  | components["schemas"]["Voronoi3dJobRequest"];
+
+/** Texts of one kind of job (defaults: the decision questions). */
+export interface SlotTexts {
+  /** The `statusMessage` kind for refused requests (default `job`). */
+  kind?: RequestKind;
+  /** Failure texts by `error_code` (default `JOB_FAILURE`). */
+  failures?: Record<string, string>;
+  /** The text when the job is gone (default `RESULT_EXPIRED`). */
+  expired?: string;
+}
 
 export const POLL_MS = 500;
 /** The polling interval in use (tests shorten it). */
@@ -61,8 +72,12 @@ async function deleteJob(id: string, twice: boolean): Promise<void> {
   if (twice) await call();
 }
 
-export function useJobSlot(): JobSlot & { jobId: string | null; dispose: () => void } {
+export function useJobSlot(texts: SlotTexts = {}): JobSlot & { jobId: string | null; dispose: () => void } {
   const [state, setState] = useState<SlotState>(IDLE);
+  const textsRef = useRef(texts);
+  textsRef.current = texts;
+  const kindOf = (): RequestKind => textsRef.current.kind ?? "job";
+  const failures = (): Record<string, string> => textsRef.current.failures ?? JOB_FAILURE;
   const alive = useRef(true);
   const generation = useRef(0);
   const bodyRef = useRef<JobBody | null>(null);
@@ -102,8 +117,8 @@ export function useJobSlot(): JobSlot & { jobId: string | null; dispose: () => v
         if (status === undefined) {
           stopPolling();
           jobRef.current = null;
-          if (failure === 404) set(g, { phase: "expired", message: RESULT_EXPIRED });
-          else set(g, { phase: "failed", message: statusMessage("job", failure) });
+          if (failure === 404) set(g, { phase: "expired", message: textsRef.current.expired ?? RESULT_EXPIRED });
+          else set(g, { phase: "failed", message: statusMessage(kindOf(), failure) });
           return;
         }
         if (jobRef.current !== null) jobRef.current.terminal = TERMINAL.has(status.state);
@@ -111,7 +126,8 @@ export function useJobSlot(): JobSlot & { jobId: string | null; dispose: () => v
           set(g, { phase: "done", status, message: null });
         } else if (status.state === "failed" || status.state === "cancelled") {
           const code = status.error_code ?? "library_error";
-          set(g, { phase: "failed", status, message: JOB_FAILURE[code] ?? JOB_FAILURE.library_error ?? "The run failed" });
+          const texts = failures();
+          set(g, { phase: "failed", status, message: texts[code] ?? texts.library_error ?? "The run failed" });
         } else {
           set(g, { phase: "active", status });
           timer.current = setTimeout(() => poll(id, g), pollConfig.ms);
@@ -141,7 +157,7 @@ export function useJobSlot(): JobSlot & { jobId: string | null; dispose: () => v
         }
         if (status === undefined) {
           if (failure === 404) set(g, { phase: "refused", disabled: true, message: JOBS_DISABLED });
-          else set(g, { phase: "refused", message: statusMessage("job", failure) });
+          else set(g, { phase: "refused", message: statusMessage(kindOf(), failure) });
           return;
         }
         jobRef.current = { id: status.id, terminal: false };
@@ -173,7 +189,7 @@ export function useJobSlot(): JobSlot & { jobId: string | null; dispose: () => v
         if (!alive.current || generation.current !== g) return;
         if (estimate === undefined) {
           if (failure === 404) set(g, { phase: "refused", disabled: true, message: JOBS_DISABLED });
-          else set(g, { phase: "refused", message: statusMessage("job", failure) });
+          else set(g, { phase: "refused", message: statusMessage(kindOf(), failure) });
           return;
         }
         set(g, { estimate });
@@ -197,7 +213,7 @@ export function useJobSlot(): JobSlot & { jobId: string | null; dispose: () => v
       jobRef.current = null;
       void deleteJob(job.id, !job.terminal);
     }
-    setState((s) => ({ ...s, phase: "failed", message: JOB_FAILURE.cancelled ?? "Cancelled" }));
+    setState((s) => ({ ...s, phase: "failed", message: failures().cancelled ?? JOB_FAILURE.cancelled ?? "Cancelled" }));
   }, [stopPolling]);
 
   const reset = useCallback(() => {

@@ -873,3 +873,117 @@ input:focus-visible {
   font-size: var(--size-text-sm);
   pointer-events: none;
 }
+
+/* 3D tab (docs/design/view-3d.md §2) */
+
+.view3d,
+.view3d-form,
+.view3d-built {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.view3d-number {
+  width: 6rem;
+}
+
+.view3d-text {
+  width: 9rem;
+}
+
+.view3d-estimate {
+  margin: 0;
+  min-height: 1.5em;
+}
+
+.view3d-estimate-error {
+  color: var(--color-danger);
+}
+
+.view3d-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: var(--space-3);
+}
+
+@container (max-width: 900px) {
+  .view3d-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.view3d-canvas {
+  position: relative;
+  height: clamp(480px, 70vh, 900px);
+  min-width: 0;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+
+.view3d-rail {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.view3d-range {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.view3d-slider {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--space-2);
+  align-items: center;
+}
+
+.view3d-slider label {
+  grid-column: 1 / -1;
+  font-size: var(--size-text-sm);
+}
+
+.view3d-slider input[type="range"] {
+  min-width: 0;
+  accent-color: var(--color-accent);
+}
+
+.view3d-slider output {
+  font-size: var(--size-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.view3d-slice {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.view3d-caption {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.view3d-caption code {
+  font-family: var(--font-mono);
+}
+
+.view3d-hover {
+  margin: 0;
+  min-height: 1.5em;
+}
+
+.view3d-fallback {
+  width: 100%;
+  font-family: var(--font-mono);
+}

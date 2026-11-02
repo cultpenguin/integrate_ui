@@ -9,6 +9,8 @@ import FigureSection from "./FigureSection";
 import H5Inspector from "./H5Inspector";
 import OpenProjectForm from "./OpenProjectForm";
 import PostTabs from "./PostTabs";
+import Voronoi3dPanel from "./Voronoi3dPanel";
+import { forgetVoronoi3dBuilds } from "./useVoronoi3d";
 import { safeText } from "./format";
 import { useExplore } from "./useExplore";
 import { useFigure } from "./useFigure";
@@ -25,7 +27,10 @@ export default function ProjectView() {
   const clearRecords = decisionRecords.clearAll;
   const hasProject = p.project !== null;
   useEffect(() => {
-    if (!hasProject) clearRecords();
+    if (!hasProject) {
+      clearRecords();
+      forgetVoronoi3dBuilds();
+    }
   }, [hasProject, clearRecords]);
   // The library figure of a POST file is the Tier-1 reference below the Explore panel: it is rendered
   // (seconds, a worker process) only when the user opens it, or when there is nothing to explore.
@@ -53,6 +58,7 @@ export default function ProjectView() {
         path={p.selectedFile ?? ""}
         explore={<ExplorePanel explore={explore} />}
         decision={<DecisionPanel key={p.selectedFile ?? ""} path={p.selectedFile ?? ""} summary={explore.summary.data} recordsApi={decisionRecords} />}
+        view3d={<Voronoi3dPanel key={p.selectedFile ?? ""} path={p.selectedFile ?? ""} summary={explore.summary} map={explore.map.data} />}
       />
       <details
         className="figure-reference"

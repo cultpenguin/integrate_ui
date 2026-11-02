@@ -1,0 +1,651 @@
+// The "3D" tab of a POSTERIOR file (docs/design/view-3d.md): a build form (the `voronoi3d` job), then the
+// library's Voronoi columns drawn as prisms by the viz layer, with a control rail, the colour bar, the exact
+// library call, the focus and hover lines, downloads and a table of the focused column. Picking writes the one
+// selection (rule 6): the 3D view and Explore follow the same focus.
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { api } from "../api/client";
+import {
+  Colorbar,
+  VORONOI3D_CONTEXT_LOST,
+  VORONOI3D_KEY_HINT,
+  VORONOI3D_TOO_MANY_FACES,
+  Voronoi3dView,
+  setFocus,
+  useSelection,
+  voronoi3dColour,
+  type ClassInfo,
+  type ExploreSummary,
+  type MapArray,
+  type Voronoi3dCameraCommand,
+  type Voronoi3dData,
+  type Voronoi3dHover,
+  type Voronoi3dViewState,
+} from "../viz";
+import JobStatusView from "./decision/JobStatusView";
+import { JOBS_DISABLED, VORONOI3D_BROWSER_MEMORY, statusMessage } from "./errors";
+import { safeText } from "./format";
+import type { Loaded } from "./useExplore";
+import { useVoronoi3d, type Built, type Voronoi3dApi } from "./useVoronoi3d";
+import Voronoi3dRail from "./Voronoi3dRail";
+import {
+  CONTEXT_LOST_TEXT,
+  DRAW_FAILED_TEXT,
+  EMPTY_TEXT,
+  STALE_TEXT,
+  STAT_LABEL_3D,
+  WEBGL_TEXT,
+  confirmText,
+  estimateText,
+  fmt3,
+  fullDepth,
+  ordinal,
+  overCapHint,
+  slowHint,
+  statsFor3d,
+  summaryText,
+  viewStateJson,
+  type SummaryModel,
+} from "./voronoi3dForm";
+
+/** The screen-reader summary follows the view this long after the last change. */
+export const SUMMARY_DELAY_MS = 300;
+
+export interface Voronoi3dPanelProps {
+  path: string;
+  summary: Loaded<ExploreSummary>;
+  /** The Explore map (if loaded): the LINE of a picked sounding is read from it. */
+  map: MapArray | null;
+}
+
+export default function Voronoi3dPanel({ path, summary, map }: Voronoi3dPanelProps) {
+  const data = summary.data;
+  return (
+    <section className="view3d" aria-label="3D model of the posterior">
+      <h3 className="inspection-subheading">3D</h3>
+      {summary.status === "loading" && (
+        <p role="status" aria-live="polite" className="app-status">
+          Loading the posterior summary...
+        </p>
+      )}
+      {summary.error !== null && (
+        <p role="alert" className="app-status app-status--unavailable">
+          {summary.error}
+        </p>
+      )}
+      {data !== null && !data.has_geometry && (
+        <p className="app-status">
+          {data.models.length === 0 ? "This file has no posterior statistics and no coordinates (UTMX, UTMY)" : "This file has no coordinates (UTMX, UTMY)"}
+          : there is no 3D model to build.
+        </p>
+      )}
+      {data !== null && data.has_geometry && data.models.every((m) => statsFor3d(m).length === 0) && (
+        <p className="app-status">This file has no posterior statistics of a model: there is no 3D model to build.</p>
+      )}
+      {data !== null && data.has_geometry && data.models.some((m) => statsFor3d(m).length > 0) && (
+        <Voronoi3dContent path={path} summary={data} map={map} />
+      )}
+    </section>
+  );
+}
+
+function Voronoi3dContent({ path, summary, map }: { path: string; summary: ExploreSummary; map: MapArray | null }) {
+  const v = useVoronoi3d(path, summary);
+  if (v.jobsDisabled) {
+    return (
+      <p role="alert" className="app-status app-status--unavailable">
+        {JOBS_DISABLED}
+      </p>
+    );
+  }
+  return (
+    <>
+      <BuildFormView v={v} nTotal={summary.n_soundings} />
+      <JobStatusView slot={v.slot} label="3D model" confirmText={confirmText} />
+      {v.stale && v.built !== null && <p className="app-status">{STALE_TEXT}</p>}
+      {v.dataError !== null && (
+        <p role="alert" className="app-status app-status--unavailable">
+          {v.dataError}
+        </p>
+      )}
+      {v.loadingData && v.built === null && (
+        <p role="status" aria-live="polite" className="hint">
+          Loading the 3D model...
+        </p>
+      )}
+      {v.built === null && !v.loadingData && <p className="hint view3d-empty">{EMPTY_TEXT}</p>}
+      {v.built !== null && v.view !== null && (
+        <BuiltView path={path} built={v.built} view={v.view} setView={v.setView} models={v.models} map={map} />
+      )}
+    </>
+  );
+}
+
+// ---- build form ----------------------------------------------------------------------------------
+
+function FieldError({ id, text }: { id: string; text: string | undefined }) {
+  if (text === undefined) return null;
+  return (
+    <span id={id} className="field-error">
+      {text}
+    </span>
+  );
+}
+
+function BuildFormView({ v, nTotal }: { v: Voronoi3dApi; nTotal: number }) {
+  const ids = {
+    model: useId(),
+    stat: useId(),
+    stride: useId(),
+    strideErr: useId(),
+    iz: useId(),
+    izErr: useId(),
+    zmax: useId(),
+    zmaxErr: useId(),
+    rmax: useId(),
+    rmaxErr: useId(),
+  };
+  const { form, model, errors } = v;
+  if (form === null || model === undefined) return null;
+  const e = v.estimate.data;
+  const est = e?.voronoi3d ?? null;
+  const stride = Number(form.stride);
+  const depth = fullDepth(model);
+  const describedBy = (has: boolean, id: string) => (has ? id : undefined);
+  return (
+    <form
+      className="view3d-form"
+      aria-label="Build the 3D model"
+      onSubmit={(event) => {
+        event.preventDefault();
+        v.build();
+      }}
+    >
+      <div className="explore-controls">
+        {v.models.length > 1 && (
+          <div className="field field--row">
+            <label htmlFor={ids.model}>Model</label>
+            <select id={ids.model} value={form.model} onChange={(ev) => v.setModel(Number(ev.target.value))}>
+              {v.models.map((m) => (
+                <option key={m.index} value={m.index}>
+                  {`M${m.index}${m.name === null ? "" : ` ${safeText(m.name, 60)}`}`}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        <div className="field field--row">
+          <label htmlFor={ids.stat}>Statistic</label>
+          <select id={ids.stat} value={form.stat} onChange={(ev) => v.setField({ stat: ev.target.value })}>
+            {statsFor3d(model).map((s) => (
+              <option key={s} value={s}>
+                {safeText(STAT_LABEL_3D[s] ?? s, 40)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field field--row">
+          <label htmlFor={ids.stride}>Every n-th sounding</label>
+          <input
+            id={ids.stride}
+            type="number"
+            min={1}
+            max={nTotal}
+            step={1}
+            className="view3d-number"
+            value={form.stride}
+            onChange={(ev) => v.setField({ stride: ev.target.value })}
+            aria-invalid={errors.stride !== undefined}
+            aria-describedby={describedBy(errors.stride !== undefined, ids.strideErr)}
+          />
+          <FieldError id={ids.strideErr} text={errors.stride} />
+        </div>
+        <div className="field field--row">
+          <label htmlFor={ids.iz}>Every n-th layer</label>
+          <input
+            id={ids.iz}
+            type="number"
+            min={1}
+            max={model.n_layers}
+            step={1}
+            className="view3d-number"
+            value={form.izStep}
+            onChange={(ev) => v.setField({ izStep: ev.target.value })}
+            aria-invalid={errors.izStep !== undefined}
+            aria-describedby={describedBy(errors.izStep !== undefined, ids.izErr)}
+          />
+          <FieldError id={ids.izErr} text={errors.izStep} />
+        </div>
+        <div className="field field--row">
+          <label htmlFor={ids.zmax}>Max depth [m]</label>
+          <input
+            id={ids.zmax}
+            type="text"
+            inputMode="decimal"
+            className="view3d-text"
+            placeholder={depth === null ? "full depth" : `full depth (${fmt3(depth)} m)`}
+            value={form.zMax}
+            onChange={(ev) => v.setField({ zMax: ev.target.value })}
+            aria-invalid={errors.zMax !== undefined}
+            aria-describedby={describedBy(errors.zMax !== undefined, ids.zmaxErr)}
+          />
+          <FieldError id={ids.zmaxErr} text={errors.zMax} />
+        </div>
+        <div className="field field--row">
+          <label htmlFor={ids.rmax}>Max cell half-width r_max [m]</label>
+          <input
+            id={ids.rmax}
+            type="text"
+            inputMode="decimal"
+            className="view3d-text"
+            value={form.rMax}
+            onChange={(ev) => v.setField({ rMax: ev.target.value })}
+            aria-invalid={errors.rMax !== undefined}
+            aria-describedby={describedBy(errors.rMax !== undefined, ids.rmaxErr)}
+          />
+          <FieldError id={ids.rmaxErr} text={errors.rMax} />
+        </div>
+      </div>
+
+      <div role="status" aria-live="polite" className="hint view3d-estimate">
+        {v.estimate.status === "loading" && <span>Estimating the cost... </span>}
+        {v.estimate.status !== "loading" && v.estimate.error !== null && (
+          <span className="view3d-estimate-error">{v.estimate.error}</span>
+        )}
+        {e !== null && estimateText(e) !== null && v.estimate.error === null && <span>{estimateText(e)}</span>}
+      </div>
+      {est !== null && !est.over_cap && Number.isInteger(stride) && stride < est.suggested_stride && (
+        <p className="hint">
+          {`${slowHint(est.suggested_stride)} `}
+          <button type="button" className="button" onClick={() => v.setField({ stride: String(est.suggested_stride) })}>
+            {`Use every ${ordinal(est.suggested_stride)}`}
+          </button>
+        </p>
+      )}
+      {est !== null && est.over_cap && (
+        <p className="app-status app-status--unavailable">{overCapHint(est.suggested_stride)}</p>
+      )}
+      <div className="button-row">
+        <button type="submit" className="button button--primary" disabled={!v.canBuild}>
+          {v.stale && v.built !== null ? "Build again" : "Build 3D model"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+// ---- the built model -----------------------------------------------------------------------------
+
+function modelLabel(built: Built, models: readonly SummaryModel[]): string {
+  const m = models.find((x) => x.index === built.params.model);
+  const name = m?.name === null || m?.name === undefined ? "" : ` ${safeText(m.name, 60)}`;
+  return `M${built.params.model}${name} ${safeText(built.params.stat, 40)}`;
+}
+
+function classesOf(data: Voronoi3dData, model: SummaryModel | undefined): ClassInfo[] | null {
+  if (!data.meta.is_discrete || model === undefined || model.class_ids.length === 0) return null;
+  return model.class_ids.map((id, i) => ({
+    id,
+    name: model.class_names[i] ?? String(id),
+    colour: model.class_colours[i] ?? voronoi3dColour(data.meta, id),
+  }));
+}
+
+function lineOf(map: MapArray | null, sounding: number): number | null {
+  if (map === null || sounding % map.meta.stride !== 0) return null;
+  const p = sounding / map.meta.stride;
+  const line = p < map.n ? map.line[p] : undefined;
+  return line !== undefined && Number.isFinite(line) ? line : null;
+}
+
+const nextFrame = (run: () => void): number =>
+  typeof globalThis.requestAnimationFrame === "function" ? globalThis.requestAnimationFrame(run) : (setTimeout(run, 16) as unknown as number);
+const cancelFrame = (id: number): void => {
+  if (typeof globalThis.cancelAnimationFrame === "function") globalThis.cancelAnimationFrame(id);
+  else clearTimeout(id);
+};
+
+function useAnimationFrameState<T>(initial: T): [T, (v: T) => void] {
+  const [value, setValue] = useState<T>(initial);
+  const pending = useRef<{ v: T } | null>(null);
+  const frame = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (frame.current !== null) cancelFrame(frame.current);
+    },
+    [],
+  );
+  const set = useCallback((v: T) => {
+    pending.current = { v };
+    if (frame.current !== null) return;
+    frame.current = nextFrame(() => {
+      frame.current = null;
+      const p = pending.current;
+      pending.current = null;
+      if (p !== null) setValue(p.v);
+    });
+  }, []);
+  return [value, set];
+}
+
+type Graphics = "ok" | "webgl" | "lost" | "memory" | "failed";
+
+/** The view reports "webgl" for both a missing WebGL2 and a lost context; the message tells them apart. */
+function graphicsFailure(reason: "webgl" | "other", message: string): Graphics {
+  if (message === VORONOI3D_CONTEXT_LOST) return "lost";
+  if (message === VORONOI3D_TOO_MANY_FACES) return "memory";
+  return reason === "webgl" ? "webgl" : "failed";
+}
+
+interface BuiltProps {
+  path: string;
+  built: Built;
+  view: Voronoi3dViewState;
+  setView: (update: (v: Voronoi3dViewState) => Voronoi3dViewState) => void;
+  models: readonly SummaryModel[];
+  map: MapArray | null;
+}
+
+function BuiltView({ path, built, view, setView, models, map }: BuiltProps) {
+  const { data } = built;
+  const { meta } = data;
+  const selection = useSelection();
+  const focus = selection.focus;
+  const model = models.find((m) => m.index === built.params.model);
+  const label = modelLabel(built, models);
+  const classes = useMemo(() => classesOf(data, model), [data, model]);
+  const describe = useCallback(
+    (v: number): string => {
+      if (!Number.isFinite(v)) return "no value";
+      if (!meta.is_discrete) return fmt3(v);
+      const i = model?.class_ids.indexOf(Math.round(v)) ?? -1;
+      const name = i >= 0 ? model?.class_names[i] : undefined;
+      return name === undefined ? String(Math.round(v)) : `${Math.round(v)} ${safeText(name, 40)}`;
+    },
+    [meta.is_discrete, model],
+  );
+
+  const columnOf = useMemo(() => {
+    const index = new Map<number, number>();
+    for (let c = 0; c < data.sounding.length; c++) index.set(data.sounding[c] as number, c);
+    return index;
+  }, [data.sounding]);
+  const focusColumn = focus === null ? undefined : columnOf.get(focus);
+  const nPrisms = useMemo(() => {
+    let n = 0;
+    for (let i = 0; i < data.values.length; i++) if (Number.isFinite(data.values[i])) n++;
+    return n;
+  }, [data.values]);
+
+  const [camera, setCamera] = useState<Voronoi3dCameraCommand | undefined>(undefined);
+  const nonce = useRef(0);
+  const onCamera = useCallback((preset: Voronoi3dCameraCommand["preset"]) => {
+    nonce.current += 1;
+    setCamera({ preset, nonce: nonce.current });
+  }, []);
+  const [graphics, setGraphics] = useState<Graphics>("ok");
+  const cameraPosition = useRef<Voronoi3dViewState["camera_position"]>(view.camera_position);
+  const onCameraChange = useCallback((p: NonNullable<Voronoi3dViewState["camera_position"]>) => {
+    cameraPosition.current = p;
+  }, []);
+  const onError = useCallback((reason: "webgl" | "other", message: string) => setGraphics(graphicsFailure(reason, message)), []);
+
+  const [hover, setHover] = useAnimationFrameState<Voronoi3dHover | null>(null);
+  const [redraw, setRedraw] = useState(0);
+
+  const onPick = useCallback(
+    (sounding: number | null) => {
+      if (sounding === null) return;
+      setFocus(sounding, lineOf(map, sounding));
+    },
+    [map],
+  );
+
+  const elevationTop = (c: number, k: number): number => (meta.origin[2] ?? 0) + (data.elevation[c] ?? NaN) - (meta.z[k] ?? NaN);
+  const valueAt = (c: number, k: number): number => data.values[c * meta.n_layers + k] ?? NaN;
+
+  // ---- screen-reader summary, refreshed after a pause ----
+  const focusTop = focusColumn === undefined ? null : valueAt(focusColumn, 0);
+  const text = summaryText({
+    label,
+    meta,
+    view,
+    describe,
+    focus: focus === null ? null : { sounding: focus, value: focusTop === null || !Number.isFinite(focusTop) ? null : focusTop },
+  });
+  const [summary, setSummary] = useState(text);
+  useEffect(() => {
+    const id = setTimeout(() => setSummary(text), SUMMARY_DELAY_MS);
+    return () => clearTimeout(id);
+  }, [text]);
+
+  const ids = { summary: useId(), keys: useId() };
+  const colourMeta = {
+    label,
+    clim: [meta.clim[0] ?? 0, meta.clim[1] ?? 1] as [number, number],
+    log: meta.log,
+    lut: meta.lut,
+    kind: classes === null ? ("continuous" as const) : ("categorical" as const),
+    classes,
+  };
+
+  return (
+    <div className="view3d-built">
+      <div className="view3d-layout">
+        <div className="view3d-canvas">
+          {graphics === "webgl" ? (
+            <p role="alert" className="app-status app-status--unavailable">
+              {WEBGL_TEXT}
+            </p>
+          ) : graphics === "memory" ? (
+            <p role="alert" className="app-status app-status--unavailable">
+              {VORONOI3D_BROWSER_MEMORY}
+            </p>
+          ) : graphics === "lost" || graphics === "failed" ? (
+            <div role="alert" className="app-status app-status--unavailable">
+              <p>{graphics === "lost" ? CONTEXT_LOST_TEXT : DRAW_FAILED_TEXT}</p>
+              <button
+                type="button"
+                className="button"
+                onClick={() => {
+                  setGraphics("ok");
+                  setRedraw((n) => n + 1);
+                }}
+              >
+                Redraw
+              </button>
+            </div>
+          ) : (
+            <Voronoi3dView
+              key={redraw}
+              data={data}
+              view={view}
+              focus={focus}
+              onPick={onPick}
+              onHover={setHover}
+              camera={camera}
+              onCameraChange={onCameraChange}
+              onError={onError}
+              ariaLabel={`3D model of ${label}`}
+              ariaDescribedBy={`${ids.summary} ${ids.keys}`}
+            />
+          )}
+        </div>
+        <Voronoi3dRail meta={meta} view={view} label={label} describe={describe} setView={setView} onCamera={onCamera} />
+      </div>
+      <p id={ids.summary} className="viz-summary">
+        {summary}
+      </p>
+      <p id={ids.keys} className="viz-hint">
+        {VORONOI3D_KEY_HINT}
+      </p>
+      <Colorbar meta={colourMeta} />
+      <p className="hint view3d-caption">
+        Built with <code>{safeText(meta.library_call, 600)}</code>
+        {`: ${meta.n_columns.toLocaleString("en-US")} columns × ${meta.n_layers.toLocaleString("en-US")} layers, ${nPrisms.toLocaleString("en-US")} prisms (cells without a value are left out).`}
+      </p>
+      <FocusLine focus={focus} column={focusColumn} data={data} stride={built.params.stride} line={focus === null ? null : (selection.line ?? null)} />
+      <p className="hint view3d-hover">{hoverText(hover, data, label, describe, map)}</p>
+      <Downloads path={path} built={built} view={view} cameraPosition={cameraPosition} />
+      <details className="view3d-column">
+        <summary>Values of the focused column</summary>
+        {focusColumn === undefined ? (
+          <p className="hint">Focus a sounding to list its values.</p>
+        ) : (
+          <div className="table-scroll">
+            <table className="data-table">
+              <caption className="visually-hidden">{`Values of ${label} at sounding #${focus ?? ""}`}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Layer</th>
+                  <th scope="col">Depth [m]</th>
+                  <th scope="col">Elevation [m]</th>
+                  <th scope="col">Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Array.from({ length: meta.n_layers }, (_, k) => (
+                  <tr key={k}>
+                    <td>{meta.iz[k] ?? k}</td>
+                    <td>{`${fmt3(meta.z[k] ?? NaN)} to ${fmt3(meta.z[k + 1] ?? NaN)}`}</td>
+                    <td>{`${fmt3(elevationTop(focusColumn, k))} to ${fmt3(elevationTop(focusColumn, k + 1))}`}</td>
+                    <td>{describe(valueAt(focusColumn, k))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </details>
+    </div>
+  );
+}
+
+function FocusLine({ focus, column, data, stride, line }: { focus: number | null; column: number | undefined; data: Voronoi3dData; stride: number; line: number | null }) {
+  let text = "";
+  if (focus !== null && column === undefined) {
+    text = `Focus sounding #${focus} is not in the 3D model (every ${ordinal(stride)} sounding was built).`;
+  } else if (focus !== null && column !== undefined) {
+    const x = (data.meta.origin[0] ?? 0) + (data.xy[2 * column] ?? NaN);
+    const y = (data.meta.origin[1] ?? 0) + (data.xy[2 * column + 1] ?? NaN);
+    const fmt = (v: number) => (Number.isFinite(v) ? String(Math.round(v)) : "-");
+    text = `Focus: sounding #${focus}, line ${line ?? "-"}, x ${fmt(x)} m, y ${fmt(y)} m.`;
+  }
+  return (
+    <p className="explore-focus" aria-live="polite">
+      {text}
+    </p>
+  );
+}
+
+function hoverText(h: Voronoi3dHover | null, data: Voronoi3dData, label: string, describe: (v: number) => string, map: MapArray | null): string {
+  if (h === null) return "Point at a prism to read its value.";
+  const { meta } = data;
+  const k = h.layer;
+  const zTop = meta.z[k] ?? NaN;
+  const zBot = meta.z[k + 1] ?? NaN;
+  const surface = (meta.origin[2] ?? 0) + (data.elevation[h.column] ?? NaN);
+  const line = lineOf(map, h.sounding);
+  return `${label}: ${describe(h.value)} (sounding #${h.sounding}, line ${line ?? "-"}, layer ${meta.iz[k] ?? k}: depth ${fmt3(zTop)} to ${fmt3(zBot)} m, elevation ${fmt3(surface - zTop)} to ${fmt3(surface - zBot)} m)`;
+}
+
+// ---- downloads -----------------------------------------------------------------------------------
+
+function vtuName(path: string, built: Built, disposition: string | null): string {
+  const fromHeader = disposition === null ? undefined : /filename="?([^";]+)"?/i.exec(disposition)?.[1];
+  const stem = (path.split("/").pop() ?? "POST").replace(/\.h5$/i, "");
+  const name = fromHeader ?? `${stem}_M${built.params.model}_${built.params.stat}_voronoi.vtu`;
+  return name.replace(/[^A-Za-z0-9._-]/g, "_");
+}
+
+function saveBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+function Downloads({
+  path,
+  built,
+  view,
+  cameraPosition,
+}: {
+  path: string;
+  built: Built;
+  view: Voronoi3dViewState;
+  cameraPosition: { current: Voronoi3dViewState["camera_position"] };
+}) {
+  const [vtu, setVtu] = useState<{ status: "idle" | "loading" | "error"; error: string | null }>({ status: "idle", error: null });
+  const [copied, setCopied] = useState<string>("");
+  const [fallback, setFallback] = useState<string | null>(null);
+  const fallbackRef = useRef<HTMLTextAreaElement>(null);
+  const r = built.result;
+  const tooMany = r !== null && r.n_wedges > r.max_vtu_wedges;
+
+  useEffect(() => {
+    if (fallback !== null) fallbackRef.current?.select();
+  }, [fallback]);
+
+  const download = async () => {
+    setVtu({ status: "loading", error: null });
+    let failure: number | null = null;
+    try {
+      const res = await api.GET("/api/jobs/{job_id}/voronoi3d.vtu", { params: { path: { job_id: built.jobId } }, parseAs: "blob" });
+      if (res.response.ok && res.data !== undefined) {
+        saveBlob(res.data, vtuName(path, built, res.response.headers.get("content-disposition")));
+        setVtu({ status: "idle", error: null });
+        return;
+      }
+      failure = res.response.status;
+    } catch {
+      failure = null;
+    }
+    setVtu({ status: "error", error: statusMessage("vtu", failure) });
+  };
+
+  const copy = async () => {
+    const state = cameraPosition.current === undefined ? view : { ...view, camera_position: cameraPosition.current };
+    const text = viewStateJson(state);
+    setFallback(null);
+    try {
+      if (navigator.clipboard === undefined) throw new Error("no clipboard");
+      await navigator.clipboard.writeText(text);
+      setCopied("Copied.");
+    } catch {
+      setCopied("");
+      setFallback(text);
+    }
+  };
+
+  return (
+    <div className="view3d-downloads">
+      <div className="button-row">
+        <button type="button" className="button" disabled={tooMany || vtu.status === "loading"} onClick={() => void download()}>
+          .vtu (ParaView / pyvista)
+        </button>
+        <button type="button" className="button" onClick={() => void copy()}>
+          Copy view state
+        </button>
+        <span role="status" aria-live="polite" className="hint">
+          {vtu.status === "loading" ? "Preparing the .vtu file..." : copied}
+        </span>
+      </div>
+      {tooMany && <p className="hint">{statusMessage("vtu", 409)}</p>}
+      {vtu.error !== null && (
+        <p role="alert" className="app-status app-status--unavailable">
+          {vtu.error}
+        </p>
+      )}
+      {fallback !== null && (
+        <label className="field">
+          The clipboard is not available: copy the view state from here.
+          <textarea ref={fallbackRef} readOnly rows={8} value={fallback} className="view3d-fallback" />
+        </label>
+      )}
+    </div>
+  );
+}

@@ -114,7 +114,7 @@ export function soundingUrl(path: string, req: SoundingRequest): string {
 // checked before it goes into a path (no `/`, no `..`).
 const JOB_ID = /^[A-Za-z0-9_-]{1,100}$/;
 
-function jobUrl(jobId: string, what: "map" | "region" | "polygon"): string {
+function jobUrl(jobId: string, what: "map" | "region" | "polygon" | "voronoi3d"): string {
   if (!JOB_ID.test(jobId)) throw new ArrayError("status", 404);
   return `${JOBS_URL}/${jobId}/${what}`;
 }
@@ -123,6 +123,8 @@ function jobUrl(jobId: string, what: "map" | "region" | "polygon"): string {
 export const jobMapUrl = (jobId: string): string => jobUrl(jobId, "map");
 export const jobMaskUrl = (jobId: string): string => jobUrl(jobId, "region");
 export const jobPolygonUrl = (jobId: string): string => jobUrl(jobId, "polygon");
+/** The Voronoi columns of a finished `voronoi3d` job (`voronoi3d/decode.ts`). */
+export const jobVoronoi3dUrl = (jobId: string): string => jobUrl(jobId, "voronoi3d");
 
 // ---- X-Array-Meta validation ----------------------------------------------------------------------
 
@@ -671,7 +673,7 @@ export function decodeSounding(meta: SoundingMeta, buffer: ArrayBuffer): Soundin
 // ---- fetching --------------------------------------------------------------------------------------
 
 /** Reads at most `expected` bytes; any more (or fewer) is an error. */
-async function readExactly(response: Response, expected: number): Promise<ArrayBuffer> {
+export async function readExactly(response: Response, expected: number): Promise<ArrayBuffer> {
   if (expected > MAX_BODY_BYTES) throw new ArrayError("body");
   const out = new Uint8Array(expected);
   const reader = response.body?.getReader();
@@ -699,7 +701,7 @@ async function readExactly(response: Response, expected: number): Promise<ArrayB
   return out.buffer;
 }
 
-function wrapFetchError(e: unknown): ArrayError {
+export function wrapFetchError(e: unknown): ArrayError {
   if (e instanceof ArrayError) return e;
   if (e instanceof DOMException && e.name === "AbortError") return new ArrayError("aborted");
   return new ArrayError("network");
