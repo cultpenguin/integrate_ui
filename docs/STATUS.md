@@ -1,7 +1,28 @@
 # STATUS — handoff note
 
-Last updated: 2026-10-22, evening (see "Progress note 2026-10-22" first; the rest is older) (ADR-0008 and ADR-0009 accepted and applied; built UI served and bundled in the wheel; local-server hardening parts 1 and 2 pushed, part 3 and the CSP gate local). Read this first when resuming; then `AGENT.md`, `docs/ROADMAP.md` and `docs/PLAN.md`.
+Last updated: 2026-11-02 (see "Progress note 2026-11-02" first, then 2026-10-22; the rest is older) (ADR-0008 and ADR-0009 accepted and applied; built UI served and bundled in the wheel; local-server hardening parts 1 and 2 pushed, part 3 and the CSP gate local). Read this first when resuming; then `AGENT.md`, `docs/ROADMAP.md` and `docs/PLAN.md`.
 Everything below the line "Historical notes" is older and kept for the record; where it contradicts this top, this top wins.
+
+## Progress note 2026-11-02: 3D tab (branch `feat/voronoi3d`, not committed)
+
+- **Upstream (uncommitted in `../integrate_module`, branch `ui`):** `integrate_plot.py` gains `post_to_voronoi_columns`,
+  `voronoi_columns_to_grid`, `post_to_voronoi_grid`, `plot_voronoi_3d`, `plot_voronoi_slices` (from the Marokko script; wedge
+  orientation fixed to positive volume), `tests/test_voronoi_grid.py`, gallery `80_plotting/integrate_voronoi_3d.py`.
+  The pin in `docs/parity/UPSTREAM.md` is NOT bumped yet (needs the upstream commit; the local library is already 1.0.1, which is
+  why `test_library_info_ok` and `test_health_ok` fail locally).
+- **Backend:** job kind `voronoi3d` (estimate with `suggested_stride`, cap 12 M layer cells), `GET /api/jobs/{id}/voronoi3d`
+  (binary columns, ADR-0007), `GET /api/jobs/{id}/voronoi3d.vtu` (on demand, cap 6 M wedges), `tests/backend/test_jobs_voronoi3d.py`.
+- **Web:** "3D" tab (`project/Voronoi3dPanel.tsx`, `Voronoi3dRail.tsx`, `useVoronoi3d.ts`), vtk.js 37.4.2 renderer in a lazy chunk
+  (`viz/voronoi3d/`): prisms built in the browser with run merging and covered-face culling, threshold/opacity/exaggeration, X/Y/Z
+  slices, picking -> shared focus, camera presets, `.vtu` download, Copy view state. No "Copy as Python" (owner decision 2026-10-22).
+- **Decisions:** ADR-0011 (vtk.js, prisms in the browser; Proposed), ADR-0012 (native pyvistaqt viewer later; Proposed),
+  design `docs/design/view-3d.md`.
+- **Checked:** all gates green except the 2 version tests above; manual run in headless Chrome on Marokko
+  `POST_N100001_anemone_mhs_all.h5` (stride 6: 11,145 columns x 126 layers, job 1.1 s, 6.4 MB, canvas 2.9 s after Build;
+  threshold, slices and pick -> Explore focus work).
+- **Open:** golden test browser geometry vs pyvista (qa); real-GPU timing of threshold changes; `.vtu` refused at the suggested
+  stride on Marokko (8.5 M wedges > 6 M cap); `line` per column missing in the result meta; parity ledger rows; see-through
+  group draws only its outer hull (differs from pyvista, to note in ADR-0011); upstream commit + pin bump.
 
 ## Progress note 2026-10-22, updated at the end of the day (supersedes the older "Where we are" below where they differ)
 

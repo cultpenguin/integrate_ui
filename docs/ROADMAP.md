@@ -123,6 +123,12 @@ Outcome: Project/Files + Explore (map + section + sounding linked) + one Tier-1 
 - [ ] Task 4 (web-dev): `App.tsx` renders "integrate " or "library unavailable: " with nothing after when the value is null; the `mockHealth` test helper is not tied to the generated `HealthResponse` type; unverified: `gen_api.py` fails under `python -OO` (`__doc__` is None); `src/web/package.json` has no `engines` field
 - [ ] Tasks 1 to 7 code-level minors (core-dev unless noted): `pyproject.toml` licence uses the deprecated table form (PEP 639: `license = "MIT"` plus `license-files`) and `.gitignore` `dist/` is unanchored (both moved into the wheel-bundling item of Phase 1); `uv.lock` is a dead entry in the ownership file because the lock is ignored; `adapter/library.py` demotes an importable library to unavailable on narrow failures such as `PackageNotFoundError` (one broad `except Exception`); unverified: `check_boundaries.py` gaps (dynamic-import bypasses, colour/font regex gaps, mistyped root exits 0, `SyntaxError` exits 1 like a violation); unverified: `gen_design.py` does not validate token values and keys; `parity_scan.py` writes its snapshot with a plain `write_bytes`, not atomically; `tests/tools/test_agents.py` imports `agent_md_roles` from a sibling test module and its `sections()` helper is dict-based (duplicates and preambles pass); `.claude/agents/reviewer.md` tells a no-write agent to work in its own branch and worktree
 
+## 3D posterior view (ADR-0011, ADR-0012)
+
+- [x] Web 3D tab: Voronoi prisms from `ig.post_to_voronoi_columns`, threshold/opacity, X/Y/Z slices, focus link, `.vtu` (branch `feat/voronoi3d`, 2026-11-02)
+- [ ] Golden test vs pyvista, real-GPU timing, `line` per column, upstream commit + pin bump, parity rows
+- [ ] Native pyvistaqt viewer `integrate-ui view3d` (ADR-0012, after ADR-0011 is accepted)
+
 ## Phase 4: Pipeline modules (all)
 
 - [ ] `data`, `prior` (+ geoprior1d), `forward`, `inversion` modules from their `ModuleSpec`s
