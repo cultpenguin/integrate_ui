@@ -19,6 +19,7 @@ roles:
     - .gitignore
     - .gitattributes
     - spikes/**
+    - run_gui.sh
   ux-architect:
     - docs/design/**
     - tools/gen_design.py
