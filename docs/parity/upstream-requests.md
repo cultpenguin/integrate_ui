@@ -4,8 +4,8 @@ Status: DRAFT. Text only: this repository never edits upstream. `docs/parity/**`
 role; this file was written by the orchestrator-supervised sequence "HDF5 inspector, slice 1" on `main` (plan
 `docs/superpowers/plans/2026-10-21-h5-inspector.md`) and the scout should adopt it.
 
-Pinned upstream: `UPSTREAM_SHA=0b5e6bffa73bc6198938852d5c6cbf816fcc2a28` (branch `ui`, library 1.0.0; see
-`docs/parity/UPSTREAM.md`). Line numbers refer to that commit: `integrate/integrate_io.py` (IO) and
+Drafted against upstream `0b5e6bffa73bc6198938852d5c6cbf816fcc2a28` (branch `ui`, library 1.0.0; the current
+pin is in `docs/parity/UPSTREAM.md`). Line numbers refer to that commit: `integrate/integrate_io.py` (IO) and
 `integrate/integrate_query.py` (Q).
 
 Context: integrate-ui inspects an HDF5 file with `hdf5_info(path, verbose=False, load_data=False)` and

@@ -32,7 +32,7 @@ Statuses:
 | `integrate.integrate.entropy` |  | unreviewed |  |  |
 | `integrate.integrate.forward_em` |  | unreviewed |  |  |
 | `integrate.integrate.get_hypothesis_probability` |  | unreviewed |  |  |
-| `integrate.integrate.integrate_posterior_stats` |  | unreviewed |  |  |
+| `integrate.integrate.integrate_posterior_stats` |  | planned | `inversion` | [ROADMAP Phase 4](../ROADMAP.md#phase-4-pipeline-modules-all). 1.0.1 adds kwargs `Nbatch`, `Ncpu` (batched, threaded). Adapter does not call it; `adapter/post_arrays.py` only reads the datasets it writes (unchanged). No break. |
 | `integrate.integrate.integrate_update_prior_attributes` |  | unreviewed |  |  |
 | `integrate.integrate.is_notebook` |  | unreviewed |  |  |
 | `integrate.integrate.kl_divergence` |  | unreviewed |  |  |
@@ -82,8 +82,8 @@ Statuses:
 | `integrate.integrate_io.load_prior_data` |  | unreviewed |  |  |
 | `integrate.integrate_io.load_prior_model` |  | unreviewed |  |  |
 | `integrate.integrate_io.merge_data` |  | unreviewed |  |  |
-| `integrate.integrate_io.merge_posterior` |  | unreviewed |  |  |
-| `integrate.integrate_io.merge_prior` |  | unreviewed |  |  |
+| `integrate.integrate_io.merge_posterior` |  | planned | `data` | [ROADMAP Phase 4](../ROADMAP.md#phase-4-pipeline-modules-all). 1.0.1 adds `shared_prior=False` (no merged prior; needs equal realization counts). Adapter does not call it; no break. |
+| `integrate.integrate_io.merge_prior` |  | planned | `data` | [ROADMAP Phase 4](../ROADMAP.md#phase-4-pipeline-modules-all). 1.0.1 adds `max_block_mb=256` (bounded memory). Adapter does not call it; no break. |
 | `integrate.integrate_io.post_to_csv` |  | unreviewed |  |  |
 | `integrate.integrate_io.read_borehole` |  | unreviewed |  |  |
 | `integrate.integrate_io.read_gex` |  | unreviewed |  |  |
@@ -104,7 +104,7 @@ Statuses:
 | `integrate.integrate_plot.get_colormap_and_limits` |  | unreviewed |  |  |
 | `integrate.integrate_plot.h5_get_clim_cmap` |  | unreviewed |  |  |
 | `integrate.integrate_plot.plot_T_EV` |  | unreviewed |  |  |
-| `integrate.integrate_plot.plot_boreholes` |  | unreviewed |  |  |
+| `integrate.integrate_plot.plot_boreholes` |  | planned | `plot` | [ROADMAP Phase 5](../ROADMAP.md#phase-5-plot-workbench-web-dev-core-dev). 1.0.1 adds kwarg `n_per_figure` (then returns a list of figures; a Tier-1 renderer must handle that) and internal `_y_range` (not for the UI). Adapter does not call it; no break. |
 | `integrate.integrate_plot.plot_cumulative_probability_profile` |  | unreviewed |  |  |
 | `integrate.integrate_plot.plot_data` |  | unreviewed |  |  |
 | `integrate.integrate_plot.plot_data_prior` |  | unreviewed |  |  |
@@ -119,9 +119,14 @@ Statuses:
 | `integrate.integrate_plot.plot_profile` |  | unreviewed |  |  |
 | `integrate.integrate_plot.plot_profile_continuous` |  | unreviewed |  |  |
 | `integrate.integrate_plot.plot_profile_discrete` |  | unreviewed |  |  |
+| `integrate.integrate_plot.plot_voronoi_3d` |  | planned | native viewer `integrate-ui view3d` (ADR-0012) | [ROADMAP: 3D posterior view](../ROADMAP.md#3d-posterior-view-adr-0011-adr-0012). The web 3D tab offers threshold/opacity/exaggeration itself (Tier 2); the golden test against pyvista is still open. |
 | `integrate.integrate_plot.plot_voronoi_cells` |  | unreviewed |  |  |
+| `integrate.integrate_plot.plot_voronoi_slices` |  | planned | native viewer `integrate-ui view3d` (ADR-0012) | [ROADMAP: 3D posterior view](../ROADMAP.md#3d-posterior-view-adr-0011-adr-0012). The web 3D tab draws X/Y/Z slices itself (Tier 2). |
 | `integrate.integrate_plot.plot_xy` |  | unreviewed |  |  |
+| `integrate.integrate_plot.post_to_voronoi_columns` |  | partial | `explore` 3D tab; job `voronoi3d` (`adapter/library_calls.py` `voronoi_call`, ADR-0011, `docs/design/view-3d.md`) | Passes `im`, `key`, `r_max`, `iz_step`, `z_max`, `f_data_h5`, `f_prior_h5`. Missing: `log` (always the library default; the UI only reads it back), and `ii` only as a stride `np.arange(N)[::stride]`, not an arbitrary sounding selection. |
+| `integrate.integrate_plot.post_to_voronoi_grid` |  | partial | `explore` 3D tab, by composition (ADR-0011) | Not called directly: the UI runs `voronoi_columns_to_grid(post_to_voronoi_columns(...))`, which this function composes. Same gaps as `post_to_voronoi_columns` (`log`, arbitrary `ii`). |
 | `integrate.integrate_plot.setup_matplotlib_backend` |  | unreviewed |  |  |
+| `integrate.integrate_plot.voronoi_columns_to_grid` |  | covered | `explore` 3D tab, `.vtu` export (`adapter/query_job.py` `voronoi_vtu`, `library_calls.py` `voronoi_grid_call`) | Single argument `columns`, passed unchanged from the stored `post_to_voronoi_columns` result. |
 | `integrate.integrate_query.cells_to_polygon` |  | unreviewed |  |  |
 | `integrate.integrate_query.find_coherent_area` |  | unreviewed |  |  |
 | `integrate.integrate_query.flag_edge_cells` |  | unreviewed |  |  |
@@ -144,10 +149,12 @@ Statuses:
 | `integrate.integrate_rejection.cleanup_shared_memory` |  | unreviewed |  |  |
 | `integrate.integrate_rejection.compute_hypothesis_probability` |  | unreviewed |  |  |
 | `integrate.integrate_rejection.create_shared_memory` |  | unreviewed |  |  |
+| `integrate.integrate_rejection.em_height_bins` |  | planned | `inversion` | [ROADMAP Phase 4](../ROADMAP.md#phase-4-pipeline-modules-all). New in 1.0.1: height binning helper of `integrate_rejection_em_height`; candidate for a preview of the bins before a run. |
 | `integrate.integrate_rejection.integrate_posterior_chunk` |  | unreviewed |  |  |
-| `integrate.integrate_rejection.integrate_posterior_main` |  | unreviewed |  |  |
-| `integrate.integrate_rejection.integrate_rejection` |  | unreviewed |  |  |
-| `integrate.integrate_rejection.integrate_rejection_range` |  | unreviewed |  |  |
+| `integrate.integrate_rejection.integrate_posterior_main` |  | excluded |  | Internal parallel driver of `integrate_rejection`, not a user action. 1.0.1 inserts `dtype` before `progress_callback`: a positional `progress_callback` (15th argument) now lands in `dtype`. Adapter does not call it; no break. |
+| `integrate.integrate_rejection.integrate_rejection` |  | planned | `inversion` | [ROADMAP Phase 4](../ROADMAP.md#phase-4-pipeline-modules-all). 1.0.1 adds kwarg `dtype` (numpy backend). Adapter does not call it; no break. |
+| `integrate.integrate_rejection.integrate_rejection_em_height` |  | planned | `inversion` | [ROADMAP Phase 4](../ROADMAP.md#phase-4-pipeline-modules-all). New in 1.0.1: EM forward + rejection with variable flight height (binning by height, per-bin prior data, merged or shared prior). Long-running: needs job progress (`progress_callback`) and cancel. |
+| `integrate.integrate_rejection.integrate_rejection_range` |  | planned | `inversion` | [ROADMAP Phase 4](../ROADMAP.md#phase-4-pipeline-modules-all) (via `integrate_rejection`). 1.0.1 adds `return_per_type=False` after `progress_callback` and kwarg `dtype`. Adapter does not call it; no break. |
 | `integrate.integrate_rejection.likelihood_gaussian_diagonal` |  | unreviewed |  |  |
 | `integrate.integrate_rejection.likelihood_gaussian_diagonal_old` |  | unreviewed |  |  |
 | `integrate.integrate_rejection.likelihood_gaussian_full` |  | unreviewed |  |  |

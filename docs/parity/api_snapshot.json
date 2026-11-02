@@ -21,6 +21,7 @@
     "data_set": "integrate.integrate.data_set",
     "describe_gex2": "integrate.gex.describe_gex",
     "discrete_data_entropy": "integrate.integrate.discrete_data_entropy",
+    "em_height_bins": "integrate.integrate_rejection.em_height_bins",
     "entropy": "integrate.integrate.entropy",
     "extract_feature_at_elevation": "integrate.integrate_io.extract_feature_at_elevation",
     "filter_prior": "integrate.integrate_io.filter_prior",
@@ -53,6 +54,7 @@
     "integrate_posterior_main": "integrate.integrate_rejection.integrate_posterior_main",
     "integrate_posterior_stats": "integrate.integrate.integrate_posterior_stats",
     "integrate_rejection": "integrate.integrate_rejection.integrate_rejection",
+    "integrate_rejection_em_height": "integrate.integrate_rejection.integrate_rejection_em_height",
     "integrate_rejection_range": "integrate.integrate_rejection.integrate_rejection_range",
     "integrate_update_prior_attributes": "integrate.integrate.integrate_update_prior_attributes",
     "is_notebook": "integrate.integrate.is_notebook",
@@ -88,9 +90,13 @@
     "plot_profile": "integrate.integrate_plot.plot_profile",
     "plot_profile_continuous": "integrate.integrate_plot.plot_profile_continuous",
     "plot_profile_discrete": "integrate.integrate_plot.plot_profile_discrete",
+    "plot_voronoi_3d": "integrate.integrate_plot.plot_voronoi_3d",
     "plot_voronoi_cells": "integrate.integrate_plot.plot_voronoi_cells",
+    "plot_voronoi_slices": "integrate.integrate_plot.plot_voronoi_slices",
     "plot_xy": "integrate.integrate_plot.plot_xy",
     "post_to_csv": "integrate.integrate_io.post_to_csv",
+    "post_to_voronoi_columns": "integrate.integrate_plot.post_to_voronoi_columns",
+    "post_to_voronoi_grid": "integrate.integrate_plot.post_to_voronoi_grid",
     "posterior_cumulative_thickness": "integrate.integrate.posterior_cumulative_thickness",
     "prior_data": "integrate.integrate.prior_data",
     "prior_data_anemone": "integrate.anemone_forward.prior_data_anemone",
@@ -142,6 +148,7 @@
     "title_from_json": "integrate.integrate_query.title_from_json",
     "use_parallel": "integrate.integrate.use_parallel",
     "voronoi_cells_ordered": "integrate.integrate_query.voronoi_cells_ordered",
+    "voronoi_columns_to_grid": "integrate.integrate_plot.voronoi_columns_to_grid",
     "voronoi_graph": "integrate.integrate_query.voronoi_graph",
     "welllog_compute_P_obs_class_mode": "integrate.integrate_borehole.welllog_compute_P_obs_class_mode",
     "write_borehole": "integrate.integrate_io.write_borehole",
@@ -167,7 +174,10 @@
     "60_query/integrate_query.py",
     "70_synthetic/integrate_synthetic_case.py",
     "80_plotting/integrate_profiles.py",
+    "80_plotting/integrate_voronoi_3d.py",
     "85_rawmaterial/integrate_rawmaterial_daugaard.py",
+    "85_rawmaterial/integrate_rawmaterial_daugaard_dual_prior.py",
+    "85_rawmaterial/integrate_rawmaterial_daugaard_org.py",
     "85_rawmaterial/integrate_rawmaterial_sdrfelding.py",
     "85_rawmaterial/integrate_rawmaterial_utils.py",
     "90_other/integrate_esbjerg.py",
@@ -178,9 +188,9 @@
     "90_other/integrate_timing_example.py"
   ],
   "library": {
-    "git_sha": "0b5e6bffa73bc6198938852d5c6cbf816fcc2a28",
+    "git_sha": "4d9c00b29b1937c124497be6b9734e72d7a323e8",
     "status": "ok",
-    "version": "1.0.0"
+    "version": "1.0.1"
   },
   "symbols": {
     "integrate.anemone_forward.forward_anemone": {
@@ -318,6 +328,8 @@
       "doc_first_line": "Compute posterior statistics for all model parameters in a POST HDF5 file.",
       "kind": "function",
       "kwargs_keys": [
+        "Nbatch",
+        "Ncpu",
         "computeKL",
         "computeKL_continuous",
         "computeKL_discrete",
@@ -821,7 +833,7 @@
       "doc_first_line": "Merge multiple posterior sampling results into unified datasets.",
       "kind": "function",
       "kwargs_keys": [],
-      "signature": "(f_post_h5_files, f_data_h5_files, f_post_merged_h5='', showInfo=0, ip_range_list=None, f_prior_merged_h5='')",
+      "signature": "(f_post_h5_files, f_data_h5_files, f_post_merged_h5='', showInfo=0, ip_range_list=None, f_prior_merged_h5='', shared_prior=False)",
       "source_available": true
     },
     "integrate.integrate_io.merge_prior": {
@@ -829,7 +841,7 @@
       "doc_first_line": "Merge multiple prior model files into a single combined HDF5 file.",
       "kind": "function",
       "kwargs_keys": [],
-      "signature": "(f_prior_h5_files, f_prior_merged_h5='', shuffle=True, showInfo=0)",
+      "signature": "(f_prior_h5_files, f_prior_merged_h5='', shuffle=True, showInfo=0, max_block_mb=256)",
       "source_available": true
     },
     "integrate.integrate_io.post_to_csv": {
@@ -1055,10 +1067,12 @@
       "doc_first_line": "Plot borehole data as 1-D lithology sticks, one subplot per borehole.",
       "kind": "function",
       "kwargs_keys": [
+        "_y_range",
         "depth_max",
         "figsize",
         "fontsize",
         "i_start",
+        "n_per_figure",
         "name",
         "showInfo",
         "title"
@@ -1265,12 +1279,28 @@
       "signature": "(f_post_h5, i1=1, i2=1000000000.0, ii=array([], dtype=float64), im=1, xaxis='index', gap_threshold=None, panels=None, **kwargs)",
       "source_available": true
     },
+    "integrate.integrate_plot.plot_voronoi_3d": {
+      "aliases": [],
+      "doc_first_line": "Interactive 3D plot of a grid from :func:`post_to_voronoi_grid`, thresholded with transparency.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(grid, cmap=None, clim=None, threshold=None, opacity_out=0.05, z_scale=10, scalars=None, title='', sliders=True, plotter=None, show=True, notebook=False)",
+      "source_available": true
+    },
     "integrate.integrate_plot.plot_voronoi_cells": {
       "aliases": [],
       "doc_first_line": "Plot the Voronoi cells of a region returned by :func:`find_coherent_area`.",
       "kind": "function",
       "kwargs_keys": [],
       "signature": "(AREA, P=None, ax=None, cmap='hot_r', vmin=None, vmax=None, show_edge_affected=True, show_boundary=True, hardcopy=False)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.plot_voronoi_slices": {
+      "aliases": [],
+      "doc_first_line": "Slices through a grid from :func:`post_to_voronoi_grid`.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(grid, cmap=None, clim=None, x=None, y=None, z=None, z_scale=10, scalars=None, title='', interactive=False, normal='x', plotter=None, show=True, screenshot=None, notebook=False)",
       "source_available": true
     },
     "integrate.integrate_plot.plot_xy": {
@@ -1281,12 +1311,36 @@
       "signature": "(values, X=None, Y=None, f_data_h5=None, f_post_h5=None, im=None, f_prior_h5=None, cmap=None, clim=None, norm=None, uselog=False, title=None, colorbar=True, colorbar_label=None, colorbar_ticks=None, colorbar_ticklabels=None, colorbar_invert=False, ax=None, s=5, hardcopy=False, plotPoints=False, plotPoints_color='0.7', plotPoints_marker='.', plotPoints_size=None, plotPoints_alpha=0.6, fontsize=None, xlabel='X (m)', ylabel='Y (m)', **kwargs)",
       "source_available": true
     },
+    "integrate.integrate_plot.post_to_voronoi_columns": {
+      "aliases": [],
+      "doc_first_line": "Posterior statistic ``/M{im}/{key}`` of a POST file on Voronoi columns: the compact form of",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_post_h5, ii=None, im=1, key=None, r_max=150, iz_step=1, z_max=None, log=None, f_data_h5=None, f_prior_h5=None)",
+      "source_available": true
+    },
+    "integrate.integrate_plot.post_to_voronoi_grid": {
+      "aliases": [],
+      "doc_first_line": "Posterior statistic ``/M{im}/{key}`` of a POST file on 3D Voronoi prisms (a pyvista.UnstructuredGrid).",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_post_h5, ii=None, im=1, key=None, r_max=150, iz_step=1, z_max=None, log=None, f_data_h5=None, f_prior_h5=None)",
+      "source_available": true
+    },
     "integrate.integrate_plot.setup_matplotlib_backend": {
       "aliases": [],
       "doc_first_line": "Configure matplotlib to use an interactive backend if available.",
       "kind": "function",
       "kwargs_keys": [],
       "signature": "()",
+      "source_available": true
+    },
+    "integrate.integrate_plot.voronoi_columns_to_grid": {
+      "aliases": [],
+      "doc_first_line": "3D grid (pyvista.UnstructuredGrid of VTK wedges) of Voronoi columns from :func:`post_to_voronoi_columns`.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(columns)",
       "source_available": true
     },
     "integrate.integrate_query.cells_to_polygon": {
@@ -1477,6 +1531,14 @@
       "signature": "(arrays)",
       "source_available": true
     },
+    "integrate.integrate_rejection.em_height_bins": {
+      "aliases": [],
+      "doc_first_line": "Split flight heights into intervals with similar numbers of soundings.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(height, n_bins=10, dh_max=20, dh_round=0.5, n_min_bin=200, showInfo=0)",
+      "source_available": true
+    },
     "integrate.integrate_rejection.integrate_posterior_chunk": {
       "aliases": [],
       "doc_first_line": "Process a single chunk of data points for parallel rejection sampling.",
@@ -1490,7 +1552,7 @@
       "doc_first_line": "Coordinate parallel processing of posterior sampling across multiple chunks.",
       "kind": "function",
       "kwargs_keys": [],
-      "signature": "(ip_chunks, D, DATA, idx, N_use, id_use, autoT, T_base, nr, Ncpu, use_N_best, T_N_above=10, T_P_acc_level=0.2, normalize_likelihood=True, progress_callback=None)",
+      "signature": "(ip_chunks, D, DATA, idx, N_use, id_use, autoT, T_base, nr, Ncpu, use_N_best, T_N_above=10, T_P_acc_level=0.2, normalize_likelihood=True, dtype=<class 'numpy.float64'>, progress_callback=None)",
       "source_available": true
     },
     "integrate.integrate_rejection.integrate_rejection": {
@@ -1502,6 +1564,7 @@
         "N_cpu",
         "Nbatch",
         "Nproc",
+        "dtype",
         "normalize_likelihood",
         "post_dir",
         "showInfo",
@@ -1510,18 +1573,30 @@
       "signature": "(f_prior_h5='prior.h5', f_data_h5='DAUGAAD_AVG_inout.h5', f_post_h5='', N_use=100000000000, id_use=[], id_prior=None, ip_range=[], nr=1000, autoT=1, T_base=1, Nchunks=0, Ncpu=0, parallel=True, use_N_best=0, T_N_above=None, T_P_acc_level=None, progress_callback=None, console_progress=None, backend=None, **kwargs)",
       "source_available": true
     },
+    "integrate.integrate_rejection.integrate_rejection_em_height": {
+      "aliases": [],
+      "doc_first_line": "EM forward modelling and rejection sampling with a varying flight height.",
+      "kind": "function",
+      "kwargs_keys": [
+        "post_dir",
+        "showInfo"
+      ],
+      "signature": "(f_prior_h5='prior.h5', f_data_h5='DATA.h5', f_post_h5='', N_use=100000000000, id_use=[], ip_range=[], nr=1000, autoT=1, T_base=1, Nchunks=0, Ncpu=0, parallel=True, use_N_best=0, T_N_above=None, T_P_acc_level=None, progress_callback=None, console_progress=None, backend=None, forward_kwargs=None, prior_data_fn=None, id_em=1, id_height=None, height=None, im_height=None, Nbins=1, dh_max=20, dh_round=0.5, n_min_bin=200, dh_pad=2.5, dh_std=2, height_min=5, seed=1, reuse_prior_data=True, f_prior_data_base='', shared_prior=True, f_prior_merged_h5='', **kwargs)",
+      "source_available": true
+    },
     "integrate.integrate_rejection.integrate_rejection_range": {
       "aliases": [],
       "doc_first_line": "Perform rejection sampling for a specific range of data points.",
       "kind": "function",
       "kwargs_keys": [
         "console_progress",
+        "dtype",
         "normalize_likelihood",
         "showInfo",
         "useRandomData",
         "use_N_best"
       ],
-      "signature": "(D, DATA, idx=[], N_use=None, id_use=[], ip_range=[], nr=1000, autoT=1, T_base=1, T_N_above=10, T_P_acc_level=0.2, progress_callback=None, **kwargs)",
+      "signature": "(D, DATA, idx=[], N_use=None, id_use=[], ip_range=[], nr=1000, autoT=1, T_base=1, T_N_above=10, T_P_acc_level=0.2, progress_callback=None, return_per_type=False, **kwargs)",
       "source_available": true
     },
     "integrate.integrate_rejection.likelihood_gaussian_diagonal": {
