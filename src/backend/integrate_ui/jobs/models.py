@@ -3,7 +3,8 @@
 `QueryConstraint` is one entry of the library's `query` `constraints` list (`integrate_query`), validated: unknown
 fields are refused, ranges are bounded, `classes` xor a value comparison. `QueryMetric` is the same without the
 comparison fields (the percentile `metric` of `query`). The question echoed in a job status holds the constraints
-only: never a path or a file name. Job requests are one discriminated union on `kind` (`query`, `region`, `volume`).
+only: never a path or a file name. Job requests are one discriminated union on `kind` (`query`, `region`, `volume`,
+`voronoi3d`; `volume` is `region_volumes`, `voronoi3d` the posterior statistic on 3D Voronoi columns).
 """
 
 from datetime import datetime
@@ -24,7 +25,7 @@ ClassId = Annotated[StrictInt, Field(ge=0, le=MAX_CLASS_ID)]
 Depth = Annotated[float, Field(ge=0.0, le=MAX_DEPTH, allow_inf_nan=False)]
 
 JobState = Literal["queued", "running", "done", "failed", "cancelled"]
-JobKind = Literal["query", "region", "volume"]
+JobKind = Literal["query", "region", "volume", "voronoi3d"]
 JobErrorCode = Literal[
     "library_error", "timed_out", "out_of_memory", "cancelled", "seed_not_usable"
 ]
@@ -222,9 +223,83 @@ class VolumeJobRequest(BaseModel):
         return self
 
 
+STAT_NAME = r"^[A-Za-z][A-Za-z0-9_]{0,31}$"
+MAX_STRIDE = 1_000_000
+MAX_IZ_STEP = 1000
+MAX_R_MAX = 100_000.0  # m
+
+
+class Voronoi3dParams(BaseModel):
+    """The knobs of `post_to_voronoi_columns` (no file): which statistic, which soundings, which layers, cell size."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    model: ModelIndex = Field(description="The model `/M{model}` (the library's `im`, 1-based).")
+    stat: Annotated[str, Field(pattern=STAT_NAME)] = Field(
+        description="A statistic of the model as stored in the POST file (`key`): `Median`, `Mean`, `Std`, "
+        "`Mode`, `Entropy`, ... (not the 3-D class probability `P`)."
+    )
+    stride: Annotated[StrictInt, Field(ge=1, le=MAX_STRIDE)] = Field(
+        default=1,
+        description="Every `stride`-th sounding of the file: `ii = np.arange(N)[::stride]`.",
+    )
+    iz_step: Annotated[StrictInt, Field(ge=1, le=MAX_IZ_STEP)] = Field(
+        default=1, description="Every `iz_step`-th layer of the PRIOR depth grid (`iz_step`)."
+    )
+    z_max: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=MAX_DEPTH,
+        allow_inf_nan=False,
+        description="Maximum depth [m] (`z_max`); default: the full depth of the PRIOR.",
+    )
+    r_max: float = Field(
+        default=150.0,
+        gt=0.0,
+        le=MAX_R_MAX,
+        allow_inf_nan=False,
+        description="Maximum half-width [m] of a Voronoi cell (`r_max`).",
+    )
+
+    def describe(self) -> str:
+        every = "every sounding" if self.stride == 1 else f"every {self.stride}th sounding"
+        return f"3D M{self.model} {self.stat}, {every}"
+
+
+class Voronoi3dJobRequest(Voronoi3dParams):
+    """Compute the 3D Voronoi columns of a statistic of a POST file of the open project (`path` is
+    project-relative); the result is served by `GET /api/jobs/{id}/voronoi3d` and `.../voronoi3d.vtu`."""
+
+    kind: Literal["voronoi3d"]
+    path: str
+
+
 JobRequest = Annotated[
-    QueryJobRequest | RegionJobRequest | VolumeJobRequest, Field(discriminator="kind")
+    QueryJobRequest | RegionJobRequest | VolumeJobRequest | Voronoi3dJobRequest,
+    Field(discriminator="kind"),
 ]
+
+
+class Voronoi3dEstimate(BaseModel):
+    """The size of a `voronoi3d` job, from shapes only (the PRIOR depth grid is read, no statistic values)."""
+
+    n_columns: int = Field(
+        description="About ceil(N / stride): columns that are all NaN are dropped."
+    )
+    n_layers: int = Field(description="Layers after `z_max` and `iz_step`.")
+    layer_cells: int = Field(description="n_columns x n_layers.")
+    transfer_bytes: int = Field(
+        description="About the size of the binary result (float32, ~7 vertices per cell)."
+    )
+    suggested_stride: int = Field(
+        description="The smallest stride with layer_cells <= default_layer_cells (same layers)."
+    )
+    default_layer_cells: int = Field(description="The web default budget of layer cells.")
+    max_layer_cells: int = Field(
+        description="The server's hard cap: above it starting the job is refused (409 "
+        "`too many cells for the 3D view`)."
+    )
+    over_cap: bool = Field(description="layer_cells > max_layer_cells.")
 
 
 class JobEstimate(BaseModel):
@@ -239,6 +314,9 @@ class JobEstimate(BaseModel):
     seconds_max: float
     max_bytes: int = Field(
         description="The server's limit for `prior_bytes + post_bytes` (409 above it)."
+    )
+    voronoi3d: Voronoi3dEstimate | None = Field(
+        default=None, description="`voronoi3d` jobs: columns, layers, cells and a suggested stride."
     )
 
 
@@ -302,6 +380,22 @@ class VolumeResult(BaseModel):
     region_source: Literal["region_job", "indices"]
 
 
+class Voronoi3dResult(BaseModel):
+    """The size of the computed columns (the arrays: `GET /api/jobs/{id}/voronoi3d`)."""
+
+    n_columns: int
+    n_vertices: int
+    n_layers: int
+    layer_cells: int = Field(description="n_columns x n_layers (NaN cells included).")
+    n_finite_cells: int = Field(description="Layer cells with a value (not NaN).")
+    n_wedges: int = Field(
+        description="VTK wedges of the .vtu export: sum over the columns of vertices x finite layers."
+    )
+    max_vtu_wedges: int = Field(description="Above it the .vtu export is refused (409).")
+    value_range: list[float] = Field(description="[min, max] of the finite values.")
+    body_bytes: int
+
+
 class JobStatus(BaseModel):
     id: str
     kind: JobKind
@@ -322,12 +416,16 @@ class JobStatus(BaseModel):
     percentiles: list[float] | None = None
     region_params: RegionParams | None = None
     region_job: str | None = Field(default=None, description="Volume jobs over a region job.")
+    voronoi3d_params: Voronoi3dParams | None = Field(
+        default=None, description="Voronoi3d jobs: the parameters (no file)."
+    )
     n_region_indices: int | None = Field(default=None, description="Volume jobs over a lasso.")
     library_calls: list[str]
     n_soundings: int
     result: QueryResult | None = None
     region_result: RegionResult | None = None
     volume_result: VolumeResult | None = None
+    voronoi3d_result: Voronoi3dResult | None = None
 
 
 class MaskMeta(BaseModel):
@@ -346,6 +444,68 @@ class MaskMeta(BaseModel):
     n_true: int
     index_space: Literal["file"] = "file"
     label: str
+
+
+VORONOI3D_BLOCKS = ("xy", "elevation", "poly_offset", "poly_xy", "values", "sounding")
+
+
+class Voronoi3dBlock(BaseModel):
+    """One array of the `voronoi3d` body: little-endian, C order, `offset_bytes` from the start (4-byte aligned)."""
+
+    name: Literal["xy", "elevation", "poly_offset", "poly_xy", "values", "sounding"]
+    dtype: Literal["float32", "uint32"]
+    shape: list[int]
+    offset_bytes: int
+    nbytes: int
+
+
+class Voronoi3dMeta(BaseModel):
+    """`X-Array-Meta` of `GET /api/jobs/{id}/voronoi3d` (compact JSON).
+
+    The body is the concatenation of `blocks`, in this order: `xy` float32 `[Nc, 2]` and `poly_xy` float32
+    `[Nv, 2]` relative to `origin[0:2]`, `elevation` float32 `[Nc]` relative to `origin[2]`, `poly_offset` uint32
+    `[Nc + 1]` (the vertices of column c are `poly_xy[poly_offset[c]:poly_offset[c + 1]]`, counter-clockwise seen
+    from above, convex), `values` float32 `[Nc, n_layers]` (NaN: not inverted or below the DOI), `sounding` uint32
+    `[Nc]` (index of the column's sounding in the file). Layer k of column c spans the absolute heights
+    `origin[2] + elevation[c] - z[k + 1]` to `origin[2] + elevation[c] - z[k]`.
+    """
+
+    endianness: Literal["little"] = "little"
+    order: Literal["C"] = "C"
+    byteAlignment: int = 4
+    n_columns: int
+    n_vertices: int
+    n_layers: int
+    n_soundings: int = Field(description="Soundings of the file (column `sounding` indexes them).")
+    stride: int
+    iz_step: int
+    r_max: float
+    z_max: float | None
+    origin: list[float] = Field(
+        description="[x, y, z] absolute (UTM, m): mean x and y of the columns, max elevation."
+    )
+    z: list[float] = Field(
+        description="n_layers + 1 depths [m] below the surface: layer tops, then the bottom of the last."
+    )
+    iz: list[int] = Field(description="The PRIOR depth index of each layer.")
+    stat: str
+    model: int
+    log: bool = Field(description="The library shows the values on a log10 scale.")
+    is_discrete: bool
+    clim: list[float] = Field(
+        description="[low, high] colour limits in value units (the library's)."
+    )
+    lut: list[str] = Field(
+        description="256 '#rrggbb' colours of the library colormap (`cmap_rgb`): value v maps to "
+        "lut[min(255, floor(t * 256))] with t = (v - clim[0]) / (clim[1] - clim[0]), or the same in log10 "
+        "units when `log`."
+    )
+    value_range: list[float] = Field(description="[min, max] of the finite values.")
+    bounds: list[float] = Field(
+        description="[xmin, xmax, ymin, ymax, zmin, zmax] absolute (cell vertices; heights)."
+    )
+    blocks: list[Voronoi3dBlock]
+    library_call: str = Field(description="The exact library call that computed the columns.")
 
 
 class RecordRequest(BaseModel):

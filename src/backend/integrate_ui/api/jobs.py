@@ -11,6 +11,11 @@
   uint8 mask, one byte per sounding of the FILE, `X-Array-Meta` with `n_true`) and `GET /api/jobs/{id}/polygon`
   (region job: the outline as JSON; a separate route so that polling a status stays small). A volume job's result is
   in its status (no arrays).
+- `voronoi3d` jobs (a POST file's statistic on exact 3D Voronoi columns, `post_to_voronoi_columns`): the estimate
+  carries `voronoi3d` (columns, layers, layer cells, transfer bytes, a suggested stride; above the cap of layer
+  cells the estimate answers with `over_cap` and a start is the constant `409`). `GET /api/jobs/{id}/voronoi3d`
+  serves the columns as raw little-endian blocks with `X-Array-Meta` = `Voronoi3dMeta`; `GET
+  /api/jobs/{id}/voronoi3d.vtu` the library's grid (`voronoi_columns_to_grid`) as a ParaView `.vtu` download.
 - Same rules as the explore routes: project-relative paths through `ProjectService.resolve_file`, constant error
   bodies, no path or library text in any response or header, `Cache-Control: no-store`. The PRIOR named by the POST
   file is found next to it as written or with `.h5` (explore's resolver: a regular, non-symlink file inside the
@@ -21,18 +26,27 @@
 This module never imports `integrate`.
 """
 
+import re
+from pathlib import PurePosixPath
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
+from fastapi.responses import FileResponse
 
+from integrate_ui.adapter import query_job
 from integrate_ui.adapter.query_job import (
     QueryPlan,
+    Voronoi3dTooLarge,
+    VtuTooLarge,
     plan_query,
     plan_volume,
+    plan_voronoi3d,
     probability_map,
     region_mask,
+    voronoi_vtu,
 )
-from integrate_ui.api.explore import _array, _binary, _prior_finder
+from integrate_ui.adapter.query_worker import VORONOI_BODY, VORONOI_COLUMNS, VORONOI_VTU
+from integrate_ui.api.explore import ARRAY_HEADER, _array, _binary, _prior_finder
 from integrate_ui.api.project import (
     _INVALID_REQUEST,
     _PATH_ERRORS,
@@ -49,6 +63,8 @@ from integrate_ui.jobs.models import (
     QueryJobRequest,
     RegionJobRequest,
     RegionPolygon,
+    Voronoi3dEstimate,
+    Voronoi3dJobRequest,
 )
 from integrate_ui.jobs.registry import JobRegistry
 
@@ -74,7 +90,10 @@ _START_ERRORS = {
         "The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could "
         "not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model "
         "too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a "
-        "finished job of the right kind, or the posterior changed since the parent ran.",
+        "finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the "
+        "statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, "
+        "with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells "
+        "are above the cap (`too many cells for the 3D view`).",
     ),
     **_error(415, "The file is not an HDF5 file."),
     **_error(429, "Too many jobs: every kept job is queued or running."),
@@ -99,6 +118,9 @@ def _plan(body: JobRequest, service: Service, registry: JobRegistry) -> QueryPla
         return plan_query(file, _prior_finder(service, body.path), body.query)
     if isinstance(body, RegionJobRequest):
         return registry.plan_region(body)[1]
+    if isinstance(body, Voronoi3dJobRequest):
+        file = service.resolve_file(body.path)
+        return plan_voronoi3d(file, _prior_finder(service, body.path), body)
     inputs = registry.prepare_volume(body)
     relative = inputs.parent.relative
     file = service.resolve_file(relative)
@@ -112,9 +134,14 @@ def estimate_job(body: JobRequest, service: Service, registry: Registry) -> JobE
     From array shapes only (nothing is computed). The seconds come from a calibration on the library's examples
     (see `adapter/query_job.py`): a range, not a promise. The same checks as starting the job. A `region` job
     needs no PRIOR (its bytes are 0): its cost is the Voronoi scaffold of the library's `find_coherent_area`.
+    A `voronoi3d` job reads the whole statistic array (`post_bytes`) and no PRIOR array; its `voronoi3d` field
+    has the columns, layers, layer cells, transfer bytes and `suggested_stride` (the smallest stride within the
+    web default of layer cells). Unlike the start, the estimate of a job above the cap of layer cells is answered
+    (`over_cap` true), so that the client can show the suggested stride.
     """
     with _mapped():
         plan = _plan(body, service, registry)
+    size = plan.voronoi
     return JobEstimate(
         n_soundings=plan.n_soundings,
         n_post=plan.n_post,
@@ -124,6 +151,18 @@ def estimate_job(body: JobRequest, service: Service, registry: Registry) -> JobE
         seconds_min=plan.seconds_min,
         seconds_max=plan.seconds_max,
         max_bytes=plan.max_bytes,
+        voronoi3d=None
+        if size is None
+        else Voronoi3dEstimate(
+            n_columns=size.n_columns,
+            n_layers=size.n_layers,
+            layer_cells=size.layer_cells,
+            transfer_bytes=size.transfer_bytes,
+            suggested_stride=size.suggested_stride,
+            default_layer_cells=query_job.VORONOI_DEFAULT_LAYER_CELLS,
+            max_layer_cells=query_job.VORONOI_MAX_LAYER_CELLS,
+            over_cap=size.layer_cells > query_job.VORONOI_MAX_LAYER_CELLS,
+        ),
     )
 
 
@@ -140,6 +179,10 @@ def start_job(body: JobRequest, service: Service, registry: Registry) -> JobStat
       the region (`from_region_job` of a finished region job, or `indices`, file sounding indices of a lasso; the
       cell areas come from the library's Voronoi scaffold) with `region_volumes`. `parent` is a finished query or
       region job on the same POST file.
+    - `kind: voronoi3d`: `post_to_voronoi_columns` of the statistic `stat` of `/M{model}` of the POST file `path`
+      on every `stride`-th sounding (`iz_step`, `z_max`, `r_max` as the library's), with the DATA and PRIOR files
+      the POST file names, found inside the project. Results: `GET /api/jobs/{id}/voronoi3d` and
+      `GET /api/jobs/{id}/voronoi3d.vtu`. Refused (`409`) above the cap of layer cells (see the estimate).
 
     At most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted). Nothing is
     written into the project. Poll `GET /api/jobs/{id}`.
@@ -151,6 +194,10 @@ def start_job(body: JobRequest, service: Service, registry: Registry) -> JobStat
             return registry.submit_query(file, body.path, plan, body)
         if isinstance(body, RegionJobRequest):
             return registry.submit_region(body)
+        if isinstance(body, Voronoi3dJobRequest):
+            if plan.voronoi is None or plan.voronoi.layer_cells > query_job.VORONOI_MAX_LAYER_CELLS:
+                raise Voronoi3dTooLarge("too many cells")
+            return registry.submit_voronoi3d(service.resolve_file(body.path), body.path, plan, body)
         return registry.submit_volume(registry.prepare_volume(body), body, plan)
 
 
@@ -247,3 +294,106 @@ def job_polygon(job_id: JobPath, registry: Registry, response: Response) -> Regi
         job, _ = registry.result(job_id, "region", "mask.npy")
         assert job.polygon is not None
         return job.polygon
+
+
+VORONOI_HEADER_TEXT = (
+    "Compact JSON: `Voronoi3dMeta` (see components.schemas): the blocks of the body (name, dtype, shape, "
+    "offset_bytes, nbytes), origin, z, iz, stat, model, log, is_discrete, clim, lut, value_range, bounds and the "
+    "exact library call. Never a path."
+)
+
+
+@router.get(
+    "/{job_id}/voronoi3d",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "Blocks, each little-endian, C order, 4-byte aligned, in this order: `xy` float32 "
+            "[Nc, 2] and `elevation` float32 [Nc] relative to `origin`, `poly_offset` uint32 [Nc + 1], "
+            "`poly_xy` float32 [Nv, 2] relative to `origin`, `values` float32 [Nc, n_layers] (NaN kept), "
+            "`sounding` uint32 [Nc].",
+            "content": {
+                "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}
+            },
+            "headers": {
+                ARRAY_HEADER: {"description": VORONOI_HEADER_TEXT, "schema": {"type": "string"}}
+            },
+        },
+        **_RESULT_ERRORS,
+    },
+)
+def job_voronoi3d(job_id: JobPath, registry: Registry) -> Response:
+    """The Voronoi columns of a finished voronoi3d job, for the 3D view (the browser builds the prisms).
+
+    One column per sounding (the library drops columns that are all NaN): its convex Voronoi cell (counter-
+    clockwise seen from above), hanging below the sounding's elevation, with one value per layer of the PRIOR
+    depth grid. Coordinates are float32 relative to `origin` (`X-Array-Meta`): absolute x = `origin[0] + x`, the
+    height of the top of layer k of column c = `origin[2] + elevation[c] - z[k]`. Colours: the library's (`clim`
+    in value units, `log`, `lut` from its colormap); `library_call` is the exact call.
+    """
+    with _mapped():
+        job, body = registry.result(job_id, "voronoi3d", VORONOI_BODY)
+        registry.ensure_unchanged(job)
+        assert job.voronoi3d_meta is not None
+        meta = job.voronoi3d_meta.model_dump_json()
+        if not body.is_file():
+            raise FileNotFoundError("the result is gone")
+    return FileResponse(
+        body,
+        media_type="application/octet-stream",
+        headers={
+            ARRAY_HEADER: meta,
+            "Access-Control-Expose-Headers": ARRAY_HEADER,
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+def _vtu_name(relative: str, stat: str) -> str:
+    stem = PurePosixPath(relative).stem
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._") or "posterior"
+    return f"{safe}_{stat}_voronoi3d.vtu"
+
+
+@router.get(
+    "/{job_id}/voronoi3d.vtu",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "A VTK XML unstructured grid of wedges (ParaView), as a download.",
+            "content": {
+                "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}
+            },
+        },
+        **_PATH_ERRORS,
+        **_error(
+            409,
+            "The job is not a finished voronoi3d job, the posterior changed since it started, or the grid has "
+            "more wedges than the export allows (`too many cells for a .vtu export`).",
+        ),
+        **_error(422, "Malformed job id."),
+        **_error(503, "The INTEGRATE library cannot be imported."),
+    },
+)
+def job_voronoi3d_vtu(job_id: JobPath, registry: Registry) -> Response:
+    """The library's 3D grid of a finished voronoi3d job (`voronoi_columns_to_grid`) as a `.vtu` file.
+
+    Wedge cells with cell data `value`, `log10_value` (when `log`), `sounding` and `iz`, and the colour scale as
+    field data, exactly as the library builds it. Built on the first request (seconds for millions of wedges) and
+    kept with the job. Refused above the wedge cap (`Voronoi3dResult.max_vtu_wedges`). The file name is
+    `<POST stem>_<stat>_voronoi3d.vtu`.
+    """
+    with _mapped():
+        job, columns = registry.result(job_id, "voronoi3d", VORONOI_COLUMNS)
+        registry.ensure_unchanged(job)
+        assert job.voronoi3d_result is not None and isinstance(job.request, Voronoi3dJobRequest)
+        if job.voronoi3d_result.n_wedges > query_job.VORONOI_MAX_VTU_WEDGES:
+            raise VtuTooLarge("too many wedges")
+        out = job.private / VORONOI_VTU
+        voronoi_vtu(columns, out)
+    return FileResponse(
+        out,
+        media_type="application/octet-stream",
+        filename=_vtu_name(job.relative, job.request.stat),
+        headers={"Cache-Control": "no-store"},
+    )

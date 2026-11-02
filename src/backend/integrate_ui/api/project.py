@@ -38,7 +38,7 @@ from integrate_ui.adapter.h5 import (
     prepare_classification,
 )
 from integrate_ui.adapter.post_arrays import NotPosterior
-from integrate_ui.adapter.query_job import QueryTooLarge
+from integrate_ui.adapter.query_job import QueryTooLarge, Voronoi3dTooLarge, VtuTooLarge
 from integrate_ui.adapter.render import FigureFailed, FigureRenderer, FigureTimeout, NoFigure
 from integrate_ui.adapter.results_io import BadArrays
 from integrate_ui.api.schemas import CloseResponse, ErrorDetail, OpenProjectRequest
@@ -65,6 +65,8 @@ _ERRORS: tuple[tuple[type[BaseException], int, str], ...] = (
     (NoProjectOpen, 404, "no project is open"),
     (NotHdf5, 415, "not an HDF5 file"),
     (QueryTooLarge, 409, "prior model too large for a query on this machine"),
+    (Voronoi3dTooLarge, 409, "too many cells for the 3D view"),
+    (VtuTooLarge, 409, "too many cells for a .vtu export"),
     (NotPosterior, 409, "not a posterior file with the needed arrays"),
     (NoSuchJob, 404, "not found"),
     (NoJobResult, 409, "the job has no result"),

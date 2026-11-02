@@ -238,11 +238,13 @@ def test_status_and_map_meta_formats(opened: TestClient, folder: Path):
             "region_params",
             "region_job",
             "n_region_indices",
+            "voronoi3d_params",
             "library_calls",
             "n_soundings",
             "result",
             "region_result",
             "volume_result",
+            "voronoi3d_result",
         ]
     )
     assert status["kind"] == "query" and status["error"] is None and status["error_code"] is None

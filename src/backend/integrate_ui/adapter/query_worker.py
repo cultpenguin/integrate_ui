@@ -13,6 +13,11 @@ as the working directory and a scrubbed environment. Kinds (`<private dir>/spec.
 - `volume`: `ig.query(post, {"metric", "percentiles"})`, the mask and `cell_area` of a region job (`mask.npy`,
   `cell_area.npy`; the cell areas of a lasso come from a region job when there is one, else from
   `ig.find_coherent_area` on a flat P, `library_calls.SCAFFOLD_P_MIN`), `ig.region_volumes(pct, area)` -> `meta.json`.
+- `voronoi3d`: `ig.post_to_voronoi_columns(post, ii=np.arange(N)[::stride], ..., f_data_h5=<DATA>,
+  f_prior_h5=<PRIOR>)` with the DATA and PRIOR files the parent resolved (`spec.json` `files`: `data`, `prior`,
+  absolute) and `N` = `spec.json` `n_soundings` -> `voronoi3d_columns.npz` (the columns unchanged,
+  `results_io.write_voronoi_columns`), `voronoi3d.bin` (the wire body, `results_io.pack_voronoi`) and `meta.json`
+  `{"result": <Voronoi3dResult fields>, "meta": <Voronoi3dMeta>}`. No progress steps (the job is indeterminate).
 
 The library opens the PRIOR named in the POST attribute `f5_prior` relative to the working directory: the parent has
 found it with the explore resolver (a regular file inside the project, with or without `.h5`) and lists it in
@@ -39,6 +44,7 @@ from integrate_ui.adapter.library_calls import (
     region_call,
     scaffold_call,
     volumes_call,
+    voronoi_call,
 )
 from integrate_ui.jobs.models import (
     HISTOGRAM_BINS,
@@ -46,6 +52,7 @@ from integrate_ui.jobs.models import (
     QueryJobRequest,
     RegionJobRequest,
     VolumeJobRequest,
+    Voronoi3dJobRequest,
 )
 
 SPEC = "spec.json"
@@ -55,6 +62,9 @@ PARENT_P = "parent_P.npy"
 MASK = "mask.npy"
 CELL_AREA = "cell_area.npy"
 META = "meta.json"
+VORONOI_COLUMNS = "voronoi3d_columns.npz"
+VORONOI_BODY = "voronoi3d.bin"
+VORONOI_VTU = "voronoi3d.vtu"
 WORK = "work"
 EXIT_OK, EXIT_ERROR, EXIT_MEMORY, EXIT_SEED = 0, 2, 3, 4
 PROGRESS_INTERVAL = 0.2  # seconds between progress writes
@@ -233,6 +243,42 @@ def _volume(directory: Path, request: VolumeJobRequest, post: str, np: Any, modu
     )
 
 
+def _absolute_file(value: object) -> str:
+    text = str(value)
+    if not os.path.isabs(text) or "\x00" in text or not os.path.isfile(text):
+        raise ValueError("bad file name")
+    return text
+
+
+def _voronoi3d(
+    directory: Path, request: Voronoi3dJobRequest, post: str, raw: dict[str, Any], np: Any
+) -> None:
+    import integrate
+
+    from integrate_ui.adapter.results_io import pack_voronoi, write_voronoi_columns
+
+    n = int(raw["n_soundings"])
+    if n < 1:
+        raise ValueError("no soundings")
+    files = raw["files"]
+    call = voronoi_call(request, n)
+    data = {
+        "post": post,
+        "ii": np.arange(n)[:: request.stride],
+        "data": _absolute_file(files["data"]),
+        "prior": _absolute_file(files["prior"]),
+    }
+    columns = call.run(integrate, data)
+    blocks, meta, result = pack_voronoi(columns, request, n, call.text())
+    write_voronoi_columns(directory / "voronoi3d_columns.tmp.npz", columns)
+    os.replace(directory / "voronoi3d_columns.tmp.npz", directory / VORONOI_COLUMNS)
+    with (directory / "voronoi3d.tmp.bin").open("wb") as body:
+        for block in blocks:
+            body.write(block.tobytes())
+    os.replace(directory / "voronoi3d.tmp.bin", directory / VORONOI_BODY)
+    _write_json(directory / META, {"result": result, "meta": meta})
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print("usage: query_worker <private dir>", file=sys.stderr)
@@ -253,6 +299,8 @@ def main(argv: list[str]) -> int:
             _query_probability(directory, request, post, np, integrate_query)
         elif isinstance(request, RegionJobRequest):
             _region(directory, request, post, np, integrate_query)
+        elif isinstance(request, Voronoi3dJobRequest):
+            _voronoi3d(directory, request, post, raw, np)
         else:
             _volume(directory, request, post, np, integrate_query)
     except MemoryError:

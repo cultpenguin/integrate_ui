@@ -11,8 +11,19 @@ loops over the soundings. Seconds = fixed + bytes / read rate + N x constraints 
 layers x per-cell cost) + N x first_occurrence constraints x n_post x per-realization cost (a Python loop in the
 library, about 15 times slower than the vectorised cumulative mode). The constants are MEASURED (see `COST`) and give
 a range, not a promise.
+
+`voronoi3d` jobs (`plan_voronoi3d`): the library's `post_to_voronoi_columns` reads the whole `/M{im}/{key}` array
+of the POST file, the coordinates and elevations of the DATA file and the depth grid (attribute `x`) of the PRIOR's
+`/M{im}`, then builds one shapely Voronoi cell per selected sounding. The plan finds the DATA and PRIOR files with
+explore's resolver (`find_prior`, `_usable_file`) and the worker passes those files explicitly (`f_data_h5`,
+`f_prior_h5`), never the raw attribute path. Its size: columns about ceil(N / stride), layers as the library
+counts them (`voronoi_layers`), layer cells = columns x layers; above `VORONOI_MAX_LAYER_CELLS` a start is
+refused, and `suggested_stride` keeps the cells within the web default `VORONOI_DEFAULT_LAYER_CELLS`. The .vtu
+export (`voronoi_vtu`) builds the library's grid (`voronoi_columns_to_grid`, pyvista) from the stored columns in
+the server process, under the library lock; above `VORONOI_MAX_VTU_WEDGES` wedges it is refused.
 """
 
+import importlib
 import os
 import re
 import sys
@@ -21,7 +32,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from integrate_ui.adapter.h5 import _check_signature, _has_external_link
+from integrate_ui.adapter.h5 import LibraryUnavailable, _check_signature, _has_external_link
+from integrate_ui.adapter.library import library_info
+from integrate_ui.adapter.library_calls import voronoi_grid_call
 from integrate_ui.adapter.post_arrays import (
     COLUMNS_MAP,
     MAX_MAP_POINTS,
@@ -30,12 +43,18 @@ from integrate_ui.adapter.post_arrays import (
     MapMeta,
     NotPosterior,
     _colours,
+    _dataset,
     _info,
+    _is_vector,
+    _kind_of,
+    _library,
     _meta_fields,
     _run,
+    _usable_file,
     _vector,
 )
-from integrate_ui.jobs.models import MaskMeta, QueryMetric, QuerySpec
+from integrate_ui.adapter.results_io import read_voronoi_columns
+from integrate_ui.jobs.models import MaskMeta, QueryMetric, QuerySpec, Voronoi3dParams
 
 DEFAULT_MAX_BYTES = 4 * 1024**3
 DEFAULT_TIMEOUT_SECONDS = 900.0
@@ -58,11 +77,44 @@ COST = {
     "per_first_occurrence": 3.2e-6,
     "per_percentile": 3.0e-5,  # `np.percentile` per sounding on top of the metric (query with `metric`)
     "per_region_sounding": 5.7e-5,  # Voronoi + concave hull + edge filter of `find_coherent_area`
+    # `post_to_voronoi_columns`, measured 2026-11-02 on a 66,870-sounding x 126-layer POST file: 0.18 s for every
+    # 5th sounding and 2nd layer (13k columns), 0.78 s at full resolution; the cost is the shapely Voronoi per
+    # column, plus writing the columns and the wire body (about 12 bytes per layer cell)
+    "per_voronoi_column": 1.2e-5,
+    "per_voronoi_cell": 1.5e-8,
 }
+
+VORONOI_DEFAULT_LAYER_CELLS = (
+    1_500_000  # the web's default budget: `suggested_stride` keeps within it
+)
+VORONOI_MAX_LAYER_CELLS = 12_000_000  # a start above it is refused (Voronoi3dTooLarge)
+VORONOI_MAX_VTU_WEDGES = 6_000_000  # a .vtu export above it is refused (VtuTooLarge)
+VORONOI_VERTICES_PER_CELL = 7  # a typical Voronoi cell, for the transfer size estimate
+VORONOI_STATS_EXCLUDED = frozenset({"P"})  # `(N, classes, layers)`: not a statistic per layer
 
 
 class QueryTooLarge(NotPosterior):
     """The PRIOR arrays the query would load do not fit the configured limit."""
+
+
+class Voronoi3dTooLarge(NotPosterior):
+    """A voronoi3d job above `VORONOI_MAX_LAYER_CELLS` layer cells."""
+
+
+class VtuTooLarge(NotPosterior):
+    """A .vtu export above `VORONOI_MAX_VTU_WEDGES` wedges."""
+
+
+@dataclass(frozen=True)
+class VoronoiPlan:
+    """The size of a voronoi3d job (see `voronoi_size`)."""
+
+    n_columns: int
+    n_layers: int
+    layer_cells: int
+    transfer_bytes: int
+    suggested_stride: int
+    over_cap: bool
 
 
 @dataclass(frozen=True)
@@ -87,6 +139,7 @@ class QueryPlan:
         None  # the DATA file named by `f5_data`, when it is inside the project
     )
     data_stat: tuple[int, int] | None = None
+    voronoi: VoronoiPlan | None = None  # voronoi3d jobs only
 
 
 def max_query_bytes() -> int:
@@ -225,6 +278,137 @@ def plan_volume(
         return _range(model + (region_seconds(n) if scaffold else 0.0))
 
     return _plan(post, find_prior, metric.needed_models(), seconds)
+
+
+def voronoi_layers(np: Any, z: Any, n_layers: int, z_max: float | None, iz_step: int) -> int:
+    """The number of layers `post_to_voronoi_columns` uses, counted as the library counts them."""
+    nz_all = min(len(z), n_layers)
+    if nz_all < 1:
+        raise NotPosterior("no depth grid")
+    n_use = (
+        nz_all if z_max is None else max(1, int(np.searchsorted(z[:nz_all], z_max, side="right")))
+    )
+    return len(range(0, n_use, max(1, iz_step)))
+
+
+def suggested_stride(n: int, n_layers: int, budget: int = VORONOI_DEFAULT_LAYER_CELLS) -> int:
+    """The smallest stride with ceil(n / stride) x n_layers <= budget (n when no stride gets there)."""
+    per_layer = budget // max(1, n_layers)
+    return n if per_layer < 1 else max(1, -(-n // per_layer))
+
+
+def voronoi_size(n: int, n_layers: int, stride: int) -> VoronoiPlan:
+    """Columns, layer cells, the transfer bytes (float32 body) and the suggested stride of a voronoi3d job."""
+    columns = -(-n // stride)
+    cells = columns * n_layers
+    # xy 8 + elevation 4 + poly_offset 4 + poly_xy 8 per vertex + sounding 4 per column, values 4 per cell
+    transfer = columns * (20 + 8 * VORONOI_VERTICES_PER_CELL) + 4 + 4 * cells
+    return VoronoiPlan(
+        columns,
+        n_layers,
+        cells,
+        transfer,
+        suggested_stride(n, n_layers),
+        cells > VORONOI_MAX_LAYER_CELLS,
+    )
+
+
+def voronoi_seconds(stat_bytes: int, size: VoronoiPlan) -> tuple[float, float]:
+    return _range(
+        COST["fixed"]
+        + stat_bytes / COST["read_bytes_per_second"]
+        + size.n_columns * COST["per_voronoi_column"]
+        + size.layer_cells * COST["per_voronoi_cell"]
+    )
+
+
+def plan_voronoi3d(post: Path, find_prior: FindPrior, params: Voronoi3dParams) -> QueryPlan:
+    """Check that `post_to_voronoi_columns` can run on `post` with `params` and size it (shapes only).
+
+    The statistic must be a `(N, layers)` statistic of `/M{model}` (not `P`); the DATA (`f5_data`) and PRIOR
+    (`f5_prior`) files must be found by `find_prior` (regular, non-symlink HDF5 files inside the project, without
+    external links); the DATA must hold `UTMX`, `UTMY` and `ELEVATION` for every sounding of the POST file and the
+    PRIOR's `/M{model}` a depth grid `x`. `NotPosterior` otherwise; `QueryTooLarge` when the statistic array the
+    library loads whole is above the byte limit. Above the layer-cell cap the plan is returned with
+    `voronoi.over_cap` set (the estimate shows it; the start refuses it).
+    """
+
+    def work(h5py: Any, np: Any) -> QueryPlan:
+        info = _info(h5py, post)
+        if not info.geometry:
+            raise NotPosterior("no geometry")
+        stats, layers, _, _ = _kind_of(info, params.model)
+        if params.stat not in stats or params.stat in VORONOI_STATS_EXCLUDED:
+            raise NotPosterior("statistic missing")
+        prior = _usable_file(h5py, info.f5_prior, find_prior)
+        data = _usable_file(h5py, info.f5_data, find_prior)
+        if prior is None or data is None:
+            raise NotPosterior("the DATA or the PRIOR is not found")
+        with h5py.File(str(post), "r") as f:
+            ds = _dataset(h5py, f, f"M{params.model}", params.stat)
+            if ds is None:
+                raise NotPosterior("statistic missing")
+            stat_bytes = int(ds.size * ds.dtype.itemsize)
+            use = _dataset(h5py, f, "i_use")
+            n_post = int(use.shape[1]) if use is not None and len(use.shape) == 2 else 0
+        with h5py.File(str(data), "r") as f:
+            for name in ("UTMX", "UTMY", "ELEVATION"):
+                if not _is_vector(_dataset(h5py, f, name), info.n):
+                    raise NotPosterior("the DATA does not match the posterior")
+        with h5py.File(str(prior), "r") as f:
+            model = _dataset(h5py, f, f"M{params.model}")
+            if model is None or "x" not in model.attrs:
+                raise NotPosterior("model missing in the PRIOR")
+            z = np.asarray(model.attrs["x"], dtype=np.float64).ravel()
+        if not np.isfinite(z).all():
+            raise NotPosterior("no depth grid")
+        n_layers = voronoi_layers(np, z, layers, params.z_max, params.iz_step)
+        limit = max_query_bytes()
+        if stat_bytes > limit:
+            raise QueryTooLarge("statistic too large")
+        size = voronoi_size(info.n, n_layers, params.stride)
+        low, high = voronoi_seconds(stat_bytes, size)
+        prior_info, data_info = prior.stat(), data.stat()
+        return QueryPlan(
+            info.n,
+            n_post,
+            n_layers,
+            0,
+            stat_bytes,
+            low,
+            high,
+            limit,
+            prior_target=prior,
+            data_name=_base_name(info.f5_data),
+            prior_stat=(prior_info.st_size, prior_info.st_mtime_ns),
+            data_target=data,
+            data_stat=(data_info.st_size, data_info.st_mtime_ns),
+            voronoi=size,
+        )
+
+    return _run(post, work)
+
+
+def voronoi_vtu(columns_file: Path, out: Path) -> None:
+    """The library's 3D grid of the stored columns (`voronoi_columns_to_grid`) saved as `.vtu` at `out`.
+
+    Built once per job (a later call finds the file), under the library lock with its output captured; written to
+    a temporary name and renamed.
+    """
+    if library_info().status != "ok":
+        raise LibraryUnavailable("library unavailable")
+    columns = read_voronoi_columns(columns_file)
+
+    def call() -> None:
+        if out.is_file():
+            return
+        module = importlib.import_module("integrate")
+        grid = voronoi_grid_call().run(module, {"columns": columns})
+        temp = out.with_name(f"{out.stem}.tmp{out.suffix}")
+        grid.save(str(temp))
+        os.replace(temp, out)
+
+    _library(call)
 
 
 def plan_region(base: QueryPlan) -> QueryPlan:

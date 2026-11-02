@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -27,10 +28,35 @@ from integrate_ui.api.security import (
 )
 from integrate_ui.api.security import allowed_hosts as default_allowed_hosts
 from integrate_ui.api.web_ui import find_web_dist, mount_web_ui
+from integrate_ui.jobs.models import Voronoi3dMeta
 from integrate_ui.jobs.registry import JobRegistry
 from integrate_ui.project.service import ProjectService
 
 router = APIRouter(prefix="/api")
+
+# Models that describe a binary response's `X-Array-Meta` header rather than a JSON body: FastAPI does not list them,
+# so they are added to `components.schemas` for the generated TypeScript types (AGENT.md rule 4).
+HEADER_MODELS = (Voronoi3dMeta,)
+
+
+def _with_header_models(app: FastAPI) -> None:
+    generate = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        if app.openapi_schema is not None:
+            return app.openapi_schema
+        schema = generate()
+        schemas = schema.setdefault("components", {}).setdefault("schemas", {})
+        for model in HEADER_MODELS:
+            described = model.model_json_schema(
+                ref_template="#/components/schemas/{model}", mode="serialization"
+            )
+            for name, definition in described.pop("$defs", {}).items():
+                schemas.setdefault(name, definition)
+            schemas[model.__name__] = described
+        return schema
+
+    app.openapi = openapi  # type: ignore[method-assign]
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -133,6 +159,7 @@ def create_app(
     app.add_middleware(AllowedHostMiddleware, allowed_hosts=_checked_hosts(allowed_hosts))
     app.add_middleware(SecurityHeadersMiddleware)
     app.include_router(router)
+    _with_header_models(app)
     mount_docs(app)
     mount_web_ui(app, web_dist if web_dist is not None else find_web_dist())
     return app

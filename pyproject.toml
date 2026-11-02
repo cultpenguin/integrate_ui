@@ -20,6 +20,10 @@ dependencies = [
     "h5py>=3.8",
     "numpy>=2.0",
     "matplotlib>=3.8",
+    # the 3D Voronoi view (adapter only): the library's columns (shapely) and its .vtu grid (pyvista, vtk)
+    "pyvista>=0.49",
+    "vtk>=9.7",
+    "shapely>=2.2",
 ]
 
 [project.scripts]

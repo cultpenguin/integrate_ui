@@ -87,6 +87,10 @@ export interface paths {
          *       the region (`from_region_job` of a finished region job, or `indices`, file sounding indices of a lasso; the
          *       cell areas come from the library's Voronoi scaffold) with `region_volumes`. `parent` is a finished query or
          *       region job on the same POST file.
+         *     - `kind: voronoi3d`: `post_to_voronoi_columns` of the statistic `stat` of `/M{model}` of the POST file `path`
+         *       on every `stride`-th sounding (`iz_step`, `z_max`, `r_max` as the library's), with the DATA and PRIOR files
+         *       the POST file names, found inside the project. Results: `GET /api/jobs/{id}/voronoi3d` and
+         *       `GET /api/jobs/{id}/voronoi3d.vtu`. Refused (`409`) above the cap of layer cells (see the estimate).
          *
          *     At most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted). Nothing is
          *     written into the project. Poll `GET /api/jobs/{id}`.
@@ -114,6 +118,10 @@ export interface paths {
          *     From array shapes only (nothing is computed). The seconds come from a calibration on the library's examples
          *     (see `adapter/query_job.py`): a range, not a promise. The same checks as starting the job. A `region` job
          *     needs no PRIOR (its bytes are 0): its cost is the Voronoi scaffold of the library's `find_coherent_area`.
+         *     A `voronoi3d` job reads the whole statistic array (`post_bytes`) and no PRIOR array; its `voronoi3d` field
+         *     has the columns, layers, layer cells, transfer bytes and `suggested_stride` (the smallest stride within the
+         *     web default of layer cells). Unlike the start, the estimate of a job above the cap of layer cells is answered
+         *     (`over_cap` true), so that the client can show the suggested stride.
          */
         post: operations["estimate_job_api_jobs_estimate_post"];
         delete?: never;
@@ -211,6 +219,57 @@ export interface paths {
          *     with the file index.
          */
         get: operations["job_region_api_jobs__job_id__region_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}/voronoi3d": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Job Voronoi3D
+         * @description The Voronoi columns of a finished voronoi3d job, for the 3D view (the browser builds the prisms).
+         *
+         *     One column per sounding (the library drops columns that are all NaN): its convex Voronoi cell (counter-
+         *     clockwise seen from above), hanging below the sounding's elevation, with one value per layer of the PRIOR
+         *     depth grid. Coordinates are float32 relative to `origin` (`X-Array-Meta`): absolute x = `origin[0] + x`, the
+         *     height of the top of layer k of column c = `origin[2] + elevation[c] - z[k]`. Colours: the library's (`clim`
+         *     in value units, `log`, `lut` from its colormap); `library_call` is the exact call.
+         */
+        get: operations["job_voronoi3d_api_jobs__job_id__voronoi3d_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}/voronoi3d.vtu": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Job Voronoi3D Vtu
+         * @description The library's 3D grid of a finished voronoi3d job (`voronoi_columns_to_grid`) as a `.vtu` file.
+         *
+         *     Wedge cells with cell data `value`, `log10_value` (when `log`), `sounding` and `iz`, and the colour scale as
+         *     field data, exactly as the library builds it. Built on the first request (seconds for millions of wedges) and
+         *     kept with the job. Refused above the wedge cap (`Voronoi3dResult.max_vtu_wedges`). The file name is
+         *     `<POST stem>_<stat>_voronoi3d.vtu`.
+         */
+        get: operations["job_voronoi3d_vtu_api_jobs__job_id__voronoi3d_vtu_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -915,6 +974,8 @@ export interface components {
             seconds_max: number;
             /** Seconds Min */
             seconds_min: number;
+            /** @description `voronoi3d` jobs: columns, layers, cells and a suggested stride. */
+            voronoi3d?: components["schemas"]["Voronoi3dEstimate"] | null;
         };
         /** JobProgress */
         JobProgress: {
@@ -951,7 +1012,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "query" | "region" | "volume";
+            kind: "query" | "region" | "volume" | "voronoi3d";
             /** Library Calls */
             library_calls: string[];
             metric?: components["schemas"]["QueryMetric"] | null;
@@ -993,6 +1054,9 @@ export interface components {
              */
             state: "queued" | "running" | "done" | "failed" | "cancelled";
             volume_result?: components["schemas"]["VolumeResult"] | null;
+            /** @description Voronoi3d jobs: the parameters (no file). */
+            voronoi3d_params?: components["schemas"]["Voronoi3dParams"] | null;
+            voronoi3d_result?: components["schemas"]["Voronoi3dResult"] | null;
         };
         JsonValue: string | number | boolean | components["schemas"]["JsonValue"][] | {
             [key: string]: components["schemas"]["JsonValue"];
@@ -1694,6 +1758,301 @@ export interface components {
              */
             volumes_m3: number[];
         };
+        /**
+         * Voronoi3dBlock
+         * @description One array of the `voronoi3d` body: little-endian, C order, `offset_bytes` from the start (4-byte aligned).
+         */
+        Voronoi3dBlock: {
+            /**
+             * Dtype
+             * @enum {string}
+             */
+            dtype: "float32" | "uint32";
+            /**
+             * Name
+             * @enum {string}
+             */
+            name: "xy" | "elevation" | "poly_offset" | "poly_xy" | "values" | "sounding";
+            /** Nbytes */
+            nbytes: number;
+            /** Offset Bytes */
+            offset_bytes: number;
+            /** Shape */
+            shape: number[];
+        };
+        /**
+         * Voronoi3dEstimate
+         * @description The size of a `voronoi3d` job, from shapes only (the PRIOR depth grid is read, no statistic values).
+         */
+        Voronoi3dEstimate: {
+            /**
+             * Default Layer Cells
+             * @description The web default budget of layer cells.
+             */
+            default_layer_cells: number;
+            /**
+             * Layer Cells
+             * @description n_columns x n_layers.
+             */
+            layer_cells: number;
+            /**
+             * Max Layer Cells
+             * @description The server's hard cap: above it starting the job is refused (409 `too many cells for the 3D view`).
+             */
+            max_layer_cells: number;
+            /**
+             * N Columns
+             * @description About ceil(N / stride): columns that are all NaN are dropped.
+             */
+            n_columns: number;
+            /**
+             * N Layers
+             * @description Layers after `z_max` and `iz_step`.
+             */
+            n_layers: number;
+            /**
+             * Over Cap
+             * @description layer_cells > max_layer_cells.
+             */
+            over_cap: boolean;
+            /**
+             * Suggested Stride
+             * @description The smallest stride with layer_cells <= default_layer_cells (same layers).
+             */
+            suggested_stride: number;
+            /**
+             * Transfer Bytes
+             * @description About the size of the binary result (float32, ~7 vertices per cell).
+             */
+            transfer_bytes: number;
+        };
+        /**
+         * Voronoi3dJobRequest
+         * @description Compute the 3D Voronoi columns of a statistic of a POST file of the open project (`path` is
+         *     project-relative); the result is served by `GET /api/jobs/{id}/voronoi3d` and `.../voronoi3d.vtu`.
+         */
+        Voronoi3dJobRequest: {
+            /**
+             * Iz Step
+             * @description Every `iz_step`-th layer of the PRIOR depth grid (`iz_step`).
+             * @default 1
+             */
+            iz_step: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "voronoi3d";
+            /**
+             * Model
+             * @description The model `/M{model}` (the library's `im`, 1-based).
+             */
+            model: number;
+            /** Path */
+            path: string;
+            /**
+             * R Max
+             * @description Maximum half-width [m] of a Voronoi cell (`r_max`).
+             * @default 150
+             */
+            r_max: number;
+            /**
+             * Stat
+             * @description A statistic of the model as stored in the POST file (`key`): `Median`, `Mean`, `Std`, `Mode`, `Entropy`, ... (not the 3-D class probability `P`).
+             */
+            stat: string;
+            /**
+             * Stride
+             * @description Every `stride`-th sounding of the file: `ii = np.arange(N)[::stride]`.
+             * @default 1
+             */
+            stride: number;
+            /**
+             * Z Max
+             * @description Maximum depth [m] (`z_max`); default: the full depth of the PRIOR.
+             */
+            z_max?: number | null;
+        };
+        /**
+         * Voronoi3dMeta
+         * @description `X-Array-Meta` of `GET /api/jobs/{id}/voronoi3d` (compact JSON).
+         *
+         *     The body is the concatenation of `blocks`, in this order: `xy` float32 `[Nc, 2]` and `poly_xy` float32
+         *     `[Nv, 2]` relative to `origin[0:2]`, `elevation` float32 `[Nc]` relative to `origin[2]`, `poly_offset` uint32
+         *     `[Nc + 1]` (the vertices of column c are `poly_xy[poly_offset[c]:poly_offset[c + 1]]`, counter-clockwise seen
+         *     from above, convex), `values` float32 `[Nc, n_layers]` (NaN: not inverted or below the DOI), `sounding` uint32
+         *     `[Nc]` (index of the column's sounding in the file). Layer k of column c spans the absolute heights
+         *     `origin[2] + elevation[c] - z[k + 1]` to `origin[2] + elevation[c] - z[k]`.
+         */
+        Voronoi3dMeta: {
+            /** Blocks */
+            blocks: components["schemas"]["Voronoi3dBlock"][];
+            /**
+             * Bounds
+             * @description [xmin, xmax, ymin, ymax, zmin, zmax] absolute (cell vertices; heights).
+             */
+            bounds: number[];
+            /**
+             * Bytealignment
+             * @default 4
+             */
+            byteAlignment: number;
+            /**
+             * Clim
+             * @description [low, high] colour limits in value units (the library's).
+             */
+            clim: number[];
+            /**
+             * Endianness
+             * @default little
+             * @constant
+             */
+            endianness: "little";
+            /** Is Discrete */
+            is_discrete: boolean;
+            /**
+             * Iz
+             * @description The PRIOR depth index of each layer.
+             */
+            iz: number[];
+            /** Iz Step */
+            iz_step: number;
+            /**
+             * Library Call
+             * @description The exact library call that computed the columns.
+             */
+            library_call: string;
+            /**
+             * Log
+             * @description The library shows the values on a log10 scale.
+             */
+            log: boolean;
+            /**
+             * Lut
+             * @description 256 '#rrggbb' colours of the library colormap (`cmap_rgb`): value v maps to lut[min(255, floor(t * 256))] with t = (v - clim[0]) / (clim[1] - clim[0]), or the same in log10 units when `log`.
+             */
+            lut: string[];
+            /** Model */
+            model: number;
+            /** N Columns */
+            n_columns: number;
+            /** N Layers */
+            n_layers: number;
+            /**
+             * N Soundings
+             * @description Soundings of the file (column `sounding` indexes them).
+             */
+            n_soundings: number;
+            /** N Vertices */
+            n_vertices: number;
+            /**
+             * Order
+             * @default C
+             * @constant
+             */
+            order: "C";
+            /**
+             * Origin
+             * @description [x, y, z] absolute (UTM, m): mean x and y of the columns, max elevation.
+             */
+            origin: number[];
+            /** R Max */
+            r_max: number;
+            /** Stat */
+            stat: string;
+            /** Stride */
+            stride: number;
+            /**
+             * Value Range
+             * @description [min, max] of the finite values.
+             */
+            value_range: number[];
+            /**
+             * Z
+             * @description n_layers + 1 depths [m] below the surface: layer tops, then the bottom of the last.
+             */
+            z: number[];
+            /** Z Max */
+            z_max: number | null;
+        };
+        /**
+         * Voronoi3dParams
+         * @description The knobs of `post_to_voronoi_columns` (no file): which statistic, which soundings, which layers, cell size.
+         */
+        Voronoi3dParams: {
+            /**
+             * Iz Step
+             * @description Every `iz_step`-th layer of the PRIOR depth grid (`iz_step`).
+             * @default 1
+             */
+            iz_step: number;
+            /**
+             * Model
+             * @description The model `/M{model}` (the library's `im`, 1-based).
+             */
+            model: number;
+            /**
+             * R Max
+             * @description Maximum half-width [m] of a Voronoi cell (`r_max`).
+             * @default 150
+             */
+            r_max: number;
+            /**
+             * Stat
+             * @description A statistic of the model as stored in the POST file (`key`): `Median`, `Mean`, `Std`, `Mode`, `Entropy`, ... (not the 3-D class probability `P`).
+             */
+            stat: string;
+            /**
+             * Stride
+             * @description Every `stride`-th sounding of the file: `ii = np.arange(N)[::stride]`.
+             * @default 1
+             */
+            stride: number;
+            /**
+             * Z Max
+             * @description Maximum depth [m] (`z_max`); default: the full depth of the PRIOR.
+             */
+            z_max?: number | null;
+        };
+        /**
+         * Voronoi3dResult
+         * @description The size of the computed columns (the arrays: `GET /api/jobs/{id}/voronoi3d`).
+         */
+        Voronoi3dResult: {
+            /** Body Bytes */
+            body_bytes: number;
+            /**
+             * Layer Cells
+             * @description n_columns x n_layers (NaN cells included).
+             */
+            layer_cells: number;
+            /**
+             * Max Vtu Wedges
+             * @description Above it the .vtu export is refused (409).
+             */
+            max_vtu_wedges: number;
+            /** N Columns */
+            n_columns: number;
+            /**
+             * N Finite Cells
+             * @description Layer cells with a value (not NaN).
+             */
+            n_finite_cells: number;
+            /** N Layers */
+            n_layers: number;
+            /** N Vertices */
+            n_vertices: number;
+            /**
+             * N Wedges
+             * @description VTK wedges of the .vtu export: sum over the columns of vertices x finite layers.
+             */
+            n_wedges: number;
+            /**
+             * Value Range
+             * @description [min, max] of the finite values.
+             */
+            value_range: number[];
+        };
     };
     responses: never;
     parameters: never;
@@ -1880,7 +2239,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"];
+                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"] | components["schemas"]["Voronoi3dJobRequest"];
             };
         };
         responses: {
@@ -1920,7 +2279,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. */
+            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1985,7 +2344,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"];
+                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"] | components["schemas"]["Voronoi3dJobRequest"];
             };
         };
         responses: {
@@ -2025,7 +2384,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. */
+            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2397,6 +2756,180 @@ export interface operations {
                 };
             };
             /** @description The job has no result of this kind, or the posterior changed since it started. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed job id. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The INTEGRATE library cannot be imported. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    job_voronoi3d_api_jobs__job_id__voronoi3d_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The job id. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Blocks, each little-endian, C order, 4-byte aligned, in this order: `xy` float32 [Nc, 2] and `elevation` float32 [Nc] relative to `origin`, `poly_offset` uint32 [Nc + 1], `poly_xy` float32 [Nv, 2] relative to `origin`, `values` float32 [Nc, n_layers] (NaN kept), `sounding` uint32 [Nc]. */
+            200: {
+                headers: {
+                    /** @description Compact JSON: `Voronoi3dMeta` (see components.schemas): the blocks of the body (name, dtype, shape, offset_bytes, nbytes), origin, z, iz, stat, model, log, is_discrete, clim, lut, value_range, bounds and the exact library call. Never a path. */
+                    "X-Array-Meta"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The job has no result of this kind, or the posterior changed since it started. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed job id. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The INTEGRATE library cannot be imported. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    job_voronoi3d_vtu_api_jobs__job_id__voronoi3d_vtu_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The job id. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A VTK XML unstructured grid of wedges (ParaView), as a download. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The job is not a finished voronoi3d job, the posterior changed since it started, or the grid has more wedges than the export allows (`too many cells for a .vtu export`). */
             409: {
                 headers: {
                     [name: string]: unknown;

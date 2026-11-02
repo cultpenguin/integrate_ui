@@ -1,4 +1,5 @@
-"""The array file of a saved decision (`decisions/<stem>.npz`, ADR-0010): write, and read back, with numpy.
+"""The array files of results: a saved decision (`decisions/<stem>.npz`, ADR-0010) and the Voronoi columns of a
+`voronoi3d` job (in the job's private directory); write, and read back, with numpy.
 
 The only numpy of the saved-results feature (`project/results.py` has none). Layout, readable with `numpy.load`:
 
@@ -8,16 +9,30 @@ The only numpy of the saved-results feature (`project/results.py` has none). Lay
   `numpy.unpackbits(bits)[:n].astype(bool)`;
 - `n_rings`, `rings_0` ... `rings_{n_rings - 1}`: float64 `[k, 2]` closed rings of absolute x, y (exterior first).
 
+The Voronoi columns (`voronoi3d_columns.npz`, written by the worker) hold the dict `post_to_voronoi_columns`
+returned, unchanged: its arrays as stored (float64, int64), `key` as a 0-d string, `im` int64, `log` and
+`is_discrete` bool; `read_voronoi_columns` gives the same dict back (for `voronoi_columns_to_grid`).
+`pack_voronoi` turns it into the wire body of `GET /api/jobs/{id}/voronoi3d` (`Voronoi3dMeta`: float32 relative to
+an origin, uint32 indices, blocks 4-byte aligned) and the job's size summary (`Voronoi3dResult`).
+
 Importable without `integrate`; numpy is imported lazily.
 """
 
+import importlib
 import zipfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import IO, Any
 
 from integrate_ui.adapter.post_arrays import ArrayResult, NotPosterior
-from integrate_ui.jobs.models import MaskMeta, RegionPolygon
+from integrate_ui.jobs.models import (
+    VORONOI3D_BLOCKS,
+    MaskMeta,
+    RegionPolygon,
+    Voronoi3dBlock,
+    Voronoi3dMeta,
+    Voronoi3dParams,
+)
 
 MAX_UNCOMPRESSED = 256 * 1024**2  # refuse an array file that would inflate beyond this
 
@@ -128,3 +143,165 @@ def saved_polygon(path: Path, simplify_tolerance_m: float) -> RegionPolygon:
         n_vertices=sum(len(r) for r in rings),
         simplify_tolerance_m=simplify_tolerance_m,
     )
+
+
+# -- Voronoi columns of a voronoi3d job ------------------------------------------------------------------
+
+VORONOI_ARRAYS = (
+    "sounding",
+    "xy",
+    "elevation",
+    "poly_xy",
+    "poly_offset",
+    "z",
+    "iz",
+    "values",
+    "clim",
+    "cmap_rgb",
+)
+VORONOI_SCALARS = ("key", "im", "log", "is_discrete")
+LUT_SIZE = 256
+
+
+def write_voronoi_columns(target: Path, columns: dict[str, Any]) -> None:
+    """Save the library's columns dict at `target` (a `.npz` name), unchanged (no pickle)."""
+    import numpy as np
+
+    arrays: dict[str, Any] = {name: np.asarray(columns[name]) for name in VORONOI_ARRAYS}
+    arrays["key"] = np.str_(columns["key"])
+    arrays["im"] = np.int64(columns["im"])
+    arrays["log"] = np.bool_(columns["log"])
+    arrays["is_discrete"] = np.bool_(columns["is_discrete"])
+    np.savez(target, **arrays)
+
+
+def read_voronoi_columns(path: Path) -> dict[str, Any]:
+    """The columns dict as `post_to_voronoi_columns` returned it (`BadArrays` when a member is missing)."""
+    with _open(path) as archive:
+        try:
+            columns: dict[str, Any] = {name: archive[name] for name in VORONOI_ARRAYS}
+            columns["key"] = str(archive["key"])
+            columns["im"] = int(archive["im"])
+            columns["log"] = bool(archive["log"])
+            columns["is_discrete"] = bool(archive["is_discrete"])
+        except KeyError:
+            raise BadArrays("not the columns of a voronoi3d job") from None
+    columns["clim"] = [float(v) for v in columns["clim"]]
+    return columns
+
+
+def _hex(rgb: Any) -> list[str]:
+    to_hex = importlib.import_module("matplotlib.colors").to_hex
+    return [to_hex(c) for c in rgb]
+
+
+def pack_voronoi(
+    columns: dict[str, Any], params: Voronoi3dParams, n_soundings: int, call_text: str
+) -> tuple[list[Any], dict[str, Any], dict[str, Any]]:
+    """The wire blocks (numpy arrays, in `VORONOI3D_BLOCKS` order), the `Voronoi3dMeta` fields and the
+    `Voronoi3dResult` fields (without `max_vtu_wedges`) of the library's columns. ValueError when the columns are
+    not what the library documents (shapes, finite coordinates, indices inside the file)."""
+    import numpy as np
+
+    xy = np.asarray(columns["xy"], dtype=np.float64)
+    elevation = np.asarray(columns["elevation"], dtype=np.float64)
+    offset = np.asarray(columns["poly_offset"], dtype=np.int64)
+    poly = np.asarray(columns["poly_xy"], dtype=np.float64)
+    values = np.asarray(columns["values"], dtype=np.float64)
+    sounding = np.asarray(columns["sounding"], dtype=np.int64)
+    z = np.asarray(columns["z"], dtype=np.float64)
+    iz = np.asarray(columns["iz"], dtype=np.int64)
+    clim = [float(v) for v in np.asarray(columns["clim"], dtype=np.float64).ravel()]
+    rgb = np.asarray(columns["cmap_rgb"], dtype=np.float64)
+    nc, nv, nz = xy.shape[0], poly.shape[0], iz.shape[0]
+    if (
+        nc < 1
+        or nz < 1
+        or xy.shape != (nc, 2)
+        or elevation.shape != (nc,)
+        or offset.shape != (nc + 1,)
+        or poly.shape != (nv, 2)
+        or values.shape != (nc, nz)
+        or sounding.shape != (nc,)
+        or z.shape != (nz + 1,)
+        or rgb.shape != (LUT_SIZE, 3)
+        or len(clim) != 2
+    ):
+        raise ValueError("the columns do not have the documented shapes")
+    if offset[0] != 0 or offset[-1] != nv or np.any(np.diff(offset) < 3):
+        raise ValueError("the cell offsets are not valid")
+    if not (np.isfinite(xy).all() and np.isfinite(poly).all() and np.isfinite(elevation).all()):
+        raise ValueError("coordinates or elevations are not finite")
+    if not np.isfinite(z).all() or not np.isfinite(clim).all() or not np.isfinite(rgb).all():
+        raise ValueError("depths or colours are not finite")
+    if sounding.min() < 0 or sounding.max() >= n_soundings:
+        raise ValueError("a sounding outside the file")
+    finite = np.isfinite(values)
+    if not finite.any():
+        raise ValueError("no finite value")
+    origin = [float(xy[:, 0].mean()), float(xy[:, 1].mean()), float(elevation.max())]
+    blocks = [
+        (xy - origin[:2]).astype("<f4"),
+        (elevation - origin[2]).astype("<f4"),
+        offset.astype("<u4"),
+        (poly - origin[:2]).astype("<f4"),
+        values.astype("<f4"),
+        sounding.astype("<u4"),
+    ]
+    described, at = [], 0
+    for name, block in zip(VORONOI3D_BLOCKS, blocks, strict=True):
+        dtype = "float32" if block.dtype.kind == "f" else "uint32"
+        described.append(
+            Voronoi3dBlock(
+                name=name,  # type: ignore[arg-type]
+                dtype=dtype,
+                shape=list(block.shape),
+                offset_bytes=at,
+                nbytes=int(block.nbytes),
+            )
+        )
+        at += int(block.nbytes)  # every dtype is 4 bytes wide: each block starts 4-byte aligned
+    nverts = np.diff(offset)
+    present = values[finite]
+    value_range = [float(present.min()), float(present.max())]
+    meta = Voronoi3dMeta(
+        n_columns=nc,
+        n_vertices=nv,
+        n_layers=nz,
+        n_soundings=n_soundings,
+        stride=params.stride,
+        iz_step=params.iz_step,
+        r_max=params.r_max,
+        z_max=params.z_max,
+        origin=origin,
+        z=[float(v) for v in z],
+        iz=[int(v) for v in iz],
+        stat=str(columns["key"]),
+        model=int(columns["im"]),
+        log=bool(columns["log"]),
+        is_discrete=bool(columns["is_discrete"]),
+        clim=clim,
+        lut=_hex(rgb),
+        value_range=value_range,
+        bounds=[
+            float(poly[:, 0].min()),
+            float(poly[:, 0].max()),
+            float(poly[:, 1].min()),
+            float(poly[:, 1].max()),
+            float((elevation - z[-1]).min()),
+            float(elevation.max()),
+        ],
+        blocks=described,
+        library_call=call_text,
+    )
+    result = {
+        "n_columns": nc,
+        "n_vertices": nv,
+        "n_layers": nz,
+        "layer_cells": nc * nz,
+        "n_finite_cells": int(finite.sum()),
+        "n_wedges": int((nverts * finite.sum(axis=1)).sum()),
+        "value_range": value_range,
+        "body_bytes": at,
+    }
+    return blocks, meta.model_dump(mode="json"), result

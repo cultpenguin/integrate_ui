@@ -1,7 +1,7 @@
 """THE library calls of the jobs, in one place: the worker executes them and the status/record show them.
 
 `LibraryCall` names a function of the library (`ig.<function>`), its data arguments by display name (`X`, `Y`, `P`,
-`pct`, ...) and its keyword arguments (literals). `text()` is the constant call text (no path); the worker calls
+`pct`, ...) and its keyword arguments (literals, or `Data` for a keyword argument that is data, shown by name). `text()` is the constant call text (no path); the worker calls
 `call.run(module, data)` with the very same object, so what is shown is what ran (tests compare the recorded
 arguments of a run with `text()`). No heavy imports here.
 """
@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from integrate_ui.jobs.models import QueryMetric, QuerySpec, RegionParams
+from integrate_ui.jobs.models import QueryMetric, QuerySpec, RegionParams, Voronoi3dParams
 
 # a lasso volume needs the cell areas of the library's Voronoi scaffold: `find_coherent_area` on a flat P that no
 # `p_min` reaches grows only the seed, and returns the scaffold (`cell_area`, `good`) of all soundings
@@ -19,8 +19,16 @@ AREA_ARGUMENT = "{'mask': mask, 'cell_area': cell_area}"
 
 
 @dataclass(frozen=True)
+class Data:
+    """A keyword argument whose value is data: shown as `shown`, passed as `data[key]` by `run`."""
+
+    shown: str
+    key: str
+
+
+@dataclass(frozen=True)
 class LibraryCall:
-    function: str  # in `integrate.integrate_query`, also exported as `ig.<function>`
+    function: str  # exported by the library as `ig.<function>` (the module given to `run` holds it)
     positional: tuple[
         tuple[str, str], ...
     ]  # (shown text, key of the value in the data given to `run`)
@@ -28,12 +36,19 @@ class LibraryCall:
 
     def text(self) -> str:
         parts = [shown for shown, _ in self.positional]
-        parts += [f"{name}={json.dumps(value)}" for name, value in self.kwargs]
+        parts += [
+            f"{name}={value.shown if isinstance(value, Data) else json.dumps(value)}"
+            for name, value in self.kwargs
+        ]
         return f"ig.{self.function}({', '.join(parts)})"
 
     def run(self, module: Any, data: dict[str, Any]) -> Any:
         args = [data[key] for _, key in self.positional]
-        return getattr(module, self.function)(*args, **dict(self.kwargs))
+        kwargs = {
+            name: data[value.key] if isinstance(value, Data) else value
+            for name, value in self.kwargs
+        }
+        return getattr(module, self.function)(*args, **kwargs)
 
 
 def query_call(spec: QuerySpec) -> LibraryCall:
@@ -64,3 +79,25 @@ def metric_call(metric: QueryMetric, percentiles: list[float]) -> LibraryCall:
 
 def volumes_call() -> LibraryCall:
     return LibraryCall("region_volumes", (("pct", "pct"), (AREA_ARGUMENT, "area")), ())
+
+
+def voronoi_call(params: Voronoi3dParams, n_soundings: int) -> LibraryCall:
+    """`post_to_voronoi_columns` on every `stride`-th of the `n_soundings` soundings, with the DATA and PRIOR files
+    the server resolved (never the raw attribute path); `data` holds `post`, `ii`, `data` and `prior`."""
+    ii = f"np.arange({n_soundings})" + (f"[::{params.stride}]" if params.stride > 1 else "")
+    kwargs: list[tuple[str, Any]] = [
+        ("ii", Data(ii, "ii")),
+        ("im", params.model),
+        ("key", params.stat),
+        ("r_max", params.r_max),
+        ("iz_step", params.iz_step),
+    ]
+    if params.z_max is not None:
+        kwargs.append(("z_max", params.z_max))
+    kwargs += [("f_data_h5", Data("<DATA>", "data")), ("f_prior_h5", Data("<PRIOR>", "prior"))]
+    return LibraryCall("post_to_voronoi_columns", (("<POST>", "post"),), tuple(kwargs))
+
+
+def voronoi_grid_call() -> LibraryCall:
+    """The .vtu export: the library's grid of the stored columns (`data` holds `columns`)."""
+    return LibraryCall("voronoi_columns_to_grid", (("columns", "columns"),), ())

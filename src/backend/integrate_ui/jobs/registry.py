@@ -37,6 +37,7 @@ from integrate_ui.adapter.library_calls import (
     region_call,
     scaffold_call,
     volumes_call,
+    voronoi_call,
 )
 from integrate_ui.adapter.post_arrays import NotPosterior
 from integrate_ui.adapter.query_job import QueryPlan
@@ -50,6 +51,7 @@ from integrate_ui.adapter.query_worker import (
     PROGRESS,
     RESULT,
     SPEC,
+    VORONOI_BODY,
     WORK,
 )
 from integrate_ui.jobs.errors import InvalidJobRequest, NoJobResult, NoSuchJob, TooManyJobs
@@ -67,6 +69,9 @@ from integrate_ui.jobs.models import (
     RegionResult,
     VolumeJobRequest,
     VolumeResult,
+    Voronoi3dJobRequest,
+    Voronoi3dMeta,
+    Voronoi3dResult,
 )
 
 logger = logging.getLogger("integrate_ui.jobs")
@@ -76,7 +81,7 @@ MAX_RUNNING = 2
 POLL_SECONDS = 0.1
 FINISHED: tuple[JobState, ...] = ("done", "failed", "cancelled")
 _SIGKILL = getattr(signal, "SIGKILL", 9)
-Request = QueryJobRequest | RegionJobRequest | VolumeJobRequest
+Request = QueryJobRequest | RegionJobRequest | VolumeJobRequest | Voronoi3dJobRequest
 
 
 @dataclass
@@ -100,6 +105,8 @@ class Job:
     region_result: RegionResult | None = None
     polygon: RegionPolygon | None = None
     volume_result: VolumeResult | None = None
+    voronoi3d_result: Voronoi3dResult | None = None
+    voronoi3d_meta: Voronoi3dMeta | None = None
     cancel_requested: bool = False
     scaffold_from_job: bool = (
         False  # a volume job over a lasso gets the cell areas from a region job
@@ -117,6 +124,8 @@ class Job:
             return [query_call(request.query).text()]
         if isinstance(request, RegionJobRequest):
             return [region_call(request).text()]
+        if isinstance(request, Voronoi3dJobRequest):
+            return [voronoi_call(request, self.plan.n_soundings).text()]
         lasso = request.region.indices is not None
         calls = [metric_call(request.metric, request.percentiles)]
         if lasso and not self.scaffold_from_job:
@@ -125,7 +134,7 @@ class Job:
 
     def status(self) -> JobStatus:
         request = self.request
-        indeterminate = isinstance(request, RegionJobRequest)
+        indeterminate = isinstance(request, RegionJobRequest | Voronoi3dJobRequest)
         total = 1 if indeterminate else self.plan.n_soundings
         done = total if self.state == "done" else min(self.done, total)
         fields: dict[str, object] = {}
@@ -133,6 +142,8 @@ class Job:
             fields = {"question": request.query, "question_text": request.query.describe()}
         elif isinstance(request, RegionJobRequest):
             fields = {"region_params": request, "question_text": "coherent area"}
+        elif isinstance(request, Voronoi3dJobRequest):
+            fields = {"voronoi3d_params": request, "question_text": request.describe()}
         else:
             fields = {
                 "metric": request.metric,
@@ -163,6 +174,7 @@ class Job:
             result=self.result,
             region_result=self.region_result,
             volume_result=self.volume_result,
+            voronoi3d_result=self.voronoi3d_result,
             **fields,
         )
 
@@ -223,6 +235,19 @@ class JobRegistry:
         """Queue a probability query job (it starts at once when fewer than `max_running` jobs run)."""
         with self._lock:
             return self._submit(request, post, relative, plan, None, {})
+
+    def submit_voronoi3d(
+        self, post: Path, relative: str, plan: QueryPlan, request: Voronoi3dJobRequest
+    ) -> JobStatus:
+        """Queue a voronoi3d job; the worker gets the DATA and PRIOR files of the plan by absolute path."""
+        if plan.data_target is None or plan.prior_target is None:
+            raise NotPosterior("the DATA or the PRIOR is not found")
+        extra = {
+            "files": {"data": str(plan.data_target), "prior": str(plan.prior_target)},
+            "n_soundings": plan.n_soundings,
+        }
+        with self._lock:
+            return self._submit(request, post, relative, plan, None, {}, extra=extra)
 
     def plan_region(self, request: RegionJobRequest) -> tuple[Job, QueryPlan]:
         """Validate a region request against its parent (a finished query job) and plan it."""
@@ -368,6 +393,7 @@ class JobRegistry:
         parent: Job | None,
         copies: dict[str, Path],
         scaffold_from_job: bool = False,
+        extra: dict[str, object] | None = None,
     ) -> JobStatus:
         info = post.stat()
         self._make_room()
@@ -377,14 +403,13 @@ class JobRegistry:
             (private / WORK).mkdir()
             links = (
                 [[plan.prior_link, str(plan.prior_target)]]
-                if plan.prior_link and plan.prior_target and request.kind != "region"
+                if plan.prior_link
+                and plan.prior_target
+                and request.kind not in ("region", "voronoi3d")
                 else []
             )
-            (private / SPEC).write_text(
-                json.dumps(
-                    {"request": request.model_dump(mode="json"), "post": str(post), "links": links}
-                )
-            )
+            spec = {"request": request.model_dump(mode="json"), "post": str(post), "links": links}
+            (private / SPEC).write_text(json.dumps({**spec, **(extra or {})}))
             for name, source in copies.items():
                 shutil.copyfile(source, private / name)
         except OSError:
@@ -496,6 +521,7 @@ class JobRegistry:
                 self._read_result(job)
             except (OSError, ValueError, KeyError, TypeError):
                 job.result = job.region_result = job.volume_result = job.polygon = None
+                job.voronoi3d_result = job.voronoi3d_meta = None
                 self._finish(job, "failed", "library_error")
                 return "library_error"
             self._finish(job, "done")
@@ -534,6 +560,14 @@ class JobRegistry:
                 simplify_tolerance_m=meta["simplify_tolerance_m"],
             )
             if job.region_result.n_soundings != n or not (job.private / MASK).is_file():
+                raise ValueError("result does not match the posterior")
+        elif job.kind == "voronoi3d":
+            job.voronoi3d_meta = Voronoi3dMeta(**meta["meta"])
+            job.voronoi3d_result = Voronoi3dResult(
+                **meta["result"], max_vtu_wedges=query_job.VORONOI_MAX_VTU_WEDGES
+            )
+            size = (job.private / VORONOI_BODY).stat().st_size
+            if job.voronoi3d_meta.n_soundings != n or size != job.voronoi3d_result.body_bytes:
                 raise ValueError("result does not match the posterior")
         else:
             job.volume_result = VolumeResult(**{k: meta[k] for k in VolumeResult.model_fields})
