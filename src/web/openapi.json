@@ -57,6 +57,11 @@
             "title": "Lines Truncated",
             "type": "boolean"
           },
+          "n_bins": {
+            "default": 0,
+            "title": "N Bins",
+            "type": "integer"
+          },
           "n_soundings": {
             "title": "N Soundings",
             "type": "integer"
@@ -5467,7 +5472,7 @@
     },
     "/api/project/data/sounding": {
       "get": {
-        "description": "The observed data of one sounding; with a POST file also the data predicted by its first `nr` accepted\nrealizations (`PRIOR/D{id_prior}[i_use[index, :nr]]`, as `plot_data_prior_post`) and its T, EV, CHI2.",
+        "description": "The observed data of one sounding; with a POST file also the data predicted by its first `nr` accepted\nrealizations (`PRIOR/D{id_prior}[i_use[index, :nr]]`, as `plot_data_prior_post`) and its T, EV, CHI2.\n\nA merged POST (root attribute `f5_post_bin`, one posterior per flight-height interval with its prior in\n`f5_prior_data_bin`) is read through the sounding's interval: that posterior's `i_use` into that prior, never the\nfirst prior the merged file names in `f5_prior`. `bin`, `n_bins`, `bin_edges` in the meta say which interval.",
         "operationId": "data_sounding_route_api_project_data_sounding_get",
         "parameters": [
           {
@@ -5538,6 +5543,20 @@
               "maximum": 500,
               "minimum": 1,
               "title": "Nr",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "A merged POST (`f5_post_bin`) only: random realizations of the prior of the sounding's flight-height interval (block `d_prior`); other files take the prior curves from `prior`.",
+            "in": "query",
+            "name": "nr_prior",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "A merged POST (`f5_post_bin`) only: random realizations of the prior of the sounding's flight-height interval (block `d_prior`); other files take the prior curves from `prior`.",
+              "maximum": 500,
+              "minimum": 0,
+              "title": "Nr Prior",
               "type": "integer"
             }
           }

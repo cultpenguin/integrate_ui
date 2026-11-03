@@ -396,6 +396,10 @@ export interface paths {
          * Data Sounding Route
          * @description The observed data of one sounding; with a POST file also the data predicted by its first `nr` accepted
          *     realizations (`PRIOR/D{id_prior}[i_use[index, :nr]]`, as `plot_data_prior_post`) and its T, EV, CHI2.
+         *
+         *     A merged POST (root attribute `f5_post_bin`, one posterior per flight-height interval with its prior in
+         *     `f5_prior_data_bin`) is read through the sounding's interval: that posterior's `i_use` into that prior, never the
+         *     first prior the merged file names in `f5_prior`. `bin`, `n_bins`, `bin_edges` in the meta say which interval.
          */
         get: operations["data_sounding_route_api_project_data_sounding_get"];
         put?: never;
@@ -807,6 +811,11 @@ export interface components {
             lines: components["schemas"]["LineCount"][];
             /** Lines Truncated */
             lines_truncated: boolean;
+            /**
+             * N Bins
+             * @default 0
+             */
+            n_bins: number;
             /** N Soundings */
             n_soundings: number;
             /** Prior Found */
@@ -3603,6 +3612,8 @@ export interface operations {
                 prior?: string | null;
                 /** @description Accepted realizations (POST only; first of i_use). */
                 nr?: number;
+                /** @description A merged POST (`f5_post_bin`) only: random realizations of the prior of the sounding's flight-height interval (block `d_prior`); other files take the prior curves from `prior`. */
+                nr_prior?: number;
             };
             header?: never;
             path?: never;

@@ -364,6 +364,20 @@ export interface SoundingMeta {
   readonly y: number | null;
   readonly line: number | null;
   readonly elevation: number | null;
+  /** A merged posterior (`f5_post_bin`): the 0-based flight-height interval whose posterior and prior gave the realizations. */
+  readonly bin?: number | null;
+  readonly nBins?: number | null;
+  readonly binEdges?: readonly [number, number] | null;
+}
+
+/** The interval fields of a merged posterior, each only when well formed (information, never an error). */
+function binFields(m: Json): Pick<SoundingMeta, "bin" | "nBins" | "binEdges"> {
+  const nBins = isInt(m.n_bins, 1, 1000) ? m.n_bins : null;
+  const bin = nBins !== null && isInt(m.bin, 0, nBins - 1) ? m.bin : null;
+  const e = m.bin_edges;
+  const binEdges =
+    Array.isArray(e) && e.length === 2 && e.every((v) => typeof v === "number" && Number.isFinite(v)) ? ([e[0], e[1]] as [number, number]) : null;
+  return { bin, nBins, binEdges };
 }
 
 const blockSize = (shape: readonly number[]): number => shape.reduce((a, b) => a * b, 1);
@@ -512,6 +526,7 @@ export function parseSoundingMeta(header: string | null): SoundingMeta {
     y: optionalNumber(m, "y"),
     line,
     elevation: optionalNumber(m, "elevation"),
+    ...binFields(m),
   };
 }
 

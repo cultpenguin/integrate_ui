@@ -191,12 +191,34 @@ def data_sounding_route(
     nr: Annotated[
         int, Query(ge=1, le=500, description="Accepted realizations (POST only; first of i_use).")
     ] = 100,
+    nr_prior: Annotated[
+        int,
+        Query(
+            ge=0,
+            le=500,
+            description="A merged POST (`f5_post_bin`) only: random realizations of the prior of the sounding's "
+            "flight-height interval (block `d_prior`); other files take the prior curves from `prior`.",
+        ),
+    ] = 0,
 ) -> Response:
     """The observed data of one sounding; with a POST file also the data predicted by its first `nr` accepted
-    realizations (`PRIOR/D{id_prior}[i_use[index, :nr]]`, as `plot_data_prior_post`) and its T, EV, CHI2."""
+    realizations (`PRIOR/D{id_prior}[i_use[index, :nr]]`, as `plot_data_prior_post`) and its T, EV, CHI2.
+
+    A merged POST (root attribute `f5_post_bin`, one posterior per flight-height interval with its prior in
+    `f5_prior_data_bin`) is read through the sounding's interval: that posterior's `i_use` into that prior, never the
+    first prior the merged file names in `f5_prior`. `bin`, `n_bins`, `bin_edges` in the meta say which interval."""
     with _mapped():
         file, find, chosen = _files(service, path, prior)
-        result = data_sounding(file, find, chosen, data_id=data, index=index, nr=nr)
+        result = data_sounding(
+            file,
+            find,
+            chosen,
+            data_id=data,
+            index=index,
+            nr=nr,
+            nr_prior=nr_prior,
+            sample_key=PurePosixPath(path).as_posix(),
+        )
     return _array(result)
 
 

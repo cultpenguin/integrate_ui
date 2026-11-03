@@ -59,6 +59,9 @@ export default function DataBrowser({
       {data !== null && data.source === "post" && !data.data_found && (
         <p className="app-status">The DATA file named in this posterior was not found in the project: there is no observed data to show.</p>
       )}
+      {data !== null && data.n_bins > 0 && (
+        <p className="hint">{`This posterior is merged from ${data.n_bins} flight-height intervals (f5_post_bin): the predicted data and the prior data of a sounding come from the posterior and prior of its own interval.`}</p>
+      )}
       {data !== null && !data.has_geometry && <p className="app-status">This file has no coordinates (UTMX, UTMY): there is no map.</p>}
       {data !== null && (
         <div className="explore-controls">
@@ -204,9 +207,15 @@ function FocusLine({ b }: { b: DataBrowserApi }) {
   const value = map.value[p];
   const m = b.sounding?.meta;
   const post = m !== undefined && (m.t !== null || m.chi2 !== null) ? `, T ${fmt(m.t)}, CHI2 ${fmt(m.chi2)}` : "";
+  const interval =
+    m?.nBins === undefined || m.nBins === null
+      ? ""
+      : m.bin === null || m.bin === undefined
+        ? `; no flight-height interval of the ${m.nBins} holds this sounding (or its files are missing): no posterior or prior data`
+        : `; flight-height interval ${m.bin + 1} of ${m.nBins}${m.binEdges ? ` (${fmt(m.binEdges[0])}-${fmt(m.binEdges[1])} m)` : ""}: its own posterior and prior`;
   return (
     <p className="explore-focus" aria-live="polite">
-      {`Sounding #${b.focus}, line ${b.line ?? "-"}, x ${fmt(map.x[p])} m, y ${fmt(map.y[p])} m, ${safeText(map.meta.label, 80)}: ${value === undefined ? "-" : describeValue(map.meta, value, fmt)}${post}`}
+      {`Sounding #${b.focus}, line ${b.line ?? "-"}, x ${fmt(map.x[p])} m, y ${fmt(map.y[p])} m, ${safeText(map.meta.label, 80)}: ${value === undefined ? "-" : describeValue(map.meta, value, fmt)}${post}${interval}`}
     </p>
   );
 }

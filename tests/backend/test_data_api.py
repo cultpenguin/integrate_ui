@@ -412,3 +412,85 @@ def test_example_timings(examples: TestClient):
         timings[name] = time.perf_counter() - start
     print("data browser timings (s):", {k: round(v, 3) for k, v in timings.items()})
     assert timings["sounding"] < 1.0 and timings["map"] < 2.0
+
+
+# -- merged posteriors: one posterior and one prior per flight-height interval (`f5_post_bin`) -------------
+
+
+def make_merged(root: Path, *, missing: str | None = None) -> None:
+    """Soundings 0..19 in interval 0, 20..39 in interval 1. Each interval posterior has a finite T only for its
+    soundings and LEFTOVER (non-zero) i_use rows elsewhere, as `integrate_rejection(ip_range=...)` writes them; the
+    prior data of interval k is `(k + 1) * 1000 + row`, so a wrong prior or a wrong i_use shows in the values."""
+    half = N // 2
+    for k in range(2):
+        with h5py.File(root / f"prior_h{k}.h5", "w") as f:
+            f["D1"] = ((k + 1) * 1000.0 + np.arange(NP))[:, None] * np.ones(G)[None, :]
+            f["D2"] = 25.0 + np.arange(NP)[:, None]
+        with h5py.File(root / f"post_h{k}.h5", "w") as f:
+            mine = np.arange(N) // half == k
+            f["T"] = np.where(mine, 1.0, np.nan)
+            f["i_use"] = np.where(
+                mine[:, None], np.array([i_use_of(i) for i in range(N)]), NP - 1
+            ).astype("i8")
+            f.attrs.update({"f5_prior": f"prior_h{k}.h5", "f5_data": "data.h5"})
+    make_post(root / "merged.h5", prior="prior_h0.h5")
+    with h5py.File(root / "merged.h5", "a") as f:
+        f.attrs["f5_post_bin"] = ["post_h0.h5", "post_h1.h5"]
+        f.attrs["f5_prior_data_bin"] = ["prior_h0.h5", "prior_h1.h5"]
+        f.attrs["height_edges"] = np.array([[5.0, 20.0], [20.0, 40.0]])
+    if missing is not None:
+        (root / missing).unlink()
+
+
+@pytest.mark.parametrize("index", [3, 25])
+def test_a_merged_posterior_reads_each_sounding_through_its_interval(
+    opened: TestClient, folder: Path, index: int
+):
+    make_merged(folder)
+    s = get(opened, "summary", path="merged.h5").json()
+    assert s["n_bins"] == 2
+    meta, b = blocks(
+        get(opened, "sounding", path="merged.h5", data=1, index=index, nr=5, nr_prior=4)
+    )
+    k = index // (N // 2)
+    assert (
+        meta["bin"] == k
+        and meta["n_bins"] == 2
+        and meta["bin_edges"] == [[5.0, 20.0], [20.0, 40.0]][k]
+    )
+    rows = np.array(i_use_of(index)[:5])
+    np.testing.assert_array_equal(b["d_pred"][:, 0], (k + 1) * 1000.0 + rows)
+    # the prior curves are realizations of the interval's own prior
+    assert ((b["d_prior"][:, 0] // 1000) == k + 1).all() and b["d_prior"].shape == (4, G)
+    # the explore view of the same file reads the same interval
+    _, e = blocks(
+        opened.get(
+            "/api/project/explore/sounding",
+            params={"path": "merged.h5", "index": index, "nr": 5, "nr_prior": 2},
+        )
+    )
+    np.testing.assert_array_equal(e["d_pred"][:, 0], (k + 1) * 1000.0 + rows)
+    assert ((e["d_prior"][:, 0] // 1000) == k + 1).all()
+
+
+def test_a_merged_posterior_has_no_shared_prior_sample(opened: TestClient, folder: Path):
+    make_merged(folder)
+    assert get(opened, "prior", path="merged.h5", data=1).json() == CONSTANT_409
+
+
+def test_a_missing_interval_file_draws_nothing_rather_than_the_first_prior(
+    opened: TestClient, folder: Path
+):
+    make_merged(folder, missing="prior_h1.h5")
+    meta, b = blocks(get(opened, "sounding", path="merged.h5", data=1, index=25, nr=5, nr_prior=4))
+    assert (
+        meta["bin"] == 1 and meta["nr_returned"] == 0 and "d_pred" not in b and "d_prior" not in b
+    )
+    meta, b = blocks(get(opened, "sounding", path="merged.h5", data=1, index=3, nr=5))
+    assert meta["bin"] == 0 and b["d_pred"].shape == (5, G)
+
+
+def test_an_ordinary_posterior_has_no_intervals(opened: TestClient):
+    meta, _ = blocks(get(opened, "sounding", path="post.h5", data=1, index=3))
+    assert meta["bin"] is None and meta["n_bins"] is None
+    assert get(opened, "summary", path="post.h5").json()["n_bins"] == 0

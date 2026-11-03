@@ -47,7 +47,6 @@ from integrate_ui.adapter.post_arrays import (
     MAX_PRIOR_SAMPLE,
     MAX_SECTION_SOUNDINGS,
     MAX_SOUNDING_ELEMENTS,
-    MAX_SOUNDING_REALIZATIONS,
     MAX_SOUNDING_WIDTH,
     POST_MARKERS,
     ArrayBlock,
@@ -57,7 +56,9 @@ from integrate_ui.adapter.post_arrays import (
     LineCount,
     MapMeta,
     NotPosterior,
+    RowSource,
     SoundingMeta,
+    _bin_fields,
     _Colours,
     _colours,
     _dataset,
@@ -67,14 +68,17 @@ from integrate_ui.adapter.post_arrays import (
     _library,
     _meta_fields,
     _numeric,
+    _prior_sample,
     _rows,
     _run,
     _scalar_at,
     _text,
     _usable_file,
     _vector,
+    accepted,
     prior_sample_indices,
     prior_sample_seed,
+    row_source,
 )
 
 MAX_DATA_TYPES = 99
@@ -119,6 +123,9 @@ class DataSummary(BaseModel):
     prior_found: bool
     has_post: bool
     scalars: list[str]
+    # a merged posterior (`f5_post_bin`): number of flight-height intervals, each with its own posterior and prior
+    # (the prior curves then come with each sounding, `/data/sounding?nr_prior=`); 0 otherwise
+    n_bins: int = 0
 
 
 class LineMeta(BaseModel):
@@ -342,6 +349,14 @@ def _prior_width(h5py: Any, prior: Path | None, id_prior: int) -> tuple[int, int
         return int(ds.shape[0]), int(ds.shape[1]) if len(ds.shape) == 2 else 1
 
 
+def _n_bins(h5py: Any, np: Any, src: _Sources, find: FindPrior) -> int:
+    """Number of flight-height intervals of a merged posterior (`f5_post_bin`), else 0."""
+    if src.post is None:
+        return 0
+    rows = row_source(h5py, np, src.post, _info(h5py, src.post), find, 0)
+    return rows.n_bins or 0
+
+
 def _type_of(src: _Sources, data_id: int) -> _DataType:
     if src.info is None or data_id not in src.info.types:
         raise NotDataFile("no such data type")
@@ -415,6 +430,7 @@ def summarize_data(path: Path, find: FindPrior, prior: Path | None = None) -> Da
             prior_found=src.prior is not None,
             has_post=src.post is not None,
             scalars=scalars,
+            n_bins=_n_bins(h5py, np, src, find),
         )
 
     return _run(path, work)
@@ -615,10 +631,16 @@ def data_sounding(
     data_id: int,
     index: int,
     nr: int = 100,
+    nr_prior: int = 0,
+    sample_key: str = "",
 ) -> ArrayResult:
     """The observed data of one sounding and, with a POST file, the data predicted by its accepted realizations
     (`PRIOR/D{id_prior}[i_use[index, :nr]]`, as `plot_data_prior_post` draws them, duplicates kept). The body and
-    `X-Array-Meta` are the explore sounding's (`SoundingMeta`) without model blocks."""
+    `X-Array-Meta` are the explore sounding's (`SoundingMeta`) without model blocks.
+
+    A merged posterior (`f5_post_bin`, one posterior and prior per flight-height interval) is read through the
+    sounding's interval (`post_arrays.row_source`): its `i_use` into its own prior data, and `nr_prior > 0` adds the
+    block `d_prior` with random realizations of THAT prior (`bin`, `n_bins`, `bin_edges` in the meta)."""
 
     def work(h5py: Any, np: Any) -> ArrayResult:
         src = _sources(h5py, np, path, find, prior)
@@ -636,20 +658,19 @@ def data_sounding(
             )
         scalars: dict[str, float | None] = {"EV": None, "CHI2": None, "T": None, "N_UNIQUE": None}
         first = None
+        rows = RowSource(post=None, prior=src.prior)
         if src.post is not None:
             post_info = _info(h5py, src.post)
             with h5py.File(str(src.post), "r") as f:
                 for name in scalars:
                     if name in post_info.scalars:
                         scalars[name] = _scalar_at(h5py, np, f, name, index)
-                use_ds = _dataset(h5py, f, "i_use")
-                if use_ds is not None and use_ds.dtype.kind in "iu" and len(use_ds.shape) == 2:
-                    width = min(nr, MAX_SOUNDING_REALIZATIONS, int(use_ds.shape[1]))
-                    if use_ds.shape[0] > index and width > 0:
-                        first = np.asarray(use_ds[index, :width], dtype=np.int64).ravel()
+            # a merged posterior (`f5_post_bin`): the posterior and prior of the sounding's interval
+            rows = row_source(h5py, np, src.post, post_info, find, index)
+            first = accepted(h5py, np, rows.post, index, nr)
         d_pred = None
-        if src.prior is not None and first is not None and first.size:
-            with h5py.File(str(src.prior), "r") as fp:
+        if rows.prior is not None and first is not None and first.size:
+            with h5py.File(str(rows.prior), "r") as fp:
                 ds = _dataset(h5py, fp, f"D{t.id_prior}")
                 if (
                     ds is not None
@@ -662,11 +683,29 @@ def data_sounding(
                     keep = max(1, min(int(first.size), MAX_SOUNDING_ELEMENTS // t.n_data))
                     first = first[:keep]
                     d_pred = _rows(np, ds, first)
+        # The prior curves of a merged posterior differ per interval: they come with the sounding (the same sample
+        # for every sounding of one interval), never from the first prior.
+        sample = None
+        if rows.n_bins is not None and rows.prior is not None and nr_prior > 0:
+            used = 0 if d_pred is None else int(d_pred.size)
+            sample = _prior_sample(
+                h5py,
+                np,
+                rows.prior,
+                t.n_data,
+                key=f"{sample_key}\0D{t.id_prior}",
+                index=int(rows.bin or 0),
+                nr_prior=nr_prior,
+                budget=max(0, MAX_SOUNDING_ELEMENTS - used),
+                data_key=f"D{t.id_prior}",
+            )
         blocks: list[tuple[str, Any]] = [("d_obs", d_obs[0])]
         if d_std is not None:
             blocks.append(("d_std", d_std[0]))
         if d_pred is not None:
             blocks.append(("d_pred", d_pred))
+        if sample is not None:
+            blocks.append(("d_prior", sample[0]))
         described, offset = [], 0
         for name, array in blocks:
             described.append(ArrayBlock(name=name, offset=offset, shape=list(array.shape)))
@@ -712,6 +751,10 @@ def data_sounding(
             y=y,
             line=None if line is None or line != int(line) else int(line),
             elevation=elevation,
+            nr_prior_returned=int(sample[0].shape[0]) if sample is not None else 0,
+            prior_sample_seed=sample[1] if sample is not None else None,
+            prior_sample_source="random" if sample is not None else None,
+            **_bin_fields(rows),
         )
         return ArrayResult(body, meta)
 
@@ -739,6 +782,8 @@ def data_prior(
         t = _type_of(src, data_id)
         if src.prior is None:
             raise NotDataFile("no prior")
+        if _n_bins(h5py, np, src, find) > 0:  # one prior per interval: they come with each sounding
+            raise NotDataFile("a merged posterior has one prior per interval")
         stat = src.prior.stat()
         with h5py.File(str(src.prior), "r") as fp:
             ds = _dataset(h5py, fp, f"D{t.id_prior}")

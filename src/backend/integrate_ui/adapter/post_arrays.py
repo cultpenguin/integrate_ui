@@ -240,6 +240,10 @@ class SoundingMeta(BaseModel):
     y: float | None
     line: int | None
     elevation: float | None
+    # a merged posterior (`f5_post_bin`): the flight-height interval whose posterior and prior gave the realizations
+    bin: int | None = None
+    n_bins: int | None = None
+    bin_edges: list[float] | None = None
 
 
 @dataclass(frozen=True)
@@ -512,6 +516,131 @@ def _usable_file(h5py: Any, name: str | None, find: FindPrior) -> Path | None:
 def _usable_prior(h5py: Any, info: _Info, find_prior: FindPrior) -> Path | None:
     """The PRIOR named by `f5_prior` when `find_prior` locates it and it is a safe HDF5 file, else `None`."""
     return _usable_file(h5py, info.f5_prior, find_prior)
+
+
+# -- merged posteriors (one posterior and one prior per flight-height interval) ---------------------------
+#
+# `integrate_rejection_em_height` inverts each flight-height interval k with its own prior data
+# (`f5_prior_data_bin[k]`) into its own posterior (`f5_post_bin[k]`) and merges them with `shared_prior=True`: the
+# merged POST names only the FIRST prior in `f5_prior`, so its `i_use` read against that prior gives the right
+# predicted data only for the soundings of the first interval (the library's docstring says to use the posterior of
+# the interval for the others). Here the sounding's interval is found from the interval posteriors themselves: each
+# has a finite `T` exactly for the soundings it inverted (its other rows of `i_use` are leftovers, never zero), and
+# its realizations are read from the interval's own posterior and prior.
+
+
+@dataclass(frozen=True)
+class _Bins:
+    posts: tuple[Path | None, ...]
+    priors: tuple[Path | None, ...]
+    which: Any  # int16 per sounding: the interval, -1 when none (or the interval posterior was not found)
+    edges: tuple[tuple[float, float] | None, ...]
+
+
+@dataclass(frozen=True)
+class RowSource:
+    """Where the accepted realizations of one sounding are read: `i_use` of `post` into `prior`."""
+
+    post: Path | None
+    prior: Path | None
+    bin: int | None = None  # 0-based interval of a merged posterior, else None
+    n_bins: int | None = None
+    edges: tuple[float, float] | None = None
+
+
+MAX_BINS = 1000
+_BIN_CACHE: OrderedDict[tuple[str, int, int], _Bins | None] = OrderedDict()
+
+
+def _text_list(value: Any) -> list[str] | None:
+    """A string-array attribute as a list of strings (None when it is not one)."""
+    if value is None:
+        return None
+    items = (
+        list(value)
+        if hasattr(value, "__iter__") and not isinstance(value, (str, bytes))
+        else [value]
+    )
+    out = [_text(item) for item in items[:MAX_BINS]]
+    return None if any(item is None for item in out) else [str(item) for item in out]
+
+
+def _read_bins(h5py: Any, np: Any, path: Path, n: int, find: FindPrior) -> _Bins | None:
+    with h5py.File(str(path), "r") as f:
+        posts = _text_list(f.attrs.get("f5_post_bin"))
+        priors = _text_list(f.attrs.get("f5_prior_data_bin"))
+        raw_edges = f.attrs.get("height_edges")
+    if not posts:
+        return None
+    post_paths = tuple(_usable_file(h5py, name, find) for name in posts)
+    prior_names: list[str | None] = list(priors) if priors and len(priors) == len(posts) else []
+    if not prior_names:  # older merged files: each interval posterior names its own prior
+        for p in post_paths:
+            name = None
+            if p is not None:
+                with h5py.File(str(p), "r") as g:
+                    name = _text(g.attrs.get("f5_prior"))
+            prior_names.append(name)
+    prior_paths = tuple(_usable_file(h5py, name, find) for name in prior_names)
+    which = np.full(n, -1, dtype=np.int16)
+    for k, p in enumerate(post_paths):
+        if p is None:
+            continue
+        with h5py.File(str(p), "r") as g:
+            t = _dataset(h5py, g, "T")
+            if t is None or not _numeric(t) or not t.shape or t.shape[0] != n:
+                continue
+            values = np.asarray(t[:], dtype=np.float64).reshape(n, -1)[:, 0]
+        mine = np.isfinite(values) & (which < 0)  # a sounding in two intervals keeps the first
+        which[mine] = k
+    edges: list[tuple[float, float] | None] = [None] * len(posts)
+    with contextlib.suppress(Exception):  # no usable edges: the intervals are only numbered
+        e = np.asarray(raw_edges, dtype=np.float64)
+        if e.shape == (len(posts), 2) and np.isfinite(e).all():
+            edges = [(float(a), float(b)) for a, b in e]
+    return _Bins(posts=post_paths, priors=prior_paths, which=which, edges=tuple(edges))
+
+
+def row_source(
+    h5py: Any, np: Any, path: Path, info: _Info, find: FindPrior, index: int
+) -> RowSource:
+    """Where to read the realizations of sounding `index` of the POST file at `path`: the file itself and its
+    `f5_prior`, or, for a merged posterior (`f5_post_bin`), the posterior and prior of the sounding's interval
+    (both None when that interval or its files are not found: nothing is read rather than the wrong prior)."""
+    stat = os.stat(path)
+    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    if key in _BIN_CACHE:
+        _BIN_CACHE.move_to_end(key)
+        bins = _BIN_CACHE[key]
+    else:
+        bins = _read_bins(h5py, np, path, info.n, find)
+        _BIN_CACHE[key] = bins
+        while len(_BIN_CACHE) > INFO_CACHE_ENTRIES:
+            _BIN_CACHE.popitem(last=False)
+    if bins is None:
+        return RowSource(post=path, prior=_usable_prior(h5py, info, find))
+    n_bins = len(bins.posts)
+    k = int(bins.which[index]) if 0 <= index < info.n else -1
+    if k < 0:
+        return RowSource(post=None, prior=None, n_bins=n_bins)
+    return RowSource(
+        post=bins.posts[k], prior=bins.priors[k], bin=k, n_bins=n_bins, edges=bins.edges[k]
+    )
+
+
+def accepted(h5py: Any, np: Any, post: Path | None, index: int, nr: int) -> Any:
+    """The first `nr` accepted realizations `i_use[index, :nr]` of the posterior `post` (stored order, duplicates
+    kept), else None."""
+    if post is None:
+        return None
+    with h5py.File(str(post), "r") as f:
+        use_ds = _dataset(h5py, f, "i_use")
+        if use_ds is None or use_ds.dtype.kind not in "iu" or len(use_ds.shape) != 2:
+            return None
+        width = min(nr, MAX_SOUNDING_REALIZATIONS, int(use_ds.shape[1]))
+        if use_ds.shape[0] <= index or width <= 0:
+            return None
+        return np.asarray(use_ds[index, :width], dtype=np.int64).ravel()
 
 
 # -- reading ---------------------------------------------------------------------------------------------
@@ -1290,14 +1419,15 @@ def _prior_sample(
     index: int,
     nr_prior: int,
     budget: int,
+    data_key: str = "D1",
 ) -> tuple[Any, int] | None:
-    """`(rows [k, G] float32, seed)` of random PRIOR `/D1` realizations, or None (no `/D1`, wrong width, none
+    """`(rows [k, G] float32, seed)` of random PRIOR `/{data_key}` realizations, or None (missing, wrong width, none
     wanted). `k <= nr_prior`, the prior size and `budget // G` (float32 elements left of the body size cap)."""
     if nr_prior <= 0:
         return None
     stat = prior.stat()
     with h5py.File(str(prior), "r") as fp:
-        ds = _dataset(h5py, fp, "D1")
+        ds = _dataset(h5py, fp, data_key)
         if ds is None or not _numeric(ds) or len(ds.shape) != 2:
             return None
         n_prior, width = int(ds.shape[0]), int(ds.shape[1])
@@ -1346,7 +1476,10 @@ def explore_sounding(
         if not 0 <= index < info.n:
             raise NotPosterior("no such sounding")
         data_path = _usable_file(h5py, info.f5_data, find_file)
-        prior = _usable_prior(h5py, info, find_file)
+        prior = _usable_prior(h5py, info, find_file)  # depths and colours of the model
+        rows = row_source(
+            h5py, np, path, info, find_file, index
+        )  # realizations (a merged file: its interval)
         d_obs = d_std = None
         noise_source, noise_model, label_parts = "none", None, []
         if data_path is not None:
@@ -1384,20 +1517,15 @@ def explore_sounding(
                 p_ds = _dataset(h5py, f, f"M{model}", "P") if "P" in stats else None
                 if p_ds is not None:
                     post_p = _finite32(np, p_ds[index, :, :])
-            use_ds = _dataset(h5py, f, "i_use")
-            first = None
-            if use_ds is not None and use_ds.dtype.kind in "iu" and len(use_ds.shape) == 2:
-                width = min(nr, MAX_SOUNDING_REALIZATIONS, int(use_ds.shape[1]))
-                if use_ds.shape[0] > index and width > 0:
-                    first = np.asarray(use_ds[index, :width], dtype=np.int64).ravel()
+        first = accepted(h5py, np, rows.post, index, nr)
 
         # the prior side: predicted data and models of the accepted realizations
         d_pred = models = None
         n_prior_layers = None
         prior_ok = False
         with contextlib.ExitStack() as stack:
-            if prior is not None and first is not None and first.size:
-                fp = stack.enter_context(h5py.File(str(prior), "r"))
+            if rows.prior is not None and first is not None and first.size:
+                fp = stack.enter_context(h5py.File(str(rows.prior), "r"))
                 pred_ds = _dataset(h5py, fp, "D1")
                 model_ds = _dataset(h5py, fp, f"M{model}")
 
@@ -1451,12 +1579,12 @@ def explore_sounding(
             z = None if z_list is None else np.asarray(z_list, dtype=np.float32)
 
         sample = None
-        if prior is not None:
+        if rows.prior is not None:  # a merged file: the prior of the sounding's interval
             used = sum(int(a.size) for a in (d_pred, models) if a is not None)
             sample = _prior_sample(
                 h5py,
                 np,
-                prior,
+                rows.prior,
                 int(d_obs.size) if d_obs is not None else None,
                 key=sample_key if sample_key is not None else path.name,
                 index=index,
@@ -1552,7 +1680,17 @@ def explore_sounding(
             y=y,
             line=None if line is None or line != int(line) else int(line),
             elevation=elevation,
+            **_bin_fields(rows),
         )
         return ArrayResult(body, meta)
 
     return _run(path, work)
+
+
+def _bin_fields(rows: RowSource) -> dict[str, Any]:
+    """The `bin`, `n_bins`, `bin_edges` of a sounding meta (all None for an ordinary posterior)."""
+    return {
+        "bin": rows.bin,
+        "n_bins": rows.n_bins,
+        "bin_edges": list(rows.edges) if rows.edges is not None else None,
+    }

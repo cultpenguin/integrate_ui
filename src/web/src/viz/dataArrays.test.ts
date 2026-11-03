@@ -148,6 +148,42 @@ describe("data browser arrays", () => {
     expect(composeSounding({ ...base, index: 41, posterior, std: Float32Array.from([NaN, NaN]) }).dStd).toBeNull();
   });
 
+  it("a merged posterior's own prior curves win over the shared prior sample", () => {
+    const g = 2;
+    const meta = parseSoundingMeta(
+      JSON.stringify({
+        dtype: "float32",
+        endianness: "little",
+        order: "C",
+        blocks: [
+          { name: "d_obs", offset: 0, shape: [g] },
+          { name: "d_prior", offset: 2, shape: [1, g] },
+        ],
+        index: 5,
+        label: "",
+        data_found: true,
+        prior_found: true,
+        has_stats: false,
+        has_log_stats: false,
+        log_base: "unknown",
+        noise_source: "none",
+        nr_returned: 0,
+        nr_prior_returned: 1,
+        prior_sample_seed: 3,
+        n_gates: g,
+        n_layers: 0,
+        bin: 2,
+        n_bins: 7,
+        bin_edges: [24.5, 30.5],
+      }),
+    );
+    expect(meta).toMatchObject({ bin: 2, nBins: 7, binEdges: [24.5, 30.5] });
+    const posterior = decodeSounding(meta, F([1, 2, 7, 7]));
+    const d = composeSounding({ index: 5, nData: g, label: "s", obs: null, std: null, noiseSource: "none", posterior, prior: null, line: null, priorFound: true });
+    expect(Array.from(d.dPriorRow(0))).toEqual([7, 7]);
+    expect(d.meta.bin).toBe(2);
+  });
+
   it("density histograms integrate to one", () => {
     const h = densityHistogram([1, 2, 2, 3, NaN, 99], 0, 4, 4);
     expect(Array.from(h)).toEqual([0, 0.25, 0.5, 0.25]);

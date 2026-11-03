@@ -197,9 +197,11 @@ export function useDataBrowser(source: DataSource | null): DataBrowserApi {
   }, [src, summaryData, dataId, lineId]);
 
   const priorFound = summaryData?.prior_found === true && type?.prior_compatible === true;
+  // A merged posterior has one prior per flight-height interval: its curves come with each sounding instead.
+  const merged = (summaryData?.n_bins ?? 0) > 0;
   useEffect(() => {
     setPrior(null);
-    if (src === null || dataId === null || !priorFound) return;
+    if (src === null || dataId === null || !priorFound || merged) return;
     const controller = new AbortController();
     fetchPriorData(src, dataId, PRIOR_SAMPLE, controller.signal).then(
       (data) => {
@@ -208,7 +210,7 @@ export function useDataBrowser(source: DataSource | null): DataBrowserApi {
       () => undefined, // no prior curves: the plot shows the observed data alone
     );
     return () => controller.abort();
-  }, [src, dataId, priorFound]);
+  }, [src, dataId, priorFound, merged]);
 
   // One sounding from the server: always with a POST file (predicted data, T, EV, CHI2), else only when the focus
   // is not in the loaded line block (no LINE, or the line is still loading).
@@ -223,7 +225,7 @@ export function useDataBrowser(source: DataSource | null): DataBrowserApi {
     const controller = new AbortController();
     setPosterior((s) => ({ status: "loading", data: s.data, error: null }));
     const timer = setTimeout(() => {
-      fetchDataSounding(src, dataId, focus, POSTERIOR_REALIZATIONS, controller.signal).then(
+      fetchDataSounding(src, dataId, focus, POSTERIOR_REALIZATIONS, controller.signal, merged ? PRIOR_SAMPLE : 0).then(
         (data) => {
           if (!controller.signal.aborted) setPosterior({ status: "ok", data, error: null });
         },
@@ -236,7 +238,7 @@ export function useDataBrowser(source: DataSource | null): DataBrowserApi {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [needSounding, src, dataId, focus]);
+  }, [needSounding, src, dataId, focus, merged]);
 
   const sounding = useMemo(() => {
     if (focus === null || type === null) return null;

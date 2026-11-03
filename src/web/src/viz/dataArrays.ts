@@ -66,8 +66,8 @@ export function dataLineUrl(s: DataSource, data: number, line: number): string {
   return `${DATA_LINE_URL}?${search(query)}`;
 }
 
-export function dataSoundingUrl(s: DataSource, data: number, index: number, nr = 100): string {
-  const query: SoundingQuery = { ...base(s), data, index, nr };
+export function dataSoundingUrl(s: DataSource, data: number, index: number, nr = 100, nrPrior = 0): string {
+  const query: SoundingQuery = { ...base(s), data, index, nr, ...(nrPrior > 0 ? { nr_prior: Math.min(MAX_SOUNDING_NR, Math.floor(nrPrior)) } : {}) };
   return `${DATA_SOUNDING_URL}?${search(query)}`;
 }
 
@@ -227,8 +227,9 @@ export async function fetchDataLine(s: DataSource, data: number, line: number, s
   return decodeLine(meta, buffer);
 }
 
-export async function fetchDataSounding(s: DataSource, data: number, index: number, nr = 100, signal?: AbortSignal): Promise<SoundingData> {
-  const { meta, buffer } = await fetchRaw(dataSoundingUrl(s, data, index, nr), parseSoundingMeta, signal);
+/** `nrPrior > 0` only for a merged posterior (summary `n_bins > 0`): the prior curves of the sounding's interval come with it. */
+export async function fetchDataSounding(s: DataSource, data: number, index: number, nr = 100, signal?: AbortSignal, nrPrior = 0): Promise<SoundingData> {
+  const { meta, buffer } = await fetchRaw(dataSoundingUrl(s, data, index, nr, nrPrior), parseSoundingMeta, signal);
   return decodeSounding(meta, buffer);
 }
 
@@ -266,7 +267,10 @@ const NO_ROW = (): Float32Array => {
 export function composeSounding(c: ComposeInput): SoundingData {
   const g = c.nData;
   const post = c.posterior !== null && c.posterior.meta.index === c.index && c.posterior.meta.nGates === g ? c.posterior : null;
-  const prior = c.prior !== null && c.prior.meta.nData === g && c.prior.nr > 0 ? c.prior : null;
+  // A merged posterior sends the prior curves of the sounding's own interval with the sounding: they win.
+  const own = post !== null && post.nrPrior > 0 && post.dPrior !== null ? { sample: post.dPrior, nr: post.nrPrior, seed: post.meta.priorSampleSeed } : null;
+  const shared = c.prior !== null && c.prior.meta.nData === g && c.prior.nr > 0 ? { sample: c.prior.sample, nr: c.prior.nr, seed: c.prior.meta.seed } : null;
+  const prior = own ?? shared;
   const nr = post?.nr ?? 0;
   const nrPrior = prior?.nr ?? 0;
   const hasStd = c.std !== null && c.noiseSource !== "none" && c.std.some((v) => Number.isFinite(v));
@@ -287,7 +291,7 @@ export function composeSounding(c: ComposeInput): SoundingData {
     noiseSource: hasStd ? c.noiseSource : "none",
     nrReturned: nr,
     nrPriorReturned: nrPrior,
-    priorSampleSeed: prior?.meta.seed ?? null,
+    priorSampleSeed: prior?.seed ?? null,
     priorSampleSource: prior === null ? null : "random",
     nGates: g,
     nLayers: 0,
@@ -300,6 +304,9 @@ export function composeSounding(c: ComposeInput): SoundingData {
     y: pm?.y ?? null,
     line: c.line,
     elevation: pm?.elevation ?? null,
+    bin: pm?.bin ?? null,
+    nBins: pm?.nBins ?? null,
+    binEdges: pm?.binEdges ?? null,
   };
   const dPred = post?.dPred ?? null;
   const dPrior = prior?.sample ?? null;
