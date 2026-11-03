@@ -3,6 +3,22 @@
 Last updated: 2026-11-03 (see "Progress note 2026-11-03" first, then 2026-10-22; the rest is older) (ADR-0008 and ADR-0009 accepted and applied; built UI served and bundled in the wheel; local-server hardening parts 1 and 2 pushed, part 3 and the CSP gate local). Read this first when resuming; then `AGENT.md`, `docs/ROADMAP.md` and `docs/PLAN.md`.
 Everything below the line "Historical notes" is older and kept for the record; where it contradicts this top, this top wins.
 
+## Progress note 2026-11-03 (later): data browser, slice 1 (branch `feat/data-browser`, not pushed)
+
+- Owner request: browse OBSERVED data with the prior's data behind and the posterior's predicted data on top. Plan
+  `docs/superpowers/plans/2026-11-03-data-browser.md` (owner approved; default = click a point and step with the arrow keys,
+  then optionally a line or a polygon; profiles: flight lines first, drawn profiles later). Design `docs/design/data-browser.md`.
+- **Backend:** `adapter/data_arrays.py` + `api/data.py`: `GET /api/project/data/{summary,map,line,sounding,prior}` for a DATA
+  file (optional `prior=`) or a POST file (its `f5_data`/`f5_prior`); any data type `/D{id}` with its `id_prior`; `NotDataFile`
+  -> constant 409. Tests `tests/backend/test_data_api.py` (36, incl. rows equal to `load_data(ii=...)` and `d_pred` equal to the
+  rows `plot_data_prior_post` draws, on the real `examples/DATA.h5` / `POST.h5`).
+- **Web:** `project/DataBrowser.tsx` + `useDataBrowser.ts` (DATA file view with a PRIOR picker; "Data" tab of a POST file),
+  `viz/DataPlot.tsx` (the `plot_data_prior_post` data panel; histogram for one value), `viz/stepFocus.ts` (arrow keys),
+  `viz/dataArrays.ts`, `MapView` props `arrowKeys="none"` and `followFocus`. Checked in headless Chrome on the examples folder,
+  light and dark.
+- **Not done (slice 1):** the Tier-1 figure `plot_data_prior_post` under the Data tab. Slices 2 (data along a line, polygon)
+  and 3 (drawn profile) are planned.
+
 ## Progress note 2026-11-03: 3D tab (branch `feat/voronoi3d`, not pushed)
 
 - **Upstream:** `integrate_module` `a88db4c` (branch `ui`) adds `post_to_voronoi_columns`, `voronoi_columns_to_grid`,
