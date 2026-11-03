@@ -18,12 +18,14 @@ of the POST file, the coordinates and elevations of the DATA file and the depth 
 explore's resolver (`find_prior`, `_usable_file`) and the worker passes those files explicitly (`f_data_h5`,
 `f_prior_h5`), never the raw attribute path. Its size: columns about ceil(N / stride), layers as the library
 counts them (`voronoi_layers`), layer cells = columns x layers; above `VORONOI_MAX_LAYER_CELLS` a start is
-refused, and `suggested_stride` keeps the cells within the web default `VORONOI_DEFAULT_LAYER_CELLS`. The .vtu
-export (`voronoi_vtu`) builds the library's grid (`voronoi_columns_to_grid`, pyvista) from the stored columns in
-the server process, under the library lock; above `VORONOI_MAX_VTU_WEDGES` wedges it is refused.
+refused, and `suggested_stride` keeps the cells within the web default `VORONOI_DEFAULT_LAYER_CELLS`.
+
+`voronoi3d_vtu` jobs (`plan_vtu`): the library's grid (`voronoi_columns_to_grid`, pyvista) of a finished voronoi3d
+job's columns, saved as `.vtu` by a worker (never in the server process). Its size is the parent's `n_wedges`; the
+memory, file size and seconds per wedge are MEASURED (`VORONOI_VTU_*`, `COST["per_vtu_wedge"]`), and the cap
+(`vtu_max_wedges`) is `VORONOI_MAX_VTU_WEDGES`, lowered on a machine whose memory would not hold it.
 """
 
-import importlib
 import os
 import re
 import sys
@@ -32,9 +34,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from integrate_ui.adapter.h5 import LibraryUnavailable, _check_signature, _has_external_link
-from integrate_ui.adapter.library import library_info
-from integrate_ui.adapter.library_calls import voronoi_grid_call
+from integrate_ui.adapter.h5 import _check_signature, _has_external_link
 from integrate_ui.adapter.post_arrays import (
     COLUMNS_MAP,
     MAX_MAP_POINTS,
@@ -47,13 +47,11 @@ from integrate_ui.adapter.post_arrays import (
     _info,
     _is_vector,
     _kind_of,
-    _library,
     _meta_fields,
     _run,
     _usable_file,
     _vector,
 )
-from integrate_ui.adapter.results_io import read_voronoi_columns
 from integrate_ui.jobs.models import MaskMeta, QueryMetric, QuerySpec, Voronoi3dParams
 
 DEFAULT_MAX_BYTES = 4 * 1024**3
@@ -82,13 +80,26 @@ COST = {
     # column, plus writing the columns and the wire body (about 12 bytes per layer cell)
     "per_voronoi_column": 1.2e-5,
     "per_voronoi_cell": 1.5e-8,
+    # `voronoi_columns_to_grid` + `grid.save` (.vtu), measured 2026-11-02 (same machine, one worker): Marokko
+    # POST.h5 every 6th sounding 8.5 M wedges 2.6 s + 6.0 s, every sounding 48.9 M wedges 14.9 s + 33.7 s;
+    # synthetic columns 3.2 M / 12.9 M / 54 M wedges alike (about 1.0-1.1 microseconds per wedge in all)
+    "per_vtu_wedge": 1.1e-6,
 }
 
 VORONOI_DEFAULT_LAYER_CELLS = (
     1_500_000  # the web's default budget: `suggested_stride` keeps within it
 )
 VORONOI_MAX_LAYER_CELLS = 12_000_000  # a start above it is refused (Voronoi3dTooLarge)
-VORONOI_MAX_VTU_WEDGES = 6_000_000  # a .vtu export above it is refused (VtuTooLarge)
+# The .vtu export, measured with the runs of `COST["per_vtu_wedge"]`: the worker's peak memory grows by 428-469
+# bytes per wedge over the columns (points, wedges and cell data of the build, pyvista's copy, `clean`, the XML
+# writer), the file is 17-21 bytes per wedge (the library's compressed binary XML)
+VORONOI_VTU_BYTES_PER_WEDGE = 480
+VORONOI_VTU_BASE_BYTES = 600 * 1024**2  # the worker with the library and the columns loaded
+VORONOI_VTU_FILE_BYTES_PER_WEDGE = 21
+VORONOI_MAX_VTU_WEDGES = (
+    25_000_000  # about 12 GB at the peak; `vtu_max_wedges` lowers it on a smaller machine
+)
+VORONOI_VTU_MEMORY_SHARE = 0.5  # at most this share of the physical memory for one export
 VORONOI_VERTICES_PER_CELL = 7  # a typical Voronoi cell, for the transfer size estimate
 VORONOI_STATS_EXCLUDED = frozenset({"P"})  # `(N, classes, layers)`: not a statistic per layer
 
@@ -102,7 +113,7 @@ class Voronoi3dTooLarge(NotPosterior):
 
 
 class VtuTooLarge(NotPosterior):
-    """A .vtu export above `VORONOI_MAX_VTU_WEDGES` wedges."""
+    """A .vtu export above `vtu_max_wedges()` wedges."""
 
 
 @dataclass(frozen=True)
@@ -114,6 +125,17 @@ class VoronoiPlan:
     layer_cells: int
     transfer_bytes: int
     suggested_stride: int
+    over_cap: bool
+
+
+@dataclass(frozen=True)
+class VtuPlan:
+    """The size of a voronoi3d_vtu job (see `plan_vtu`)."""
+
+    n_wedges: int
+    file_bytes: int
+    memory_bytes: int
+    max_wedges: int
     over_cap: bool
 
 
@@ -140,6 +162,7 @@ class QueryPlan:
     )
     data_stat: tuple[int, int] | None = None
     voronoi: VoronoiPlan | None = None  # voronoi3d jobs only
+    vtu: VtuPlan | None = None  # voronoi3d_vtu jobs only
 
 
 def max_query_bytes() -> int:
@@ -389,26 +412,50 @@ def plan_voronoi3d(post: Path, find_prior: FindPrior, params: Voronoi3dParams) -
     return _run(post, work)
 
 
-def voronoi_vtu(columns_file: Path, out: Path) -> None:
-    """The library's 3D grid of the stored columns (`voronoi_columns_to_grid`) saved as `.vtu` at `out`.
+def _physical_memory() -> int | None:
+    """Bytes of physical memory (`None` where the OS does not tell, e.g. Windows)."""
+    try:
+        return int(os.sysconf("SC_PHYS_PAGES")) * int(os.sysconf("SC_PAGE_SIZE"))
+    except (AttributeError, ValueError, OSError):
+        return None
 
-    Built once per job (a later call finds the file), under the library lock with its output captured; written to
-    a temporary name and renamed.
+
+def vtu_max_wedges() -> int:
+    """The most wedges a `.vtu` export may have: `VORONOI_MAX_VTU_WEDGES`, or fewer when the export's peak memory
+    (`VORONOI_VTU_BASE_BYTES` + `VORONOI_VTU_BYTES_PER_WEDGE` per wedge) would exceed `VORONOI_VTU_MEMORY_SHARE`
+    of this machine's physical memory."""
+    memory = _physical_memory()
+    if memory is None:
+        return VORONOI_MAX_VTU_WEDGES
+    budget = memory * VORONOI_VTU_MEMORY_SHARE - VORONOI_VTU_BASE_BYTES
+    return max(1, min(VORONOI_MAX_VTU_WEDGES, int(budget // VORONOI_VTU_BYTES_PER_WEDGE)))
+
+
+def plan_vtu(base: QueryPlan, n_wedges: int) -> QueryPlan:
+    """The plan of a `.vtu` export of the voronoi3d job planned as `base` whose result has `n_wedges` wedges.
+
+    Nothing is read: no PRIOR or POST bytes; the seconds come from `COST["per_vtu_wedge"]`. Above the cap the plan is
+    returned with `vtu.over_cap` set (the estimate shows it; the start refuses it with `VtuTooLarge`).
     """
-    if library_info().status != "ok":
-        raise LibraryUnavailable("library unavailable")
-    columns = read_voronoi_columns(columns_file)
-
-    def call() -> None:
-        if out.is_file():
-            return
-        module = importlib.import_module("integrate")
-        grid = voronoi_grid_call().run(module, {"columns": columns})
-        temp = out.with_name(f"{out.stem}.tmp{out.suffix}")
-        grid.save(str(temp))
-        os.replace(temp, out)
-
-    _library(call)
+    cap = vtu_max_wedges()
+    low, high = _range(COST["fixed"] + n_wedges * COST["per_vtu_wedge"])
+    return replace(
+        base,
+        prior_bytes=0,
+        post_bytes=0,
+        seconds_min=low,
+        seconds_max=high,
+        prior_link=None,
+        prior_target=None,
+        voronoi=None,
+        vtu=VtuPlan(
+            n_wedges=n_wedges,
+            file_bytes=n_wedges * VORONOI_VTU_FILE_BYTES_PER_WEDGE,
+            memory_bytes=VORONOI_VTU_BASE_BYTES + n_wedges * VORONOI_VTU_BYTES_PER_WEDGE,
+            max_wedges=cap,
+            over_cap=n_wedges > cap,
+        ),
+    )
 
 
 def plan_region(base: QueryPlan) -> QueryPlan:

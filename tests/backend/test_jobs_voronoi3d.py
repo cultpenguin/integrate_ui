@@ -2,8 +2,8 @@
 
 A tiny POST + DATA + PRIOR trio (`h5_fixtures.make_voronoi_trio`: 12 soundings at UTM-size coordinates, NaN below
 the DOI of one sounding, one sounding all NaN) runs through estimate -> start -> poll -> result. The served blocks
-are compared with a direct library call on the same files (golden), the `.vtu` download with
-`ig.voronoi_columns_to_grid` of those columns. The recorder fixture of `test_explore_api` (no path, library or
+are compared with a direct library call on the same files (golden), the `.vtu` (a `voronoi3d_vtu` job, then its
+download) with `ig.voronoi_columns_to_grid` of those columns. The recorder fixture of `test_explore_api` (no path, library or
 traceback text in any response or header) is active everywhere.
 """
 
@@ -257,8 +257,44 @@ def test_missing_companions_are_the_constant_409(opened: TestClient, folder: Pat
 
 def test_result_routes_of_other_or_unknown_jobs(opened: TestClient):
     assert opened.get("/api/jobs/0123456789abcdef/voronoi3d").status_code == 404
-    assert opened.get("/api/jobs/0123456789abcdef/voronoi3d.vtu").status_code == 404
+    assert opened.get("/api/jobs/0123456789abcdef/vtu").status_code == 404
     assert opened.get("/api/jobs/not-a-job/voronoi3d").status_code == 422
+    assert opened.get("/api/jobs/not-a-job/vtu").status_code == 422
+    vtu = {"kind": "voronoi3d_vtu", "parent": "0123456789abcdef"}
+    for route in ("/api/jobs/estimate", "/api/jobs"):
+        assert opened.post(route, json=vtu).status_code == 404
+        bad = opened.post(route, json={**vtu, "parent": "x"})
+        assert bad.status_code == 422 and bad.json() == CONSTANT_422
+        extra = opened.post(route, json={**vtu, "path": "post.h5"})
+        assert extra.status_code == 422 and extra.json() == CONSTANT_422
+
+
+def test_the_old_synchronous_vtu_route_is_gone(make_app: MakeApp):
+    paths = make_app().openapi()["paths"]
+    assert "/api/jobs/{job_id}/voronoi3d.vtu" not in paths
+    assert "/api/jobs/{job_id}/vtu" in paths
+    assert not hasattr(query_job, "voronoi_vtu")
+
+
+def test_the_vtu_cap_follows_the_memory(monkeypatch: pytest.MonkeyPatch):
+    per, base = query_job.VORONOI_VTU_BYTES_PER_WEDGE, query_job.VORONOI_VTU_BASE_BYTES
+    monkeypatch.setattr(query_job, "_physical_memory", lambda: None)
+    assert query_job.vtu_max_wedges() == query_job.VORONOI_MAX_VTU_WEDGES == 25_000_000
+    monkeypatch.setattr(query_job, "_physical_memory", lambda: 64 * 1024**3)
+    assert query_job.vtu_max_wedges() == 25_000_000  # 32 GB for one export: the fixed cap
+    monkeypatch.setattr(query_job, "_physical_memory", lambda: 16 * 1024**3)
+    assert query_job.vtu_max_wedges() == int((8 * 1024**3 - base) // per)  # about 16.6 M
+    monkeypatch.setattr(query_job, "_physical_memory", lambda: 1024**2)
+    assert query_job.vtu_max_wedges() == 1
+    monkeypatch.setattr(query_job, "_physical_memory", lambda: None)
+    plan = query_job.plan_vtu(query_job.plan_region(dummy_plan()), 8_514_198).vtu
+    assert plan is not None and not plan.over_cap and plan.max_wedges == 25_000_000
+    assert plan.file_bytes == 8_514_198 * 21 and plan.memory_bytes == base + 8_514_198 * per
+    assert query_job.plan_vtu(dummy_plan(), 25_000_001).vtu.over_cap  # type: ignore[union-attr]
+
+
+def dummy_plan() -> query_job.QueryPlan:
+    return query_job.QueryPlan(10, 0, 6, 0, 480, 1.0, 2.0, 4 * 1024**3)
 
 
 # -- the worker, end to end ----------------------------------------------------------------------------------
@@ -328,36 +364,75 @@ def test_columns_match_the_library_and_the_vtu_its_grid(
     assert result["n_wedges"] == wedges == 320
     assert result["n_finite_cells"] == nc * nz - 2 and result["layer_cells"] == nc * nz
     assert result["body_bytes"] == sum(b["nbytes"] for b in meta["blocks"])
-    assert result["max_vtu_wedges"] == 6_000_000
+    assert result["max_vtu_wedges"] == query_job.vtu_max_wedges()
+    assert result["n_duplicate"] == lib["n_duplicate"] == 0
 
-    # the .vtu: refused above the wedge cap, else the library's own grid of the same columns
+    # the .vtu, a job: estimated, refused above the wedge cap, else the library's own grid of the same columns
+    vtu = {"kind": "voronoi3d_vtu", "parent": status["id"]}
     monkeypatch.setattr(query_job, "VORONOI_MAX_VTU_WEDGES", wedges - 1)
-    refused = opened.get(f"/api/jobs/{status['id']}/voronoi3d.vtu")
+    over = opened.post("/api/jobs/estimate", json=vtu).json()["vtu"]
+    assert over["n_wedges"] == wedges and over["over_cap"] is True
+    assert over["max_wedges"] == wedges - 1
+    refused = opened.post("/api/jobs", json=vtu)
     assert refused.status_code == 409 and refused.json() == TOO_MANY_WEDGES
     monkeypatch.setattr(query_job, "VORONOI_MAX_VTU_WEDGES", wedges)
-    download = opened.get(f"/api/jobs/{status['id']}/voronoi3d.vtu")
+    estimate = opened.post("/api/jobs/estimate", json=vtu).json()
+    assert estimate["vtu"] == {
+        "n_wedges": wedges,
+        "file_bytes": wedges * query_job.VORONOI_VTU_FILE_BYTES_PER_WEDGE,
+        "memory_bytes": query_job.VORONOI_VTU_BASE_BYTES
+        + wedges * query_job.VORONOI_VTU_BYTES_PER_WEDGE,
+        "max_wedges": wedges,
+        "over_cap": False,
+    }
+    assert estimate["voronoi3d"] is None and estimate["prior_bytes"] == estimate["post_bytes"] == 0
+    assert 0 < estimate["seconds_min"] < estimate["seconds_max"]
+    started = opened.post("/api/jobs", json=vtu)
+    assert started.status_code == 200, started.text
+    assert started.json()["kind"] == "voronoi3d_vtu" and started.json()["parent"] == status["id"]
+    not_yet = opened.get(f"/api/jobs/{started.json()['id']}/vtu")
+    exported = wait(opened, started.json()["id"])
+    assert exported["state"] == "done", exported
+    assert not_yet.status_code in (200, 409)  # 409 while it runs
+    assert exported["progress"]["indeterminate"] is True
+    assert exported["library_calls"] == [call, "ig.voronoi_columns_to_grid(columns)"]
+    assert exported["voronoi3d_params"] == status["voronoi3d_params"]
+    assert exported["question_text"] == "3D M1 Median, every sounding: .vtu export"
+    assert exported["error_detail"] is None and exported["voronoi3d_result"] is None
+    download = opened.get(f"/api/jobs/{exported['id']}/vtu")
     assert download.status_code == 200
     assert download.headers["content-type"] == "application/octet-stream"
+    assert download.headers["cache-control"] == "no-store"
     assert 'filename="post_Median_voronoi3d.vtu"' in download.headers["content-disposition"]
+    assert exported["vtu_result"]["file_bytes"] == len(download.content)
     target = tmp_path / "download.vtu"
     target.write_bytes(download.content)
     pv = importlib.import_module("pyvista")
     grid = pv.read(str(target))
     golden = importlib.import_module("integrate").voronoi_columns_to_grid(lib)
-    assert grid.n_cells == golden.n_cells == wedges
+    assert grid.n_cells == golden.n_cells == wedges == exported["vtu_result"]["n_cells"]
+    assert grid.n_points == exported["vtu_result"]["n_points"]
     np.testing.assert_allclose(np.sort(grid.cell_data["value"]), np.sort(golden.cell_data["value"]))
-    assert again_same(opened, status["id"], download.content)
+    provenance = json.loads(str(np.asarray(grid.field_data["integrate_ui_provenance"]).ravel()[0]))
+    assert provenance["library_calls"] == [call, "ig.voronoi_columns_to_grid(columns)"]
+    assert provenance["app"] == "integrate-ui" and provenance["library_version"]
+    assert str(tmp_path) not in json.dumps(provenance)
+    assert opened.get(f"/api/jobs/{exported['id']}/vtu").content == download.content
+    # the columns route of the export job and the export route of the columns job are not results
+    assert opened.get(f"/api/jobs/{exported['id']}/voronoi3d").status_code == 409
+    assert opened.get(f"/api/jobs/{status['id']}/vtu").status_code == 409
+    # an export of an export is refused
+    nested = {"kind": "voronoi3d_vtu", "parent": exported["id"]}
+    assert opened.post("/api/jobs", json=nested).json() == NO_RESULT
 
     # a changed posterior: the result is refused
     stamp = (folder / "post.h5").stat()
     os.utime(folder / "post.h5", ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 10**9))
     changed = opened.get(f"/api/jobs/{status['id']}/voronoi3d")
     assert changed.status_code == 409 and changed.json() == NOT_POSTERIOR
-
-
-def again_same(client: TestClient, job_id: str, content: bytes) -> bool:
-    """A second download serves the file built by the first."""
-    return client.get(f"/api/jobs/{job_id}/voronoi3d.vtu").content == content
+    gone = opened.get(f"/api/jobs/{exported['id']}/vtu")
+    assert gone.status_code == 409 and gone.json() == NOT_POSTERIOR
+    assert opened.post("/api/jobs", json=vtu).json() == NOT_POSTERIOR
 
 
 @pytest.mark.slow
@@ -398,6 +473,10 @@ def test_a_library_refusal_fails_the_job_with_the_constant_code(
     status = run(client)
     assert status["state"] == "failed"
     assert (status["error_code"], status["error"]) == ("library_error", "library error")
+    # the library's own message, so the user learns why
+    assert status["error_detail"] == (
+        "ValueError: post_to_voronoi_columns: /M1/Median is NaN for all selected soundings"
+    )
     assert status["voronoi3d_result"] is None
     response = client.get(f"/api/jobs/{status['id']}/voronoi3d")
     assert response.status_code == 409 and response.json() == NO_RESULT
@@ -419,3 +498,123 @@ def test_duplicate_xy_keeps_the_first_sounding_per_location(
     # without the duplicate: N - 1 columns (all-NaN sounding 7 dropped); the duplicate drops sounding 1 as well
     assert meta["n_columns"] == N - 2
     assert 1 not in blocks["sounding"].tolist() and 0 in blocks["sounding"].tolist()
+    assert status["voronoi3d_result"]["n_duplicate"] == 1
+
+
+# -- the worker: only an exception of a library call carries a detail ---------------------------------------
+
+
+def worker_dir(tmp_path: Path, folder: Path) -> Path:
+    directory = tmp_path / "private"
+    (directory / "work").mkdir(parents=True)
+    spec = {
+        "request": body(),
+        "post": str(folder / "post.h5"),
+        "links": [],
+        "files": {"data": str(folder / "data.h5"), "prior": str(folder / "prior.h5")},
+        "n_soundings": N,
+    }
+    (directory / "spec.json").write_text(json.dumps(spec))
+    return directory
+
+
+def run_worker(directory: Path, monkeypatch: pytest.MonkeyPatch) -> int:
+    from integrate_ui.adapter import query_worker
+
+    integrate_query = importlib.import_module("integrate.integrate_query")
+    monkeypatch.setattr(
+        integrate_query, "tqdm", integrate_query.tqdm
+    )  # main replaces it: restore after
+    return query_worker.main([str(directory)])
+
+
+def test_the_worker_writes_the_detail_of_a_library_exception_only(
+    tmp_path: Path, folder: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from integrate_ui.adapter import query_worker
+    from integrate_ui.adapter.library_calls import LibraryCall
+
+    class Library:
+        @staticmethod
+        def boom(**_: object) -> None:
+            raise ValueError(
+                f"cannot read {folder}/post.h5 at /M1/Median\n\nTraceback (most recent call last):\n x"
+            )
+
+    with pytest.raises(query_worker.LibraryFailed) as failed:
+        query_worker._call(LibraryCall("boom", (), ()), Library, {})
+    assert failed.value.detail.startswith("ValueError: cannot read ")
+    assert isinstance(failed.value.__cause__, ValueError)
+
+    def library_raises(directory: Path, *_: object) -> None:
+        query_worker._call(LibraryCall("boom", (), ()), Library, {})
+
+    directory = worker_dir(tmp_path, folder)
+    monkeypatch.setattr(query_worker, "_voronoi3d", library_raises)
+    assert run_worker(directory, monkeypatch) == query_worker.EXIT_ERROR
+    detail = json.loads((directory / "error.json").read_text())["detail"]
+    assert detail == "ValueError: cannot read <path>"
+    assert str(folder) not in detail
+
+    def own_check_fails(*_: object) -> None:
+        raise ValueError(f"the columns do not have the documented shapes {folder}")
+
+    directory = worker_dir(tmp_path / "again", folder)
+    monkeypatch.setattr(query_worker, "_voronoi3d", own_check_fails)
+    assert run_worker(directory, monkeypatch) == query_worker.EXIT_ERROR
+    assert not (directory / "error.json").exists()
+
+    def out_of_memory(*_: object) -> None:
+        query_worker._call(
+            LibraryCall("oom", (), ()), type("L", (), {"oom": staticmethod(_oom)}), {}
+        )
+
+    directory = worker_dir(tmp_path / "oom", folder)
+    monkeypatch.setattr(query_worker, "_voronoi3d", out_of_memory)
+    assert run_worker(directory, monkeypatch) == query_worker.EXIT_MEMORY
+    assert not (directory / "error.json").exists()
+
+
+def _oom() -> None:
+    raise MemoryError
+
+
+def small_columns() -> dict:
+    square = np.array([[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]])
+    return {
+        "sounding": np.array([0, 2]),
+        "xy": np.array([[0.0, 0.0], [3.0, 0.0]]),
+        "elevation": np.array([10.0, 11.0]),
+        "poly_xy": np.r_[square, square + [3.0, 0.0]],
+        "poly_offset": np.array([0, 4, 8]),
+        "z": np.array([0.0, 5.0, 10.0]),
+        "iz": np.array([0, 1]),
+        "values": np.array([[1.0, 2.0], [3.0, np.nan]]),
+        "key": "Median",
+        "im": 1,
+        "log": False,
+        "is_discrete": False,
+        "clim": [1.0, 3.0],
+        "cmap_rgb": np.zeros((256, 3)),
+    }
+
+
+@pytest.mark.parametrize(("value", "expected"), [(None, 0), (0, 0), (3, 3), (np.int64(2), 2)])
+def test_n_duplicate_defaults_to_zero_for_an_older_library(value: object, expected: int):
+    from integrate_ui.adapter.results_io import pack_voronoi
+
+    columns = small_columns()
+    if value is not None:
+        columns["n_duplicate"] = value
+    _, _, result = pack_voronoi(columns, Voronoi3dParams(model=1, stat="Median"), 3, "ig.x()")
+    assert result["n_duplicate"] == expected
+    assert result["n_wedges"] == 4 * 2 + 4 * 1
+
+
+@pytest.mark.parametrize("value", [-1, 1.5, "x"])
+def test_a_bad_n_duplicate_is_refused(value: object):
+    from integrate_ui.adapter.results_io import pack_voronoi
+
+    columns = {**small_columns(), "n_duplicate": value}
+    with pytest.raises(ValueError):
+        pack_voronoi(columns, Voronoi3dParams(model=1, stat="Median"), 3, "ig.x()")

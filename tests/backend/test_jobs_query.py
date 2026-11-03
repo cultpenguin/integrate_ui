@@ -227,6 +227,7 @@ def test_status_and_map_meta_formats(opened: TestClient, folder: Path):
             "state",
             "error_code",
             "error",
+            "error_detail",
             "progress",
             "started",
             "finished",
@@ -245,9 +246,11 @@ def test_status_and_map_meta_formats(opened: TestClient, folder: Path):
             "region_result",
             "volume_result",
             "voronoi3d_result",
+            "vtu_result",
         ]
     )
     assert status["kind"] == "query" and status["error"] is None and status["error_code"] is None
+    assert status["error_detail"] is None
     assert status["started"].endswith("Z") and status["finished"].endswith("Z")
     assert status["question_text"] == "P(M2 class 2: cumulative thickness > 10 m in 0-30 m)"
     assert status["question"]["constraints"][0]["classes"] == [2]
@@ -661,6 +664,66 @@ def test_failures_are_constant_texts(opened: TestClient, fake, body: str, text: 
     assert "Traceback" not in json.dumps(status)
 
 
+ERROR_FILE = (
+    "(d / 'error.json').write_text(json.dumps({'detail': 'ValueError: bad /M1/Median at ' + str(d) + "
+    "'\\nsecond line\\nTraceback (most recent call last):\\n  File x' + 'y' * 900}))\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("body", "code", "detail"),
+    [
+        # a library call raised: exit 2 with error.json -> the detail, made safe again by the parent
+        (
+            ERROR_FILE + "sys.exit(2)\n",
+            "library_error",
+            "ValueError: bad /M1/Median at <path> second line",
+        ),
+        # exit 2 without error.json (our own check failed): the constant text only
+        ("sys.exit(2)\n", "library_error", None),
+        (ERROR_FILE + "raise SystemExit(3)\n", "out_of_memory", None),
+        (ERROR_FILE + "os.kill(os.getpid(), signal.SIGKILL)\n", "out_of_memory", None),
+        (ERROR_FILE + "sys.exit(4)\n", "seed_not_usable", None),
+        (ERROR_FILE + "sys.exit(1)\n", "library_error", None),  # not the worker's error exit
+        (ERROR_FILE + "pass\n", "library_error", None),  # exit 0 without a result: our check
+        ("(d / 'error.json').write_text('{')\nsys.exit(2)\n", "library_error", None),
+        (
+            "(d / 'error.json').write_text(json.dumps({'detail': 3}))\nsys.exit(2)\n",
+            "library_error",
+            None,
+        ),
+    ],
+)
+def test_error_detail_only_for_an_exception_of_the_library(
+    opened: TestClient, fake, body: str, code: str, detail: str | None
+):
+    fake(body)
+    status = wait(opened, start(opened, A).json()["id"])
+    assert (status["state"], status["error_code"]) == ("failed", code)
+    assert status["error"] == {
+        "library_error": "library error",
+        "out_of_memory": "out of memory",
+    }.get(code, "seed is not usable")
+    assert status["error_detail"] == detail
+    assert "Traceback" not in json.dumps(status) and "yyy" not in json.dumps(status)
+
+
+def test_no_error_detail_on_timeout_or_cancel(
+    opened: TestClient, app: FastAPI, fake, monkeypatch: pytest.MonkeyPatch
+):
+    fake(ERROR_FILE + SLEEPER)
+    job_id = start(opened, A).json()["id"]
+    pids_of(app, job_id)
+    until(lambda: (app.state.jobs._jobs[job_id].private / "error.json").exists())
+    cancelled = opened.delete(f"/api/jobs/{job_id}", headers={"content-type": "application/json"})
+    assert (
+        cancelled.json()["error_code"] == "cancelled" and cancelled.json()["error_detail"] is None
+    )
+    monkeypatch.setenv("INTEGRATE_UI_QUERY_TIMEOUT", "1")
+    status = wait(opened, start(opened, A).json()["id"])
+    assert (status["error_code"], status["error_detail"]) == ("timed_out", None)
+
+
 def test_a_real_worker_failure_is_a_constant_library_error(
     make_app: MakeApp, make_client: MakeClient, folder: Path
 ):
@@ -669,6 +732,11 @@ def test_a_real_worker_failure_is_a_constant_library_error(
     client.post("/api/project/open", json={"path": str(folder)})
     status = wait(client, start(client, A).json()["id"])
     assert (status["state"], status["error"]) == ("failed", "library error")
+    # the library's own exception, without a path or a traceback
+    assert status["error_detail"] and status["error_detail"].startswith(
+        ("IndexError", "ValueError")
+    )
+    assert "Traceback" not in status["error_detail"] and str(folder) not in status["error_detail"]
 
 
 def test_at_most_two_run_the_others_queue_and_a_full_registry_refuses(

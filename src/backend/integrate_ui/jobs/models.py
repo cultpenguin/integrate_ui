@@ -4,7 +4,8 @@
 fields are refused, ranges are bounded, `classes` xor a value comparison. `QueryMetric` is the same without the
 comparison fields (the percentile `metric` of `query`). The question echoed in a job status holds the constraints
 only: never a path or a file name. Job requests are one discriminated union on `kind` (`query`, `region`, `volume`,
-`voronoi3d`; `volume` is `region_volumes`, `voronoi3d` the posterior statistic on 3D Voronoi columns).
+`voronoi3d`, `voronoi3d_vtu`; `volume` is `region_volumes`, `voronoi3d` the posterior statistic on 3D Voronoi
+columns, `voronoi3d_vtu` the library's `.vtu` grid of a finished `voronoi3d` job).
 """
 
 from datetime import datetime
@@ -25,11 +26,12 @@ ClassId = Annotated[StrictInt, Field(ge=0, le=MAX_CLASS_ID)]
 Depth = Annotated[float, Field(ge=0.0, le=MAX_DEPTH, allow_inf_nan=False)]
 
 JobState = Literal["queued", "running", "done", "failed", "cancelled"]
-JobKind = Literal["query", "region", "volume", "voronoi3d"]
+JobKind = Literal["query", "region", "volume", "voronoi3d", "voronoi3d_vtu"]
 JobErrorCode = Literal[
     "library_error", "timed_out", "out_of_memory", "cancelled", "seed_not_usable"
 ]
-# the constant texts of the failure codes (the only error text a client ever sees)
+# the constant texts of the failure codes; a `library_error` raised by the library itself also carries
+# `JobStatus.error_detail` (the exception's type and message, paths redacted, no traceback)
 ERROR_TEXT: dict[JobErrorCode, str] = {
     "library_error": "library error",
     "timed_out": "timed out",
@@ -41,6 +43,7 @@ MAX_INDICES = 200_000
 MAX_PERCENTILES = 7
 MAX_NOTES = 2000
 HISTOGRAM_BINS = 20
+MAX_ERROR_DETAIL = 500  # characters of `JobStatus.error_detail`
 
 
 def _bound(depth: float | None, model: int | None) -> str | None:
@@ -268,14 +271,29 @@ class Voronoi3dParams(BaseModel):
 
 class Voronoi3dJobRequest(Voronoi3dParams):
     """Compute the 3D Voronoi columns of a statistic of a POST file of the open project (`path` is
-    project-relative); the result is served by `GET /api/jobs/{id}/voronoi3d` and `.../voronoi3d.vtu`."""
+    project-relative); the result is served by `GET /api/jobs/{id}/voronoi3d`; a `voronoi3d_vtu` job on it
+    writes the `.vtu`."""
 
     kind: Literal["voronoi3d"]
     path: str
 
 
+class Voronoi3dVtuJobRequest(BaseModel):
+    """Write the library's 3D grid (`voronoi_columns_to_grid`) of the FINISHED voronoi3d job `parent` as a `.vtu`
+    file, in a worker; download it with `GET /api/jobs/{id}/vtu` once the job is done."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    kind: Literal["voronoi3d_vtu"]
+    parent: JobId = Field(description="A finished voronoi3d job: its columns are exported.")
+
+
 JobRequest = Annotated[
-    QueryJobRequest | RegionJobRequest | VolumeJobRequest | Voronoi3dJobRequest,
+    QueryJobRequest
+    | RegionJobRequest
+    | VolumeJobRequest
+    | Voronoi3dJobRequest
+    | Voronoi3dVtuJobRequest,
     Field(discriminator="kind"),
 ]
 
@@ -302,6 +320,23 @@ class Voronoi3dEstimate(BaseModel):
     over_cap: bool = Field(description="layer_cells > max_layer_cells.")
 
 
+class VtuEstimate(BaseModel):
+    """The size of a `voronoi3d_vtu` job, from the parent's result (nothing is read)."""
+
+    n_wedges: int = Field(
+        description="VTK wedges of the grid (`Voronoi3dResult.n_wedges` of the parent)."
+    )
+    file_bytes: int = Field(
+        description="About the size of the `.vtu` file (the library's compressed XML)."
+    )
+    memory_bytes: int = Field(description="About the peak memory of the worker (build plus save).")
+    max_wedges: int = Field(
+        description="The server's cap, from the memory per wedge and this machine's memory: above it "
+        "starting the export is refused (409 `too many cells for a .vtu export`)."
+    )
+    over_cap: bool = Field(description="n_wedges > max_wedges.")
+
+
 class JobEstimate(BaseModel):
     """What a job costs, from array shapes only (nothing is read): the UI confirms above 10 s (AGENT.md rule 9)."""
 
@@ -318,6 +353,9 @@ class JobEstimate(BaseModel):
     voronoi3d: Voronoi3dEstimate | None = Field(
         default=None, description="`voronoi3d` jobs: columns, layers, cells and a suggested stride."
     )
+    vtu: VtuEstimate | None = Field(
+        default=None, description="`voronoi3d_vtu` jobs: wedges, file and memory bytes, the cap."
+    )
 
 
 class JobProgress(BaseModel):
@@ -325,7 +363,8 @@ class JobProgress(BaseModel):
     total: int
     fraction: float
     indeterminate: bool = Field(
-        default=False, description="A job without steps (region): total 1, done 0 until it ends."
+        default=False,
+        description="A job without steps (region, voronoi3d, voronoi3d_vtu): total 1, done 0 until it ends.",
     )
 
 
@@ -391,9 +430,23 @@ class Voronoi3dResult(BaseModel):
     n_wedges: int = Field(
         description="VTK wedges of the .vtu export: sum over the columns of vertices x finite layers."
     )
-    max_vtu_wedges: int = Field(description="Above it the .vtu export is refused (409).")
+    max_vtu_wedges: int = Field(
+        description="Above it a `voronoi3d_vtu` job on this job is refused (409); see `VtuEstimate`."
+    )
     value_range: list[float] = Field(description="[min, max] of the finite values.")
     body_bytes: int
+    n_duplicate: int = Field(
+        description="Selected soundings left out because an earlier one has the same X, Y (the library keeps "
+        "the first per location; 0 with a library that does not report it)."
+    )
+
+
+class VtuResult(BaseModel):
+    """The `.vtu` file of a done `voronoi3d_vtu` job (download: `GET /api/jobs/{id}/vtu`)."""
+
+    n_cells: int = Field(description="Wedge cells of the grid.")
+    n_points: int
+    file_bytes: int
 
 
 class JobStatus(BaseModel):
@@ -404,11 +457,17 @@ class JobStatus(BaseModel):
     error: str | None = Field(
         default=None, description="Constant text: `library error`, `timed out`, ..."
     )
+    error_detail: str | None = Field(
+        default=None,
+        description="Only with `error_code` `library_error` raised by the library itself: the exception's type "
+        f"and message (`ValueError: ...`), one line, absolute paths replaced by `<path>`, no traceback, at most "
+        f"{MAX_ERROR_DETAIL} characters. Never for timeouts, out of memory, cancel or errors of the app's own code.",
+    )
     progress: JobProgress
     started: datetime | None = Field(default=None, description="UTC.")
     finished: datetime | None = Field(default=None, description="UTC.")
     parent: str | None = Field(
-        default=None, description="The job a region or volume job builds on."
+        default=None, description="The job a region, volume or voronoi3d_vtu job builds on."
     )
     question: QuerySpec | None = Field(default=None, description="Query jobs: the constraints.")
     question_text: str
@@ -417,7 +476,8 @@ class JobStatus(BaseModel):
     region_params: RegionParams | None = None
     region_job: str | None = Field(default=None, description="Volume jobs over a region job.")
     voronoi3d_params: Voronoi3dParams | None = Field(
-        default=None, description="Voronoi3d jobs: the parameters (no file)."
+        default=None,
+        description="Voronoi3d jobs: the parameters (no file); voronoi3d_vtu jobs: those of the parent.",
     )
     n_region_indices: int | None = Field(default=None, description="Volume jobs over a lasso.")
     library_calls: list[str]
@@ -426,6 +486,7 @@ class JobStatus(BaseModel):
     region_result: RegionResult | None = None
     volume_result: VolumeResult | None = None
     voronoi3d_result: Voronoi3dResult | None = None
+    vtu_result: VtuResult | None = None
 
 
 class MaskMeta(BaseModel):

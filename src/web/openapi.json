@@ -771,6 +771,17 @@
               }
             ],
             "description": "`voronoi3d` jobs: columns, layers, cells and a suggested stride."
+          },
+          "vtu": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VtuEstimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`voronoi3d_vtu` jobs: wedges, file and memory bytes, the cap."
           }
         },
         "required": [
@@ -798,7 +809,7 @@
           },
           "indeterminate": {
             "default": false,
-            "description": "A job without steps (region): total 1, done 0 until it ends.",
+            "description": "A job without steps (region, voronoi3d, voronoi3d_vtu): total 1, done 0 until it ends.",
             "title": "Indeterminate",
             "type": "boolean"
           },
@@ -847,6 +858,18 @@
             ],
             "title": "Error Code"
           },
+          "error_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with `error_code` `library_error` raised by the library itself: the exception's type and message (`ValueError: ...`), one line, absolute paths replaced by `<path>`, no traceback, at most 500 characters. Never for timeouts, out of memory, cancel or errors of the app's own code.",
+            "title": "Error Detail"
+          },
           "finished": {
             "anyOf": [
               {
@@ -869,7 +892,8 @@
               "query",
               "region",
               "volume",
-              "voronoi3d"
+              "voronoi3d",
+              "voronoi3d_vtu"
             ],
             "title": "Kind",
             "type": "string"
@@ -916,7 +940,7 @@
                 "type": "null"
               }
             ],
-            "description": "The job a region or volume job builds on.",
+            "description": "The job a region, volume or voronoi3d_vtu job builds on.",
             "title": "Parent"
           },
           "percentiles": {
@@ -1036,12 +1060,22 @@
                 "type": "null"
               }
             ],
-            "description": "Voronoi3d jobs: the parameters (no file)."
+            "description": "Voronoi3d jobs: the parameters (no file); voronoi3d_vtu jobs: those of the parent."
           },
           "voronoi3d_result": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Voronoi3dResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vtu_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VtuResult"
               },
               {
                 "type": "null"
@@ -2979,7 +3013,7 @@
       },
       "Voronoi3dJobRequest": {
         "additionalProperties": false,
-        "description": "Compute the 3D Voronoi columns of a statistic of a POST file of the open project (`path` is\nproject-relative); the result is served by `GET /api/jobs/{id}/voronoi3d` and `.../voronoi3d.vtu`.",
+        "description": "Compute the 3D Voronoi columns of a statistic of a POST file of the open project (`path` is\nproject-relative); the result is served by `GET /api/jobs/{id}/voronoi3d`; a `voronoi3d_vtu` job on it\nwrites the `.vtu`.",
         "properties": {
           "iz_step": {
             "default": 1,
@@ -3299,12 +3333,17 @@
             "type": "integer"
           },
           "max_vtu_wedges": {
-            "description": "Above it the .vtu export is refused (409).",
+            "description": "Above it a `voronoi3d_vtu` job on this job is refused (409); see `VtuEstimate`.",
             "title": "Max Vtu Wedges",
             "type": "integer"
           },
           "n_columns": {
             "title": "N Columns",
+            "type": "integer"
+          },
+          "n_duplicate": {
+            "description": "Selected soundings left out because an earlier one has the same X, Y (the library keeps the first per location; 0 with a library that does not report it).",
+            "title": "N Duplicate",
             "type": "integer"
           },
           "n_finite_cells": {
@@ -3343,9 +3382,97 @@
           "n_wedges",
           "max_vtu_wedges",
           "value_range",
-          "body_bytes"
+          "body_bytes",
+          "n_duplicate"
         ],
         "title": "Voronoi3dResult",
+        "type": "object"
+      },
+      "Voronoi3dVtuJobRequest": {
+        "additionalProperties": false,
+        "description": "Write the library's 3D grid (`voronoi_columns_to_grid`) of the FINISHED voronoi3d job `parent` as a `.vtu`\nfile, in a worker; download it with `GET /api/jobs/{id}/vtu` once the job is done.",
+        "properties": {
+          "kind": {
+            "const": "voronoi3d_vtu",
+            "title": "Kind",
+            "type": "string"
+          },
+          "parent": {
+            "description": "A finished voronoi3d job: its columns are exported.",
+            "pattern": "^[0-9a-f]{16}$",
+            "title": "Parent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "parent"
+        ],
+        "title": "Voronoi3dVtuJobRequest",
+        "type": "object"
+      },
+      "VtuEstimate": {
+        "description": "The size of a `voronoi3d_vtu` job, from the parent's result (nothing is read).",
+        "properties": {
+          "file_bytes": {
+            "description": "About the size of the `.vtu` file (the library's compressed XML).",
+            "title": "File Bytes",
+            "type": "integer"
+          },
+          "max_wedges": {
+            "description": "The server's cap, from the memory per wedge and this machine's memory: above it starting the export is refused (409 `too many cells for a .vtu export`).",
+            "title": "Max Wedges",
+            "type": "integer"
+          },
+          "memory_bytes": {
+            "description": "About the peak memory of the worker (build plus save).",
+            "title": "Memory Bytes",
+            "type": "integer"
+          },
+          "n_wedges": {
+            "description": "VTK wedges of the grid (`Voronoi3dResult.n_wedges` of the parent).",
+            "title": "N Wedges",
+            "type": "integer"
+          },
+          "over_cap": {
+            "description": "n_wedges > max_wedges.",
+            "title": "Over Cap",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "n_wedges",
+          "file_bytes",
+          "memory_bytes",
+          "max_wedges",
+          "over_cap"
+        ],
+        "title": "VtuEstimate",
+        "type": "object"
+      },
+      "VtuResult": {
+        "description": "The `.vtu` file of a done `voronoi3d_vtu` job (download: `GET /api/jobs/{id}/vtu`).",
+        "properties": {
+          "file_bytes": {
+            "title": "File Bytes",
+            "type": "integer"
+          },
+          "n_cells": {
+            "description": "Wedge cells of the grid.",
+            "title": "N Cells",
+            "type": "integer"
+          },
+          "n_points": {
+            "title": "N Points",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "n_cells",
+          "n_points",
+          "file_bytes"
+        ],
+        "title": "VtuResult",
         "type": "object"
       }
     }
@@ -3566,7 +3693,7 @@
     },
     "/api/jobs": {
       "post": {
-        "description": "Start a job in a worker process.\n\n- `kind: query`: the probability query `query` on the POST file `path` (project-relative).\n- `kind: region`: `find_coherent_area` on the probability of the finished query job `parent`, from `seed_index`\n  (default: the sounding of maximum P) while the best neighbour has P >= `p_min`; the seed is always in the\n  region, so it has at least one sounding. A seed the library's edge filter dropped fails the job with `seed is\n  not usable`. Needs no PRIOR.\n- `kind: volume`: the percentiles of the `metric` per sounding (the library's percentile `query`) summed over\n  the region (`from_region_job` of a finished region job, or `indices`, file sounding indices of a lasso; the\n  cell areas come from the library's Voronoi scaffold) with `region_volumes`. `parent` is a finished query or\n  region job on the same POST file.\n- `kind: voronoi3d`: `post_to_voronoi_columns` of the statistic `stat` of `/M{model}` of the POST file `path`\n  on every `stride`-th sounding (`iz_step`, `z_max`, `r_max` as the library's), with the DATA and PRIOR files\n  the POST file names, found inside the project. Results: `GET /api/jobs/{id}/voronoi3d` and\n  `GET /api/jobs/{id}/voronoi3d.vtu`. Refused (`409`) above the cap of layer cells (see the estimate).\n\nAt most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted). Nothing is\nwritten into the project. Poll `GET /api/jobs/{id}`.",
+        "description": "Start a job in a worker process.\n\n- `kind: query`: the probability query `query` on the POST file `path` (project-relative).\n- `kind: region`: `find_coherent_area` on the probability of the finished query job `parent`, from `seed_index`\n  (default: the sounding of maximum P) while the best neighbour has P >= `p_min`; the seed is always in the\n  region, so it has at least one sounding. A seed the library's edge filter dropped fails the job with `seed is\n  not usable`. Needs no PRIOR.\n- `kind: volume`: the percentiles of the `metric` per sounding (the library's percentile `query`) summed over\n  the region (`from_region_job` of a finished region job, or `indices`, file sounding indices of a lasso; the\n  cell areas come from the library's Voronoi scaffold) with `region_volumes`. `parent` is a finished query or\n  region job on the same POST file.\n- `kind: voronoi3d`: `post_to_voronoi_columns` of the statistic `stat` of `/M{model}` of the POST file `path`\n  on every `stride`-th sounding (`iz_step`, `z_max`, `r_max` as the library's), with the DATA and PRIOR files\n  the POST file names, found inside the project. Result: `GET /api/jobs/{id}/voronoi3d`. Refused (`409`)\n  above the cap of layer cells (see the estimate).\n- `kind: voronoi3d_vtu`: `voronoi_columns_to_grid` of the columns of the finished voronoi3d job `parent`,\n  saved as `.vtu` by a worker (the file stays with the job). Download: `GET /api/jobs/{id}/vtu`. Refused\n  (`409`) above the wedge cap (see the estimate, `Voronoi3dResult.max_vtu_wedges`).\n\nAt most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted). Nothing is\nwritten into the project. Poll `GET /api/jobs/{id}`.",
         "operationId": "start_job_api_jobs_post",
         "requestBody": {
           "content": {
@@ -3577,7 +3704,8 @@
                     "query": "#/components/schemas/QueryJobRequest",
                     "region": "#/components/schemas/RegionJobRequest",
                     "volume": "#/components/schemas/VolumeJobRequest",
-                    "voronoi3d": "#/components/schemas/Voronoi3dJobRequest"
+                    "voronoi3d": "#/components/schemas/Voronoi3dJobRequest",
+                    "voronoi3d_vtu": "#/components/schemas/Voronoi3dVtuJobRequest"
                   },
                   "propertyName": "kind"
                 },
@@ -3593,6 +3721,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/Voronoi3dJobRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Voronoi3dVtuJobRequest"
                   }
                 ],
                 "title": "Body"
@@ -3650,7 +3781,7 @@
                 }
               }
             },
-            "description": "The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`)."
+            "description": "The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`)."
           },
           "415": {
             "content": {
@@ -3711,7 +3842,7 @@
     },
     "/api/jobs/estimate": {
       "post": {
-        "description": "The cost of a job: soundings, realizations, bytes the library loads, a seconds range.\n\nFrom array shapes only (nothing is computed). The seconds come from a calibration on the library's examples\n(see `adapter/query_job.py`): a range, not a promise. The same checks as starting the job. A `region` job\nneeds no PRIOR (its bytes are 0): its cost is the Voronoi scaffold of the library's `find_coherent_area`.\nA `voronoi3d` job reads the whole statistic array (`post_bytes`) and no PRIOR array; its `voronoi3d` field\nhas the columns, layers, layer cells, transfer bytes and `suggested_stride` (the smallest stride within the\nweb default of layer cells). Unlike the start, the estimate of a job above the cap of layer cells is answered\n(`over_cap` true), so that the client can show the suggested stride.",
+        "description": "The cost of a job: soundings, realizations, bytes the library loads, a seconds range.\n\nFrom array shapes only (nothing is computed). The seconds come from a calibration on the library's examples\n(see `adapter/query_job.py`): a range, not a promise. The same checks as starting the job. A `region` job\nneeds no PRIOR (its bytes are 0): its cost is the Voronoi scaffold of the library's `find_coherent_area`.\nA `voronoi3d` job reads the whole statistic array (`post_bytes`) and no PRIOR array; its `voronoi3d` field\nhas the columns, layers, layer cells, transfer bytes and `suggested_stride` (the smallest stride within the\nweb default of layer cells). Unlike the start, the estimate of a job above the cap of layer cells is answered\n(`over_cap` true), so that the client can show the suggested stride. A `voronoi3d_vtu` job reads nothing; its\n`vtu` field has the wedges, the approximate file size and peak memory, and the cap (`over_cap` true above it;\nthe start then refuses).",
         "operationId": "estimate_job_api_jobs_estimate_post",
         "requestBody": {
           "content": {
@@ -3722,7 +3853,8 @@
                     "query": "#/components/schemas/QueryJobRequest",
                     "region": "#/components/schemas/RegionJobRequest",
                     "volume": "#/components/schemas/VolumeJobRequest",
-                    "voronoi3d": "#/components/schemas/Voronoi3dJobRequest"
+                    "voronoi3d": "#/components/schemas/Voronoi3dJobRequest",
+                    "voronoi3d_vtu": "#/components/schemas/Voronoi3dVtuJobRequest"
                   },
                   "propertyName": "kind"
                 },
@@ -3738,6 +3870,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/Voronoi3dJobRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Voronoi3dVtuJobRequest"
                   }
                 ],
                 "title": "Body"
@@ -3795,7 +3930,7 @@
                 }
               }
             },
-            "description": "The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`)."
+            "description": "The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`)."
           },
           "415": {
             "content": {
@@ -3920,7 +4055,7 @@
         ]
       },
       "get": {
-        "description": "State, progress `{done, total, fraction}`, error (constant text) and, when done, the result of the kind.",
+        "description": "State, progress `{done, total, fraction}`, error (constant text; `error_detail` for an exception the library\nraised) and, when done, the result of the kind.",
         "operationId": "job_status_api_jobs__job_id__get",
         "parameters": [
           {
@@ -4425,10 +4560,10 @@
         ]
       }
     },
-    "/api/jobs/{job_id}/voronoi3d.vtu": {
+    "/api/jobs/{job_id}/vtu": {
       "get": {
-        "description": "The library's 3D grid of a finished voronoi3d job (`voronoi_columns_to_grid`) as a `.vtu` file.\n\nWedge cells with cell data `value`, `log10_value` (when `log`), `sounding` and `iz`, and the colour scale as\nfield data, exactly as the library builds it. Built on the first request (seconds for millions of wedges) and\nkept with the job. Refused above the wedge cap (`Voronoi3dResult.max_vtu_wedges`). The file name is\n`<POST stem>_<stat>_voronoi3d.vtu`.",
-        "operationId": "job_voronoi3d_vtu_api_jobs__job_id__voronoi3d_vtu_get",
+        "description": "The `.vtu` file a done `voronoi3d_vtu` job wrote: the library's 3D grid (`voronoi_columns_to_grid`).\n\nWedge cells with cell data `value`, `log10_value` (when `log`), `sounding` and `iz`, and the colour scale as\nfield data, exactly as the library builds it, plus the field `integrate_ui_provenance` (one JSON string: app\nand library versions, the exact library calls, the UTC time). The file name is\n`<POST stem>_<stat>_voronoi3d.vtu`. Nothing is computed here.",
+        "operationId": "job_vtu_api_jobs__job_id__vtu_get",
         "parameters": [
           {
             "description": "The job id.",
@@ -4453,7 +4588,7 @@
                 }
               }
             },
-            "description": "A VTK XML unstructured grid of wedges (ParaView), as a download."
+            "description": "A VTK XML unstructured grid of wedges (ParaView), as a download (`Content-Disposition: attachment; filename=\"<POST stem>_<stat>_voronoi3d.vtu\"`)."
           },
           "400": {
             "content": {
@@ -4493,7 +4628,7 @@
                 }
               }
             },
-            "description": "The job is not a finished voronoi3d job, the posterior changed since it started, or the grid has more wedges than the export allows (`too many cells for a .vtu export`)."
+            "description": "The job is not a done voronoi3d_vtu job, or the posterior changed since its parent started."
           },
           "422": {
             "content": {
@@ -4514,19 +4649,9 @@
               }
             },
             "description": "Unexpected server error (constant body; the detail is in the server log)."
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorDetail"
-                }
-              }
-            },
-            "description": "The INTEGRATE library cannot be imported."
           }
         },
-        "summary": "Job Voronoi3D Vtu",
+        "summary": "Job Vtu",
         "tags": [
           "jobs"
         ]

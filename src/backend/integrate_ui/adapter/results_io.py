@@ -199,7 +199,8 @@ def pack_voronoi(
     columns: dict[str, Any], params: Voronoi3dParams, n_soundings: int, call_text: str
 ) -> tuple[list[Any], dict[str, Any], dict[str, Any]]:
     """The wire blocks (numpy arrays, in `VORONOI3D_BLOCKS` order), the `Voronoi3dMeta` fields and the
-    `Voronoi3dResult` fields (without `max_vtu_wedges`) of the library's columns. ValueError when the columns are
+    `Voronoi3dResult` fields (without `max_vtu_wedges`; `n_duplicate` 0 when the library does not report it) of the
+    library's columns. ValueError when the columns are
     not what the library documents (shapes, finite coordinates, indices inside the file)."""
     import numpy as np
 
@@ -303,5 +304,14 @@ def pack_voronoi(
         "n_wedges": int((nverts * finite.sum(axis=1)).sum()),
         "value_range": value_range,
         "body_bytes": at,
+        "n_duplicate": _count(columns.get("n_duplicate", 0)),  # absent before integrate 1.0.1
     }
     return blocks, meta.model_dump(mode="json"), result
+
+
+def _count(value: Any) -> int:
+    """A non-negative count the library reports (ValueError when it is not one)."""
+    count = int(value)
+    if count < 0 or count != value:
+        raise ValueError("not a count")
+    return count

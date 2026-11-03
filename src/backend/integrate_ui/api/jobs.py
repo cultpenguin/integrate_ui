@@ -14,8 +14,11 @@
 - `voronoi3d` jobs (a POST file's statistic on exact 3D Voronoi columns, `post_to_voronoi_columns`): the estimate
   carries `voronoi3d` (columns, layers, layer cells, transfer bytes, a suggested stride; above the cap of layer
   cells the estimate answers with `over_cap` and a start is the constant `409`). `GET /api/jobs/{id}/voronoi3d`
-  serves the columns as raw little-endian blocks with `X-Array-Meta` = `Voronoi3dMeta`; `GET
-  /api/jobs/{id}/voronoi3d.vtu` the library's grid (`voronoi_columns_to_grid`) as a ParaView `.vtu` download.
+  serves the columns as raw little-endian blocks with `X-Array-Meta` = `Voronoi3dMeta`.
+- `voronoi3d_vtu` jobs (`parent`: a finished voronoi3d job): a worker writes the library's grid
+  (`voronoi_columns_to_grid`) as a ParaView `.vtu` file; the estimate carries `vtu` (wedges, file and memory bytes,
+  the cap), a start above the cap is the constant `409`, and `GET /api/jobs/{id}/vtu` downloads the file of the done
+  job. The `.vtu` is never built in the server process.
 - Same rules as the explore routes: project-relative paths through `ProjectService.resolve_file`, constant error
   bodies, no path or library text in any response or header, `Cache-Control: no-store`. The PRIOR named by the POST
   file is found next to it as written or with `.h5` (explore's resolver: a regular, non-symlink file inside the
@@ -37,15 +40,13 @@ from integrate_ui.adapter import query_job
 from integrate_ui.adapter.query_job import (
     QueryPlan,
     Voronoi3dTooLarge,
-    VtuTooLarge,
     plan_query,
     plan_volume,
     plan_voronoi3d,
     probability_map,
     region_mask,
-    voronoi_vtu,
 )
-from integrate_ui.adapter.query_worker import VORONOI_BODY, VORONOI_COLUMNS, VORONOI_VTU
+from integrate_ui.adapter.query_worker import VORONOI_BODY, VORONOI_VTU
 from integrate_ui.api.explore import ARRAY_HEADER, _array, _binary, _prior_finder
 from integrate_ui.api.project import (
     _INVALID_REQUEST,
@@ -65,6 +66,8 @@ from integrate_ui.jobs.models import (
     RegionPolygon,
     Voronoi3dEstimate,
     Voronoi3dJobRequest,
+    Voronoi3dVtuJobRequest,
+    VtuEstimate,
 )
 from integrate_ui.jobs.registry import JobRegistry
 
@@ -93,7 +96,8 @@ _START_ERRORS = {
         "finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the "
         "statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, "
         "with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells "
-        "are above the cap (`too many cells for the 3D view`).",
+        "are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished "
+        "voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`).",
     ),
     **_error(415, "The file is not an HDF5 file."),
     **_error(429, "Too many jobs: every kept job is queued or running."),
@@ -121,6 +125,8 @@ def _plan(body: JobRequest, service: Service, registry: JobRegistry) -> QueryPla
     if isinstance(body, Voronoi3dJobRequest):
         file = service.resolve_file(body.path)
         return plan_voronoi3d(file, _prior_finder(service, body.path), body)
+    if isinstance(body, Voronoi3dVtuJobRequest):
+        return registry.plan_vtu(body)[1]
     inputs = registry.prepare_volume(body)
     relative = inputs.parent.relative
     file = service.resolve_file(relative)
@@ -137,11 +143,13 @@ def estimate_job(body: JobRequest, service: Service, registry: Registry) -> JobE
     A `voronoi3d` job reads the whole statistic array (`post_bytes`) and no PRIOR array; its `voronoi3d` field
     has the columns, layers, layer cells, transfer bytes and `suggested_stride` (the smallest stride within the
     web default of layer cells). Unlike the start, the estimate of a job above the cap of layer cells is answered
-    (`over_cap` true), so that the client can show the suggested stride.
+    (`over_cap` true), so that the client can show the suggested stride. A `voronoi3d_vtu` job reads nothing; its
+    `vtu` field has the wedges, the approximate file size and peak memory, and the cap (`over_cap` true above it;
+    the start then refuses).
     """
     with _mapped():
         plan = _plan(body, service, registry)
-    size = plan.voronoi
+    size, vtu = plan.voronoi, plan.vtu
     return JobEstimate(
         n_soundings=plan.n_soundings,
         n_post=plan.n_post,
@@ -163,6 +171,15 @@ def estimate_job(body: JobRequest, service: Service, registry: Registry) -> JobE
             max_layer_cells=query_job.VORONOI_MAX_LAYER_CELLS,
             over_cap=size.layer_cells > query_job.VORONOI_MAX_LAYER_CELLS,
         ),
+        vtu=None
+        if vtu is None
+        else VtuEstimate(
+            n_wedges=vtu.n_wedges,
+            file_bytes=vtu.file_bytes,
+            memory_bytes=vtu.memory_bytes,
+            max_wedges=vtu.max_wedges,
+            over_cap=vtu.over_cap,
+        ),
     )
 
 
@@ -181,8 +198,11 @@ def start_job(body: JobRequest, service: Service, registry: Registry) -> JobStat
       region job on the same POST file.
     - `kind: voronoi3d`: `post_to_voronoi_columns` of the statistic `stat` of `/M{model}` of the POST file `path`
       on every `stride`-th sounding (`iz_step`, `z_max`, `r_max` as the library's), with the DATA and PRIOR files
-      the POST file names, found inside the project. Results: `GET /api/jobs/{id}/voronoi3d` and
-      `GET /api/jobs/{id}/voronoi3d.vtu`. Refused (`409`) above the cap of layer cells (see the estimate).
+      the POST file names, found inside the project. Result: `GET /api/jobs/{id}/voronoi3d`. Refused (`409`)
+      above the cap of layer cells (see the estimate).
+    - `kind: voronoi3d_vtu`: `voronoi_columns_to_grid` of the columns of the finished voronoi3d job `parent`,
+      saved as `.vtu` by a worker (the file stays with the job). Download: `GET /api/jobs/{id}/vtu`. Refused
+      (`409`) above the wedge cap (see the estimate, `Voronoi3dResult.max_vtu_wedges`).
 
     At most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted). Nothing is
     written into the project. Poll `GET /api/jobs/{id}`.
@@ -198,12 +218,15 @@ def start_job(body: JobRequest, service: Service, registry: Registry) -> JobStat
             if plan.voronoi is None or plan.voronoi.layer_cells > query_job.VORONOI_MAX_LAYER_CELLS:
                 raise Voronoi3dTooLarge("too many cells")
             return registry.submit_voronoi3d(service.resolve_file(body.path), body.path, plan, body)
+        if isinstance(body, Voronoi3dVtuJobRequest):
+            return registry.submit_vtu(body)
         return registry.submit_volume(registry.prepare_volume(body), body, plan)
 
 
 @router.get("/{job_id}", response_model=JobStatus, responses=_error(422, "Malformed job id."))
 def job_status(job_id: JobPath, registry: Registry, response: Response) -> JobStatus:
-    """State, progress `{done, total, fraction}`, error (constant text) and, when done, the result of the kind."""
+    """State, progress `{done, total, fraction}`, error (constant text; `error_detail` for an exception the library
+    raised) and, when done, the result of the kind."""
     response.headers["Cache-Control"] = "no-store"
     with _mapped():
         return registry.status(job_id)
@@ -356,11 +379,12 @@ def _vtu_name(relative: str, stat: str) -> str:
 
 
 @router.get(
-    "/{job_id}/voronoi3d.vtu",
+    "/{job_id}/vtu",
     response_class=Response,
     responses={
         200: {
-            "description": "A VTK XML unstructured grid of wedges (ParaView), as a download.",
+            "description": "A VTK XML unstructured grid of wedges (ParaView), as a download "
+            '(`Content-Disposition: attachment; filename="<POST stem>_<stat>_voronoi3d.vtu"`).',
             "content": {
                 "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}
             },
@@ -368,32 +392,28 @@ def _vtu_name(relative: str, stat: str) -> str:
         **_PATH_ERRORS,
         **_error(
             409,
-            "The job is not a finished voronoi3d job, the posterior changed since it started, or the grid has "
-            "more wedges than the export allows (`too many cells for a .vtu export`).",
+            "The job is not a done voronoi3d_vtu job, or the posterior changed since its parent started.",
         ),
         **_error(422, "Malformed job id."),
-        **_error(503, "The INTEGRATE library cannot be imported."),
     },
 )
-def job_voronoi3d_vtu(job_id: JobPath, registry: Registry) -> Response:
-    """The library's 3D grid of a finished voronoi3d job (`voronoi_columns_to_grid`) as a `.vtu` file.
+def job_vtu(job_id: JobPath, registry: Registry) -> Response:
+    """The `.vtu` file a done `voronoi3d_vtu` job wrote: the library's 3D grid (`voronoi_columns_to_grid`).
 
     Wedge cells with cell data `value`, `log10_value` (when `log`), `sounding` and `iz`, and the colour scale as
-    field data, exactly as the library builds it. Built on the first request (seconds for millions of wedges) and
-    kept with the job. Refused above the wedge cap (`Voronoi3dResult.max_vtu_wedges`). The file name is
-    `<POST stem>_<stat>_voronoi3d.vtu`.
+    field data, exactly as the library builds it, plus the field `integrate_ui_provenance` (one JSON string: app
+    and library versions, the exact library calls, the UTC time). The file name is
+    `<POST stem>_<stat>_voronoi3d.vtu`. Nothing is computed here.
     """
     with _mapped():
-        job, columns = registry.result(job_id, "voronoi3d", VORONOI_COLUMNS)
+        job, out = registry.result(job_id, "voronoi3d_vtu", VORONOI_VTU)
         registry.ensure_unchanged(job)
-        assert job.voronoi3d_result is not None and isinstance(job.request, Voronoi3dJobRequest)
-        if job.voronoi3d_result.n_wedges > query_job.VORONOI_MAX_VTU_WEDGES:
-            raise VtuTooLarge("too many wedges")
-        out = job.private / VORONOI_VTU
-        voronoi_vtu(columns, out)
+        assert job.source is not None
+        if not out.is_file():
+            raise FileNotFoundError("the result is gone")
     return FileResponse(
         out,
         media_type="application/octet-stream",
-        filename=_vtu_name(job.relative, job.request.stat),
+        filename=_vtu_name(job.relative, job.source.stat),
         headers={"Cache-Control": "no-store"},
     )

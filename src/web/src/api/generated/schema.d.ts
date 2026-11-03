@@ -89,8 +89,11 @@ export interface paths {
          *       region job on the same POST file.
          *     - `kind: voronoi3d`: `post_to_voronoi_columns` of the statistic `stat` of `/M{model}` of the POST file `path`
          *       on every `stride`-th sounding (`iz_step`, `z_max`, `r_max` as the library's), with the DATA and PRIOR files
-         *       the POST file names, found inside the project. Results: `GET /api/jobs/{id}/voronoi3d` and
-         *       `GET /api/jobs/{id}/voronoi3d.vtu`. Refused (`409`) above the cap of layer cells (see the estimate).
+         *       the POST file names, found inside the project. Result: `GET /api/jobs/{id}/voronoi3d`. Refused (`409`)
+         *       above the cap of layer cells (see the estimate).
+         *     - `kind: voronoi3d_vtu`: `voronoi_columns_to_grid` of the columns of the finished voronoi3d job `parent`,
+         *       saved as `.vtu` by a worker (the file stays with the job). Download: `GET /api/jobs/{id}/vtu`. Refused
+         *       (`409`) above the wedge cap (see the estimate, `Voronoi3dResult.max_vtu_wedges`).
          *
          *     At most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted). Nothing is
          *     written into the project. Poll `GET /api/jobs/{id}`.
@@ -121,7 +124,9 @@ export interface paths {
          *     A `voronoi3d` job reads the whole statistic array (`post_bytes`) and no PRIOR array; its `voronoi3d` field
          *     has the columns, layers, layer cells, transfer bytes and `suggested_stride` (the smallest stride within the
          *     web default of layer cells). Unlike the start, the estimate of a job above the cap of layer cells is answered
-         *     (`over_cap` true), so that the client can show the suggested stride.
+         *     (`over_cap` true), so that the client can show the suggested stride. A `voronoi3d_vtu` job reads nothing; its
+         *     `vtu` field has the wedges, the approximate file size and peak memory, and the cap (`over_cap` true above it;
+         *     the start then refuses).
          */
         post: operations["estimate_job_api_jobs_estimate_post"];
         delete?: never;
@@ -139,7 +144,8 @@ export interface paths {
         };
         /**
          * Job Status
-         * @description State, progress `{done, total, fraction}`, error (constant text) and, when done, the result of the kind.
+         * @description State, progress `{done, total, fraction}`, error (constant text; `error_detail` for an exception the library
+         *     raised) and, when done, the result of the kind.
          */
         get: operations["job_status_api_jobs__job_id__get"];
         put?: never;
@@ -253,7 +259,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/jobs/{job_id}/voronoi3d.vtu": {
+    "/api/jobs/{job_id}/vtu": {
         parameters: {
             query?: never;
             header?: never;
@@ -261,15 +267,15 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Job Voronoi3D Vtu
-         * @description The library's 3D grid of a finished voronoi3d job (`voronoi_columns_to_grid`) as a `.vtu` file.
+         * Job Vtu
+         * @description The `.vtu` file a done `voronoi3d_vtu` job wrote: the library's 3D grid (`voronoi_columns_to_grid`).
          *
          *     Wedge cells with cell data `value`, `log10_value` (when `log`), `sounding` and `iz`, and the colour scale as
-         *     field data, exactly as the library builds it. Built on the first request (seconds for millions of wedges) and
-         *     kept with the job. Refused above the wedge cap (`Voronoi3dResult.max_vtu_wedges`). The file name is
-         *     `<POST stem>_<stat>_voronoi3d.vtu`.
+         *     field data, exactly as the library builds it, plus the field `integrate_ui_provenance` (one JSON string: app
+         *     and library versions, the exact library calls, the UTC time). The file name is
+         *     `<POST stem>_<stat>_voronoi3d.vtu`. Nothing is computed here.
          */
-        get: operations["job_voronoi3d_vtu_api_jobs__job_id__voronoi3d_vtu_get"];
+        get: operations["job_vtu_api_jobs__job_id__vtu_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -976,6 +982,8 @@ export interface components {
             seconds_min: number;
             /** @description `voronoi3d` jobs: columns, layers, cells and a suggested stride. */
             voronoi3d?: components["schemas"]["Voronoi3dEstimate"] | null;
+            /** @description `voronoi3d_vtu` jobs: wedges, file and memory bytes, the cap. */
+            vtu?: components["schemas"]["VtuEstimate"] | null;
         };
         /** JobProgress */
         JobProgress: {
@@ -985,7 +993,7 @@ export interface components {
             fraction: number;
             /**
              * Indeterminate
-             * @description A job without steps (region): total 1, done 0 until it ends.
+             * @description A job without steps (region, voronoi3d, voronoi3d_vtu): total 1, done 0 until it ends.
              * @default false
              */
             indeterminate: boolean;
@@ -1002,6 +1010,11 @@ export interface components {
             /** Error Code */
             error_code?: ("library_error" | "timed_out" | "out_of_memory" | "cancelled" | "seed_not_usable") | null;
             /**
+             * Error Detail
+             * @description Only with `error_code` `library_error` raised by the library itself: the exception's type and message (`ValueError: ...`), one line, absolute paths replaced by `<path>`, no traceback, at most 500 characters. Never for timeouts, out of memory, cancel or errors of the app's own code.
+             */
+            error_detail?: string | null;
+            /**
              * Finished
              * @description UTC.
              */
@@ -1012,7 +1025,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "query" | "region" | "volume" | "voronoi3d";
+            kind: "query" | "region" | "volume" | "voronoi3d" | "voronoi3d_vtu";
             /** Library Calls */
             library_calls: string[];
             metric?: components["schemas"]["QueryMetric"] | null;
@@ -1025,7 +1038,7 @@ export interface components {
             n_soundings: number;
             /**
              * Parent
-             * @description The job a region or volume job builds on.
+             * @description The job a region, volume or voronoi3d_vtu job builds on.
              */
             parent?: string | null;
             /** Percentiles */
@@ -1054,9 +1067,10 @@ export interface components {
              */
             state: "queued" | "running" | "done" | "failed" | "cancelled";
             volume_result?: components["schemas"]["VolumeResult"] | null;
-            /** @description Voronoi3d jobs: the parameters (no file). */
+            /** @description Voronoi3d jobs: the parameters (no file); voronoi3d_vtu jobs: those of the parent. */
             voronoi3d_params?: components["schemas"]["Voronoi3dParams"] | null;
             voronoi3d_result?: components["schemas"]["Voronoi3dResult"] | null;
+            vtu_result?: components["schemas"]["VtuResult"] | null;
         };
         JsonValue: string | number | boolean | components["schemas"]["JsonValue"][] | {
             [key: string]: components["schemas"]["JsonValue"];
@@ -1829,7 +1843,8 @@ export interface components {
         /**
          * Voronoi3dJobRequest
          * @description Compute the 3D Voronoi columns of a statistic of a POST file of the open project (`path` is
-         *     project-relative); the result is served by `GET /api/jobs/{id}/voronoi3d` and `.../voronoi3d.vtu`.
+         *     project-relative); the result is served by `GET /api/jobs/{id}/voronoi3d`; a `voronoi3d_vtu` job on it
+         *     writes the `.vtu`.
          */
         Voronoi3dJobRequest: {
             /**
@@ -2028,11 +2043,16 @@ export interface components {
             layer_cells: number;
             /**
              * Max Vtu Wedges
-             * @description Above it the .vtu export is refused (409).
+             * @description Above it a `voronoi3d_vtu` job on this job is refused (409); see `VtuEstimate`.
              */
             max_vtu_wedges: number;
             /** N Columns */
             n_columns: number;
+            /**
+             * N Duplicate
+             * @description Selected soundings left out because an earlier one has the same X, Y (the library keeps the first per location; 0 with a library that does not report it).
+             */
+            n_duplicate: number;
             /**
              * N Finite Cells
              * @description Layer cells with a value (not NaN).
@@ -2052,6 +2072,69 @@ export interface components {
              * @description [min, max] of the finite values.
              */
             value_range: number[];
+        };
+        /**
+         * Voronoi3dVtuJobRequest
+         * @description Write the library's 3D grid (`voronoi_columns_to_grid`) of the FINISHED voronoi3d job `parent` as a `.vtu`
+         *     file, in a worker; download it with `GET /api/jobs/{id}/vtu` once the job is done.
+         */
+        Voronoi3dVtuJobRequest: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "voronoi3d_vtu";
+            /**
+             * Parent
+             * @description A finished voronoi3d job: its columns are exported.
+             */
+            parent: string;
+        };
+        /**
+         * VtuEstimate
+         * @description The size of a `voronoi3d_vtu` job, from the parent's result (nothing is read).
+         */
+        VtuEstimate: {
+            /**
+             * File Bytes
+             * @description About the size of the `.vtu` file (the library's compressed XML).
+             */
+            file_bytes: number;
+            /**
+             * Max Wedges
+             * @description The server's cap, from the memory per wedge and this machine's memory: above it starting the export is refused (409 `too many cells for a .vtu export`).
+             */
+            max_wedges: number;
+            /**
+             * Memory Bytes
+             * @description About the peak memory of the worker (build plus save).
+             */
+            memory_bytes: number;
+            /**
+             * N Wedges
+             * @description VTK wedges of the grid (`Voronoi3dResult.n_wedges` of the parent).
+             */
+            n_wedges: number;
+            /**
+             * Over Cap
+             * @description n_wedges > max_wedges.
+             */
+            over_cap: boolean;
+        };
+        /**
+         * VtuResult
+         * @description The `.vtu` file of a done `voronoi3d_vtu` job (download: `GET /api/jobs/{id}/vtu`).
+         */
+        VtuResult: {
+            /** File Bytes */
+            file_bytes: number;
+            /**
+             * N Cells
+             * @description Wedge cells of the grid.
+             */
+            n_cells: number;
+            /** N Points */
+            n_points: number;
         };
     };
     responses: never;
@@ -2239,7 +2322,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"] | components["schemas"]["Voronoi3dJobRequest"];
+                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"] | components["schemas"]["Voronoi3dJobRequest"] | components["schemas"]["Voronoi3dVtuJobRequest"];
             };
         };
         responses: {
@@ -2279,7 +2362,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). */
+            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2344,7 +2427,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"] | components["schemas"]["Voronoi3dJobRequest"];
+                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"] | components["schemas"]["Voronoi3dJobRequest"] | components["schemas"]["Voronoi3dVtuJobRequest"];
             };
         };
         responses: {
@@ -2384,7 +2467,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). */
+            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2881,7 +2964,7 @@ export interface operations {
             };
         };
     };
-    job_voronoi3d_vtu_api_jobs__job_id__voronoi3d_vtu_get: {
+    job_vtu_api_jobs__job_id__vtu_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -2893,7 +2976,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A VTK XML unstructured grid of wedges (ParaView), as a download. */
+            /** @description A VTK XML unstructured grid of wedges (ParaView), as a download (`Content-Disposition: attachment; filename="<POST stem>_<stat>_voronoi3d.vtu"`). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2929,7 +3012,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description The job is not a finished voronoi3d job, the posterior changed since it started, or the grid has more wedges than the export allows (`too many cells for a .vtu export`). */
+            /** @description The job is not a done voronoi3d_vtu job, or the posterior changed since its parent started. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2949,15 +3032,6 @@ export interface operations {
             };
             /** @description Unexpected server error (constant body; the detail is in the server log). */
             500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorDetail"];
-                };
-            };
-            /** @description The INTEGRATE library cannot be imported. */
-            503: {
                 headers: {
                     [name: string]: unknown;
                 };

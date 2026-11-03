@@ -7,7 +7,10 @@
   server). It polls the worker (progress file, cancel flag, timeout) and sets the final state.
 - Every worker is its own process group; cancel, timeout, `clear` and shutdown kill the group.
 - A worker's stdout/stderr go to a log file in its private directory; only the last line, sanitised, is logged,
-  never returned. A failed job carries one of the constant error codes of `jobs/models.py`.
+  never returned. A failed job carries one of the constant error codes of `jobs/models.py`; a `library_error` that
+  a library call raised (the worker exits 2 and writes `error.json`) also carries `error_detail`, made safe again
+  here (`library_error_detail`). Timeouts, out of memory, cancel, an unreadable result and failures of the
+  monitor never carry one.
 - A private directory per job (`integrate-ui-job-*` in the temp dir) holds the spec, progress and the result; it is
   removed on eviction, removal, `clear` (project closed or replaced) and shutdown (also at interpreter exit).
 - Nothing is written into the project: results live in memory and the temp dir only (R77).
@@ -30,7 +33,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from integrate_ui.adapter import query_job
-from integrate_ui.adapter.library import sanitize_error_text
+from integrate_ui.adapter.library import library_error_detail, sanitize_error_text
 from integrate_ui.adapter.library_calls import (
     metric_call,
     query_call,
@@ -38,11 +41,14 @@ from integrate_ui.adapter.library_calls import (
     scaffold_call,
     volumes_call,
     voronoi_call,
+    voronoi_grid_call,
 )
 from integrate_ui.adapter.post_arrays import NotPosterior
-from integrate_ui.adapter.query_job import QueryPlan
+from integrate_ui.adapter.query_job import QueryPlan, VtuTooLarge
 from integrate_ui.adapter.query_worker import (
     CELL_AREA,
+    ERROR,
+    EXIT_ERROR,
     EXIT_MEMORY,
     EXIT_SEED,
     MASK,
@@ -52,6 +58,8 @@ from integrate_ui.adapter.query_worker import (
     RESULT,
     SPEC,
     VORONOI_BODY,
+    VORONOI_COLUMNS,
+    VORONOI_VTU,
     WORK,
 )
 from integrate_ui.jobs.errors import InvalidJobRequest, NoJobResult, NoSuchJob, TooManyJobs
@@ -72,6 +80,8 @@ from integrate_ui.jobs.models import (
     Voronoi3dJobRequest,
     Voronoi3dMeta,
     Voronoi3dResult,
+    Voronoi3dVtuJobRequest,
+    VtuResult,
 )
 
 logger = logging.getLogger("integrate_ui.jobs")
@@ -81,7 +91,14 @@ MAX_RUNNING = 2
 POLL_SECONDS = 0.1
 FINISHED: tuple[JobState, ...] = ("done", "failed", "cancelled")
 _SIGKILL = getattr(signal, "SIGKILL", 9)
-Request = QueryJobRequest | RegionJobRequest | VolumeJobRequest | Voronoi3dJobRequest
+Request = (
+    QueryJobRequest
+    | RegionJobRequest
+    | VolumeJobRequest
+    | Voronoi3dJobRequest
+    | Voronoi3dVtuJobRequest
+)
+INDETERMINATE = (RegionJobRequest, Voronoi3dJobRequest, Voronoi3dVtuJobRequest)
 
 
 @dataclass
@@ -98,6 +115,7 @@ class Job:
     parent: str | None = None
     state: JobState = "queued"
     error_code: JobErrorCode | None = None
+    error_detail: str | None = None  # only with `library_error` raised by a library call
     done: int = 0
     started: datetime | None = None
     finished: datetime | None = None
@@ -107,6 +125,9 @@ class Job:
     volume_result: VolumeResult | None = None
     voronoi3d_result: Voronoi3dResult | None = None
     voronoi3d_meta: Voronoi3dMeta | None = None
+    vtu_result: VtuResult | None = None
+    # a voronoi3d_vtu job: the request of its parent (kept when the parent is evicted)
+    source: Voronoi3dJobRequest | None = None
     cancel_requested: bool = False
     scaffold_from_job: bool = (
         False  # a volume job over a lasso gets the cell areas from a region job
@@ -126,6 +147,12 @@ class Job:
             return [region_call(request).text()]
         if isinstance(request, Voronoi3dJobRequest):
             return [voronoi_call(request, self.plan.n_soundings).text()]
+        if isinstance(request, Voronoi3dVtuJobRequest):
+            assert self.source is not None
+            return [
+                voronoi_call(self.source, self.plan.n_soundings).text(),
+                voronoi_grid_call().text(),
+            ]
         lasso = request.region.indices is not None
         calls = [metric_call(request.metric, request.percentiles)]
         if lasso and not self.scaffold_from_job:
@@ -134,7 +161,7 @@ class Job:
 
     def status(self) -> JobStatus:
         request = self.request
-        indeterminate = isinstance(request, RegionJobRequest | Voronoi3dJobRequest)
+        indeterminate = isinstance(request, INDETERMINATE)
         total = 1 if indeterminate else self.plan.n_soundings
         done = total if self.state == "done" else min(self.done, total)
         fields: dict[str, object] = {}
@@ -144,6 +171,12 @@ class Job:
             fields = {"region_params": request, "question_text": "coherent area"}
         elif isinstance(request, Voronoi3dJobRequest):
             fields = {"voronoi3d_params": request, "question_text": request.describe()}
+        elif isinstance(request, Voronoi3dVtuJobRequest):
+            assert self.source is not None
+            fields = {
+                "voronoi3d_params": self.source,  # serialized as `Voronoi3dParams`: no path
+                "question_text": f"{self.source.describe()}: .vtu export",
+            }
         else:
             fields = {
                 "metric": request.metric,
@@ -160,6 +193,7 @@ class Job:
             state=self.state,
             error_code=self.error_code,
             error=ERROR_TEXT[self.error_code] if self.error_code else None,
+            error_detail=self.error_detail if self.error_code == "library_error" else None,
             progress=JobProgress(
                 done=done,
                 total=total,
@@ -175,6 +209,7 @@ class Job:
             region_result=self.region_result,
             volume_result=self.volume_result,
             voronoi3d_result=self.voronoi3d_result,
+            vtu_result=self.vtu_result,
             **fields,
         )
 
@@ -248,6 +283,32 @@ class JobRegistry:
         }
         with self._lock:
             return self._submit(request, post, relative, plan, None, {}, extra=extra)
+
+    def plan_vtu(self, request: Voronoi3dVtuJobRequest) -> tuple[Job, QueryPlan]:
+        """Validate a `.vtu` export against its parent (a finished voronoi3d job) and plan it."""
+        with self._lock:
+            parent = self._finished(request.parent, "voronoi3d")
+            self.ensure_unchanged(parent)
+            assert parent.voronoi3d_result is not None
+            return parent, query_job.plan_vtu(parent.plan, parent.voronoi3d_result.n_wedges)
+
+    def submit_vtu(self, request: Voronoi3dVtuJobRequest) -> JobStatus:
+        """Queue a `.vtu` export of the finished voronoi3d job `request.parent` (`VtuTooLarge` above the cap)."""
+        with self._lock:
+            parent, plan = self.plan_vtu(request)
+            if plan.vtu is None or plan.vtu.over_cap:
+                raise VtuTooLarge("too many wedges")
+            assert isinstance(parent.request, Voronoi3dJobRequest)
+            return self._submit(
+                request,
+                parent.post,
+                parent.relative,
+                plan,
+                parent,
+                {VORONOI_COLUMNS: parent.private / VORONOI_COLUMNS},
+                extra={"library_calls": parent.calls()},
+                source=parent.request,
+            )
 
     def plan_region(self, request: RegionJobRequest) -> tuple[Job, QueryPlan]:
         """Validate a region request against its parent (a finished query job) and plan it."""
@@ -394,6 +455,7 @@ class JobRegistry:
         copies: dict[str, Path],
         scaffold_from_job: bool = False,
         extra: dict[str, object] | None = None,
+        source: Voronoi3dJobRequest | None = None,
     ) -> JobStatus:
         info = post.stat()
         self._make_room()
@@ -410,8 +472,11 @@ class JobRegistry:
             )
             spec = {"request": request.model_dump(mode="json"), "post": str(post), "links": links}
             (private / SPEC).write_text(json.dumps({**spec, **(extra or {})}))
-            for name, source in copies.items():
-                shutil.copyfile(source, private / name)
+            for name, origin in copies.items():
+                try:  # the parent's files are never changed: a hard link saves copying large columns
+                    os.link(origin, private / name)
+                except OSError:
+                    shutil.copyfile(origin, private / name)
         except OSError:
             shutil.rmtree(private, ignore_errors=True)
             raise
@@ -425,6 +490,7 @@ class JobRegistry:
             private,
             parent=parent.id if parent else None,
             scaffold_from_job=scaffold_from_job,
+            source=source,
         )
         self._jobs[job.id] = job
         self._pump()
@@ -451,6 +517,18 @@ class JobRegistry:
 
     def _finish(self, job: Job, state: JobState, code: JobErrorCode | None = None) -> None:
         job.state, job.error_code, job.finished = state, code, datetime.now(UTC)
+        job.error_detail = None
+
+    @staticmethod
+    def _error_detail(job: Job) -> str | None:
+        """The safe detail the worker wrote for an exception of a library call (`None` when there is none)."""
+        try:
+            value = json.loads((job.private / ERROR).read_text())["detail"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        if not isinstance(value, str):
+            return None
+        return library_error_detail(value) or None
 
     def _read_progress(self, job: Job) -> None:
         try:
@@ -521,7 +599,7 @@ class JobRegistry:
                 self._read_result(job)
             except (OSError, ValueError, KeyError, TypeError):
                 job.result = job.region_result = job.volume_result = job.polygon = None
-                job.voronoi3d_result = job.voronoi3d_meta = None
+                job.voronoi3d_result = job.voronoi3d_meta = job.vtu_result = None
                 self._finish(job, "failed", "library_error")
                 return "library_error"
             self._finish(job, "done")
@@ -534,6 +612,8 @@ class JobRegistry:
             else "library_error"
         )
         self._finish(job, "failed", code)
+        if returncode == EXIT_ERROR:  # only this exit can come with a library exception's detail
+            job.error_detail = self._error_detail(job)
         return code
 
     @staticmethod
@@ -564,10 +644,14 @@ class JobRegistry:
         elif job.kind == "voronoi3d":
             job.voronoi3d_meta = Voronoi3dMeta(**meta["meta"])
             job.voronoi3d_result = Voronoi3dResult(
-                **meta["result"], max_vtu_wedges=query_job.VORONOI_MAX_VTU_WEDGES
+                **{"n_duplicate": 0, **meta["result"]}, max_vtu_wedges=query_job.vtu_max_wedges()
             )
             size = (job.private / VORONOI_BODY).stat().st_size
             if job.voronoi3d_meta.n_soundings != n or size != job.voronoi3d_result.body_bytes:
                 raise ValueError("result does not match the posterior")
+        elif job.kind == "voronoi3d_vtu":
+            job.vtu_result = VtuResult(**{k: meta[k] for k in VtuResult.model_fields})
+            if (job.private / VORONOI_VTU).stat().st_size != job.vtu_result.file_bytes:
+                raise ValueError("the file is not the one the worker wrote")
         else:
             job.volume_result = VolumeResult(**{k: meta[k] for k in VolumeResult.model_fields})

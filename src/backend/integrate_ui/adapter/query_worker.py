@@ -18,6 +18,10 @@ as the working directory and a scrubbed environment. Kinds (`<private dir>/spec.
   absolute) and `N` = `spec.json` `n_soundings` -> `voronoi3d_columns.npz` (the columns unchanged,
   `results_io.write_voronoi_columns`), `voronoi3d.bin` (the wire body, `results_io.pack_voronoi`) and `meta.json`
   `{"result": <Voronoi3dResult fields>, "meta": <Voronoi3dMeta>}`. No progress steps (the job is indeterminate).
+- `voronoi3d_vtu`: `ig.voronoi_columns_to_grid(columns)` of the parent's `voronoi3d_columns.npz` (linked or copied
+  into this directory by the parent) saved as `voronoi3d.vtu`, with the provenance as field data
+  `integrate_ui_provenance` (one JSON string: app and library versions, the library calls, UTC time; never a
+  path); `meta.json` = `n_cells, n_points, file_bytes`. No progress steps.
 
 The library opens the PRIOR named in the POST attribute `f5_prior` relative to the working directory: the parent has
 found it with the explore resolver (a regular file inside the project, with or without `.h5`) and lists it in
@@ -25,7 +29,10 @@ found it with the explore resolver (a regular file inside the project, with or w
 directory, and no path is ever printed.
 
 Exit status: 0 done, 2 library or input error, 3 out of memory, 4 the seed is not usable (the parent shows constant
-texts, never this output). `integrate` and numpy are imported lazily in `main`.
+texts, never this output). An exception raised BY A LIBRARY CALL (`_call`) also writes `error.json` =
+`{"detail": "<type>: <message>"}` (`library.library_error_detail`: one line, paths redacted, no traceback, at most
+500 characters), which the parent shows as `error_detail`; errors of this module's own checks do not.
+`integrate` and numpy are imported lazily in `main`.
 """
 
 import json
@@ -38,13 +45,16 @@ from typing import Any
 
 from pydantic import TypeAdapter
 
+from integrate_ui.adapter.library import library_error_detail
 from integrate_ui.adapter.library_calls import (
+    LibraryCall,
     metric_call,
     query_call,
     region_call,
     scaffold_call,
     volumes_call,
     voronoi_call,
+    voronoi_grid_call,
 )
 from integrate_ui.jobs.models import (
     HISTOGRAM_BINS,
@@ -53,6 +63,7 @@ from integrate_ui.jobs.models import (
     RegionJobRequest,
     VolumeJobRequest,
     Voronoi3dJobRequest,
+    Voronoi3dVtuJobRequest,
 )
 
 SPEC = "spec.json"
@@ -65,6 +76,7 @@ META = "meta.json"
 VORONOI_COLUMNS = "voronoi3d_columns.npz"
 VORONOI_BODY = "voronoi3d.bin"
 VORONOI_VTU = "voronoi3d.vtu"
+ERROR = "error.json"
 WORK = "work"
 EXIT_OK, EXIT_ERROR, EXIT_MEMORY, EXIT_SEED = 0, 2, 3, 4
 PROGRESS_INTERVAL = 0.2  # seconds between progress writes
@@ -74,6 +86,24 @@ SIMPLIFY_STEPS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.6, 3.2, 6.4, 12.8)  # x the side o
 
 class SeedNotUsable(Exception):
     pass
+
+
+class LibraryFailed(Exception):
+    """A library call raised: `detail` is its exception's type and message (made safe by `main`)."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
+
+
+def _call(call: LibraryCall, module: Any, data: dict[str, Any]) -> Any:
+    """`call.run(module, data)`; whatever the library raises becomes `LibraryFailed` (a MemoryError stays one)."""
+    try:
+        return call.run(module, data)
+    except MemoryError:
+        raise
+    except Exception as exc:
+        raise LibraryFailed(f"{type(exc).__name__}: {exc}") from exc
 
 
 def _write_json(path: Path, value: object) -> None:
@@ -129,7 +159,7 @@ def _coordinates(post: str) -> tuple[Any, Any]:
 def _query_probability(
     directory: Path, request: QueryJobRequest, post: str, np: Any, module: Any
 ) -> None:
-    P, _ = query_call(request.query).run(module, {"post": post})
+    P, _ = _call(query_call(request.query), module, {"post": post})
     if P is None:
         raise ValueError("the library returned no result")
     P = np.asarray(P, dtype=np.float64)
@@ -170,9 +200,10 @@ def _region(directory: Path, request: RegionJobRequest, post: str, np: Any, modu
     if not (X.size == Y.size == P.size):
         raise ValueError("the posterior does not match the probability")
     try:
-        region = region_call(request).run(module, {"X": X, "Y": Y, "P": P})
-    except ValueError as exc:
-        if "edge-affected" in str(exc):  # the library's message for a dropped seed
+        region = _call(region_call(request), module, {"X": X, "Y": Y, "P": P})
+    except LibraryFailed as exc:
+        cause = exc.__cause__
+        if isinstance(cause, ValueError) and "edge-affected" in str(cause):  # a dropped seed
             raise SeedNotUsable from None
         raise
     mask = np.asarray(region["mask"], dtype=np.uint8)
@@ -200,7 +231,7 @@ def _region(directory: Path, request: RegionJobRequest, post: str, np: Any, modu
 
 
 def _volume(directory: Path, request: VolumeJobRequest, post: str, np: Any, module: Any) -> None:
-    pct, _ = metric_call(request.metric, request.percentiles).run(module, {"post": post})
+    pct, _ = _call(metric_call(request.metric, request.percentiles), module, {"post": post})
     if pct is None:
         raise ValueError("the library returned no result")
     pct = np.asarray(pct, dtype=np.float64)
@@ -210,9 +241,8 @@ def _volume(directory: Path, request: VolumeJobRequest, post: str, np: Any, modu
     else:
         X, Y = _coordinates(post)
         flat = np.ones(X.size)
-        cell_area = np.asarray(
-            scaffold_call().run(module, {"X": X, "Y": Y, "ones": flat})["cell_area"], dtype=float
-        )
+        scaffold = _call(scaffold_call(), module, {"X": X, "Y": Y, "ones": flat})
+        cell_area = np.asarray(scaffold["cell_area"], dtype=float)
     if cell_area.size != n:
         raise ValueError("the posterior does not match the region")
     if request.region.indices is not None:
@@ -225,8 +255,8 @@ def _volume(directory: Path, request: VolumeJobRequest, post: str, np: Any, modu
     else:
         mask = np.load(directory / MASK, allow_pickle=False).astype(bool)
         source = "region_job"
-    volumes = volumes_call().run(
-        module, {"pct": pct, "area": {"mask": mask, "cell_area": cell_area}}
+    volumes = _call(
+        volumes_call(), module, {"pct": pct, "area": {"mask": mask, "cell_area": cell_area}}
     )
     area = float(cell_area[mask].sum())
     _write_json(
@@ -268,7 +298,7 @@ def _voronoi3d(
         "data": _absolute_file(files["data"]),
         "prior": _absolute_file(files["prior"]),
     }
-    columns = call.run(integrate, data)
+    columns = _call(call, integrate, data)
     blocks, meta, result = pack_voronoi(columns, request, n, call.text())
     write_voronoi_columns(directory / "voronoi3d_columns.tmp.npz", columns)
     os.replace(directory / "voronoi3d_columns.tmp.npz", directory / VORONOI_COLUMNS)
@@ -277,6 +307,48 @@ def _voronoi3d(
             body.write(block.tobytes())
     os.replace(directory / "voronoi3d.tmp.bin", directory / VORONOI_BODY)
     _write_json(directory / META, {"result": result, "meta": meta})
+
+
+def _provenance(raw: dict[str, Any]) -> str:
+    """The `integrate_ui_provenance` field of a `.vtu`: versions, the library calls, the UTC time (no path)."""
+    from datetime import UTC, datetime
+
+    from integrate_ui import __version__
+    from integrate_ui.adapter.library import library_info
+
+    info = library_info()
+    calls = [str(c) for c in raw.get("library_calls", [])]
+    return json.dumps(
+        {
+            "app": "integrate-ui",
+            "app_version": __version__,
+            "library_version": info.version,
+            "library_git_sha": info.git_sha,
+            "library_calls": [*calls, voronoi_grid_call().text()],
+            "created": datetime.now(UTC).isoformat(timespec="seconds"),
+        }
+    )
+
+
+def _voronoi3d_vtu(directory: Path, raw: dict[str, Any]) -> None:
+    import integrate
+
+    from integrate_ui.adapter.results_io import read_voronoi_columns
+
+    columns = read_voronoi_columns(directory / VORONOI_COLUMNS)
+    grid = _call(voronoi_grid_call(), integrate, {"columns": columns})
+    grid.field_data["integrate_ui_provenance"] = [_provenance(raw)]
+    temp = directory / "voronoi3d.tmp.vtu"
+    grid.save(str(temp))
+    os.replace(temp, directory / VORONOI_VTU)
+    _write_json(
+        directory / META,
+        {
+            "n_cells": int(grid.n_cells),
+            "n_points": int(grid.n_points),
+            "file_bytes": (directory / VORONOI_VTU).stat().st_size,
+        },
+    )
 
 
 def main(argv: list[str]) -> int:
@@ -301,6 +373,8 @@ def main(argv: list[str]) -> int:
             _region(directory, request, post, np, integrate_query)
         elif isinstance(request, Voronoi3dJobRequest):
             _voronoi3d(directory, request, post, raw, np)
+        elif isinstance(request, Voronoi3dVtuJobRequest):
+            _voronoi3d_vtu(directory, raw)
         else:
             _volume(directory, request, post, np, integrate_query)
     except MemoryError:
@@ -309,6 +383,13 @@ def main(argv: list[str]) -> int:
     except SeedNotUsable:
         print("the seed is an edge-affected sounding", file=sys.stderr)
         return EXIT_SEED
+    except LibraryFailed as exc:
+        print(exc.detail, file=sys.stderr)
+        try:
+            _write_json(directory / ERROR, {"detail": library_error_detail(exc.detail)})
+        except OSError:
+            pass
+        return EXIT_ERROR
     except BaseException as exc:  # noqa: BLE001 - the parent only needs "failed"; the last output line is logged
         print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_ERROR

@@ -10,7 +10,7 @@ from collections.abc import Callable
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from integrate_ui.adapter.library import library_info, sanitize_error_text
+from integrate_ui.adapter.library import library_error_detail, library_info, sanitize_error_text
 
 
 @pytest.mark.parametrize(
@@ -333,3 +333,41 @@ def test_health_error_has_no_absolute_path(
     for fragment in ("/home", "C:\\", "\\\\", "Users"):
         assert fragment not in error
     assert "/home" not in response.text
+
+
+# -- the detail of a library exception in a failed job -------------------------------------------------------
+
+
+def test_library_error_detail_keeps_the_message_and_redacts_paths():
+    message = "ValueError: post_to_voronoi_columns: /M1/Median is NaN for all selected soundings"
+    assert library_error_detail(message) == message  # HDF5 object names are not filesystem paths
+    for name in ("/M12", "/D1", "/M1/LogMean", "/UTMX", "/i_use"):
+        assert library_error_detail(f"KeyError: {name} missing") == f"KeyError: {name} missing"
+    for path in ("/M1/a/b", "/home/u/M1", "/M1.h5", "/tmp/D1", "C:/M1"):
+        assert "<path>" in library_error_detail(f"E: {path} x"), path
+    opened = "OSError: Unable to open file (name = '/home/u/secret/POST.h5', errno = 2)"
+    assert (
+        library_error_detail(opened) == "OSError: Unable to open file (name = '<path>', errno = 2)"
+    )
+
+
+def test_library_error_detail_is_one_line_without_traceback_and_bounded():
+    text = (
+        "KeyError: 'Median'\n  more context\n\nTraceback (most recent call last):\n"
+        '  File "/home/u/x.py", line 3\n'
+    )
+    assert library_error_detail(text) == "KeyError: 'Median' more context"
+    long = library_error_detail("ValueError: " + "x" * 2000)
+    assert len(long) == 500 and long.endswith("\u2026")
+    cut = library_error_detail("E: " + "x" * 490 + " '/home/u/" + "y" * 50 + "'")
+    assert "/home" not in cut and "<pa" not in cut.replace("<path>", "") and len(cut) <= 500
+    assert library_error_detail(long) == long and library_error_detail(cut) == cut
+
+
+def test_library_error_detail_is_fast_on_hostile_input():
+    import time
+
+    for text in ("/" * 400_000, "a\n" * 200_000, "'/x" * 100_000):
+        start = time.perf_counter()
+        assert len(library_error_detail(text)) <= 500
+        assert time.perf_counter() - start < 1.0

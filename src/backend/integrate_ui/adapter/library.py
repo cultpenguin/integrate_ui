@@ -94,11 +94,11 @@ def _redact_paths(line: str) -> str:
     return "".join(out)
 
 
-def _truncate(message: str) -> str:
-    """At most `MAX_ERROR_CHARS` characters; a `<path>` placeholder is dropped whole rather than cut."""
-    if len(message) <= MAX_ERROR_CHARS:
+def _truncate(message: str, limit: int = MAX_ERROR_CHARS) -> str:
+    """At most `limit` characters; a `<path>` placeholder is dropped whole rather than cut."""
+    if len(message) <= limit:
         return message
-    cut = MAX_ERROR_CHARS - 1
+    cut = limit - 1
     for match in re.finditer(re.escape(PATH_PLACEHOLDER), message):
         if match.start() < cut < match.end():
             cut = match.start()
@@ -119,6 +119,42 @@ def sanitize_error_text(text: str) -> str:
     lines = text.strip().splitlines()
     line = lines[0][:_MAX_LINE_CHARS] if lines else ""
     return _truncate(_redact_paths(line))
+
+
+MAX_DETAIL_CHARS = 500
+_MAX_DETAIL_INPUT = 16384  # bounds the work whatever an exception message holds
+_TRACEBACK = "Traceback (most recent call last)"
+
+
+# HDF5 object names of the library's files (`/M1/Median`, `/D2`, `/UTMX`): not filesystem paths, kept in a detail
+_HDF5_OBJECT = re.compile(
+    r"(?<![\w/~.:\\])/(?:[MD]\d{1,3}(?:/[A-Za-z_]\w{0,63})?|UTMX|UTMY|ELEVATION|LINE|i_use|EV|EV_post|CHI2"
+    r"|T|N_UNIQUE)(?![\w/\\]|\.\w)"
+)
+
+
+def _redact_detail_line(line: str) -> str:
+    kept: list[str] = []
+
+    def hold(match: re.Match[str]) -> str:
+        kept.append(match.group())
+        return f"\x00{len(kept) - 1}\x00"
+
+    redacted = _redact_paths(_HDF5_OBJECT.sub(hold, line.replace("\x00", "")))
+    return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], redacted)
+
+
+def library_error_detail(text: str, limit: int = MAX_DETAIL_CHARS) -> str:
+    """The text of a library exception (`"ValueError: ..."`) made safe to show a client: one line.
+
+    Everything from a `Traceback (most recent call last)` on is dropped, every absolute path in each line is
+    replaced by `<path>` (as `sanitize_error_text`) except the HDF5 object names of the library's files
+    (`/M1/Median`, `/D2`, `/UTMX`, ...), the lines are joined with single spaces and the result is at most `limit`
+    characters (a cut ends in an ellipsis; a `<path>` is never cut in half). Applying it twice gives the same text.
+    """
+    text = text[:_MAX_DETAIL_INPUT].split(_TRACEBACK, 1)[0]
+    lines = [_redact_detail_line(line[:_MAX_LINE_CHARS]) for line in text.splitlines()]
+    return _truncate(" ".join(" ".join(lines).split()), limit)
 
 
 @dataclass(frozen=True)
