@@ -75,6 +75,8 @@ describe("figure options", () => {
         return json(inspection({ file_type: "POST" }));
       },
       "GET /api/project/figure": (c) => pngResponse(`call ${c.query.toString()}`),
+      // these tests look at the library figure: the data browser finds nothing to browse (it then opens the figure)
+      "GET /api/project/data/summary": () => json({ detail: "not a data file with the needed arrays" }, 409),
       ...extra,
     });
   }

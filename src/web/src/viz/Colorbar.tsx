@@ -22,6 +22,10 @@ export interface ColourbarProps {
  */
 export function colourSourceText(meta: ColourbarProps["meta"]): string | null {
   const { colourDefinedInPrior: any, climDefined: lim, cmapDefined: map, colourSource: source, colourRule: rule } = meta;
+  if (rule === "data_percentiles") {
+    const scale = meta.log ? "log scale" : "linear scale";
+    return `Limits: 1st to 99th percentile of the values shown (${formatTick(meta.clim[0])} to ${formatTick(meta.clim[1])}, ${scale}); colours viridis as plot_data_xy`;
+  }
   if (rule === "prior_values" || rule === "data_range") {
     const k = /M(\d+)/.exec(source ?? "")?.[1];
     const scale = meta.log ? "log scale" : "linear scale";

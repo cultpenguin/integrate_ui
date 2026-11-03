@@ -194,6 +194,9 @@ function parseJson(header: string | null): Json {
   return raw;
 }
 
+/** The `X-Array-Meta` header as a JSON object (size-capped); anything else is `ArrayError("meta")`. */
+export const parseJsonHeader = (header: string | null): Record<string, unknown> => parseJson(header);
+
 const MAX_CLASSES = 256;
 const MAX_CLASS_NAME = 200;
 
@@ -379,7 +382,7 @@ function requiredBool(m: Json, key: string): boolean {
 }
 
 /** The colour scale fields of a sounding meta, each only when well formed (never an error: they are information). */
-const COLOUR_RULES = new Set(["prior_attrs", "library_default", "prior_values", "data_range"]);
+const COLOUR_RULES = new Set(["prior_attrs", "library_default", "prior_values", "data_range", "data_percentiles"]);
 
 /** The rule that chose a colour scale, only when it is one we know (never an error: it is information). */
 function optionalRule(v: unknown): string | undefined {
@@ -520,7 +523,7 @@ export const bodyBytes = (shape: readonly number[]): number => shape.reduce((a, 
 const HOST_LITTLE = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
 /** Float32 view of little-endian bytes (a copy that swaps bytes on a big-endian host). */
-function floats(buffer: ArrayBuffer): Float32Array {
+export function floats(buffer: ArrayBuffer): Float32Array {
   if (buffer.byteLength % 4 !== 0) throw new ArrayError("body");
   if (HOST_LITTLE) return new Float32Array(buffer);
   const view = new DataView(buffer);
@@ -707,7 +710,7 @@ export function wrapFetchError(e: unknown): ArrayError {
   return new ArrayError("network");
 }
 
-async function fetchRaw<M extends { shape: readonly number[] }>(
+export async function fetchRaw<M extends { shape: readonly number[] }>(
   url: string,
   parse: (header: string | null) => M,
   signal: AbortSignal | undefined,

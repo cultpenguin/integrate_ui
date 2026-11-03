@@ -1,0 +1,212 @@
+import { useEffect, useId, useMemo } from "react";
+import { Colorbar, DataPlot, MapView, describeValue, pointOfSounding, setLine } from "../viz";
+import { LoadingBadge } from "../ui/loading";
+import { safeText } from "./format";
+import { NO_DATA_TEXT, initialGate, useDataBrowser, type DataBrowserApi } from "./useDataBrowser";
+
+/** The PRIOR picker of a DATA file: the PRIOR files of the project and the chosen one (null: none). */
+export interface PriorChoice {
+  readonly files: readonly string[];
+  readonly chosen: string | null;
+  readonly onChoose: (path: string | null) => void;
+}
+
+const KEY_HINT =
+  "Click a sounding on the map, then use the arrow keys: the two arrows of the flight line's direction step along it (Shift: 10 at a time), the other two jump to the nearest sounding of the neighbouring line. Page Up/Down step 100, Home and End go to the ends of the line.";
+
+/**
+ * Browse the observed data sounding by sounding: LEFT the map of all soundings with the focus, RIGHT its observed data
+ * with the PRIOR's data behind and, for a POST file, the posterior's predicted data. `path` is a DATA or POST file.
+ */
+export default function DataBrowser({
+  path,
+  priors = null,
+  onSettled,
+}: {
+  path: string;
+  priors?: PriorChoice | null;
+  /** Told once the summary is known: whether there is observed data with coordinates to browse. */
+  onSettled?: (available: boolean) => void;
+}) {
+  const prior = priors?.chosen ?? null;
+  const source = useMemo(() => ({ path, prior }), [path, prior]);
+  const b = useDataBrowser(source);
+  const ids = { type: useId(), colour: useId(), gate: useId(), line: useId(), prior: useId() };
+  const data = b.summary.data;
+  const type = data?.data_types.find((t) => t.id === b.dataId) ?? null;
+  const settled = b.summary.status === "ok" || b.summary.status === "error";
+  const available = data !== null && data.has_geometry && data.data_found;
+  useEffect(() => {
+    if (settled) onSettled?.(available);
+  }, [settled, available, onSettled]);
+
+  return (
+    <section className="data-browser" aria-label="Browse the observed data">
+      <h3 className="inspection-subheading">Observed data</h3>
+      {b.summary.status === "loading" && data === null && (
+        <p role="status" aria-live="polite" className="app-status">
+          Loading the data summary...
+        </p>
+      )}
+      {b.summary.error !== null &&
+        (b.summary.error === NO_DATA_TEXT ? (
+          <p className="app-status">{`${NO_DATA_TEXT}. The library figure is below.`}</p>
+        ) : (
+          <p role="alert" className="app-status app-status--unavailable">
+            {b.summary.error}
+          </p>
+        ))}
+      {data !== null && data.source === "post" && !data.data_found && (
+        <p className="app-status">The DATA file named in this posterior was not found in the project: there is no observed data to show.</p>
+      )}
+      {data !== null && !data.has_geometry && <p className="app-status">This file has no coordinates (UTMX, UTMY): there is no map.</p>}
+      {data !== null && (
+        <div className="explore-controls">
+          {priors !== null && (
+            <div className="field field--row">
+              <label htmlFor={ids.prior}>Prior data</label>
+              <select id={ids.prior} value={priors.chosen ?? ""} onChange={(e) => priors.onChoose(e.target.value === "" ? null : e.target.value)}>
+                <option value="">(none)</option>
+                {priors.files.map((f) => (
+                  <option key={f} value={f}>
+                    {safeText(f, 120)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {data.data_types.length > 0 && (
+            <div className="field field--row">
+              <label htmlFor={ids.type}>Data type</label>
+              <select id={ids.type} value={b.dataId ?? ""} onChange={(e) => b.setDataId(Number(e.target.value))}>
+                {data.data_types.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {`D${t.id} ${safeText(t.label ?? t.name ?? "", 60)} (${t.n_data} ${t.n_data === 1 ? "value" : "values"})${t.used_in_inversion === false ? ", not used in the inversion" : ""}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <ColourControls b={b} ids={ids} />
+          {data.lines.length > 0 && (
+            <div className="field field--row">
+              <label htmlFor={ids.line}>Line</label>
+              <select id={ids.line} value={b.line ?? ""} onChange={(e) => setLine(e.target.value === "" ? null : Number(e.target.value))}>
+                {b.line === null && <option value="">(none)</option>}
+                {data.lines.map((l) => (
+                  <option key={l.id} value={l.id}>{`${l.id} (${l.count} soundings)`}</option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+      )}
+      {data !== null && priors !== null && priors.chosen !== null && type !== null && !type.prior_compatible && (
+        <p className="hint">{`The chosen PRIOR has no data of ${type.n_data} values for D${type.id} (its /D${type.id_prior}): prior data are not shown.`}</p>
+      )}
+      {data !== null && priors !== null && priors.chosen === null && priors.files.length > 0 && (
+        <p className="hint">Choose a PRIOR file above to draw its data behind the observed data.</p>
+      )}
+      {data !== null && data.has_geometry && (
+        <div className="data-browser__views" onKeyDown={b.onKeyDown}>
+          <div className="explore-view">
+            {b.map.status === "loading" && b.map.data === null && (
+              <p role="status" aria-live="polite" className="hint">
+                Loading the map...
+              </p>
+            )}
+            <LoadingBadge active={b.map.status === "loading" && b.map.data !== null} label="Loading the map…" />
+            {b.map.error !== null && (
+              <p role="alert" className="app-status app-status--unavailable">
+                {b.map.error}
+              </p>
+            )}
+            {b.map.data !== null && (
+              <>
+                <MapView map={b.map.data} arrowKeys="none" followFocus height={460} />
+                <Colorbar meta={b.map.data.meta} />
+                <FocusLine b={b} />
+              </>
+            )}
+          </div>
+          <div className="explore-view">
+            {b.focus === null ? (
+              <p className="hint">Click a sounding on the map to see its data.</p>
+            ) : (
+              <DataPlot
+                data={b.sounding}
+                loading={b.soundingLoading}
+                error={b.soundingError}
+                title={b.sounding?.meta.label ?? `Sounding #${b.focus}`}
+                quantity={type === null ? undefined : `D${type.id}${type.unit ? ` (${type.unit})` : ""}`}
+              />
+            )}
+            <p className="hint">{KEY_HINT}</p>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ColourControls({ b, ids }: { b: DataBrowserApi; ids: { colour: string; gate: string } }) {
+  const data = b.summary.data;
+  const type = data?.data_types.find((t) => t.id === b.dataId) ?? null;
+  if (data === null || b.colour === null) return null;
+  const c = b.colour;
+  return (
+    <>
+      <div className="field field--row">
+        <label htmlFor={ids.colour}>Colour the map by</label>
+        <select
+          id={ids.colour}
+          value={c.mode === "gate" ? "__gate__" : `s:${c.scalar}`}
+          onChange={(e) => {
+            const v = e.target.value;
+            b.setColour(v === "__gate__" ? { mode: "gate", gate: initialGate(type?.n_data ?? 1) } : { mode: "scalar", scalar: v.slice(2) });
+          }}
+        >
+          {type !== null && <option value="__gate__">Observed data</option>}
+          {data.scalars.map((s) => (
+            <option key={s} value={`s:${s}`}>
+              {safeText(s, 30)}
+            </option>
+          ))}
+        </select>
+      </div>
+      {c.mode === "gate" && type !== null && type.n_data > 1 && (
+        <div className="field field--row explore-layer">
+          <label htmlFor={ids.gate}>Data number</label>
+          <input
+            id={ids.gate}
+            type="range"
+            min={0}
+            max={type.n_data - 1}
+            step={1}
+            value={Math.min(c.gate, type.n_data - 1)}
+            onChange={(e) => b.setColour({ mode: "gate", gate: Number(e.target.value) })}
+            aria-valuetext={`data number ${c.gate} of ${type.n_data}`}
+          />
+          <span>{`#${Math.min(c.gate, type.n_data - 1)} of 0-${type.n_data - 1}`}</span>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** The focus sounding: index, line, x, y, and the value the map is coloured by. */
+function FocusLine({ b }: { b: DataBrowserApi }) {
+  const map = b.map.data;
+  if (map === null || b.focus === null) return null;
+  const p = pointOfSounding(map, b.focus);
+  if (p < 0) return <p className="hint">{`Focus sounding #${b.focus} is not drawn (the map shows every ${map.meta.stride}th).`}</p>;
+  const fmt = (v: number | undefined | null) => (v === undefined || v === null || !Number.isFinite(v) ? "-" : String(Number(v.toPrecision(6))));
+  const value = map.value[p];
+  const m = b.sounding?.meta;
+  const post = m !== undefined && (m.t !== null || m.chi2 !== null) ? `, T ${fmt(m.t)}, CHI2 ${fmt(m.chi2)}` : "";
+  return (
+    <p className="explore-focus" aria-live="polite">
+      {`Sounding #${b.focus}, line ${b.line ?? "-"}, x ${fmt(map.x[p])} m, y ${fmt(map.y[p])} m, ${safeText(map.meta.label, 80)}: ${value === undefined ? "-" : describeValue(map.meta, value, fmt)}${post}`}
+    </p>
+  );
+}

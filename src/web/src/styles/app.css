@@ -1036,3 +1036,16 @@ a.button {
   width: 100%;
   font-family: var(--font-mono);
 }
+
+/* ---- data browser: map left, observed data right (stacked on narrow screens) ---- */
+.data-browser__views {
+  display: grid;
+  grid-template-columns: minmax(0, 9fr) minmax(0, 11fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .data-browser__views {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

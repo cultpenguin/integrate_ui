@@ -1,8 +1,9 @@
 import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 
-type TabId = "explore" | "decision" | "3d";
+type TabId = "explore" | "data" | "decision" | "3d";
 const TABS: { id: TabId; label: string }[] = [
   { id: "explore", label: "Explore" },
+  { id: "data", label: "Data" },
   { id: "decision", label: "Decision" },
   { id: "3d", label: "3D" },
 ];
@@ -13,23 +14,27 @@ interface PerFile {
 }
 
 /**
- * Explore | Decision | 3D for a POSTERIOR file. An accessible tab list (arrow keys, Home, End); the chosen tab
+ * Explore | Data | Decision | 3D for a POSTERIOR file (Data only when `data` is given). An accessible tab list (arrow keys, Home, End); the chosen tab
  * is remembered per file, and a tab's content is mounted the first time it is shown and then only hidden,
  * so a running question is not lost when the user looks at the Explore tab again.
  */
 export default function PostTabs({
   path,
   explore,
+  data,
   decision,
   view3d,
 }: {
   path: string;
   explore: ReactNode;
+  /** The observed data with the prior and posterior data (the data browser); no tab when absent. */
+  data?: ReactNode;
   decision: ReactNode;
   view3d: ReactNode;
 }) {
   const [state, setState] = useState<Record<string, PerFile>>({});
   const base = useId();
+  const tabs = data === undefined ? TABS.filter((t) => t.id !== "data") : TABS;
   const current: PerFile = state[path] ?? { active: "explore", visited: ["explore"] };
 
   function choose(id: TabId, focus = false) {
@@ -41,23 +46,23 @@ export default function PostTabs({
   }
 
   function onKeyDown(event: KeyboardEvent) {
-    const i = TABS.findIndex((t) => t.id === current.active);
+    const i = tabs.findIndex((t) => t.id === current.active);
     let next = -1;
-    if (event.key === "ArrowRight") next = (i + 1) % TABS.length;
-    else if (event.key === "ArrowLeft") next = (i + TABS.length - 1) % TABS.length;
+    if (event.key === "ArrowRight") next = (i + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") next = (i + tabs.length - 1) % tabs.length;
     else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = TABS.length - 1;
+    else if (event.key === "End") next = tabs.length - 1;
     if (next < 0) return;
     event.preventDefault();
-    const target = TABS[next];
+    const target = tabs[next];
     if (target !== undefined) choose(target.id, true);
   }
 
-  const content: Record<TabId, ReactNode> = { explore, decision, "3d": view3d };
+  const content: Record<TabId, ReactNode> = { explore, data, decision, "3d": view3d };
   return (
     <div className="post-tabs">
       <div role="tablist" aria-label="View of this posterior" className="tablist" onKeyDown={onKeyDown}>
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <button
             key={t.id}
             type="button"
@@ -73,7 +78,7 @@ export default function PostTabs({
           </button>
         ))}
       </div>
-      {TABS.map((t) =>
+      {tabs.map((t) =>
         current.visited.includes(t.id) ? (
           <div
             key={t.id}

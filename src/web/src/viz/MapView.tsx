@@ -49,6 +49,13 @@ export interface MapViewProps {
   onRegionChange?: (region: Region | null) => void;
   /** CSS height of the stage in pixels (the width follows the container). Default 420. */
   height?: number;
+  /**
+   * "pan" (default): the arrow keys pan the map. "none": the arrow keys (and Page Up/Down, Home, End) are left to the
+   * page, which steps the focus through the soundings (the data browser); Ctrl + arrow still pans.
+   */
+  arrowKeys?: "pan" | "none";
+  /** Keep the focus sounding in view: when it moves near the edge or out of the map, the map is centred on it. */
+  followFocus?: boolean;
   /** Test seam: replaces the WebGL2 / Canvas2D choice. */
   createRenderer?: (host: HTMLElement, hooks: RendererHooks) => PointsRenderer | null;
 }
@@ -118,7 +125,9 @@ interface RegionGesture {
   cancelled: boolean;
 }
 
-const FOCUS_RING_PX = 7; // 14 px across, whatever the zoom
+const FOCUS_RING_PX = 7;
+/** `followFocus` recentres when the focus comes within this fraction of the view size from an edge. */
+const FOLLOW_MARGIN = 0.1; // 14 px across, whatever the zoom
 
 /** Text with a halo (surface colour) so it reads on any map colour; the box is kept inside the canvas. */
 function drawLabel(
@@ -144,7 +153,17 @@ function drawLabel(
   ctx.fillText(text, x, y);
 }
 
-export function MapView({ map, initialTool = "pan", onRegionChange, outline = null, marker = null, height = 420, createRenderer = createPointsRenderer }: MapViewProps) {
+export function MapView({
+  map,
+  initialTool = "pan",
+  onRegionChange,
+  outline = null,
+  marker = null,
+  height = 420,
+  arrowKeys = "pan",
+  followFocus = false,
+  createRenderer = createPointsRenderer,
+}: MapViewProps) {
   const selection = useSelection();
   const theme = useThemeVersion();
   const summaryId = useId();
@@ -643,10 +662,30 @@ export function MapView({ map, initialTool = "pan", onRegionChange, outline = nu
     schedule();
   }, [selection.focus, selection.line, line, outline, marker, schedule]);
 
+  // Follow the focus: centre on it when it leaves the inner part of the view (stepping with the arrow keys).
+  useEffect(() => {
+    if (!followFocus) return;
+    const fp = pointOfSounding(map, selection.focus);
+    if (fp < 0) return;
+    const wx = prepared.wx[fp] as number;
+    const wy = prepared.wy[fp] as number;
+    if (!Number.isFinite(wx) || !Number.isFinite(wy)) return;
+    const { w, h } = sizeRef.current;
+    if (w < 2 || h < 2) return;
+    const [sx, sy] = toScreen(viewRef.current, wx, wy, w, h);
+    const mx = w * FOLLOW_MARGIN;
+    const my = h * FOLLOW_MARGIN;
+    if (sx >= mx && sx <= w - mx && sy >= my && sy <= h - my) return;
+    viewRef.current = { ...viewRef.current, cx: wx, cy: wy };
+    schedule();
+  }, [followFocus, map, prepared, selection.focus, schedule]);
+
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
     const { w, h } = sizeRef.current;
     const view = viewRef.current;
     let handled = true;
+    const pans = arrowKeys === "pan" || e.ctrlKey || e.metaKey;
+    if (!pans && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return; // the page steps the focus
     switch (e.key) {
       case "+":
       case "=":
@@ -769,7 +808,7 @@ export function MapView({ map, initialTool = "pan", onRegionChange, outline = nu
         {summary}
       </p>
       <p id={hintId} className="viz-hint">
-        Drag to pan, wheel or pinch to zoom, click a dot to select it. Keys: + and - zoom, arrows pan, 0 fits all, F centres on the focus,
+        Drag to pan, wheel or pinch to zoom, click a dot to select it. Keys: + and - zoom, {arrowKeys === "pan" ? "arrows pan" : "arrows move the focus (Ctrl + arrows pan)"}, 0 fits all, F centres on the focus,
         Enter selects the sounding at the centre. Tools: P pan, L lasso (drag a free shape), B box (drag a rectangle); a drag in a tool replaces the
         region, Shift adds to it, Alt removes from it, double-click or Delete clears it. Escape cancels a drag in progress, else clears the selection.
       </p>

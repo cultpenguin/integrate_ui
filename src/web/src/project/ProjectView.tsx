@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import DataBrowser from "./DataBrowser";
 import DecisionPanel from "./decision/DecisionPanel";
 import { useRecords } from "./decision/useDecision";
 import ExplorePanel from "./ExplorePanel";
@@ -21,6 +22,11 @@ export default function ProjectView() {
   const filesUi = useFileBrowserUi();
   const fileType = p.scan?.files.find((f) => f.path === p.selectedFile)?.file_type;
   const isPost = fileType === "POST";
+  const isData = fileType === "DATA";
+  // The PRIOR chosen for each DATA file in this session (the data browser draws its data behind the observed data).
+  const [priorOf, setPriorOf] = useState<Record<string, string | null>>({});
+  const [dataAvailable, setDataAvailable] = useState<Record<string, boolean>>({});
+  const priorFiles = p.scan?.files.filter((f) => f.file_type === "PRIOR").map((f) => f.path) ?? [];
   const explore = useExplore(isPost ? p.selectedFile : null);
   // The saved decisions of this session live here (browser memory only); closing the project drops them.
   const decisionRecords = useRecords();
@@ -36,8 +42,9 @@ export default function ProjectView() {
   // (seconds, a worker process) only when the user opens it, or when there is nothing to explore.
   const [figureOpened, setFigureOpened] = useState<string | null>(null);
   const exploreSettled = explore.summary.status === "ok" || explore.summary.status === "error";
-  const figureOpen = isPost && (figureOpened === p.selectedFile || (exploreSettled && !explore.available));
-  const figure = useFigure(!isPost || figureOpen ? p.selectedFile : null, p.model, p.dataKey, p.sounding);
+  const figureOpen =
+    (isPost && (figureOpened === p.selectedFile || (exploreSettled && !explore.available))) || (isData && (figureOpened === p.selectedFile || (p.selectedFile !== null && dataAvailable[p.selectedFile] === false)));
+  const figure = useFigure(!(isPost || isData) || figureOpen ? p.selectedFile : null, p.model, p.dataKey, p.sounding);
   const fileName = p.selectedFile === null ? "" : (p.selectedFile.split("/").pop() ?? p.selectedFile);
   const options = (
     <FigureOptions
@@ -57,8 +64,36 @@ export default function ProjectView() {
       <PostTabs
         path={p.selectedFile ?? ""}
         explore={<ExplorePanel explore={explore} />}
+        data={<DataBrowser key={p.selectedFile ?? ""} path={p.selectedFile ?? ""} />}
         decision={<DecisionPanel key={p.selectedFile ?? ""} path={p.selectedFile ?? ""} summary={explore.summary.data} recordsApi={decisionRecords} />}
         view3d={<Voronoi3dPanel key={p.selectedFile ?? ""} path={p.selectedFile ?? ""} summary={explore.summary} map={explore.map.data} />}
+      />
+      <details
+        className="figure-reference"
+        open={figureOpen}
+        onToggle={(e) => setFigureOpened(e.currentTarget.open ? p.selectedFile : null)}
+      >
+        <summary>Library figure (Tier 1 reference)</summary>
+        {figureOpen && plainFigure}
+      </details>
+    </>
+  ) : isData && p.selectedFile !== null ? (
+    <>
+      <DataBrowser
+        key={p.selectedFile}
+        path={p.selectedFile}
+        onSettled={(available) => {
+          const file = p.selectedFile;
+          if (file !== null) setDataAvailable((m) => (m[file] === available ? m : { ...m, [file]: available }));
+        }}
+        priors={{
+          files: priorFiles,
+          chosen: priorOf[p.selectedFile] ?? null,
+          onChoose: (prior) => {
+            const file = p.selectedFile;
+            if (file !== null) setPriorOf((m) => ({ ...m, [file]: prior }));
+          },
+        }}
       />
       <details
         className="figure-reference"
@@ -105,7 +140,7 @@ export default function ProjectView() {
               Close project
             </button>
           </header>
-          <div className={`project-body${isPost ? " project-body--wide" : ""}${filesUi.open ? "" : " project-body--folded"}`}>
+          <div className={`project-body${isPost || isData ? " project-body--wide" : ""}${filesUi.open ? "" : " project-body--folded"}`}>
             <H5Browser
               scan={p.scan}
               status={p.scanStatus}

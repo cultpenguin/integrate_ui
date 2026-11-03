@@ -56,3 +56,18 @@ export type {
   Voronoi3dViewProps,
   Voronoi3dViewState,
 } from "./voronoi3d/types";
+// ---- the data browser (plan "Data browser") ----
+export {
+  composeSounding,
+  fetchDataLine,
+  fetchDataMap,
+  fetchDataSounding,
+  fetchDataSummary,
+  fetchPriorData,
+} from "./dataArrays";
+export type { DataMapSelector, DataSource, DataSummary, DataType, LineData, PriorData } from "./dataArrays";
+export { DataPlot } from "./DataPlot";
+export type { DataPlotProps } from "./DataPlot";
+export { pointOfSounding } from "./MapView";
+export { buildStepIndex, isStepKey, stepFor } from "./stepFocus";
+export type { StepIndex, StepKey } from "./stepFocus";

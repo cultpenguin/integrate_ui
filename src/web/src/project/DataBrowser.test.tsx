@@ -1,0 +1,185 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { clear, getSelection } from "../viz";
+import { arrayResponse } from "../viz/testUtils";
+import DataBrowser from "./DataBrowser";
+import { json, stubBackend, type Handler } from "./testBackend";
+
+// Canvas and WebGL are not available in jsdom: the map and the plot are labelled stand-ins; fetchers and store are real.
+vi.mock("../viz", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../viz")>();
+  return {
+    ...actual,
+    MapView: ({ map, arrowKeys }: { map: { meta: { label: string }; n: number }; arrowKeys?: string }) => (
+      <div role="application" tabIndex={0} aria-label="map">{`map ${map.n} ${map.meta.label} keys ${arrowKeys}`}</div>
+    ),
+    Colorbar: ({ meta }: { meta: { label: string } }) => <div>{`colourbar ${meta.label}`}</div>,
+    DataPlot: ({ data, loading }: { data: { meta: { index: number }; dObs: Float32Array | null; nr: number; nrPrior: number } | null; loading?: boolean }) => (
+      <div role="group" aria-label="data plot">
+        {data === null
+          ? "no data"
+          : `data of #${data.meta.index}: obs ${Array.from(data.dObs ?? []).join(",")}; pred ${data.nr}; prior ${data.nrPrior}${loading ? " (updating)" : ""}`}
+      </div>
+    ),
+  };
+});
+
+const N = 4;
+const G = 2;
+const LUT = Array.from({ length: 256 }, () => `#${"0".repeat(6)}`); // a 256-entry LUT (written so the colour guard does not see a literal)
+
+function summary(extra: Record<string, unknown> = {}) {
+  return {
+    source: "data",
+    n_soundings: N,
+    has_geometry: true,
+    extent: { xmin: 0, xmax: 30, ymin: 0, ymax: 0 },
+    lines: [{ id: 7, count: N }],
+    lines_truncated: false,
+    data_types: [
+      { id: 1, name: null, label: "dB/dt", unit: "V", n_data: G, noise_model: "gaussian", noise_source: "d_std", id_prior: 1, prior_compatible: false, used_in_inversion: null },
+    ],
+    data_found: true,
+    prior_found: false,
+    has_post: false,
+    scalars: ["ELEVATION"],
+    ...extra,
+  };
+}
+
+const mapResponse = () =>
+  arrayResponse(
+    {
+      dtype: "float32",
+      endianness: "little",
+      order: "C",
+      shape: [4, N],
+      columns: ["x", "y", "value", "line_id"],
+      stride: 1,
+      n_total: N,
+      clim: [1, 10],
+      log: false,
+      cmap: "viridis",
+      lut: LUT,
+      label: "D1 dB/dt, data #0",
+      colour_source: "plot_data_xy",
+      kind: "continuous",
+      classes: null,
+    },
+    // x, y, value, line: one east-west line flown east
+    new Float32Array([0, 10, 20, 30, 0, 0, 0, 0, 1, 2, 3, 4, 7, 7, 7, 7]).buffer,
+  );
+
+const lineResponse = () => {
+  const rows: number[] = [];
+  for (let i = 0; i < N; i++) rows.push(10 * i, 0, i, 100 + i, 200 + i, 1, 1);
+  return arrayResponse(
+    { dtype: "float32", endianness: "little", order: "C", shape: [N, 3 + 2 * G], columns: ["distance", "elevation", "sounding_index"], line: 7, data_id: 1, n_data: G, noise_source: "d_std" },
+    new Float32Array(rows).buffer,
+  );
+};
+
+function open(extra: Record<string, Handler> = {}) {
+  return stubBackend({
+    "GET /api/project/data/summary": () => json(summary()),
+    "GET /api/project/data/map": () => mapResponse(),
+    "GET /api/project/data/line": () => lineResponse(),
+    ...extra,
+  });
+}
+
+const routes = (calls: { path: string }[], route: string) => calls.filter((c) => c.path === `/api/project/data/${route}`).length;
+
+describe("data browser", () => {
+  afterEach(() => {
+    act(() => clear());
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("shows the map and the first sounding at once, from the line block", async () => {
+    const { calls } = open();
+    render(<DataBrowser path="d.h5" />);
+    expect(await screen.findByText("data of #0: obs 100,200; pred 0; prior 0")).toBeTruthy();
+    expect(screen.getByText(/keys none/)).toBeTruthy(); // the map leaves the arrow keys to the browser
+    expect(getSelection()).toMatchObject({ focus: 0, line: 7 });
+    expect(routes(calls, "line")).toBe(1);
+    expect(routes(calls, "prior")).toBe(0); // no PRIOR known
+  });
+
+  it("steps along the line with the arrow keys without a request per sounding", async () => {
+    const { calls } = open();
+    render(<DataBrowser path="d.h5" />);
+    await screen.findByText(/data of #0/);
+    const views = screen.getByLabelText("map").closest(".data-browser__views") as HTMLElement;
+    const before = calls.length;
+    fireEvent.keyDown(screen.getByLabelText("map"), { key: "ArrowRight" });
+    expect(await screen.findByText("data of #1: obs 101,201; pred 0; prior 0")).toBeTruthy();
+    fireEvent.keyDown(views, { key: "End" });
+    expect(await screen.findByText(/data of #3/)).toBeTruthy();
+    fireEvent.keyDown(views, { key: "ArrowLeft", shiftKey: true });
+    expect(await screen.findByText(/data of #0/)).toBeTruthy();
+    expect(calls.slice(before).filter((c) => c.path === "/api/project/data/sounding")).toHaveLength(0);
+  });
+
+  it("asks a POST file for the predicted data of the sounding the user stops on", async () => {
+    const sounding: Handler = (c) => {
+      const index = Number(c.query.get("index"));
+      return arrayResponse(
+        {
+          dtype: "float32",
+          endianness: "little",
+          order: "C",
+          blocks: [
+            { name: "d_obs", offset: 0, shape: [G] },
+            { name: "d_pred", offset: G, shape: [3, G] },
+          ],
+          index,
+          label: "",
+          data_found: true,
+          prior_found: true,
+          has_stats: false,
+          has_log_stats: false,
+          log_base: "unknown",
+          noise_source: "none",
+          nr_returned: 3,
+          n_gates: G,
+          n_layers: 0,
+        },
+        new Float32Array([100 + index, 200 + index, 1, 1, 1, 1, 1, 1]).buffer,
+      );
+    };
+    const { calls } = open({
+      "GET /api/project/data/summary": () => json(summary({ source: "post", has_post: true, prior_found: true })),
+      "GET /api/project/data/sounding": sounding,
+    });
+    render(<DataBrowser path="post.h5" />);
+    expect(await screen.findByText("data of #0: obs 100,200; pred 3; prior 0")).toBeTruthy();
+    const views = screen.getByLabelText("map").closest(".data-browser__views") as HTMLElement;
+    fireEvent.keyDown(views, { key: "ArrowRight" });
+    fireEvent.keyDown(views, { key: "ArrowRight" });
+    fireEvent.keyDown(views, { key: "ArrowRight" });
+    expect(await screen.findByText("data of #3: obs 103,203; pred 3; prior 0")).toBeTruthy();
+    const asked = calls.filter((c) => c.path === "/api/project/data/sounding").map((c) => c.query.get("index"));
+    expect(asked).toEqual(["0", "3"]); // the soundings stepped over in between are never fetched
+  });
+
+  it("offers the PRIOR files of the project and passes the chosen one", async () => {
+    const { calls } = open();
+    const onChoose = vi.fn();
+    render(<DataBrowser path="d.h5" priors={{ files: ["p.h5"], chosen: null, onChoose }} />);
+    await screen.findByText(/data of #0/);
+    fireEvent.change(screen.getByLabelText("Prior data"), { target: { value: "p.h5" } });
+    expect(onChoose).toHaveBeenCalledWith("p.h5");
+    expect(calls.every((c) => !c.query.has("prior"))).toBe(true);
+  });
+
+  it("says so, without an alert, when the file holds no observed data", async () => {
+    open({ "GET /api/project/data/summary": () => json({ detail: "not a data file with the needed arrays" }, 409) });
+    const settled = vi.fn();
+    render(<DataBrowser path="x.h5" onSettled={settled} />);
+    expect(await screen.findByText(/holds no observed data/)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(settled).toHaveBeenCalledWith(false));
+  });
+});

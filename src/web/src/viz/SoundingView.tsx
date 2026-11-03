@@ -29,9 +29,9 @@ export const SOUNDING_MARGIN = { left: 72, right: 12, top: 8, bottom: 38 } as co
 /** Realizations stroked per path: one state change per batch, and overlap between batches still shows density. */
 export const LINES_PER_BATCH = 50;
 /** Opacity of the prior data sample (dim) and of the posterior realizations' predicted data in the data panel. */
-const PRIOR_ALPHA = 0.08;
-const POSTERIOR_ALPHA = 0.4;
-const BAND_K = 2; // plot_data_prior_post draws d_obs +- 2 * d_std
+export const PRIOR_ALPHA = 0.08;
+export const POSTERIOR_ALPHA = 0.4;
+export const BAND_K = 2; // plot_data_prior_post draws d_obs +- 2 * d_std
 /** The library plots `plot_data_prior_post` against the 0-based index (`Data #`): the Tier-1 comparison wins (owner decision). */
 export const DATA_NUMBER_BASE = 0;
 
@@ -122,7 +122,7 @@ function modelSentence(d: SoundingData, log: boolean): string {
 
 // ---- drawing ------------------------------------------------------------------------------------------
 
-function appendPath(ctx: CanvasRenderingContext2D, buf: Float64Array, count: number): void {
+export function appendPath(ctx: CanvasRenderingContext2D, buf: Float64Array, count: number): void {
   let open = false;
   for (let i = 0; i < count; i++) {
     const x = buf[2 * i] as number;
@@ -136,7 +136,7 @@ function appendPath(ctx: CanvasRenderingContext2D, buf: Float64Array, count: num
   }
 }
 
-function fillRings(ctx: CanvasRenderingContext2D, rings: readonly (readonly number[])[]): void {
+export function fillRings(ctx: CanvasRenderingContext2D, rings: readonly (readonly number[])[]): void {
   ctx.beginPath();
   for (const ring of rings) {
     ring.forEach((v, i) => {
@@ -149,21 +149,21 @@ function fillRings(ctx: CanvasRenderingContext2D, rings: readonly (readonly numb
   ctx.fill();
 }
 
-interface Frame {
+export interface Frame {
   readonly left: number;
   readonly top: number;
   readonly pw: number;
   readonly ph: number;
 }
 
-function frameOf(w: number, h: number, margin: { left: number; right: number; top: number; bottom: number } = SOUNDING_MARGIN): Frame | null {
+export function frameOf(w: number, h: number, margin: { left: number; right: number; top: number; bottom: number } = SOUNDING_MARGIN): Frame | null {
   const { left, right, top, bottom } = margin;
   const pw = w - left - right;
   const ph = h - top - bottom;
   return pw < 2 || ph < 2 ? null : { left, top, pw, ph };
 }
 
-function drawEmpty(ctx: CanvasRenderingContext2D, w: number, h: number, t: VizTokens, text: string): void {
+export function drawEmpty(ctx: CanvasRenderingContext2D, w: number, h: number, t: VizTokens, text: string): void {
   ctx.fillStyle = t.textMuted;
   ctx.font = `${t.fontSizePx}px ${t.font}`;
   ctx.textAlign = "center";
@@ -185,7 +185,7 @@ interface AxisSpec {
 }
 
 /** Plot rectangle, ticks and labels. The scales map data to CSS pixels of the whole canvas. */
-function drawAxes(ctx: CanvasRenderingContext2D, f: Frame, t: VizTokens, a: AxisSpec): void {
+export function drawAxes(ctx: CanvasRenderingContext2D, f: Frame, t: VizTokens, a: AxisSpec): void {
   const { left, top, pw, ph } = f;
   ctx.font = `${t.fontSizePx}px ${t.font}`;
   ctx.lineWidth = 1;
@@ -234,7 +234,7 @@ function drawAxes(ctx: CanvasRenderingContext2D, f: Frame, t: VizTokens, a: Axis
   ctx.restore();
 }
 
-function clipTo(ctx: CanvasRenderingContext2D, f: Frame): void {
+export function clipTo(ctx: CanvasRenderingContext2D, f: Frame): void {
   ctx.beginPath();
   ctx.rect(f.left, f.top, f.pw, f.ph);
   ctx.clip();
