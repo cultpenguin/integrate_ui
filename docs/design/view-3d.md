@@ -1,6 +1,7 @@
 # 3D tab: posterior statistic on Voronoi prisms (design contract)
 
-Status: design contract, 2026-11-02. Implementers: `web-dev` (tab, build form, rail, downloads), `viz-dev`
+Status: design contract, 2026-11-02 (revised the same day: library message on failed jobs §5.1, duplicate locations line
+§2, .vtu export job §6). Implementers: `web-dev` (tab, build form, rail, downloads), `viz-dev`
 (`src/web/src/viz/` 3D renderer, slicing, picking), `core-dev` (the `voronoi3d` job and its estimate). Tokens:
 `docs/design/tokens.json` only (no new token is needed; the canvas background is `--color-surface`).
 
@@ -32,8 +33,19 @@ created with `key={path}`).
   The meta has `im`, `key`, `label`, `log`, `is_discrete`, `clim`, `lut` (256 colours from `cmap_rgb`), `classes` (when
   categorical), `colour_source`, the build parameters (`stride`, `iz_step`, `z_max`, `r_max`), `n_total` (soundings in the
   file) and **`library_call`** (the exact call as text).
-- **`.vtu`:** written by the library (`ig.voronoi_columns_to_grid(columns).save(path)`) for a finished job, on request.
-  The browser does not write VTK files.
+- **`n_duplicate`** is not in the meta: it is on the job status, `voronoi3d_result.n_duplicate` (selected soundings left
+  out because an earlier sounding in the selection has the identical X, Y; only the first one keeps a column; 0 when none
+  or when the library does not report it, see §2 "Duplicate locations line").
+- **`.vtu`:** written by the library (`ig.voronoi_columns_to_grid(columns).save(path)`) in an **export job** for a finished
+  build (§6). The browser does not write VTK files. Its estimate (`POST /api/jobs/estimate`, kind `voronoi3d_vtu`) is a
+  `JobEstimate` with `seconds_min`, `seconds_max` and `vtu: {n_wedges, file_bytes, memory_bytes, max_wedges, over_cap}`
+  (`max_wedges` is the refusal cap, about 25 M, the number comes from the server; `over_cap` is `n_wedges > max_wedges`).
+  The job then has progress and cancel; the status of a done export has `vtu_result: {n_cells, n_points, file_bytes}`.
+  The file is downloaded with `GET /api/jobs/{id}/vtu`, a plain link the browser follows (so a file of several hundred MB
+  streams to disk and is not held in memory); the server names it `<POST stem>_<stat>_voronoi3d.vtu` in
+  `Content-Disposition`.
+- **Failed jobs** (every kind, §5.1): `error_code` as before, plus an optional **`error_detail`** string (the library
+  exception type and message, at most about 500 characters, written by the server).
 
 ## 1. Build form (always at the top of the tab)
 
@@ -77,8 +89,10 @@ Below the row:
 +------------------------------------------+---------------------+
 [ Colorbar (the existing component, full canvas width)            ]
 [ caption: library call                                            ]
+[ duplicate locations line (only when n_duplicate > 0)             ]
 [ focus line · hover readout                                       ]
-[ downloads: .vtu · Copy view state · Copy as Python               ]
+[ downloads: Download .vtu · Copy view state · Copy as Python      ]
+[ .vtu line: estimate / confirm / progress+Cancel / Save / error   ]
 [ <details> Values of the focused column (table)                   ]
 ```
 
@@ -90,6 +104,18 @@ Below the row:
 - **Caption** (`hint`, `--font-mono` for the call): `Built with {meta.library_call}: {n_columns} columns × {n_layers}
   layers, {n_prisms} prisms (cells without a value are left out).` Example call text:
   `ig.post_to_voronoi_grid('POST.h5', ii=np.arange(12000)[::4], im=1, key='Median', r_max=150, iz_step=1, z_max=None)`.
+- **Duplicate locations line** (only when `voronoi3d_result.n_duplicate > 0`, from the job status, not the meta; nothing at all when it is 0). A plain `hint` paragraph
+  directly under the caption (`--color-text-muted`, `--size-text-sm`): no icon, no warning or danger colour, no `role=alert`
+  and no live region, because it is a fact about the result, not a problem to fix. Exact copy, `{n}` with thousands
+  separators as in the caption:
+  - n > 1: `{n} soundings share a location with another sounding and are not shown (only the first one at each location
+    has a column).`
+  - n = 1: `1 sounding shares a location with another sounding and is not shown (only the first one at that location has a
+    column).`
+  Example (DAUGAARD, every sounding): `77 soundings share a location with another sounding and are not shown (only the first
+  one at each location has a column).` The same sentence is appended to the screen-reader summary (§4). When the focus is a
+  sounding of the selection that has no column, the focus line reads `Focus sounding #{n} is not in the 3D model (it shares
+  a location with another sounding, or it has no value).`
 - **Coordinates:** subtract the centre of the xy bounds before the Float32 upload (UTM jitter). All displayed and stored
   positions are absolute (easting, northing, true elevation). The exaggeration is an actor scale `[1, 1, z_scale]`, as in
   pyvista `set_scale`.
@@ -143,9 +169,11 @@ Below the row:
 
 ## 4. Keyboard and accessibility
 
-- **Focus order:** tablist, build form fields, Build / Run anyway / Cancel, canvas wrapper, rail (Show volume, low, high,
-  Full range, opacity, exaggeration, then each slice toggle and position, the four presets, Reset camera), downloads,
-  the column table.
+- **Focus order:** tablist, build form fields, Build / Run anyway / Cancel, `Copy message` of a failed build (§5.1), canvas
+  wrapper, rail (Show volume, low, high, Full range, opacity, exaggeration, then each slice toggle and position, the four
+  presets, Reset camera), downloads (Download .vtu, Copy view state, Copy as Python), then the .vtu line (Run anyway / Do
+  not run, Cancel, Save, or Copy message), the column table. Focus is never moved by a state change, except: after `Do not
+  run` or `Cancel` of the export, focus returns to `Download .vtu`.
 - **Canvas wrapper:** `tabIndex=0`, `role="group"`, `aria-roledescription="3D view"`, `aria-label="3D model of {label}"`,
   `aria-describedby` = summary + key hint (both visible text, as in MapView). Keys: arrows orbit 5° (Shift: 15°), `+` / `-`
   zoom, `0` reset camera, `T` / `S` / `E` / `I` presets, `F` centres on the focused column, `Enter` focuses the column at the
@@ -155,7 +183,7 @@ Below the row:
   `{label}, {n_columns} columns × {n_layers} layers, values {clim0} to {clim1} ({log ? "logarithmic" : "linear"}). Opaque:
   {lo} to {hi}; outside {opacity_out === 0 ? "hidden" : "opacity " + opacity_out}. Vertical exaggeration {z_scale}×. Slices:
   {list or "none"}. Volume {shown|hidden}. Focus: sounding #{s}, {value at the layer under the surface}|no sounding is
-  focused.`
+  focused.` When `n_duplicate > 0`, the duplicate locations sentence of §2 follows.
 - **Text alternative to the picture:** `<details>` `Values of the focused column` with a `data-table`: Layer, Depth [m]
   (top to bottom), Elevation [m], Value. Empty state: `Focus a sounding to list its values.`
 - Every slider has a visible `<label>`, an `<output>` and an `aria-valuetext` with units, for example
@@ -177,7 +205,8 @@ Below the row:
 | building | `JobStatusView` progress + Cancel; a model built before stays visible and usable |
 | built | layout of §2 |
 | stale | any build field differs from the built parameters: banner (`app-status`) `The settings changed since this model was built: press Build again to apply them.` The old model stays visible. |
-| error | `role=alert` constant text (below); the last good model stays |
+| built, with duplicates | as built, plus the duplicate locations line under the caption (§2); never shown when `n_duplicate` is 0 |
+| error | `role=alert` constant text (below) as the headline, then the library message of §5.1 when the job carries `error_detail`; the last good model stays |
 | WebGL unavailable / context lost | `3D needs WebGL, which this browser does not provide (or it is switched off). You can still build the model and download it as .vtu or copy the Python.` Context lost: `The 3D view lost its graphics context.` + `Redraw` button (rebuilds from the kept arrays) |
 
 After a rebuild with the same `im` and `key`, the threshold is clamped to the new extent; with another statistic it resets to
@@ -187,7 +216,8 @@ Constant error texts (UI-chosen, R67; `core-dev` maps library errors to codes):
 - estimate or start 409: `The 3D model cannot be built from this file (the coordinates, the elevation in the DATA file or
   the depth grid of the PRIOR are missing, or the files changed).`
 - `library_error`: `The library could not build the 3D model.`
-- `duplicate_locations`: `Some soundings share one location: choose another "Every n-th sounding".`
+- (Obsolete, removed: `duplicate_locations`. The library no longer raises for duplicate X, Y and the backend never sends
+  this code; the build succeeds and the duplicate locations line of §2 shows `voronoi3d_result.n_duplicate`.)
 - `all_nan`: `The statistic has no values for the chosen soundings.`
 - `too_large`: `Too large to draw in the browser: use every {suggested_stride}th sounding or more.`
 - `timed_out`, `out_of_memory`, `cancelled`: the existing `JOB_FAILURE` texts.
@@ -195,10 +225,50 @@ Constant error texts (UI-chosen, R67; `core-dev` maps library errors to codes):
 - browser out of memory while building the geometry: `The browser could not draw this many prisms: use a larger "Every
   n-th sounding" or "Every n-th layer".`
 
+### 5.1 Failed job: the library message (all job kinds)
+
+This applies to the failed phase of `JobStatusView` everywhere: the 3D build, the .vtu export (§6) and the Decision tab's
+jobs, which share that view. `web-dev` implements it once, in `JobStatusView`.
+
+```
+[ ! The library could not build the 3D model.             ]   <- headline, role=alert (unchanged)
+  Library message                              [Copy message]  <- hint label, button
+  +----------------------------------------------------------+
+  | ValueError: post_to_voronoi_columns: /M1/Median is NaN   |  <- error_detail, monospace,
+  | for all selected soundings                               |     selectable, wraps
+  +----------------------------------------------------------+
+```
+
+- **Headline unchanged:** the constant, UI-chosen text by `error_code` (R67) stays first and stays the only content of the
+  `role=alert` element, so a screen reader announces one short sentence, not up to 500 characters.
+- **Detail below it,** only when `error_detail` is a non-empty string (no label, no box otherwise). A row with a `hint`
+  label `Library message` (id `{slot}-detail-label`) and, at its end, a `button` `Copy message`. Under it a `<pre>` block
+  (`aria-labelledby` the label) with the text exactly as received, rendered as a text node (never HTML or Markdown). The
+  headline gets `aria-describedby` = the `<pre>` id, so the detail is reachable on demand.
+- **Not collapsed.** It is at most about 500 characters (about five lines in the build form width), it is the fact a user
+  needs to report the problem, and a disclosure would hide it behind an extra step. The server does the truncation; the UI
+  never truncates or adds an ellipsis.
+- **Wrapping:** `white-space: pre-wrap` (keeps the library's line breaks) and `overflow-wrap: anywhere` (long file paths
+  and dataset names break instead of overflowing); no horizontal scroll, no `max-height`. Width: the width of the status
+  area (the build form row, the .vtu line, or the Decision panel's column).
+- **Selectable:** `user-select: text` on the block (it must not inherit a `user-select: none` from a button row), so a
+  mouse drag or triple-click selects it. Keyboard and screen-reader users use `Copy message`.
+- **Copy message** copies `error_detail` verbatim (nothing added). The status `Copied.` appears in a polite live region
+  beside the button for 2 s. If the clipboard fails, the `<pre>` content is selected (a `Range` over it) and the status
+  reads `Press Ctrl+C to copy (Cmd+C on macOS).`
+- **Tokens:** the `<pre>` uses `--font-mono`, `--size-text-sm`, line height 1.4, `--color-text` on `--color-surface-raised`,
+  a 1px `--color-border` border, `--radius-sm`, `--space-2` padding, `--space-1` above it. Text colour is `--color-text`, not
+  `--color-danger` (the headline carries the error colour; the detail is for reading). AA holds in light and dark because
+  only text tokens on surface tokens are used.
+- Shown for every `error_code`, including `timed_out` and `out_of_memory`, when the server sends a detail. `cancelled`
+  normally has none. A new run clears it (the slot leaves the failed phase).
+- The detail is shown only in the failed job state, never in toasts or the document title.
+
 ## 6. Downloads (button row, `button`)
 
-- `.vtu (ParaView / pyvista)` saves the library-written file `{post name}_M{im}_{key}_voronoi.vtu` (rule 1: the library
-  writes it).
+- `Download .vtu` writes the library file (rule 1: the library writes it) in an export job, then offers it from
+  `GET /api/jobs/{id}/vtu`. The file name is the server's, from `Content-Disposition`: `<POST stem>_<stat>_voronoi3d.vtu`
+  (for example `POST_Median_voronoi3d.vtu`); the `Save` link text uses that name. Its states are in "The .vtu export" below.
 - `Copy view state` copies the JSON of §7 (pretty, 2 spaces). The status `Copied.` appears in a polite live region. If the
   clipboard fails, show the text in a read-only, selected `<textarea>`.
 - `Copy as Python` copies a script that reproduces the view. **Owner gate:** STATUS (2026-10-22) records that the owner
@@ -214,12 +284,40 @@ f_post_h5 = "POST.h5"  # relative to the project folder
 grid = ig.post_to_voronoi_grid(
     f_post_h5, ii=np.arange(12000)[::4], im=1, key="Median", r_max=150, iz_step=1, z_max=None
 )
-# grid.save("POST_M1_Median_voronoi.vtu")  # open in ParaView
+# grid.save("POST_Median_voronoi3d.vtu")  # open in ParaView
 ig.plot_voronoi_3d(grid, threshold=[20.0, 80.0], opacity_out=0.05, z_scale=10)  # when show_volume
 ig.plot_voronoi_slices(grid, x=543210.0, y=None, z=-42.5, z_scale=10)  # when a slice is on
 ```
 
   The browser draws the volume and the slices in one scene; the library uses two windows. The script says so in a comment.
+
+### The .vtu export
+
+The .vtu file used to be served at once and was refused above 6 M wedges. It is now an export job of the finished build,
+with a higher cap (`max_wedges`, about 25 M, from the server). Wedges are the VTK cells of the file (each prism is cut into
+triangular wedges), so `n_wedges` is larger than the prism count of the caption.
+
+Where: the `Download .vtu` button is the first of the downloads row. Directly under the row is the **.vtu line**, a
+`JobStatusView` with label `.vtu file` plus the texts below, the same pattern as the build form's estimate, confirm and
+progress. While an export runs, the 3D view, the build form and the other downloads stay usable.
+
+| State | `Download .vtu` | .vtu line (exact copy) |
+|---|---|---|
+| idle (built, estimate known) | enabled | `hint`: `{vtu.n_wedges} wedges, about {MB} MB, about {formatSeconds(seconds_max)} to write. Opens in ParaView or pyvista.` |
+| estimating | enabled | `role=status`, polite: `Estimating the .vtu size...` A click while estimating waits for the estimate, then continues as below. The estimate is requested once per finished build, when the build finishes. |
+| confirm when large | disabled | when `seconds_max > AUTO_SECONDS` (10 s) or `vtu.file_bytes > 1 GB` (`1e9`), as the build form: the `JobStatusView` confirm group (`aria-label="Cost estimate"`): `Writing the .vtu file takes {formatSeconds(seconds_min)} to {formatSeconds(seconds_max)} and makes a file of about {MB} MB.` with `Run anyway` (`button--primary`) and `Do not run`. Below the limit the export starts on the click, without this step. |
+| running | disabled | `Running: .vtu file: {done} of {total} {unit}` (the server's progress unit), `<progress aria-label="Progress of .vtu file">` (indeterminate until the first progress), `Cancel` |
+| done | enabled (writes again) | `role=status`, polite: `The .vtu file is ready.` and a primary link styled as a button: `Save {file name} ({MB} MB)` (`{file name}` = `<POST stem>_<stat>_voronoi3d.vtu`, MB from `vtu_result.file_bytes`), an `<a href="/api/jobs/{id}/vtu" download={file name}>` (the browser streams it; no blob in memory). The file is offered, not saved without a click. If the export result expired: `This .vtu file expired: press Download .vtu to write it again.` |
+| failed | enabled (tries again) | the §5.1 failed view: headline by `error_code`, then the library message. Headlines: `library_error`: `The library could not write the .vtu file.`; `timed_out`, `out_of_memory`: the `JOB_FAILURE` texts; expired build: `This 3D model expired: build it again.` |
+| cancelled | enabled | `hint` (not an alert): `The .vtu export was cancelled.` |
+| refused | disabled, `aria-describedby` the line | `vtu.over_cap` (`n_wedges > max_wedges`, from the estimate, or a start refused by the server for size): `Too many cells for a .vtu export ({n_wedges} wedges; the limit is {max_wedges}): use a larger "Every n-th sounding" or "Every n-th layer" and build again.` |
+
+- Numbers: wedges with thousands separators; MB as in the build estimate (`file_bytes / 1e6`, at most 3 significant digits);
+  `{max_wedges}` exactly as the server sends it.
+- A rebuild while an export runs does not cancel it: the export belongs to the build it started from, and its file name
+  carries that build's statistic. After a rebuild the .vtu line returns to idle with the new estimate; a finished
+  export of the old build is no longer offered.
+- Desktop (`desktop-dev`): the same states; `Save` may open the native save dialog instead of the browser download.
 
 ## 7. View state (shared with a later native pyvistaqt viewer)
 
@@ -260,3 +358,9 @@ the ADR-0010 pattern later.
 - Tests: the golden geometry and slices (§0, `qa`); unit tests for extrusion, the inside/outside split (inclusive bounds),
   the slice cuts and log slider mapping (`viz-dev`); form validation, stale detection, state texts, the view state JSON and
   the Python text (`web-dev`); axe on the built and empty states, and the keyboard path for build → focus → slice (`qa`).
+- Added for the library message, duplicates and the .vtu export: `JobStatusView` shows `error_detail` in the `<pre>` below
+  the alert, only when present, unchanged and as text (a `<b>` in the detail stays literal), with `Copy message` and the
+  clipboard fallback (`web-dev`, also in the Decision tab's slots); the duplicate locations line with n = 0, 1 and 77, and its
+  sentence in the summary (`web-dev`); each .vtu state of §6 including confirm above `AUTO_SECONDS`, cancel, refused and
+  expired (`web-dev`); axe on a failed state with a detail and on the .vtu running and refused states, and the keyboard
+  path Download .vtu → Run anyway → Cancel → focus back on Download .vtu (`qa`).

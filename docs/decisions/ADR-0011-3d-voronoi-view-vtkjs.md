@@ -50,12 +50,19 @@ of the 3D tab. The geometry is built **in the browser** from compact column data
 - The browser builds triangles for threshold, opacity and axis-aligned x/y/z slices. Consecutive in-range
   layers of a column are merged. No server round trip is needed, so a slider moves within the < 100 ms
   budget (AGENT.md §6).
-- The `.vtu` export, built by `ig.voronoi_columns_to_grid` on demand, is the hand-off to ParaView, pyvista
-  and the later native viewer.
+- The `.vtu` export is the hand-off to ParaView, pyvista and the later native viewer. It is a job of its own
+  (`voronoi3d_vtu`): a worker process runs `ig.voronoi_columns_to_grid` on the stored columns and saves the
+  file, with an estimate, cancel and a cap set by memory (about 450 bytes per wedge at peak; 25 M wedges,
+  lower on small machines).
 
 This is a Tier-2 view. Its golden reference is the upstream grid: the same cells, values and colours as
-`ig.plot_voronoi_3d` / `ig.plot_voronoi_slices`. Tests compare the browser geometry against
-`grid.threshold` / `grid.slice` on a fixture.
+`ig.plot_voronoi_3d` / `ig.plot_voronoi_slices`. `tests/golden/voronoi3d/` holds the pyvista result of
+`grid.threshold` / `grid.slice` on a fixture, and `src/web/src/viz/voronoi3d/golden.test.ts` checks the
+browser geometry against it.
+
+The see-through (outside the range) group is drawn as surfaces, not as every internal wall: pyvista's
+`plot_voronoi_3d` draws all walls of the transparent cells, which looks nearly solid at low opacity. The
+opaque group and the slices are identical to pyvista.
 
 ADR-0005 still holds for the 2D views. vtk.js is used only for 3D.
 
