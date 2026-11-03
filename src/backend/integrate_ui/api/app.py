@@ -11,6 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from integrate_ui import __version__
 from integrate_ui.adapter.library import library_info
 from integrate_ui.adapter.render import FigureRenderer
+from integrate_ui.api.data import router as data_router
 from integrate_ui.api.decision import router as decision_router
 from integrate_ui.api.docs_page import mount_docs
 from integrate_ui.api.explore import router as explore_router
@@ -78,6 +79,7 @@ def health() -> HealthResponse:
 
 router.include_router(project_router)
 router.include_router(explore_router)
+router.include_router(data_router)
 router.include_router(fs_router)
 router.include_router(jobs_router)
 router.include_router(decision_router)

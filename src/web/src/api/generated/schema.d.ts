@@ -321,6 +321,112 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/project/data/line": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Data Line Route
+         * @description The observed data of every sounding of one line, in file order (at most 20,000 soundings, else `409`).
+         *     `d_std` is NaN when the file has no noise (`noise_source` 'none').
+         */
+        get: operations["data_line_route_api_project_data_line_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/data/map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Data Map Route
+         * @description One value per sounding: the observed data `d_obs[:, gate]` of `/D{data}` (`data=&gate=`), or a scalar
+         *     (`scalar=`); exactly one of the two forms, else the constant `422`. Same body and header as the explore map;
+         *     above 200,000 soundings every `stride`-th sounding.
+         */
+        get: operations["data_map_route_api_project_data_map_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/data/prior": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Data Prior Route
+         * @description The PRIOR's data for `/D{data}` (its `/D{id_prior}`): per-data p5, p50, p95 over its first 5,000 rows and
+         *     `nr` distinct random realizations, the same for every sounding (fetch once). No PRIOR is the constant `409`.
+         */
+        get: operations["data_prior_route_api_project_data_prior_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/data/sounding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Data Sounding Route
+         * @description The observed data of one sounding; with a POST file also the data predicted by its first `nr` accepted
+         *     realizations (`PRIOR/D{id_prior}[i_use[index, :nr]]`, as `plot_data_prior_post`) and its T, EV, CHI2.
+         */
+        get: operations["data_sounding_route_api_project_data_sounding_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/data/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Data Summary Route
+         * @description Structure of the observed data: size, extent, lines, data types (with `id_prior` and whether the PRIOR's
+         *     `/D{id_prior}` fits), which files were found, and the scalars a map can be coloured by.
+         */
+        get: operations["data_summary_route_api_project_data_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/project/decisions": {
         parameters: {
             query?: never;
@@ -685,6 +791,62 @@ export interface components {
              * @constant
              */
             closed: true;
+        };
+        /** DataSummary */
+        DataSummary: {
+            /** Data Found */
+            data_found: boolean;
+            /** Data Types */
+            data_types: components["schemas"]["DataType"][];
+            extent: components["schemas"]["Extent"] | null;
+            /** Has Geometry */
+            has_geometry: boolean;
+            /** Has Post */
+            has_post: boolean;
+            /** Lines */
+            lines: components["schemas"]["LineCount"][];
+            /** Lines Truncated */
+            lines_truncated: boolean;
+            /** N Soundings */
+            n_soundings: number;
+            /** Prior Found */
+            prior_found: boolean;
+            /** Scalars */
+            scalars: string[];
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "data" | "post";
+        };
+        /**
+         * DataType
+         * @description One `/D{id}` group of the DATA file.
+         */
+        DataType: {
+            /** Id */
+            id: number;
+            /** Id Prior */
+            id_prior: number;
+            /** Label */
+            label: string | null;
+            /** N Data */
+            n_data: number;
+            /** Name */
+            name: string | null;
+            /** Noise Model */
+            noise_model: string | null;
+            /**
+             * Noise Source
+             * @enum {string}
+             */
+            noise_source: "d_std" | "Cd" | "none";
+            /** Prior Compatible */
+            prior_compatible: boolean;
+            /** Unit */
+            unit: string | null;
+            /** Used In Inversion */
+            used_in_inversion: boolean | null;
         };
         /** DecisionList */
         DecisionList: {
@@ -3108,6 +3270,519 @@ export interface operations {
             };
             /** @description Unexpected server error (constant body; the detail is in the server log). */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    data_line_route_api_project_data_line_get: {
+        parameters: {
+            query: {
+                /** @description A DATA or POST HDF5 file of the project, relative to its root. */
+                path: string;
+                /** @description The data type `/D{data}` (the library's 1-based id). */
+                data: number;
+                /** @description A line id of the summary. */
+                line: number;
+                /** @description A PRIOR file of the project, relative to its root (DATA files only). */
+                prior?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Float32 `[n, 3 + 2G]`: distance, elevation, sounding_index, G values of d_obs, G of d_std. */
+            200: {
+                headers: {
+                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior. Never a path. */
+                    "X-Array-Meta"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file holds no observed data with the needed arrays (or the requested data type, gate, scalar, line, sounding or prior is not in it), or it could not be read. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file is not an HDF5 file. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request (constant body; the request is never echoed). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The INTEGRATE library cannot be imported. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    data_map_route_api_project_data_map_get: {
+        parameters: {
+            query: {
+                /** @description A DATA or POST HDF5 file of the project, relative to its root. */
+                path: string;
+                /** @description A PRIOR file of the project, relative to its root (DATA files only). */
+                prior?: string | null;
+                /** @description The data type `/D{data}`. */
+                data?: number | null;
+                /** @description 0-based data number (column of d_obs). */
+                gate?: number | null;
+                /** @description A scalar of the summary's `scalars`. */
+                scalar?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Float32 `[4, M]`: x, y, value, line_id. */
+            200: {
+                headers: {
+                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior. Never a path. */
+                    "X-Array-Meta"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file holds no observed data with the needed arrays (or the requested data type, gate, scalar, line, sounding or prior is not in it), or it could not be read. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file is not an HDF5 file. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request (constant body; the request is never echoed). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The INTEGRATE library cannot be imported. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    data_prior_route_api_project_data_prior_get: {
+        parameters: {
+            query: {
+                /** @description A DATA or POST HDF5 file of the project, relative to its root. */
+                path: string;
+                /** @description The data type `/D{data}` (the library's 1-based id). */
+                data: number;
+                /** @description A PRIOR file of the project, relative to its root (DATA files only). */
+                prior?: string | null;
+                /** @description Random realizations to return. */
+                nr?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Float32 `[3 + k, G]`: p5, p50, p95 of the PRIOR's data, then k realizations. */
+            200: {
+                headers: {
+                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior. Never a path. */
+                    "X-Array-Meta"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file holds no observed data with the needed arrays (or the requested data type, gate, scalar, line, sounding or prior is not in it), or it could not be read. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file is not an HDF5 file. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request (constant body; the request is never echoed). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The INTEGRATE library cannot be imported. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    data_sounding_route_api_project_data_sounding_get: {
+        parameters: {
+            query: {
+                /** @description A DATA or POST HDF5 file of the project, relative to its root. */
+                path: string;
+                /** @description The data type `/D{data}` (the library's 1-based id). */
+                data: number;
+                /** @description Sounding index. */
+                index: number;
+                /** @description A PRIOR file of the project, relative to its root (DATA files only). */
+                prior?: string | null;
+                /** @description Accepted realizations (POST only; first of i_use). */
+                nr?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Float32 blocks (`blocks` in `X-Array-Meta`): d_obs [G], d_std [G], d_pred [nr, G]. */
+            200: {
+                headers: {
+                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior. Never a path. */
+                    "X-Array-Meta"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file holds no observed data with the needed arrays (or the requested data type, gate, scalar, line, sounding or prior is not in it), or it could not be read. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file is not an HDF5 file. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request (constant body; the request is never echoed). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The INTEGRATE library cannot be imported. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    data_summary_route_api_project_data_summary_get: {
+        parameters: {
+            query: {
+                /** @description A DATA or POST HDF5 file of the project, relative to its root. */
+                path: string;
+                /** @description A PRIOR file of the project, relative to its root (DATA files only). */
+                prior?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataSummary"];
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file holds no observed data with the needed arrays (or the requested data type, gate, scalar, line, sounding or prior is not in it), or it could not be read. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file is not an HDF5 file. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request (constant body; the request is never echoed). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The INTEGRATE library cannot be imported. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

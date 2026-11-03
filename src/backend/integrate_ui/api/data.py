@@ -1,0 +1,224 @@
+"""The data browser routes: observed data of a DATA file, alone or with a PRIOR, or through a POST file (plan "Data
+browser", `docs/superpowers/plans/2026-11-03-data-browser.md`).
+
+- `GET /api/project/data/summary` is a typed JSON model (`DataSummary`).
+- `map`, `line`, `sounding` and `prior` answer raw little-endian float32 bytes with the compact JSON header
+  `X-Array-Meta` (ADR-0007). `map` has the explore map's meta (`MapMeta`), `sounding` the explore sounding's
+  (`SoundingMeta`, without model blocks), `line` a `LineMeta`, `prior` a `PriorDataMeta`.
+- `path` is a DATA or a POST file of the project. A POST file names its DATA and PRIOR (`f5_data`, `f5_prior`, looked
+  up next to it as the explore routes do). For a DATA file `prior` may name a PRIOR file of the project; for a POST
+  file `prior` is refused (the constant `409`).
+- Same rules as the explore routes: constant errors, no path or library text in a response, `Cache-Control:
+  no-store`, sync routes (threadpool). This module never imports `integrate`.
+"""
+
+from pathlib import Path, PurePosixPath
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Query, Response
+from fastapi.exceptions import RequestValidationError
+
+from integrate_ui.adapter.data_arrays import (
+    DataSummary,
+    data_line,
+    data_map,
+    data_prior,
+    data_sounding,
+    summarize_data,
+)
+from integrate_ui.api.explore import _NAME, ARRAY_HEADER, _prior_finder
+from integrate_ui.api.project import (
+    _INVALID_REQUEST,
+    _PATH_ERRORS,
+    _RESPONSES,
+    Service,
+    _error,
+    _mapped,
+)
+from integrate_ui.project.service import ProjectService
+
+HEADER_TEXT = (
+    "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), "
+    "shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, "
+    "colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields "
+    "(blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, "
+    "prior_sample_seed, n_prior. Never a path."
+)
+
+router = APIRouter(prefix="/project/data", tags=["data"], responses=_RESPONSES)
+
+PathQuery = Annotated[
+    str, Query(description="A DATA or POST HDF5 file of the project, relative to its root.")
+]
+PriorQuery = Annotated[
+    str | None,
+    Query(
+        min_length=1,
+        max_length=4096,
+        description="A PRIOR file of the project, relative to its root (DATA files only).",
+    ),
+]
+DataIdQuery = Annotated[
+    int, Query(ge=1, le=99, description="The data type `/D{data}` (the library's 1-based id).")
+]
+_ABSENT = _error(
+    409,
+    "The file holds no observed data with the needed arrays (or the requested data type, gate, scalar, line, "
+    "sounding or prior is not in it), or it could not be read.",
+)
+_COMMON = {
+    **_PATH_ERRORS,
+    **_INVALID_REQUEST,
+    **_ABSENT,
+    **_error(415, "The file is not an HDF5 file."),
+    **_error(503, "The INTEGRATE library cannot be imported."),
+}
+
+
+def _binary(description: str) -> dict[int | str, dict[str, Any]]:
+    return {
+        200: {
+            "description": description,
+            "content": {
+                "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}
+            },
+            "headers": {ARRAY_HEADER: {"description": HEADER_TEXT, "schema": {"type": "string"}}},
+        }
+    }
+
+
+def _array(result: Any) -> Response:
+    return Response(
+        content=result.body,
+        media_type="application/octet-stream",
+        headers={
+            ARRAY_HEADER: result.meta.model_dump_json(),
+            "Access-Control-Expose-Headers": ARRAY_HEADER,
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+def _files(service: ProjectService, path: str, prior: str | None) -> tuple[Path, Any, Path | None]:
+    file = service.resolve_file(path)
+    chosen = service.resolve_file(prior) if prior is not None else None
+    return file, _prior_finder(service, path), chosen
+
+
+@router.get("/summary", response_model=DataSummary, responses=_COMMON)
+def data_summary_route(
+    service: Service, path: PathQuery, response: Response, prior: PriorQuery = None
+) -> DataSummary:
+    """Structure of the observed data: size, extent, lines, data types (with `id_prior` and whether the PRIOR's
+    `/D{id_prior}` fits), which files were found, and the scalars a map can be coloured by."""
+    response.headers["Cache-Control"] = "no-store"
+    with _mapped():
+        file, find, chosen = _files(service, path, prior)
+        return summarize_data(file, find, chosen)
+
+
+@router.get(
+    "/map",
+    response_class=Response,
+    responses={**_binary("Float32 `[4, M]`: x, y, value, line_id."), **_COMMON},
+)
+def data_map_route(
+    service: Service,
+    path: PathQuery,
+    prior: PriorQuery = None,
+    data: Annotated[int | None, Query(ge=1, le=99, description="The data type `/D{data}`.")] = None,
+    gate: Annotated[
+        int | None, Query(ge=0, le=999, description="0-based data number (column of d_obs).")
+    ] = None,
+    scalar: Annotated[
+        str | None, Query(pattern=_NAME, description="A scalar of the summary's `scalars`.")
+    ] = None,
+) -> Response:
+    """One value per sounding: the observed data `d_obs[:, gate]` of `/D{data}` (`data=&gate=`), or a scalar
+    (`scalar=`); exactly one of the two forms, else the constant `422`. Same body and header as the explore map;
+    above 200,000 soundings every `stride`-th sounding."""
+    if (scalar is None) == (data is None or gate is None) or (
+        scalar is not None and (data is not None or gate is not None)
+    ):
+        raise RequestValidationError([])
+    with _mapped():
+        file, find, chosen = _files(service, path, prior)
+        result = data_map(file, find, chosen, data_id=data, gate=gate, scalar=scalar)
+    return _array(result)
+
+
+@router.get(
+    "/line",
+    response_class=Response,
+    responses={
+        **_binary(
+            "Float32 `[n, 3 + 2G]`: distance, elevation, sounding_index, G values of d_obs, G of d_std."
+        ),
+        **_COMMON,
+    },
+)
+def data_line_route(
+    service: Service,
+    path: PathQuery,
+    data: DataIdQuery,
+    line: Annotated[int, Query(ge=0, le=2_000_000_000, description="A line id of the summary.")],
+    prior: PriorQuery = None,
+) -> Response:
+    """The observed data of every sounding of one line, in file order (at most 20,000 soundings, else `409`).
+    `d_std` is NaN when the file has no noise (`noise_source` 'none')."""
+    with _mapped():
+        file, find, chosen = _files(service, path, prior)
+        result = data_line(file, find, chosen, data_id=data, line=line)
+    return _array(result)
+
+
+@router.get(
+    "/sounding",
+    response_class=Response,
+    responses={
+        **_binary(
+            "Float32 blocks (`blocks` in `X-Array-Meta`): d_obs [G], d_std [G], d_pred [nr, G]."
+        ),
+        **_COMMON,
+    },
+)
+def data_sounding_route(
+    service: Service,
+    path: PathQuery,
+    data: DataIdQuery,
+    index: Annotated[int, Query(ge=0, le=2_000_000_000, description="Sounding index.")],
+    prior: PriorQuery = None,
+    nr: Annotated[
+        int, Query(ge=1, le=500, description="Accepted realizations (POST only; first of i_use).")
+    ] = 100,
+) -> Response:
+    """The observed data of one sounding; with a POST file also the data predicted by its first `nr` accepted
+    realizations (`PRIOR/D{id_prior}[i_use[index, :nr]]`, as `plot_data_prior_post`) and its T, EV, CHI2."""
+    with _mapped():
+        file, find, chosen = _files(service, path, prior)
+        result = data_sounding(file, find, chosen, data_id=data, index=index, nr=nr)
+    return _array(result)
+
+
+@router.get(
+    "/prior",
+    response_class=Response,
+    responses={
+        **_binary("Float32 `[3 + k, G]`: p5, p50, p95 of the PRIOR's data, then k realizations."),
+        **_COMMON,
+    },
+)
+def data_prior_route(
+    service: Service,
+    path: PathQuery,
+    data: DataIdQuery,
+    prior: PriorQuery = None,
+    nr: Annotated[int, Query(ge=0, le=500, description="Random realizations to return.")] = 100,
+) -> Response:
+    """The PRIOR's data for `/D{data}` (its `/D{id_prior}`): per-data p5, p50, p95 over its first 5,000 rows and
+    `nr` distinct random realizations, the same for every sounding (fetch once). No PRIOR is the constant `409`."""
+    with _mapped():
+        file, find, chosen = _files(service, path, prior)
+        key = PurePosixPath(path).as_posix() + ("\0" + prior if prior else "")
+        result = data_prior(file, find, chosen, data_id=data, nr=nr, sample_key=key)
+    return _array(result)

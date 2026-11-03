@@ -28,6 +28,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
+from integrate_ui.adapter.data_arrays import NotDataFile
 from integrate_ui.adapter.h5 import (
     H5Inspection,
     LibraryUnavailable,
@@ -67,6 +68,7 @@ _ERRORS: tuple[tuple[type[BaseException], int, str], ...] = (
     (QueryTooLarge, 409, "prior model too large for a query on this machine"),
     (Voronoi3dTooLarge, 409, "too many cells for the 3D view"),
     (VtuTooLarge, 409, "too many cells for a .vtu export"),
+    (NotDataFile, 409, "not a data file with the needed arrays"),  # before NotPosterior
     (NotPosterior, 409, "not a posterior file with the needed arrays"),
     (NoSuchJob, 404, "not found"),
     (NoJobResult, 409, "the job has no result"),

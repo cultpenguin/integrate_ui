@@ -15,6 +15,187 @@
         "title": "CloseResponse",
         "type": "object"
       },
+      "DataSummary": {
+        "properties": {
+          "data_found": {
+            "title": "Data Found",
+            "type": "boolean"
+          },
+          "data_types": {
+            "items": {
+              "$ref": "#/components/schemas/DataType"
+            },
+            "title": "Data Types",
+            "type": "array"
+          },
+          "extent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Extent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "has_geometry": {
+            "title": "Has Geometry",
+            "type": "boolean"
+          },
+          "has_post": {
+            "title": "Has Post",
+            "type": "boolean"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/LineCount"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "lines_truncated": {
+            "title": "Lines Truncated",
+            "type": "boolean"
+          },
+          "n_soundings": {
+            "title": "N Soundings",
+            "type": "integer"
+          },
+          "prior_found": {
+            "title": "Prior Found",
+            "type": "boolean"
+          },
+          "scalars": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scalars",
+            "type": "array"
+          },
+          "source": {
+            "enum": [
+              "data",
+              "post"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "n_soundings",
+          "has_geometry",
+          "extent",
+          "lines",
+          "lines_truncated",
+          "data_types",
+          "data_found",
+          "prior_found",
+          "has_post",
+          "scalars"
+        ],
+        "title": "DataSummary",
+        "type": "object"
+      },
+      "DataType": {
+        "description": "One `/D{id}` group of the DATA file.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "id_prior": {
+            "title": "Id Prior",
+            "type": "integer"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "n_data": {
+            "title": "N Data",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "noise_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Noise Model"
+          },
+          "noise_source": {
+            "enum": [
+              "d_std",
+              "Cd",
+              "none"
+            ],
+            "title": "Noise Source",
+            "type": "string"
+          },
+          "prior_compatible": {
+            "title": "Prior Compatible",
+            "type": "boolean"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "used_in_inversion": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used In Inversion"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "label",
+          "unit",
+          "n_data",
+          "noise_model",
+          "noise_source",
+          "id_prior",
+          "prior_compatible",
+          "used_in_inversion"
+        ],
+        "title": "DataType",
+        "type": "object"
+      },
       "DecisionList": {
         "properties": {
           "decisions": {
@@ -4737,6 +4918,869 @@
         "summary": "Close Project",
         "tags": [
           "project"
+        ]
+      }
+    },
+    "/api/project/data/line": {
+      "get": {
+        "description": "The observed data of every sounding of one line, in file order (at most 20,000 soundings, else `409`).\n`d_std` is NaN when the file has no noise (`noise_source` 'none').",
+        "operationId": "data_line_route_api_project_data_line_get",
+        "parameters": [
+          {
+            "description": "A DATA or POST HDF5 file of the project, relative to its root.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "A DATA or POST HDF5 file of the project, relative to its root.",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The data type `/D{data}` (the library's 1-based id).",
+            "in": "query",
+            "name": "data",
+            "required": true,
+            "schema": {
+              "description": "The data type `/D{data}` (the library's 1-based id).",
+              "maximum": 99,
+              "minimum": 1,
+              "title": "Data",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "A line id of the summary.",
+            "in": "query",
+            "name": "line",
+            "required": true,
+            "schema": {
+              "description": "A line id of the summary.",
+              "maximum": 2000000000,
+              "minimum": 0,
+              "title": "Line",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "A PRIOR file of the project, relative to its root (DATA files only).",
+            "in": "query",
+            "name": "prior",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 4096,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A PRIOR file of the project, relative to its root (DATA files only).",
+              "title": "Prior"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Float32 `[n, 3 + 2G]`: distance, elevation, sounding_index, G values of d_obs, G of d_std.",
+            "headers": {
+              "X-Array-Meta": {
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior. Never a path.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file holds no observed data with the needed arrays (or the requested data type, gate, scalar, line, sounding or prior is not in it), or it could not be read."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not an HDF5 file."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed request (constant body; the request is never echoed)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The INTEGRATE library cannot be imported."
+          }
+        },
+        "summary": "Data Line Route",
+        "tags": [
+          "data"
+        ]
+      }
+    },
+    "/api/project/data/map": {
+      "get": {
+        "description": "One value per sounding: the observed data `d_obs[:, gate]` of `/D{data}` (`data=&gate=`), or a scalar\n(`scalar=`); exactly one of the two forms, else the constant `422`. Same body and header as the explore map;\nabove 200,000 soundings every `stride`-th sounding.",
+        "operationId": "data_map_route_api_project_data_map_get",
+        "parameters": [
+          {
+            "description": "A DATA or POST HDF5 file of the project, relative to its root.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "A DATA or POST HDF5 file of the project, relative to its root.",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A PRIOR file of the project, relative to its root (DATA files only).",
+            "in": "query",
+            "name": "prior",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 4096,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A PRIOR file of the project, relative to its root (DATA files only).",
+              "title": "Prior"
+            }
+          },
+          {
+            "description": "The data type `/D{data}`.",
+            "in": "query",
+            "name": "data",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 99,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The data type `/D{data}`.",
+              "title": "Data"
+            }
+          },
+          {
+            "description": "0-based data number (column of d_obs).",
+            "in": "query",
+            "name": "gate",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 999,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "0-based data number (column of d_obs).",
+              "title": "Gate"
+            }
+          },
+          {
+            "description": "A scalar of the summary's `scalars`.",
+            "in": "query",
+            "name": "scalar",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A scalar of the summary's `scalars`.",
+              "title": "Scalar"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Float32 `[4, M]`: x, y, value, line_id.",
+            "headers": {
+              "X-Array-Meta": {
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior. Never a path.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file holds no observed data with the needed arrays (or the requested data type, gate, scalar, line, sounding or prior is not in it), or it could not be read."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not an HDF5 file."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed request (constant body; the request is never echoed)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The INTEGRATE library cannot be imported."
+          }
+        },
+        "summary": "Data Map Route",
+        "tags": [
+          "data"
+        ]
+      }
+    },
+    "/api/project/data/prior": {
+      "get": {
+        "description": "The PRIOR's data for `/D{data}` (its `/D{id_prior}`): per-data p5, p50, p95 over its first 5,000 rows and\n`nr` distinct random realizations, the same for every sounding (fetch once). No PRIOR is the constant `409`.",
+        "operationId": "data_prior_route_api_project_data_prior_get",
+        "parameters": [
+          {
+            "description": "A DATA or POST HDF5 file of the project, relative to its root.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "A DATA or POST HDF5 file of the project, relative to its root.",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The data type `/D{data}` (the library's 1-based id).",
+            "in": "query",
+            "name": "data",
+            "required": true,
+            "schema": {
+              "description": "The data type `/D{data}` (the library's 1-based id).",
+              "maximum": 99,
+              "minimum": 1,
+              "title": "Data",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "A PRIOR file of the project, relative to its root (DATA files only).",
+            "in": "query",
+            "name": "prior",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 4096,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A PRIOR file of the project, relative to its root (DATA files only).",
+              "title": "Prior"
+            }
+          },
+          {
+            "description": "Random realizations to return.",
+            "in": "query",
+            "name": "nr",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Random realizations to return.",
+              "maximum": 500,
+              "minimum": 0,
+              "title": "Nr",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Float32 `[3 + k, G]`: p5, p50, p95 of the PRIOR's data, then k realizations.",
+            "headers": {
+              "X-Array-Meta": {
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior. Never a path.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file holds no observed data with the needed arrays (or the requested data type, gate, scalar, line, sounding or prior is not in it), or it could not be read."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not an HDF5 file."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed request (constant body; the request is never echoed)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The INTEGRATE library cannot be imported."
+          }
+        },
+        "summary": "Data Prior Route",
+        "tags": [
+          "data"
+        ]
+      }
+    },
+    "/api/project/data/sounding": {
+      "get": {
+        "description": "The observed data of one sounding; with a POST file also the data predicted by its first `nr` accepted\nrealizations (`PRIOR/D{id_prior}[i_use[index, :nr]]`, as `plot_data_prior_post`) and its T, EV, CHI2.",
+        "operationId": "data_sounding_route_api_project_data_sounding_get",
+        "parameters": [
+          {
+            "description": "A DATA or POST HDF5 file of the project, relative to its root.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "A DATA or POST HDF5 file of the project, relative to its root.",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The data type `/D{data}` (the library's 1-based id).",
+            "in": "query",
+            "name": "data",
+            "required": true,
+            "schema": {
+              "description": "The data type `/D{data}` (the library's 1-based id).",
+              "maximum": 99,
+              "minimum": 1,
+              "title": "Data",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Sounding index.",
+            "in": "query",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "description": "Sounding index.",
+              "maximum": 2000000000,
+              "minimum": 0,
+              "title": "Index",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "A PRIOR file of the project, relative to its root (DATA files only).",
+            "in": "query",
+            "name": "prior",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 4096,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A PRIOR file of the project, relative to its root (DATA files only).",
+              "title": "Prior"
+            }
+          },
+          {
+            "description": "Accepted realizations (POST only; first of i_use).",
+            "in": "query",
+            "name": "nr",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "Accepted realizations (POST only; first of i_use).",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Nr",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Float32 blocks (`blocks` in `X-Array-Meta`): d_obs [G], d_std [G], d_pred [nr, G].",
+            "headers": {
+              "X-Array-Meta": {
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior. Never a path.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file holds no observed data with the needed arrays (or the requested data type, gate, scalar, line, sounding or prior is not in it), or it could not be read."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not an HDF5 file."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed request (constant body; the request is never echoed)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The INTEGRATE library cannot be imported."
+          }
+        },
+        "summary": "Data Sounding Route",
+        "tags": [
+          "data"
+        ]
+      }
+    },
+    "/api/project/data/summary": {
+      "get": {
+        "description": "Structure of the observed data: size, extent, lines, data types (with `id_prior` and whether the PRIOR's\n`/D{id_prior}` fits), which files were found, and the scalars a map can be coloured by.",
+        "operationId": "data_summary_route_api_project_data_summary_get",
+        "parameters": [
+          {
+            "description": "A DATA or POST HDF5 file of the project, relative to its root.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "A DATA or POST HDF5 file of the project, relative to its root.",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A PRIOR file of the project, relative to its root (DATA files only).",
+            "in": "query",
+            "name": "prior",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 4096,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A PRIOR file of the project, relative to its root (DATA files only).",
+              "title": "Prior"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file holds no observed data with the needed arrays (or the requested data type, gate, scalar, line, sounding or prior is not in it), or it could not be read."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not an HDF5 file."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed request (constant body; the request is never echoed)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The INTEGRATE library cannot be imported."
+          }
+        },
+        "summary": "Data Summary Route",
+        "tags": [
+          "data"
         ]
       }
     },
