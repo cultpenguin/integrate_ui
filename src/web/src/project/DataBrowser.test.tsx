@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { clear, getSelection } from "../viz";
 import { arrayResponse } from "../viz/testUtils";
 import DataBrowser from "./DataBrowser";
-import { json, stubBackend, type Handler } from "./testBackend";
+import { deferred, json, stubBackend, type Handler } from "./testBackend";
 
 // Canvas and WebGL are not available in jsdom: the map and the plot are labelled stand-ins; fetchers and store are real.
 vi.mock("../viz", async (importOriginal) => {
@@ -120,6 +120,52 @@ describe("data browser", () => {
     fireEvent.keyDown(views, { key: "ArrowLeft", shiftKey: true });
     expect(await screen.findByText(/data of #0/)).toBeTruthy();
     expect(calls.slice(before).filter((c) => c.path === "/api/project/data/sounding")).toHaveLength(0);
+  });
+
+  it("keeps the last sounding drawn until the data of a new line arrive (no empty plot in between)", async () => {
+    // two east-west lines: 0..3 on line 7 (y = 0), 4..7 on line 8 (y = 100)
+    const map2 = () =>
+      arrayResponse(
+        {
+          dtype: "float32",
+          endianness: "little",
+          order: "C",
+          shape: [4, 8],
+          columns: ["x", "y", "value", "line_id"],
+          stride: 1,
+          n_total: 8,
+          clim: [1, 10],
+          log: false,
+          cmap: "viridis",
+          lut: LUT,
+          label: "D1",
+          colour_source: "plot_data_xy",
+          kind: "continuous",
+          classes: null,
+        },
+        new Float32Array([0, 10, 20, 30, 0, 10, 20, 30, 0, 0, 0, 0, 100, 100, 100, 100, 1, 2, 3, 4, 5, 6, 7, 8, 7, 7, 7, 7, 8, 8, 8, 8]).buffer,
+      );
+    const line8 = deferred<Response>();
+    open({
+      "GET /api/project/data/summary": () => json(summary({ n_soundings: 8, lines: [{ id: 7, count: 4 }, { id: 8, count: 4 }] })),
+      "GET /api/project/data/map": () => map2(),
+      "GET /api/project/data/line": (c) => (c.query.get("line") === "8" ? line8.promise : lineResponse()),
+      "GET /api/project/data/sounding": () => new Promise<Response>(() => undefined), // never answers
+    });
+    render(<DataBrowser path="d.h5" />);
+    await screen.findByText(/data of #0/);
+    fireEvent.keyDown(screen.getByLabelText("map"), { key: "ArrowUp" });
+    await waitFor(() => expect(getSelection().focus).toBe(4));
+    expect(screen.getByText(/data of #0/)).toBeTruthy(); // held, not "no data"
+    const rows: number[] = [];
+    for (let i = 4; i < 8; i++) rows.push(10 * (i - 4), 0, i, 100 + i, 200 + i, 1, 1);
+    line8.resolve(
+      arrayResponse(
+        { dtype: "float32", endianness: "little", order: "C", shape: [4, 3 + 2 * G], columns: ["distance", "elevation", "sounding_index"], line: 8, data_id: 1, n_data: G, noise_source: "d_std" },
+        new Float32Array(rows).buffer,
+      ),
+    );
+    expect(await screen.findByText(/data of #4: obs 104,204/)).toBeTruthy();
   });
 
   it("asks a POST file for the predicted data of the sounding the user stops on", async () => {

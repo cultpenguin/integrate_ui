@@ -144,6 +144,12 @@ describe("data browser arrays", () => {
     expect(d.meta.chi2).toBe(1.5);
     // a posterior of another sounding (the user moved on) is not drawn
     expect(composeSounding({ ...base, index: 40, posterior }).nr).toBe(0);
+    // ... unless it may stand in while the new one loads: its curves stay, marked stale, but never its CHI2
+    const stale = composeSounding({ ...base, index: 40, posterior, allowStale: true });
+    expect(stale.nr).toBe(1);
+    expect(stale.meta.staleCurves).toBe(true);
+    expect(stale.meta.chi2).toBeNull();
+    expect(composeSounding({ ...base, index: 41, posterior, allowStale: true }).meta.staleCurves).toBe(false);
     // no finite noise: no band
     expect(composeSounding({ ...base, index: 41, posterior, std: Float32Array.from([NaN, NaN]) }).dStd).toBeNull();
   });

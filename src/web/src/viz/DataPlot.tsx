@@ -2,20 +2,22 @@
 // data behind, the posterior's predicted data (when a POST file is known), the observed data with +-2 std. One value
 // per sounding (such as the flight altitude) is drawn as the library does it: histograms of the prior and posterior
 // data and the observed value as a vertical line. Only already-computed arrays are drawn (no science here).
-import { useCallback, useId, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import type { SoundingData } from "./arrays";
 import {
   BAND_K,
   POSTERIOR_ALPHA,
   PlotCanvas,
+  STALE_FACTOR,
   clipTo,
+  dataPanelRange,
   drawAxes,
   drawDataPanel,
   drawEmpty,
   frameOf,
   type Draw,
 } from "./SoundingView";
-import { makeScale, padRange, valueRange } from "./soundingLayout";
+import { makeScale, padRange, valueRange, type Range } from "./soundingLayout";
 import { formatTick } from "./ticks";
 import type { VizTokens } from "./tokens";
 import { LoadingBadge } from "../ui/loading";
@@ -33,6 +35,24 @@ export interface DataPlotProps {
   /** The y axis label of the data (`label (unit)`), shown in the caption. */
   quantity?: string;
   height?: number;
+  /**
+   * Keep the value axis steady while the focus moves: within one `rangeKey` (e.g. file, data type and line) the axis
+   * only grows, never jumps back. null: fit each sounding.
+   */
+  rangeKey?: string | null;
+  /** A range the axis should cover from the start (e.g. the observed data +- 2 std of the whole line). */
+  rangeHint?: Range | null;
+}
+
+const union = (a: Range | null, b: Range | null): Range | null =>
+  a === null ? b : b === null ? a : { lo: Math.min(a.lo, b.lo), hi: Math.max(a.hi, b.hi) };
+
+/** The x range of the single-value histograms: prior, posterior, observed value and its +-2 std. */
+export function histogramRange(d: SoundingData, showPrior = true): Range | null {
+  const obs = d.dObs?.[0];
+  const std = d.dStd?.[0];
+  const band = obs !== undefined && std !== undefined && Number.isFinite(std) ? [obs - BAND_K * std, obs + BAND_K * std] : null;
+  return valueRange([showPrior ? d.dPrior : null, d.dPred, obs === undefined ? null : [obs], band], false);
 }
 
 /** Density histogram of `values` over `[lo, hi]` with `bins` bins (finite values only); integral 1, or zeros. */
@@ -53,18 +73,27 @@ export function densityHistogram(values: ArrayLike<number> | null, lo: number, h
 }
 
 /** One value per sounding: prior and posterior histograms (density) and the observed value with +-2 std. */
-export function drawHistogramPanel(ctx: CanvasRenderingContext2D, w: number, h: number, d: SoundingData, t: VizTokens, showPrior = true): void {
+export function drawHistogramPanel(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  d: SoundingData,
+  t: VizTokens,
+  showPrior = true,
+  xRange: Range | null = null,
+): void {
   const f = frameOf(w, h);
   if (f === null) return;
   const obs = d.dObs?.[0];
   const std = d.dStd?.[0];
   const band = obs !== undefined && std !== undefined && Number.isFinite(std) ? [obs - BAND_K * std, obs + BAND_K * std] : null;
-  const xr = valueRange([showPrior ? d.dPrior : null, d.dPred, obs === undefined ? null : [obs], band], false);
+  const xr = xRange ?? histogramRange(d, showPrior);
   if (xr === null) {
     drawEmpty(ctx, w, h, t, "no data to show");
     return;
   }
-  const xp = padRange(xr, false);
+  const xp = xRange ?? padRange(xr, false);
+  const fade = d.meta.staleCurves === true ? STALE_FACTOR : 1;
   const prior = densityHistogram(showPrior ? d.dPrior : null, xp.lo, xp.hi, HISTOGRAM_BINS);
   const post = densityHistogram(d.dPred, xp.lo, xp.hi, HISTOGRAM_BINS);
   const top = Math.max(...prior, ...post, 0);
@@ -86,8 +115,8 @@ export function drawHistogramPanel(ctx: CanvasRenderingContext2D, w: number, h: 
     });
     ctx.globalAlpha = 1;
   };
-  bars(prior, t.prior, PRIOR_HIST_ALPHA);
-  bars(post, t.text, POSTERIOR_ALPHA);
+  bars(prior, t.prior, PRIOR_HIST_ALPHA * fade);
+  bars(post, t.text, POSTERIOR_ALPHA * fade);
   if (obs !== undefined && Number.isFinite(obs)) {
     ctx.strokeStyle = t.series;
     ctx.lineWidth = 2.5;
@@ -122,7 +151,8 @@ export function dataCaption(d: SoundingData, showPrior: boolean, quantity?: stri
   if (d.dObs === null) parts.push("No observed data.");
   else if (d.dStd === null) parts.push(single ? "Observed value as a vertical line; no noise estimate." : "Observed data; no noise estimate, so no band.");
   else parts.push(single ? "Observed value as a vertical line with dashed lines at +-2 standard deviations." : "Observed data with a band of +-2 standard deviations.");
-  if (d.nr > 0) parts.push(`${d.nr} accepted realizations of the posterior drawn as predicted data${single ? " (dark histogram)" : ""}.`);
+  if (d.nr > 0 && m.staleCurves === true) parts.push("The predicted and prior data of the previous sounding are shown faded while this sounding's load.");
+  else if (d.nr > 0) parts.push(`${d.nr} accepted realizations of the posterior drawn as predicted data${single ? " (dark histogram)" : ""}.`);
   if (d.nrPrior > 0) parts.push(showPrior ? `A random sample of ${d.nrPrior} prior realizations behind${single ? " (light histogram)" : ""}.` : `A prior sample of ${d.nrPrior} is hidden.`);
   if (m.t !== null || m.ev !== null || m.chi2 !== null) parts.push(`T ${fmt(m.t)}, log(EV) ${fmt(m.ev)}, CHI2 ${fmt(m.chi2)}.`);
   return parts.join(" ");
@@ -141,18 +171,32 @@ function Legend({ items }: { items: readonly { kind: string; text: string }[] })
   );
 }
 
-export function DataPlot({ data, loading = false, error = null, title, quantity, height = 340 }: DataPlotProps) {
+export function DataPlot({ data, loading = false, error = null, title, quantity, height = 340, rangeKey = null, rangeHint = null }: DataPlotProps) {
   const captionId = useId();
   const priorId = useId();
   const [showPrior, setShowPrior] = useState(true);
   const single = data !== null && data.meta.nGates === 1;
+  // The steady axis: the union of what was needed since the key last changed (a ref: it never causes a render).
+  const sticky = useRef<{ key: string; range: Range | null } | null>(null);
+  let axis: Range | null = null;
+  if (data !== null && rangeKey !== null) {
+    const key = `${rangeKey}|${single ? "hist" : "log"}|${showPrior ? "prior" : ""}`;
+    const need = union(single ? histogramRange(data, showPrior) : dataPanelRange(data, showPrior), single ? null : rangeHint);
+    const before = sticky.current !== null && sticky.current.key === key ? sticky.current.range : null;
+    const range = union(before, need);
+    sticky.current = { key, range };
+    axis = range === null ? null : padRange(range, !single);
+  }
+  const axisLo = axis?.lo;
+  const axisHi = axis?.hi;
   const draw = useCallback<Draw>(
     (ctx, w, h, t) => {
       if (data === null) return;
-      if (data.meta.nGates === 1) drawHistogramPanel(ctx, w, h, data, t, showPrior);
-      else drawDataPanel(ctx, w, h, data, t, showPrior);
+      const fixed = axisLo === undefined || axisHi === undefined ? null : { lo: axisLo, hi: axisHi };
+      if (data.meta.nGates === 1) drawHistogramPanel(ctx, w, h, data, t, showPrior, fixed);
+      else drawDataPanel(ctx, w, h, data, t, showPrior, { yRange: fixed, staleCurves: data.meta.staleCurves === true });
     },
-    [data, showPrior],
+    [data, showPrior, axisLo, axisHi],
   );
   const hasBand = data !== null && data.dObs !== null && data.dStd !== null;
   return (
@@ -191,7 +235,7 @@ export function DataPlot({ data, loading = false, error = null, title, quantity,
           </>
         )}
       </div>
-      <p id={captionId} className="viz-summary" aria-live="polite">
+      <p id={captionId} className="viz-summary data-plot__caption" aria-live="polite">
         {data === null ? (loading ? "Loading the data." : "No sounding selected.") : dataCaption(data, showPrior, quantity)}
       </p>
       <LoadingBadge active={loading && data !== null} label="Loading the sounding…" />

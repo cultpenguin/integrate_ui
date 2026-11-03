@@ -18,6 +18,7 @@ import {
   stepBandRings,
   stepVertices,
   valueRange,
+  type Range,
   type Scale,
 } from "./soundingLayout";
 import { LoadingBadge } from "../ui/loading";
@@ -32,6 +33,8 @@ export const LINES_PER_BATCH = 50;
 export const PRIOR_ALPHA = 0.08;
 export const POSTERIOR_ALPHA = 0.4;
 export const BAND_K = 2; // plot_data_prior_post draws d_obs +- 2 * d_std
+/** Curves of the previous sounding, shown while the new ones load, are drawn at this fraction of their opacity. */
+export const STALE_FACTOR = 0.35;
 /** The library plots `plot_data_prior_post` against the 0-based index (`Data #`): the Tier-1 comparison wins (owner decision). */
 export const DATA_NUMBER_BASE = 0;
 
@@ -254,22 +257,57 @@ function strokeBatches(ctx: CanvasRenderingContext2D, rows: number, vertices: (r
  * realizations' predicted data (grey), the +-2 std band of the observed data, the observed data. `showPrior` off leaves the
  * prior curves out of the drawing AND out of the y range (the axis then fits what is drawn).
  */
-export function drawDataPanel(ctx: CanvasRenderingContext2D, w: number, h: number, d: SoundingData, t: VizTokens, showPrior = true): void {
+/** Options of the data panel for a browser that moves from sounding to sounding without the plot jumping. */
+export interface DataPanelOptions {
+  /** A fixed y range (positive, log axis) instead of the range of this sounding's curves. */
+  yRange?: Range | null;
+  /** The predicted and prior curves belong to the previous sounding (the new ones are loading): drawn fainter. */
+  staleCurves?: boolean;
+}
+
+/** Observed data +- 2 std (null without noise), as plot_data_prior_post draws the band. */
+function bandEdges(d: SoundingData): { upper: Float64Array; lower: Float64Array } | null {
+  if (d.dObs === null || d.dStd === null || d.meta.noiseSource === "none") return null;
+  const obs = d.dObs;
+  const std = d.dStd;
+  return {
+    upper: Float64Array.from(obs, (v, i) => v + BAND_K * (std[i] as number)),
+    lower: Float64Array.from(obs, (v, i) => v - BAND_K * (std[i] as number)),
+  };
+}
+
+/** The y range the data panel needs for `d` (positive values only, for the log axis); null when nothing can be drawn. */
+export function dataPanelRange(d: SoundingData, showPrior = true): Range | null {
+  const band = bandEdges(d);
+  return valueRange([d.dPred, d.dObs, band?.upper ?? null, band?.lower ?? null, showPrior ? d.dPrior : null], true);
+}
+
+export function drawDataPanel(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  d: SoundingData,
+  t: VizTokens,
+  showPrior = true,
+  opts: DataPanelOptions = {},
+): void {
   const f = frameOf(w, h);
   if (f === null) return;
   const g = d.meta.nGates;
-  const hasBand = d.dObs !== null && d.dStd !== null && d.meta.noiseSource !== "none";
+  const band = bandEdges(d);
+  const hasBand = band !== null;
   // Observed data +- 2 std, as plot_data_prior_post: the extreme values decide the (log) axis, <= 0 and NaN are skipped.
-  const upper = hasBand ? Float64Array.from(d.dObs as Float32Array, (v, i) => v + BAND_K * ((d.dStd as Float32Array)[i] as number)) : null;
-  const lower = hasBand ? Float64Array.from(d.dObs as Float32Array, (v, i) => v - BAND_K * ((d.dStd as Float32Array)[i] as number)) : null;
-  const yr = valueRange([d.dPred, d.dObs, upper, lower, showPrior ? d.dPrior : null], true);
+  const upper = band?.upper ?? null;
+  const lower = band?.lower ?? null;
+  const yr = opts.yRange ?? dataPanelRange(d, showPrior);
+  const fade = opts.staleCurves === true ? STALE_FACTOR : 1;
   if (g === 0 || yr === null) {
     drawEmpty(ctx, w, h, t, "no data to show");
     return;
   }
   const xs = d.meta.gates ?? Array.from({ length: g }, (_, i) => i + DATA_NUMBER_BASE);
   const xr = padRange({ lo: Math.min(...xs), hi: Math.max(...xs) }, false, g > 1 ? 0.03 : 0);
-  const yp = padRange(yr, true);
+  const yp = opts.yRange ? yr : padRange(yr, true);
   const xScale = makeScale(xr.lo, xr.hi, false, f.left, f.left + f.pw);
   const yScale = makeScale(yp.lo, yp.hi, true, f.top + f.ph, f.top);
   const xPx = Float64Array.from(xs, (v) => xScale.px(v));
@@ -287,7 +325,7 @@ export function drawDataPanel(ctx: CanvasRenderingContext2D, w: number, h: numbe
   if (showPrior && d.dPrior !== null && d.nrPrior > 0) {
     const prior = d.dPrior;
     ctx.strokeStyle = t.prior;
-    ctx.globalAlpha = PRIOR_ALPHA; // dim: the prior sample is context, the posterior must stand out from it
+    ctx.globalAlpha = PRIOR_ALPHA * fade; // dim: the prior sample is context, the posterior must stand out from it
     ctx.lineWidth = 1;
     strokeBatches(ctx, d.nrPrior, (r, out) => lineVertices(prior, r * g, g, xPx, yScale, out), buf);
     ctx.globalAlpha = 1;
@@ -295,7 +333,7 @@ export function drawDataPanel(ctx: CanvasRenderingContext2D, w: number, h: numbe
   if (d.dPred !== null && d.nr > 0) {
     const pred = d.dPred;
     ctx.strokeStyle = t.text;
-    ctx.globalAlpha = POSTERIOR_ALPHA;
+    ctx.globalAlpha = POSTERIOR_ALPHA * fade;
     ctx.lineWidth = 1;
     strokeBatches(ctx, d.nr, (r, out) => lineVertices(pred, r * g, g, xPx, yScale, out), buf);
     ctx.globalAlpha = 1;
@@ -546,8 +584,11 @@ export function PlotCanvas({ draw, height }: { draw: Draw; height: number }) {
     const ctx = canvas?.getContext("2d");
     if (canvas === null || canvas === undefined || ctx === null || ctx === undefined) return;
     const { dpr, w } = size;
-    canvas.width = Math.max(1, Math.round(w * dpr));
-    canvas.height = Math.max(1, Math.round(height * dpr));
+    const cw = Math.max(1, Math.round(w * dpr));
+    const ch = Math.max(1, Math.round(height * dpr));
+    // A new backing store only when the size changed: reallocating it on every redraw is slow and can show a blank frame.
+    if (canvas.width !== cw) canvas.width = cw;
+    if (canvas.height !== ch) canvas.height = ch;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     if (w < 2) return;

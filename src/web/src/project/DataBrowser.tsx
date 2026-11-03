@@ -142,6 +142,8 @@ export default function DataBrowser({
                 error={b.soundingError}
                 title={b.sounding?.meta.label ?? `Sounding #${b.focus}`}
                 quantity={type === null ? undefined : `D${type.id}${type.unit ? ` (${type.unit})` : ""}`}
+                rangeKey={`${path}|${prior ?? ""}|${b.dataId ?? ""}|${b.line ?? ""}`}
+                rangeHint={b.lineRange}
               />
             )}
             <p className="hint">{KEY_HINT}</p>

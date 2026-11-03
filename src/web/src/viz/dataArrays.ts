@@ -253,6 +253,11 @@ export interface ComposeInput {
   readonly prior: PriorData | null;
   readonly line: number | null;
   readonly priorFound: boolean;
+  /**
+   * The posterior of the PREVIOUS sounding may stand in for its curves while the focus's own loads (no blank frame
+   * while stepping): they are marked `meta.staleCurves`, and its scalars (T, EV, CHI2, interval) are never used.
+   */
+  readonly allowStale?: boolean;
 }
 
 const NO_ROW = (): Float32Array => {
@@ -266,7 +271,10 @@ const NO_ROW = (): Float32Array => {
  */
 export function composeSounding(c: ComposeInput): SoundingData {
   const g = c.nData;
-  const post = c.posterior !== null && c.posterior.meta.index === c.index && c.posterior.meta.nGates === g ? c.posterior : null;
+  const fits = c.posterior !== null && c.posterior.meta.nGates === g;
+  const fresh = fits && c.posterior?.meta.index === c.index;
+  const stale = fits && !fresh && c.allowStale === true;
+  const post = fresh || stale ? c.posterior : null;
   // A merged posterior sends the prior curves of the sounding's own interval with the sounding: they win.
   const own = post !== null && post.nrPrior > 0 && post.dPrior !== null ? { sample: post.dPrior, nr: post.nrPrior, seed: post.meta.priorSampleSeed } : null;
   const shared = c.prior !== null && c.prior.meta.nData === g && c.prior.nr > 0 ? { sample: c.prior.sample, nr: c.prior.nr, seed: c.prior.meta.seed } : null;
@@ -274,7 +282,7 @@ export function composeSounding(c: ComposeInput): SoundingData {
   const nr = post?.nr ?? 0;
   const nrPrior = prior?.nr ?? 0;
   const hasStd = c.std !== null && c.noiseSource !== "none" && c.std.some((v) => Number.isFinite(v));
-  const pm = post?.meta;
+  const pm = fresh ? post?.meta : undefined; // the scalars only of the focus's own answer
   const meta: SoundingMeta = {
     shape: [0],
     blocks: [],
@@ -307,6 +315,7 @@ export function composeSounding(c: ComposeInput): SoundingData {
     bin: pm?.bin ?? null,
     nBins: pm?.nBins ?? null,
     binEdges: pm?.binEdges ?? null,
+    staleCurves: stale,
   };
   const dPred = post?.dPred ?? null;
   const dPrior = prior?.sample ?? null;

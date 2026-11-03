@@ -62,6 +62,8 @@ export interface DataBrowserApi {
   soundingError: string | null;
   focus: number | null;
   line: number | null;
+  /** The observed data +- 2 std (positive values) of the whole loaded line: where the data plot's axis starts. */
+  lineRange: { lo: number; hi: number } | null;
   /** Arrow keys, Page Up/Down, Home, End: move the focus (put it on the element around map and plot). */
   onKeyDown: (e: KeyboardEvent<HTMLElement>) => void;
 }
@@ -244,6 +246,8 @@ export function useDataBrowser(source: DataSource | null): DataBrowserApi {
     if (focus === null || type === null) return null;
     const at = inLine && line !== null ? line.positionOf(focus) : -1;
     const fromServer = posterior.data !== null && posterior.data.meta.index === focus && posterior.data.meta.nGates === type.n_data ? posterior.data : null;
+    // The previous answer of the same data type: its curves stay (faded) until the new sounding's arrive.
+    const previous = posterior.data !== null && posterior.data.meta.nGates === type.n_data ? posterior.data : null;
     const obs = at >= 0 && line !== null ? line.obs(at) : (fromServer?.dObs ?? null);
     const std = at >= 0 && line !== null ? line.std(at) : (fromServer?.dStd ?? null);
     if (obs === null && fromServer === null) return null;
@@ -255,12 +259,41 @@ export function useDataBrowser(source: DataSource | null): DataBrowserApi {
       obs,
       std,
       noiseSource: at >= 0 && line !== null ? line.meta.noiseSource : (fromServer?.meta.noiseSource ?? "none"),
-      posterior: fromServer,
+      posterior: fromServer ?? previous,
+      allowStale: true,
       prior,
       line: selection.line,
       priorFound,
     });
   }, [focus, type, inLine, line, posterior.data, prior, selection.line, priorFound]);
+
+  // Until the new focus has data (its line block or its answer is still on the way, a few tens of ms after a jump to
+  // another line), the plot keeps the last sounding it showed, with that sounding's own title: it never collapses
+  // to an empty box and back, which made the page below jump.
+  const lastShown = useRef<SoundingData | null>(null);
+  if (sounding !== null) lastShown.current = sounding;
+  const held = lastShown.current;
+  const shown = sounding ?? (focus !== null && type !== null && held !== null && held.meta.nGates === type.n_data ? held : null);
+
+  const lineRange = useMemo(() => {
+    if (line === null || line.meta.dataId !== dataId) return null;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = 0; i < line.n; i++) {
+      const obs = line.obs(i);
+      const std = line.std(i);
+      for (let k = 0; k < obs.length; k++) {
+        const v = obs[k] as number;
+        const s = Number.isFinite(std[k] as number) ? 2 * (std[k] as number) : 0;
+        for (const x of [v - s, v, v + s]) {
+          if (!(x > 0) || !Number.isFinite(x)) continue;
+          if (x < lo) lo = x;
+          if (x > hi) hi = x;
+        }
+      }
+    }
+    return lo <= hi ? { lo, hi } : null;
+  }, [line, dataId]);
 
   const stepIndex = useMemo(() => (mapData === null ? null : buildStepIndex(mapData)), [mapData]);
   const onKeyDown = useCallback(
@@ -290,11 +323,12 @@ export function useDataBrowser(source: DataSource | null): DataBrowserApi {
     colour,
     setColour,
     map,
-    sounding,
-    soundingLoading: posterior.status === "loading",
-    soundingError: sounding === null ? posterior.error : null,
+    sounding: shown,
+    soundingLoading: posterior.status === "loading" || (shown !== null && shown !== sounding),
+    soundingError: shown === null ? posterior.error : null,
     focus,
     line: selection.line,
+    lineRange,
     onKeyDown,
   };
 }

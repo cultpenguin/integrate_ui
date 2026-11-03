@@ -368,6 +368,8 @@ export interface SoundingMeta {
   readonly bin?: number | null;
   readonly nBins?: number | null;
   readonly binEdges?: readonly [number, number] | null;
+  /** Set by the data browser only: the predicted and prior curves are the previous sounding's (the new ones load). */
+  readonly staleCurves?: boolean;
 }
 
 /** The interval fields of a merged posterior, each only when well formed (information, never an error). */
