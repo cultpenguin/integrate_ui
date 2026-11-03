@@ -74,7 +74,9 @@ function edgeNeighbours(data: Voronoi3dData): Int32Array {
   const { polyOffset, polyXy } = data;
   const nc = data.meta.n_columns;
   const nv = polyXy.length / 2;
-  const bits = new Uint32Array(polyXy.buffer, polyXy.byteOffset, polyXy.length);
+  // float32 bit patterns; float64 input is rounded first (vertices equal in float64 stay equal)
+  const f32 = polyXy instanceof Float32Array ? polyXy : Float32Array.from(polyXy);
+  const bits = new Uint32Array(f32.buffer, f32.byteOffset, f32.length);
   const next = new Uint32Array(nv);
   const owner = new Uint32Array(nv);
   for (let c = 0; c < nc; c++) {

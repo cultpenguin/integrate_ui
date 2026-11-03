@@ -5,6 +5,9 @@ import type { components } from "../../api/generated/schema";
 /** `X-Array-Meta` of `GET /api/jobs/{id}/voronoi3d` (validated by `parseVoronoi3dMeta`). */
 export type Voronoi3dMeta = components["schemas"]["Voronoi3dMeta"];
 
+/** Float storage of the columns: float32 from the wire (`decodeVoronoi3d`); the builders also take float64 (the golden test). */
+export type Voronoi3dFloats = Float32Array | Float64Array;
+
 /**
  * The library's Voronoi columns (`ig.post_to_voronoi_columns`) as decoded from the wire. Coordinates are float32
  * relative to `meta.origin` (x, y: `origin[0:2]`; elevation: `origin[2]`). Column c has the cell polygon
@@ -14,11 +17,11 @@ export type Voronoi3dMeta = components["schemas"]["Voronoi3dMeta"];
  */
 export interface Voronoi3dData {
   meta: Voronoi3dMeta;
-  xy: Float32Array;
-  elevation: Float32Array;
+  xy: Voronoi3dFloats;
+  elevation: Voronoi3dFloats;
   polyOffset: Uint32Array;
-  polyXy: Float32Array;
-  values: Float32Array;
+  polyXy: Voronoi3dFloats;
+  values: Voronoi3dFloats;
   sounding: Uint32Array;
 }
 

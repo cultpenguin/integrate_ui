@@ -3,7 +3,7 @@
 // documented ones (names, dtypes, shapes, contiguous 4-byte aligned offsets), the body is never read past the size
 // the header announces, and the decoded indices are checked (polygon offsets, sounding indices, finite coordinates).
 import { ArrayError, MAX_BODY_BYTES, jobVoronoi3dUrl, readExactly, wrapFetchError } from "../arrays";
-import type { Voronoi3dData, Voronoi3dMeta } from "./types";
+import type { Voronoi3dData, Voronoi3dFloats, Voronoi3dMeta } from "./types";
 
 export const MAX_VORONOI_COLUMNS = 2_000_000;
 export const MAX_VORONOI_LAYERS = 4_096;
@@ -137,7 +137,7 @@ function view<T extends Float32Array | Uint32Array>(buffer: ArrayBuffer, block: 
   return out;
 }
 
-function allFinite(a: Float32Array): boolean {
+function allFinite(a: Voronoi3dFloats): boolean {
   for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i] as number)) return false;
   return true;
 }

@@ -13,7 +13,7 @@
 // into wedges, so its polygons are pieces of these).
 import type { Voronoi3dMesh, Voronoi3dTopology } from "./geometry";
 import { buildTopology, MeshWriter } from "./geometry";
-import type { Voronoi3dData } from "./types";
+import type { Voronoi3dData, Voronoi3dFloats } from "./types";
 
 export type SliceAxis = "x" | "y" | "z";
 
@@ -32,7 +32,7 @@ class SliceWriter extends MeshWriter {
     points: number,
     polys: number,
     private readonly topo: Voronoi3dTopology,
-    private readonly values: Float32Array,
+    private readonly values: Voronoi3dFloats,
   ) {
     super(points, polys);
     this.val = new Float32Array(Math.max(16, polys));
