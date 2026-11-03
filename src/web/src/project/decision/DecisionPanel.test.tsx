@@ -276,10 +276,32 @@ describe("DecisionPanel", () => {
       render(<Host />);
       run();
       expect((await screen.findByRole("alert")).textContent).toBe("The run took too long and was stopped Change the question and run it again.");
+      expect(screen.queryByText("Library message")).toBeNull();
       run();
       await waitFor(() =>
         expect(screen.getByRole("alert").textContent).toBe("The run needed more memory than this machine allows Change the question and run it again."),
       );
+    });
+
+    it("shows the library message of a failed job under the constant headline (ADR-0013)", async () => {
+      const detail = "KeyError: '/M3' <i>not</i> in <path>";
+      jobsBackend({ scripts: { q1: [jobStatus({ id: "q1", kind: "query", state: "failed", error_code: "library_error", error_detail: detail })] } });
+      render(<Host />);
+      run();
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toBe("The library could not answer this question Change the question and run it again.");
+      const pre = document.getElementById(alert.getAttribute("aria-describedby") ?? "") as HTMLElement;
+      expect(pre.tagName).toBe("PRE");
+      expect(pre.textContent).toBe(detail);
+      expect(pre.querySelector("i")).toBeNull();
+      const writeText = vi.fn(async () => undefined);
+      vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+      fireEvent.click(screen.getByRole("button", { name: "Copy message" }));
+      expect(await screen.findByText("Copied.")).toBeTruthy();
+      expect(writeText).toHaveBeenCalledWith(detail);
+      // a new run clears it
+      run();
+      await waitFor(() => expect(screen.queryByText("Library message")).toBeNull());
     });
 
     it("cancels a running job: DELETE with the JSON content type, then back to the form", async () => {

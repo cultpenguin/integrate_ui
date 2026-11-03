@@ -2,8 +2,7 @@
 // library's Voronoi columns drawn as prisms by the viz layer, with a control rail, the colour bar, the exact
 // library call, the focus and hover lines, downloads and a table of the focused column. Picking writes the one
 // selection (rule 6): the 3D view and Explore follow the same focus.
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { api } from "../api/client";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import {
   Colorbar,
   VORONOI3D_CONTEXT_LOST,
@@ -22,11 +21,12 @@ import {
   type Voronoi3dViewState,
 } from "../viz";
 import JobStatusView from "./decision/JobStatusView";
-import { JOBS_DISABLED, VORONOI3D_BROWSER_MEMORY, statusMessage } from "./errors";
+import { JOBS_DISABLED, VORONOI3D_BROWSER_MEMORY, VTU_CANCELLED } from "./errors";
 import { safeText } from "./format";
 import type { Loaded } from "./useExplore";
 import { useVoronoi3d, type Built, type Voronoi3dApi } from "./useVoronoi3d";
 import Voronoi3dRail from "./Voronoi3dRail";
+import { useVtuExport, vtuUrl, type VtuExport } from "./useVtuExport";
 import {
   CONTEXT_LOST_TEXT,
   DRAW_FAILED_TEXT,
@@ -35,15 +35,20 @@ import {
   STAT_LABEL_3D,
   WEBGL_TEXT,
   confirmText,
+  duplicatesText,
   estimateText,
   fmt3,
   fullDepth,
+  megabytes,
   ordinal,
   overCapHint,
   slowHint,
   statsFor3d,
   summaryText,
   viewStateJson,
+  vtuConfirmText,
+  vtuFileName,
+  vtuIdleText,
   type SummaryModel,
 } from "./voronoi3dForm";
 
@@ -405,7 +410,10 @@ function BuiltView({ path, built, view, setView, models, map }: BuiltProps) {
 
   // ---- screen-reader summary, refreshed after a pause ----
   const focusTop = focusColumn === undefined ? null : valueAt(focusColumn, 0);
+  const nDuplicate = built.result?.n_duplicate ?? 0;
+  const duplicates = duplicatesText(nDuplicate);
   const text = summaryText({
+    nDuplicate,
     label,
     meta,
     view,
@@ -483,7 +491,14 @@ function BuiltView({ path, built, view, setView, models, map }: BuiltProps) {
         Built with <code>{safeText(meta.library_call, 600)}</code>
         {`: ${meta.n_columns.toLocaleString("en-US")} columns × ${meta.n_layers.toLocaleString("en-US")} layers, ${nPrisms.toLocaleString("en-US")} prisms (cells without a value are left out).`}
       </p>
-      <FocusLine focus={focus} column={focusColumn} data={data} stride={built.params.stride} line={focus === null ? null : (selection.line ?? null)} />
+      {duplicates !== null && <p className="hint view3d-duplicates">{duplicates}</p>}
+      <FocusLine
+        focus={focus}
+        column={focusColumn}
+        data={data}
+        stride={built.params.stride}
+        line={focus === null ? null : (selection.line ?? null)}
+      />
       <p className="hint view3d-hover">{hoverText(hover, data, label, describe, map)}</p>
       <Downloads path={path} built={built} view={view} cameraPosition={cameraPosition} />
       <details className="view3d-column">
@@ -520,9 +535,24 @@ function BuiltView({ path, built, view, setView, models, map }: BuiltProps) {
   );
 }
 
-function FocusLine({ focus, column, data, stride, line }: { focus: number | null; column: number | undefined; data: Voronoi3dData; stride: number; line: number | null }) {
+function FocusLine({
+  focus,
+  column,
+  data,
+  stride,
+  line,
+}: {
+  focus: number | null;
+  column: number | undefined;
+  data: Voronoi3dData;
+  stride: number;
+  line: number | null;
+}) {
   let text = "";
-  if (focus !== null && column === undefined) {
+  // A sounding of the selection (`ii = arange(n)[::stride]`) without a column: a shared location or no value.
+  if (focus !== null && column === undefined && focus % stride === 0) {
+    text = `Focus sounding #${focus} is not in the 3D model (it shares a location with another sounding, or it has no value).`;
+  } else if (focus !== null && column === undefined) {
     text = `Focus sounding #${focus} is not in the 3D model (every ${ordinal(stride)} sounding was built).`;
   } else if (focus !== null && column !== undefined) {
     const x = (data.meta.origin[0] ?? 0) + (data.xy[2 * column] ?? NaN);
@@ -550,22 +580,75 @@ function hoverText(h: Voronoi3dHover | null, data: Voronoi3dData, label: string,
 
 // ---- downloads -----------------------------------------------------------------------------------
 
-function vtuName(path: string, built: Built, disposition: string | null): string {
-  const fromHeader = disposition === null ? undefined : /filename="?([^";]+)"?/i.exec(disposition)?.[1];
-  const stem = (path.split("/").pop() ?? "POST").replace(/\.h5$/i, "");
-  const name = fromHeader ?? `${stem}_M${built.params.model}_${built.params.stat}_voronoi.vtu`;
-  return name.replace(/[^A-Za-z0-9._-]/g, "_");
-}
+function VtuLine({ path, built, vtu, lineId, onStopped }: { path: string; built: Built; vtu: VtuExport; lineId: string; onStopped: () => void }) {
+  const { slot, estimate, refused } = vtu;
+  const status = slot.status;
+  const verified = useRef(false);
+  const doneId = slot.phase === "done" ? (status?.id ?? null) : null;
+  const fileName = vtuFileName(path, status?.voronoi3d_params?.stat ?? built.params.stat);
+  const fileBytes = status?.vtu_result?.file_bytes ?? slot.estimate?.vtu?.file_bytes ?? null;
 
-function saveBlob(blob: Blob, name: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  const onSave = (event: ReactMouseEvent<HTMLAnchorElement>) => {
+    // The second click is the one this handler made after the check: the browser follows the link.
+    if (verified.current) {
+      verified.current = false;
+      return;
+    }
+    event.preventDefault();
+    const link = event.currentTarget;
+    if (doneId === null) return;
+    void vtu.checkSaved(doneId).then((ok) => {
+      if (!ok) return;
+      verified.current = true;
+      link.click();
+    });
+  };
+
+  return (
+    <div id={lineId} className="view3d-vtu">
+      {slot.phase === "idle" && refused !== null && <p className="app-status app-status--unavailable">{refused}</p>}
+      {slot.phase === "idle" && refused === null && estimate.status === "loading" && (
+        <p role="status" aria-live="polite" className="hint">
+          Estimating the .vtu size...
+        </p>
+      )}
+      {slot.phase === "idle" && refused === null && estimate.status === "error" && (
+        <p role="alert" className="app-status app-status--unavailable">
+          {estimate.error}
+        </p>
+      )}
+      {slot.phase === "idle" && refused === null && estimate.status === "ok" && estimate.data !== null && vtuIdleText(estimate.data) !== null && (
+        <p className="hint">{vtuIdleText(estimate.data)}</p>
+      )}
+      {slot.phase === "expired" && slot.message !== null && <p className="app-status">{slot.message}</p>}
+      <JobStatusView
+        slot={slot}
+        label=".vtu file"
+        confirmText={vtuConfirmText}
+        cancelledText={VTU_CANCELLED}
+        onStopped={onStopped}
+        done={
+          doneId === null ? null : (
+            <>
+              <p role="status" aria-live="polite" className="hint">
+                The .vtu file is ready.
+              </p>
+              <div className="button-row">
+                <a className="button button--primary" href={vtuUrl(doneId)} download={fileName} onClick={onSave}>
+                  {`Save ${fileName}${fileBytes === null ? "" : ` (${megabytes(fileBytes)} MB)`}`}
+                </a>
+              </div>
+              {vtu.saveError !== null && (
+                <p role="alert" className="app-status app-status--unavailable">
+                  {vtu.saveError}
+                </p>
+              )}
+            </>
+          )
+        }
+      />
+    </div>
+  );
 }
 
 function Downloads({
@@ -579,33 +662,26 @@ function Downloads({
   view: Voronoi3dViewState;
   cameraPosition: { current: Voronoi3dViewState["camera_position"] };
 }) {
-  const [vtu, setVtu] = useState<{ status: "idle" | "loading" | "error"; error: string | null }>({ status: "idle", error: null });
+  const vtu = useVtuExport(built.jobId, built.result);
   const [copied, setCopied] = useState<string>("");
   const [fallback, setFallback] = useState<string | null>(null);
   const fallbackRef = useRef<HTMLTextAreaElement>(null);
-  const r = built.result;
-  const tooMany = r !== null && r.n_wedges > r.max_vtu_wedges;
+  const downloadRef = useRef<HTMLButtonElement>(null);
+  const wantFocus = useRef(false);
+  const lineId = useId();
+  const disabled = vtu.refused !== null || vtu.busy;
 
   useEffect(() => {
     if (fallback !== null) fallbackRef.current?.select();
   }, [fallback]);
 
-  const download = async () => {
-    setVtu({ status: "loading", error: null });
-    let failure: number | null = null;
-    try {
-      const res = await api.GET("/api/jobs/{job_id}/voronoi3d.vtu", { params: { path: { job_id: built.jobId } }, parseAs: "blob" });
-      if (res.response.ok && res.data !== undefined) {
-        saveBlob(res.data, vtuName(path, built, res.response.headers.get("content-disposition")));
-        setVtu({ status: "idle", error: null });
-        return;
-      }
-      failure = res.response.status;
-    } catch {
-      failure = null;
-    }
-    setVtu({ status: "error", error: statusMessage("vtu", failure) });
-  };
+  // After "Do not run" or "Cancel" of the export the focus goes back to "Download .vtu" (design §4), once the
+  // button is enabled again.
+  useEffect(() => {
+    if (!wantFocus.current || disabled) return;
+    wantFocus.current = false;
+    downloadRef.current?.focus();
+  }, [disabled, vtu.slot.phase]);
 
   const copy = async () => {
     const state = cameraPosition.current === undefined ? view : { ...view, camera_position: cameraPosition.current };
@@ -624,22 +700,32 @@ function Downloads({
   return (
     <div className="view3d-downloads">
       <div className="button-row">
-        <button type="button" className="button" disabled={tooMany || vtu.status === "loading"} onClick={() => void download()}>
-          .vtu (ParaView / pyvista)
+        <button
+          ref={downloadRef}
+          type="button"
+          className="button"
+          disabled={disabled}
+          aria-describedby={vtu.refused !== null ? lineId : undefined}
+          onClick={vtu.request}
+        >
+          Download .vtu
         </button>
         <button type="button" className="button" onClick={() => void copy()}>
           Copy view state
         </button>
         <span role="status" aria-live="polite" className="hint">
-          {vtu.status === "loading" ? "Preparing the .vtu file..." : copied}
+          {copied}
         </span>
       </div>
-      {tooMany && <p className="hint">{statusMessage("vtu", 409)}</p>}
-      {vtu.error !== null && (
-        <p role="alert" className="app-status app-status--unavailable">
-          {vtu.error}
-        </p>
-      )}
+      <VtuLine
+        path={path}
+        built={built}
+        vtu={vtu}
+        lineId={lineId}
+        onStopped={() => {
+          wantFocus.current = true;
+        }}
+      />
       {fallback !== null && (
         <label className="field">
           The clipboard is not available: copy the view state from here.

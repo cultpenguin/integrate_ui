@@ -5,6 +5,7 @@ import type { JobEstimate } from "./decision/useJobSlot";
 import {
   clampThreshold,
   defaultStat3d,
+  duplicatesText,
   estimateText,
   groupDigits,
   initialBuildForm,
@@ -19,6 +20,10 @@ import {
   toRequest,
   validateBuild,
   viewStateJson,
+  vtuConfirmText,
+  vtuFileName,
+  vtuIdleText,
+  vtuNeedsConfirm,
   withModel,
   type BuildForm,
   type SummaryModel,
@@ -216,5 +221,42 @@ describe("view state", () => {
     expect(none).toContain("outside hidden");
     expect(none).toContain("Slices: none");
     expect(none).toContain("Focus: no sounding is focused.");
+  });
+});
+
+describe("duplicates and the .vtu export texts", () => {
+  it("words the duplicate locations line for 0, 1 and many", () => {
+    expect(duplicatesText(0)).toBeNull();
+    expect(duplicatesText(1)).toBe(
+      "1 sounding shares a location with another sounding and is not shown (only the first one at that location has a column).",
+    );
+    expect(duplicatesText(77)).toBe(
+      "77 soundings share a location with another sounding and are not shown (only the first one at each location has a column).",
+    );
+  });
+
+  const vtu = (seconds_max: number, file_bytes: number): JobEstimate => ({
+    n_soundings: 1,
+    n_post: 0,
+    n_layers: 1,
+    prior_bytes: 0,
+    post_bytes: 0,
+    seconds_min: 1,
+    seconds_max,
+    max_bytes: 1,
+    vtu: { n_wedges: 6_000_000, file_bytes, memory_bytes: 1, max_wedges: 25_000_000, over_cap: false },
+  });
+
+  it("asks first above AUTO_SECONDS or above 1 GB", () => {
+    expect(vtuNeedsConfirm(vtu(10, 1e9))).toBe(false);
+    expect(vtuNeedsConfirm(vtu(11, 1e6))).toBe(true);
+    expect(vtuNeedsConfirm(vtu(2, 1.2e9))).toBe(true);
+  });
+
+  it("writes the idle and confirm lines and the server's file name", () => {
+    expect(vtuIdleText(vtu(30, 345_600_000))).toBe("6,000,000 wedges, about 346 MB, about 30 s to write. Opens in ParaView or pyvista.");
+    expect(vtuConfirmText(vtu(30, 345_600_000))).toBe("Writing the .vtu file takes 1 s to 30 s and makes a file of about 346 MB.");
+    expect(vtuFileName("sub dir/My POST.h5", "Median")).toBe("My_POST_Median_voronoi3d.vtu");
+    expect(vtuFileName("..h5", "Mode")).toBe("posterior_Mode_voronoi3d.vtu");
   });
 });

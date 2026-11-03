@@ -1,5 +1,7 @@
-// Error text is chosen by the UI from the HTTP status (R67). The API bodies are constant and carry
-// nothing useful, so no response body and no exception text is ever shown.
+// Error text is chosen by the UI from the HTTP status or the job's `error_code` (R67). HTTP error bodies are
+// never shown. One narrow exception (ADR-0013, docs/decisions/ADR-0013-library-error-detail-on-failed-jobs.md):
+// a failed job's `error_detail` (the library's own exception message, truncated by the server) is shown as plain
+// text below the constant headline, in `JobStatusView` only (docs/design/view-3d.md §5.1).
 
 export const JOBS_DISABLED = "Jobs are disabled on this server";
 export const RESULT_EXPIRED = "This result expired: run the question again";
@@ -34,7 +36,19 @@ export const VORONOI3D_CANNOT_BUILD =
 export const VORONOI3D_EXPIRED = "This 3D model expired: build it again.";
 export const VORONOI3D_BROWSER_MEMORY =
   'The browser could not draw this many prisms: use a larger "Every n-th sounding" or "Every n-th layer".';
-export const VTU_TOO_LARGE = 'Too many cells for a .vtu export: use a larger "Every n-th sounding" or "Every n-th layer" and build again.';
+
+// ---- the .vtu export job of the 3D tab (docs/design/view-3d.md §6 "The .vtu export") ----
+export const VTU_CANCELLED = "The .vtu export was cancelled.";
+export const VTU_EXPIRED = "This .vtu file expired: press Download .vtu to write it again.";
+/** Failure texts of a `voronoi3d_vtu` job by `JobStatus.error_code`. */
+export const VTU_FAILURE: Record<string, string> = {
+  ...JOB_FAILURE,
+  library_error: "The library could not write the .vtu file.",
+};
+/** The refusal above the server's wedge cap (`max_wedges` exactly as the server sends it). */
+export function vtuRefusedText(nWedges: number, maxWedges: number): string {
+  return `Too many cells for a .vtu export (${Math.round(nWedges).toLocaleString("en-US")} wedges; the limit is ${maxWedges}): use a larger "Every n-th sounding" or "Every n-th layer" and build again.`;
+}
 /** Failure texts of a `voronoi3d` job by `JobStatus.error_code` (codes the server does not send yet are listed for when it does). */
 export const VORONOI3D_FAILURE: Record<string, string> = {
   ...JOB_FAILURE,
@@ -63,7 +77,9 @@ export function statusMessage(kind: RequestKind, status: number | null): string 
       if (kind === "job") return "This question cannot be run on this file (the posterior or the PRIOR lacks what it needs, the prior model is too large for a query on this machine, or the files changed)";
       if (kind === "decision") return "The results are not finished or do not belong together";
       if (kind === "voronoi3d") return VORONOI3D_CANNOT_BUILD;
-      if (kind === "vtu") return VTU_TOO_LARGE;
+      // The UI never starts an export above the cap (the estimate says so first): a 409 means the build no longer
+      // qualifies (not finished, or the posterior changed).
+      if (kind === "vtu") return VORONOI3D_EXPIRED;
       if (kind === "sounding") return "This sounding is not available (no such sounding, or the arrays are missing)";
       return `Unexpected response (HTTP ${status})`;
     case 415:

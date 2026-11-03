@@ -1,5 +1,6 @@
 // One job of the decision view (query, region or volume) as a small state machine:
 //   idle -> estimating -> (confirm) -> starting -> active -> done | failed | expired
+// (`beginWith` skips the estimating step when the caller already holds the estimate, as the .vtu export does).
 // The cost estimate comes first (AGENT.md rule 9): a run whose upper bound is within AUTO_SECONDS starts
 // by itself, a longer one waits for "Run anyway". Polling is every POLL_MS with a stale guard; a job
 // that is cancelled, replaced or left behind is deleted (best effort, with the JSON content type the
@@ -15,7 +16,8 @@ export type JobBody =
   | components["schemas"]["QueryJobRequest"]
   | components["schemas"]["RegionJobRequest"]
   | components["schemas"]["VolumeJobRequest"]
-  | components["schemas"]["Voronoi3dJobRequest"];
+  | components["schemas"]["Voronoi3dJobRequest"]
+  | components["schemas"]["Voronoi3dVtuJobRequest"];
 
 /** Texts of one kind of job (defaults: the decision questions). */
 export interface SlotTexts {
@@ -25,6 +27,13 @@ export interface SlotTexts {
   failures?: Record<string, string>;
   /** The text when the job is gone (default `RESULT_EXPIRED`). */
   expired?: string;
+  /**
+   * The text of a 404 to the estimate or the start. Default: jobs are switched off (`JOBS_DISABLED`, `disabled`
+   * set). A job on a parent sets it: there a 404 means the parent is gone.
+   */
+  notFound?: string;
+  /** Whether an estimate waits for "Run anyway" (default: `seconds_max > AUTO_SECONDS`). */
+  needsConfirm?: (estimate: JobEstimate) => boolean;
 }
 
 export const POLL_MS = 500;
@@ -32,6 +41,8 @@ export const POLL_MS = 500;
 export const pollConfig = { ms: POLL_MS };
 /** Jobs whose estimated upper bound is at most this many seconds start without asking. */
 export const AUTO_SECONDS = 10;
+
+const defaultNeedsConfirm = (e: JobEstimate): boolean => e.seconds_max > AUTO_SECONDS;
 
 export type SlotPhase = "idle" | "estimating" | "confirm" | "starting" | "active" | "done" | "failed" | "refused" | "expired";
 
@@ -43,13 +54,17 @@ export interface SlotState {
   message: string | null;
   /** The server answered 404 to the estimate: jobs are switched off. */
   disabled: boolean;
+  /** The `failed` phase is a cancel (by the user, or reported by the server). */
+  cancelled: boolean;
 }
 
-const IDLE: SlotState = { phase: "idle", estimate: null, status: null, message: null, disabled: false };
+const IDLE: SlotState = { phase: "idle", estimate: null, status: null, message: null, disabled: false, cancelled: false };
 
 export interface JobSlot extends SlotState {
   /** Estimate the cost, then start (or ask first). */
   begin: (body: JobBody) => void;
+  /** Start (or ask first) with an estimate the caller already has; no estimate request. */
+  beginWith: (body: JobBody, estimate: JobEstimate) => void;
   /** Start the job that waits for confirmation ("Run anyway"). */
   confirm: () => void;
   cancel: () => void;
@@ -84,6 +99,8 @@ export function useJobSlot(texts: SlotTexts = {}): JobSlot & { jobId: string | n
   const jobRef = useRef<{ id: string; terminal: boolean } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const needsConfirm = (e: JobEstimate): boolean => (textsRef.current.needsConfirm ?? defaultNeedsConfirm)(e);
+
   const stopPolling = useCallback(() => {
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
@@ -92,6 +109,18 @@ export function useJobSlot(texts: SlotTexts = {}): JobSlot & { jobId: string | n
   const set = useCallback((g: number, patch: Partial<SlotState>) => {
     if (alive.current && generation.current === g) setState((s) => ({ ...s, ...patch }));
   }, []);
+
+  const refuse = useCallback(
+    (g: number, failure: number | null) => {
+      const notFound = textsRef.current.notFound;
+      if (failure === 404 && notFound === undefined) set(g, { phase: "refused", disabled: true, message: JOBS_DISABLED });
+      else if (failure === 404 && notFound !== undefined) set(g, { phase: "refused", message: notFound });
+      else set(g, { phase: "refused", message: statusMessage(kindOf(), failure) });
+    },
+    // `kindOf` reads a ref
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [set],
+  );
 
   // Only a job that is still queued or running is deleted (that cancels it): a finished one is cheap, the
   // server keeps at most eight and removes them all when the project closes.
@@ -127,7 +156,12 @@ export function useJobSlot(texts: SlotTexts = {}): JobSlot & { jobId: string | n
         } else if (status.state === "failed" || status.state === "cancelled") {
           const code = status.error_code ?? "library_error";
           const texts = failures();
-          set(g, { phase: "failed", status, message: texts[code] ?? texts.library_error ?? "The run failed" });
+          set(g, {
+            phase: "failed",
+            status,
+            message: texts[code] ?? texts.library_error ?? "The run failed",
+            cancelled: status.state === "cancelled",
+          });
         } else {
           set(g, { phase: "active", status });
           timer.current = setTimeout(() => poll(id, g), pollConfig.ms);
@@ -156,8 +190,7 @@ export function useJobSlot(texts: SlotTexts = {}): JobSlot & { jobId: string | n
           return;
         }
         if (status === undefined) {
-          if (failure === 404) set(g, { phase: "refused", disabled: true, message: JOBS_DISABLED });
-          else set(g, { phase: "refused", message: statusMessage(kindOf(), failure) });
+          refuse(g, failure);
           return;
         }
         jobRef.current = { id: status.id, terminal: false };
@@ -165,7 +198,7 @@ export function useJobSlot(texts: SlotTexts = {}): JobSlot & { jobId: string | n
         poll(status.id, g);
       })();
     },
-    [poll, set],
+    [poll, refuse, set],
   );
 
   const begin = useCallback(
@@ -188,14 +221,27 @@ export function useJobSlot(texts: SlotTexts = {}): JobSlot & { jobId: string | n
         }
         if (!alive.current || generation.current !== g) return;
         if (estimate === undefined) {
-          if (failure === 404) set(g, { phase: "refused", disabled: true, message: JOBS_DISABLED });
-          else set(g, { phase: "refused", message: statusMessage(kindOf(), failure) });
+          refuse(g, failure);
           return;
         }
         set(g, { estimate });
-        if (estimate.seconds_max <= AUTO_SECONDS) start(body, g);
-        else set(g, { phase: "confirm" });
+        if (needsConfirm(estimate)) set(g, { phase: "confirm" });
+        else start(body, g);
       })();
+    },
+    [refuse, removeJob, set, start, stopPolling],
+  );
+
+  const beginWith = useCallback(
+    (body: JobBody, estimate: JobEstimate) => {
+      stopPolling();
+      removeJob();
+      generation.current += 1;
+      const g = generation.current;
+      bodyRef.current = body;
+      setState({ ...IDLE, estimate });
+      if (needsConfirm(estimate)) set(g, { phase: "confirm" });
+      else start(body, g);
     },
     [removeJob, set, start, stopPolling],
   );
@@ -213,7 +259,7 @@ export function useJobSlot(texts: SlotTexts = {}): JobSlot & { jobId: string | n
       jobRef.current = null;
       void deleteJob(job.id, !job.terminal);
     }
-    setState((s) => ({ ...s, phase: "failed", message: failures().cancelled ?? JOB_FAILURE.cancelled ?? "Cancelled" }));
+    setState((s) => ({ ...s, phase: "failed", cancelled: true, message: failures().cancelled ?? JOB_FAILURE.cancelled ?? "Cancelled" }));
   }, [stopPolling]);
 
   const reset = useCallback(() => {
@@ -235,5 +281,5 @@ export function useJobSlot(texts: SlotTexts = {}): JobSlot & { jobId: string | n
     return () => dispose();
   }, [dispose]);
 
-  return { ...state, begin, confirm, cancel, reset, dispose, jobId: state.status?.id ?? null };
+  return { ...state, begin, beginWith, confirm, cancel, reset, dispose, jobId: state.status?.id ?? null };
 }

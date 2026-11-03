@@ -172,6 +172,7 @@ body {
 }
 
 button:focus-visible,
+a.button:focus-visible,
 input:focus-visible {
   outline: var(--space-1) solid var(--color-text);
   outline-offset: 0;
@@ -674,6 +675,37 @@ input:focus-visible {
   accent-color: var(--color-accent);
 }
 
+/* The library message of a failed job (docs/design/view-3d.md §5.1, ADR-0013). */
+
+.job-detail {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  min-width: 0;
+}
+
+.job-detail-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.job-detail-text {
+  margin: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--size-text-sm);
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .decision-summary {
   margin: 0;
   overflow-wrap: anywhere;
@@ -969,7 +1001,8 @@ input:focus-visible {
   gap: var(--space-1);
 }
 
-.view3d-caption {
+.view3d-caption,
+.view3d-duplicates {
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -981,6 +1014,23 @@ input:focus-visible {
 .view3d-hover {
   margin: 0;
   min-height: 1.5em;
+}
+
+.view3d-downloads {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.view3d-vtu {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+a.button {
+  display: inline-block;
+  text-decoration: none;
+  overflow-wrap: anywhere;
 }
 
 .view3d-fallback {

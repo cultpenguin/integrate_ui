@@ -4,7 +4,7 @@
 import type { components } from "../api/generated/schema";
 import type { ExploreSummary, Voronoi3dMeta, Voronoi3dViewState } from "../viz";
 import { formatSeconds } from "./decision/question";
-import type { JobEstimate } from "./decision/useJobSlot";
+import { AUTO_SECONDS, type JobEstimate } from "./decision/useJobSlot";
 
 export type Voronoi3dRequest = components["schemas"]["Voronoi3dJobRequest"];
 export type Voronoi3dParams = components["schemas"]["Voronoi3dParams"];
@@ -169,7 +169,8 @@ export function ordinal(n: number): string {
   }
 }
 
-function megabytes(bytes: number): string {
+/** Megabytes as in the build estimate: `bytes / 1e6`, at most 3 significant digits. */
+export function megabytes(bytes: number): string {
   const mb = bytes / 1e6;
   if (mb < 0.1) return "0.1";
   return mb < 10 ? mb.toFixed(1) : String(Math.round(mb));
@@ -194,6 +195,40 @@ export const confirmText = (e: JobEstimate): string => {
   const size = v === null || v === undefined ? "" : `${count(v.n_columns)} columns × ${count(v.n_layers)} layers: `;
   return `${size}building the 3D model can take ${formatSeconds(e.seconds_min)} to ${formatSeconds(e.seconds_max)}.`;
 };
+
+/** The duplicate locations line (design §2); null when there are none. */
+export function duplicatesText(n: number): string | null {
+  if (!(n > 0)) return null;
+  if (n === 1) return "1 sounding shares a location with another sounding and is not shown (only the first one at that location has a column).";
+  return `${count(n)} soundings share a location with another sounding and are not shown (only the first one at each location has a column).`;
+}
+
+// ---- the .vtu export (design §6) ------------------------------------------------------------------
+
+/** Above this estimated file size the export asks first, as it does above `AUTO_SECONDS` (orchestrator decision). */
+export const VTU_CONFIRM_BYTES = 1e9;
+
+export const vtuNeedsConfirm = (e: JobEstimate): boolean => e.seconds_max > AUTO_SECONDS || (e.vtu?.file_bytes ?? 0) > VTU_CONFIRM_BYTES;
+
+export function vtuIdleText(e: JobEstimate): string | null {
+  const v = e.vtu;
+  if (v === null || v === undefined) return null;
+  return `${count(v.n_wedges)} wedges, about ${megabytes(v.file_bytes)} MB, about ${formatSeconds(e.seconds_max)} to write. Opens in ParaView or pyvista.`;
+}
+
+export function vtuConfirmText(e: JobEstimate): string {
+  const size = e.vtu === null || e.vtu === undefined ? "" : ` and makes a file of about ${megabytes(e.vtu.file_bytes)} MB`;
+  return `Writing the .vtu file takes ${formatSeconds(e.seconds_min)} to ${formatSeconds(e.seconds_max)}${size}.`;
+}
+
+/** The name the server gives the file (`Content-Disposition`, which browsers prefer over `download`). */
+export function vtuFileName(path: string, stat: string): string {
+  const base = path.split("/").pop() ?? "";
+  const dot = base.lastIndexOf(".");
+  const stem = dot > 0 ? base.slice(0, dot) : base; // as PurePosixPath.stem: a leading dot is not a suffix
+  const safe = stem.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._]+|[._]+$/g, "") || "posterior";
+  return `${safe}_${stat}_voronoi3d.vtu`;
+}
 
 export const STALE_TEXT = "The settings changed since this model was built: press Build again to apply them.";
 export const EMPTY_TEXT = "Choose the settings and press Build 3D model.";
@@ -255,9 +290,11 @@ export interface SummaryInput {
   view: Voronoi3dViewState;
   describe: (v: number) => string;
   focus: { sounding: number; value: number | null } | null;
+  /** Selected soundings left out for a shared location (the §2 sentence follows when > 0). */
+  nDuplicate?: number;
 }
 
-export function summaryText({ label, meta, view, describe, focus }: SummaryInput): string {
+export function summaryText({ label, meta, view, describe, focus, nDuplicate = 0 }: SummaryInput): string {
   const [c0 = 0, c1 = 0] = meta.clim;
   const slices = (["x", "y", "z"] as const).filter((a) => view.slices[a].on).map((a) => slicePositionText(a, view.slices[a].pos));
   const outside = view.opacity_out === 0 ? "hidden" : `opacity ${view.opacity_out}`;
@@ -269,6 +306,7 @@ export function summaryText({ label, meta, view, describe, focus }: SummaryInput
     `${label}, ${count(meta.n_columns)} columns × ${count(meta.n_layers)} layers, values ${fmt3(c0)} to ${fmt3(c1)} (${meta.log ? "logarithmic" : "linear"}). ` +
     `Opaque: ${describe(view.threshold[0])} to ${describe(view.threshold[1])}; outside ${outside}. ` +
     `Vertical exaggeration ${view.z_scale}×. Slices: ${slices.length === 0 ? "none" : slices.join(", ")}. ` +
-    `Volume ${view.show_volume ? "shown" : "hidden"}. Focus: ${focusText}.`
+    `Volume ${view.show_volume ? "shown" : "hidden"}. Focus: ${focusText}.` +
+    (duplicatesText(nDuplicate) === null ? "" : ` ${duplicatesText(nDuplicate)}`)
   );
 }
