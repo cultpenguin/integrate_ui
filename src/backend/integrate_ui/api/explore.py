@@ -1,30 +1,39 @@
 """The explore routes: the arrays of a posterior (POST) file for the map and section views (plan "Explore, slice 1").
 
 - `GET /api/project/explore/summary` is a normal typed JSON model (`ExploreSummary`).
-- `GET /api/project/explore/map` and `.../section` answer raw bytes (`application/octet-stream`: little-endian
+- `GET /api/project/explore/map`, `.../section` and `POST .../profile` answer raw bytes (`application/octet-stream`: little-endian
   float32, C order, ADR-0007) with the description of the array and of its colours in the compact JSON header
-  `X-Array-Meta` (`MapMeta`, `SectionMeta` in `adapter/post_arrays.py`). They are sync routes (threadpool).
+  `X-Array-Meta` (`MapMeta`, `SectionMeta`, `ProfileMeta` in `adapter/post_arrays.py`). They are sync routes
+  (threadpool). The profile is a POST because its polyline (up to 200 vertices) does not fit a query string.
 - Same rules as the other file routes: the path is project-relative (`ProjectService.resolve_file`), errors are the
   constant bodies of `api/project.py`, no response carries a path, the library or h5py text, `Cache-Control:
   no-store`. A valid query for something the file does not hold is the constant `409`; a malformed one the
   constant `422`.
-- The PRIOR named by `f5_prior` is looked up next to the POST file (as given, then with `.h5`) through
-  `resolve_file`, so it must be a regular file inside the project without a symlink on the way.
+- The PRIOR named by `f5_prior` (and the DATA named by `f5_data`) is looked up relative to the POST file's folder
+  first, then as the other forms the library may have stored (see `_reference_candidates`), each as given and with
+  `.h5`, through `resolve_file`: it must be a regular file inside the project without a symlink on the way.
 
 This module never imports `integrate`.
 """
 
 import contextlib
-from pathlib import Path, PurePosixPath
+import math
+import os
+import posixpath
+import re
+from pathlib import Path, PurePath, PurePosixPath
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, Response
 from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ConfigDict, Field, Strict, StrictInt, model_validator
 
 from integrate_ui.adapter.post_arrays import (
+    MAX_PROFILE_VERTICES,
     ExploreSummary,
     FindPrior,
     explore_map,
+    explore_profile,
     explore_section,
     explore_sounding,
     summarize,
@@ -46,7 +55,8 @@ HEADER_TEXT = (
     "colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to "
     "lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or "
     "'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) "
-    "or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks "
+    "or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or n_layers, "
+    "z, z_source, buffer, polyline_length and n_vertices (profile: likewise) or blocks "
     "[{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the "
     "sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model). "
     "colour_defined_in_prior, clim_defined, cmap_defined say whether the PRIOR's /M{k} defines the colour scale "
@@ -86,6 +96,56 @@ ClassQuery = Annotated[
     ),
 ]
 LineQuery = Annotated[int, Query(ge=0, le=2_000_000_000, description="A line id of the summary.")]
+MAX_COORDINATE = 1e9  # m: far beyond any UTM coordinate, keeps the geometry finite
+MAX_BUFFER = 1e7  # m
+Coordinate = Annotated[
+    float, Strict(), Field(ge=-MAX_COORDINATE, le=MAX_COORDINATE, allow_inf_nan=False)
+]
+
+# `Strict(False)` on the pair only so that a JSON array is a tuple (FastAPI validates the parsed body in Python mode);
+# the coordinates themselves stay strict numbers
+Vertex = Annotated[tuple[Coordinate, Coordinate], Strict(False)]
+
+
+class ProfileRequest(BaseModel):
+    """A profile along a polyline drawn on the map: the soundings within `buffer` m of it, with all layers of one
+    statistic (the library's `plot_profile(..., ii=find_points_along_line_segments(X, Y, Xl, Yl, tolerance=buffer))`).
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    path: str = Field(
+        max_length=4096,
+        description="A POST (posterior) HDF5 file of the project, relative to its root.",
+    )
+    model: Annotated[StrictInt, Field(ge=1, le=99)] = Field(
+        description="The model `/M{model}` (the library's 1-based index)."
+    )
+    stat: str = Field(pattern=_NAME, description="A statistic of the model, e.g. `Median`.")
+    class_id: Annotated[StrictInt, Field(ge=0, le=1_000_000)] | None = Field(
+        default=None,
+        description="A class id of a discrete model (its `class_ids`): required with `stat=P`, refused otherwise.",
+    )
+    polyline: list[Vertex] = Field(
+        min_length=2,
+        max_length=MAX_PROFILE_VERTICES,
+        description="The vertices `[x, y]` of the polyline (UTM, m, finite), 2 to 200; segment k joins vertex k and k+1.",
+    )
+    buffer: float = Field(
+        gt=0.0,
+        le=MAX_BUFFER,
+        allow_inf_nan=False,
+        description="Half-width [m] of the corridor: soundings at most this far from the polyline are in the profile.",
+    )
+
+    @model_validator(mode="after")
+    def _class_with_p(self) -> "ProfileRequest":
+        if (self.stat == "P") != (self.class_id is not None):
+            raise ValueError("class_id goes with stat=P and only with it")
+        if not all(math.isfinite(v) for vertex in self.polyline for v in vertex):
+            raise ValueError("the polyline must be finite")
+        return self
+
 
 _ABSENT = _error(
     409,
@@ -113,19 +173,52 @@ def _binary(description: str) -> dict[int | str, dict[str, Any]]:
     }
 
 
+_WINDOWS_ABSOLUTE = re.compile(r"^(?:[A-Za-z]:/|//)")
+
+
+def _inside(text: str) -> str | None:
+    """`text` (a `/` path) normalised lexically, or `None` when it climbs out of its base through `..`."""
+    normal = posixpath.normpath(text)
+    return None if normal == ".." or normal.startswith("../") else normal
+
+
+def _reference_candidates(service: ProjectService, folder: PurePosixPath, name: str) -> list[str]:
+    """Project-relative places where the file `name` (an `f5_prior` / `f5_data` attribute) may be, in order.
+
+    The library writes these attributes exactly as its caller passed the file name, so a real project holds bare
+    names (the usual case), paths relative to the POST file's folder (the library's own `get_prior_model_info` reads
+    them so), paths relative to the folder the script ran in (here: the project root), absolute paths, and
+    Windows paths. In order: relative to the POST file's folder (`..` allowed while it stays inside the project);
+    an absolute path that lies inside the project; a relative path from the project root; for an absolute path
+    that is not inside the project (a project copied from another machine) the same file name next to the POST
+    file. Every candidate still goes through `resolve_file` (inside the project, regular file, no symlink).
+    """
+    text = name.replace("\\", "/")
+    absolute = text.startswith("/") or _WINDOWS_ABSOLUTE.match(text) is not None
+    found: list[str | None] = []
+    if absolute:
+        with contextlib.suppress(ValueError):  # not below the project root
+            below = PurePath(os.path.normpath(name)).relative_to(service.root().path)
+            found.append(_inside(below.as_posix()))
+        found.append((folder / PurePosixPath(text).name).as_posix())
+    else:
+        found.append(_inside((folder / text).as_posix()))
+        found.append(_inside(text))
+    return list(dict.fromkeys(c for c in found if c and c != "."))
+
+
 def _prior_finder(service: ProjectService, relative: str) -> FindPrior:
-    """`find_prior(f5_prior) -> real path | None`: next to the POST file, as written and with `.h5`."""
+    """`find_prior(f5_prior) -> real path | None` (see `_reference_candidates`), each as written and with `.h5`."""
     folder = PurePosixPath(relative).parent
 
     def find(name: str) -> Path | None:
-        found: Path | None = None
-        for candidate in (name, f"{name}.h5"):
-            with contextlib.suppress(
-                Exception
-            ):  # not found, outside, a symlink, not a regular file
-                found = service.resolve_file((folder / candidate).as_posix())
-                break
-        return found
+        for place in _reference_candidates(service, folder, name):
+            for candidate in (place, f"{place}.h5"):
+                with contextlib.suppress(
+                    Exception
+                ):  # not found, outside, a symlink, not a regular file
+                    return service.resolve_file(candidate)
+        return None
 
     return find
 
@@ -245,6 +338,48 @@ def explore_section_route(
         file = service.resolve_file(path)
         result = explore_section(
             file, _prior_finder(service, path), line=line, model=model, stat=stat, class_id=class_id
+        )
+    return _array(result)
+
+
+@router.post(
+    "/profile",
+    response_class=Response,
+    responses={
+        **_binary(
+            "Float32 `[n, 6 + L]`: distance, x, y, elevation, sounding_index, offset, then L layer values."
+        ),
+        **_COMMON,
+    },
+)
+def explore_profile_route(service: Service, body: ProfileRequest) -> Response:
+    """The soundings within `buffer` m of a drawn polyline, sorted along it, with all layers of one statistic.
+
+    The selection and `offset` (m, distance from the sounding to its closest segment) are the library's
+    `find_points_along_line_segments(X, Y, Xl, Yl, tolerance=buffer)`; `distance` (m) is the chainage of the
+    sounding's projection onto that segment: the length of the segments before it plus the position along it.
+
+    Raw little-endian float32, shape `[n, 6 + L]`: `distance`, `x`, `y`, `elevation` (m, NaN when absent),
+    `sounding_index` (index into the file), `offset`, then the `L` layer values; rows sorted by `distance`, ties by
+    `sounding_index`. No sounding within the buffer is a `200` with `n = 0`. At most 20,000 soundings and 1,000
+    layers (else the constant `409`). `X-Array-Meta` (`ProfileMeta`) carries `z` (layer depths from the PRIOR, or
+    null), `buffer`, `polyline_length` (m), `n_vertices` and the colours.
+
+    Same statistics as `/section`: for a discrete model `Mode`, `Entropy` or `P` with the required `class_id`. An
+    unknown class id or a statistic the model does not hold is the constant `409`; `class_id` without `stat=P` (or
+    `P` without it), fewer than 2 or more than 200 vertices, a non-finite coordinate or a buffer that is not
+    positive is the constant `422`.
+    """
+    with _mapped():
+        file = service.resolve_file(body.path)
+        result = explore_profile(
+            file,
+            _prior_finder(service, body.path),
+            model=body.model,
+            stat=body.stat,
+            polyline=[(float(x), float(y)) for x, y in body.polyline],
+            buffer=body.buffer,
+            class_id=body.class_id,
         )
     return _array(result)
 

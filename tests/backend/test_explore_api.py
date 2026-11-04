@@ -236,8 +236,97 @@ def test_prior_reference_resolves_with_or_without_extension_and_relative_to_the_
     opened: TestClient,
 ):
     assert fetch(opened, "summary", "post.h5").json()["f5_prior_found"] is True  # "prior"
-    # "../prior.h5" leaves the POST file's folder through `..`: refused like any project path
-    assert fetch(opened, "summary", "sub/post.h5").json()["f5_prior_found"] is False
+    # "../prior.h5" leaves the POST file's folder through `..` but stays inside the project: found, as the
+    # library's own `get_prior_model_info` resolves it (relative to the POST file's folder)
+    assert fetch(opened, "summary", "sub/post.h5").json()["f5_prior_found"] is True
+
+
+def section_colours(client: TestClient, path: str) -> tuple[bool, str]:
+    meta = json.loads(
+        fetch(client, "section", path, line=1, model=1, stat="Median").headers["x-array-meta"]
+    )
+    return fetch(client, "summary", path).json()["f5_prior_found"], meta["colour_rule"]
+
+
+@pytest.mark.parametrize(
+    ("post", "reference"),
+    [
+        (
+            "runs/a/post.h5",
+            "prior.h5",
+        ),  # a bare name next to the POST file, project root two levels up
+        ("runs/a/post.h5", "../../priors/p.h5"),  # relative to the POST file's folder
+        (
+            "runs/a/post.h5",
+            "priors/p.h5",
+        ),  # relative to the folder the script ran in (the project root)
+        ("runs/a/post.h5", "runs/a/prior"),  # the same, without the extension
+        ("runs/a/post.h5", "{root}/priors/p.h5"),  # absolute, inside the project
+        (
+            "runs/a/post.h5",
+            "/elsewhere/old/machine/prior.h5",
+        ),  # absolute from a moved project: same name
+        ("runs/a/post.h5", "C:\\Users\\me\\run\\prior.h5"),  # a Windows path: the same
+        ("runs/a/post.h5", "..\\..\\priors\\p.h5"),  # a relative Windows path
+    ],
+)
+def test_the_prior_reference_resolves_in_every_form_the_library_writes(
+    tmp_path: Path, make_app: MakeApp, make_client: MakeClient, post: str, reference: str
+):
+    root = tmp_path / "proj"
+    (root / "runs" / "a").mkdir(parents=True)
+    (root / "priors").mkdir()
+    make_explore_prior(root / "runs" / "a" / "prior.h5")
+    make_explore_prior(root / "priors" / "p.h5")
+    make_posterior(root / post, f5_prior=reference.replace("{root}", str(root)))
+    client = make_client(make_app())
+    assert client.post("/api/project/open", json={"path": str(root)}).status_code == 200
+    assert section_colours(client, post) == (True, "prior_attrs")
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "../outside_prior.h5",  # leaves the project
+        "../../outside_prior.h5",
+        "{outside}",  # absolute, outside the project, and no file of that name next to the POST file
+        "linked.h5",  # a symlink inside the project
+        "a/../../outside_prior.h5",
+    ],
+)
+def test_a_prior_reference_never_leaves_the_project(
+    tmp_path: Path, make_app: MakeApp, make_client: MakeClient, reference: str
+):
+    root = tmp_path / "proj"
+    (root / "a").mkdir(parents=True)
+    make_explore_prior(tmp_path / "outside_prior.h5")
+    (root / "linked.h5").symlink_to(tmp_path / "outside_prior.h5")
+    outside = str(tmp_path / "outside_prior.h5")
+    make_posterior(root / "post.h5", f5_prior=reference.replace("{outside}", outside))
+    client = make_client(make_app())
+    assert client.post("/api/project/open", json={"path": str(root)}).status_code == 200
+    found, rule = section_colours(client, "post.h5")
+    assert found is False and rule == "data_range"
+
+
+def test_the_post_files_own_folder_wins_over_the_project_root(
+    tmp_path: Path, make_app: MakeApp, make_client: MakeClient
+):
+    root = tmp_path / "proj"
+    (root / "sub").mkdir(parents=True)
+    make_explore_prior(root / "sub" / "prior.h5")  # clim [10, 1000]
+    with h5py.File(root / "prior.h5", "w") as f:  # a different PRIOR of the same name at the root
+        f.create_dataset("M1", data=np.ones((20, L)))
+        f["M1"].attrs["clim"] = np.array([1.0, 5.0])
+    make_posterior(root / "sub" / "post.h5", f5_prior="prior.h5")
+    client = make_client(make_app())
+    assert client.post("/api/project/open", json={"path": str(root)}).status_code == 200
+    meta = json.loads(
+        fetch(client, "section", "sub/post.h5", line=1, model=1, stat="Median").headers[
+            "x-array-meta"
+        ]
+    )
+    assert meta["clim"] == [10.0, 1000.0]
 
 
 def test_prior_must_be_a_regular_file_without_symlink(opened: TestClient, folder: Path):

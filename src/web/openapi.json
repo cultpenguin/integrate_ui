@@ -1666,6 +1666,85 @@
         "title": "PriorModel",
         "type": "object"
       },
+      "ProfileRequest": {
+        "additionalProperties": false,
+        "description": "A profile along a polyline drawn on the map: the soundings within `buffer` m of it, with all layers of one\nstatistic (the library's `plot_profile(..., ii=find_points_along_line_segments(X, Y, Xl, Yl, tolerance=buffer))`).",
+        "properties": {
+          "buffer": {
+            "description": "Half-width [m] of the corridor: soundings at most this far from the polyline are in the profile.",
+            "exclusiveMinimum": 0.0,
+            "maximum": 10000000.0,
+            "title": "Buffer",
+            "type": "number"
+          },
+          "class_id": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A class id of a discrete model (its `class_ids`): required with `stat=P`, refused otherwise.",
+            "title": "Class Id"
+          },
+          "model": {
+            "description": "The model `/M{model}` (the library's 1-based index).",
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Model",
+            "type": "integer"
+          },
+          "path": {
+            "description": "A POST (posterior) HDF5 file of the project, relative to its root.",
+            "maxLength": 4096,
+            "title": "Path",
+            "type": "string"
+          },
+          "polyline": {
+            "description": "The vertices `[x, y]` of the polyline (UTM, m, finite), 2 to 200; segment k joins vertex k and k+1.",
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maximum": 1000000000.0,
+                  "minimum": -1000000000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 1000000000.0,
+                  "minimum": -1000000000.0,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 200,
+            "minItems": 2,
+            "title": "Polyline",
+            "type": "array"
+          },
+          "stat": {
+            "description": "A statistic of the model, e.g. `Median`.",
+            "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$",
+            "title": "Stat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "model",
+          "stat",
+          "polyline",
+          "buffer"
+        ],
+        "title": "ProfileRequest",
+        "type": "object"
+      },
       "ProjectSummary": {
         "properties": {
           "can_save": {
@@ -4336,7 +4415,7 @@
             "description": "Float32 `[4, M]`: x, y, P (probability, 0..1), line_id.",
             "headers": {
               "X-Array-Meta": {
-                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model). colour_defined_in_prior, clim_defined, cmap_defined say whether the PRIOR's /M{k} defines the colour scale (false: library default or data range). Never a path.",
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or n_layers, z, z_source, buffer, polyline_length and n_vertices (profile: likewise) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model). colour_defined_in_prior, clim_defined, cmap_defined say whether the PRIOR's /M{k} defines the colour scale (false: library default or data range). Never a path.",
                 "schema": {
                   "type": "string"
                 }
@@ -4547,7 +4626,7 @@
             "description": "Uint8 `[N]`: 1 where the sounding is in the region. Index i is sounding i of the FILE (never decimated, unlike the map above 200,000 soundings): `stride` is 1.",
             "headers": {
               "X-Array-Meta": {
-                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model). colour_defined_in_prior, clim_defined, cmap_defined say whether the PRIOR's /M{k} defines the colour scale (false: library default or data range). Never a path.",
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or n_layers, z, z_source, buffer, polyline_length and n_vertices (profile: likewise) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model). colour_defined_in_prior, clim_defined, cmap_defined say whether the PRIOR's /M{k} defines the colour scale (false: library default or data range). Never a path.",
                 "schema": {
                   "type": "string"
                 }
@@ -6197,7 +6276,7 @@
             "description": "Float32 `[4, M]`: x, y, P (probability, 0..1), line_id. Same as `GET /api/jobs/{id}/map`.",
             "headers": {
               "X-Array-Meta": {
-                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model). colour_defined_in_prior, clim_defined, cmap_defined say whether the PRIOR's /M{k} defines the colour scale (false: library default or data range). Never a path.",
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or n_layers, z, z_source, buffer, polyline_length and n_vertices (profile: likewise) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model). colour_defined_in_prior, clim_defined, cmap_defined say whether the PRIOR's /M{k} defines the colour scale (false: library default or data range). Never a path.",
                 "schema": {
                   "type": "string"
                 }
@@ -6398,7 +6477,7 @@
             "description": "Uint8 `[N]`: 1 where the sounding is in the region; index i is sounding i of the FILE. Same as `GET /api/jobs/{id}/region`.",
             "headers": {
               "X-Array-Meta": {
-                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model). colour_defined_in_prior, clim_defined, cmap_defined say whether the PRIOR's /M{k} defines the colour scale (false: library default or data range). Never a path.",
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or n_layers, z, z_source, buffer, polyline_length and n_vertices (profile: likewise) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model). colour_defined_in_prior, clim_defined, cmap_defined say whether the PRIOR's /M{k} defines the colour scale (false: library default or data range). Never a path.",
                 "schema": {
                   "type": "string"
                 }
@@ -6593,7 +6672,7 @@
             "description": "Float32 `[4, M]`: x, y, value, line_id.",
             "headers": {
               "X-Array-Meta": {
-                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model). colour_defined_in_prior, clim_defined, cmap_defined say whether the PRIOR's /M{k} defines the colour scale (false: library default or data range). Never a path.",
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or n_layers, z, z_source, buffer, polyline_length and n_vertices (profile: likewise) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model). colour_defined_in_prior, clim_defined, cmap_defined say whether the PRIOR's /M{k} defines the colour scale (false: library default or data range). Never a path.",
                 "schema": {
                   "type": "string"
                 }
@@ -6687,6 +6766,127 @@
         ]
       }
     },
+    "/api/project/explore/profile": {
+      "post": {
+        "description": "The soundings within `buffer` m of a drawn polyline, sorted along it, with all layers of one statistic.\n\nThe selection and `offset` (m, distance from the sounding to its closest segment) are the library's\n`find_points_along_line_segments(X, Y, Xl, Yl, tolerance=buffer)`; `distance` (m) is the chainage of the\nsounding's projection onto that segment: the length of the segments before it plus the position along it.\n\nRaw little-endian float32, shape `[n, 6 + L]`: `distance`, `x`, `y`, `elevation` (m, NaN when absent),\n`sounding_index` (index into the file), `offset`, then the `L` layer values; rows sorted by `distance`, ties by\n`sounding_index`. No sounding within the buffer is a `200` with `n = 0`. At most 20,000 soundings and 1,000\nlayers (else the constant `409`). `X-Array-Meta` (`ProfileMeta`) carries `z` (layer depths from the PRIOR, or\nnull), `buffer`, `polyline_length` (m), `n_vertices` and the colours.\n\nSame statistics as `/section`: for a discrete model `Mode`, `Entropy` or `P` with the required `class_id`. An\nunknown class id or a statistic the model does not hold is the constant `409`; `class_id` without `stat=P` (or\n`P` without it), fewer than 2 or more than 200 vertices, a non-finite coordinate or a buffer that is not\npositive is the constant `422`.",
+        "operationId": "explore_profile_route_api_project_explore_profile_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Float32 `[n, 6 + L]`: distance, x, y, elevation, sounding_index, offset, then L layer values.",
+            "headers": {
+              "X-Array-Meta": {
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or n_layers, z, z_source, buffer, polyline_length and n_vertices (profile: likewise) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model). colour_defined_in_prior, clim_defined, cmap_defined say whether the PRIOR's /M{k} defines the colour scale (false: library default or data range). Never a path.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not a posterior with the needed arrays (or the requested scalar, model, statistic, layer or line is not in it), or it could not be read."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not an HDF5 file."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed request (constant body; the request is never echoed)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The INTEGRATE library cannot be imported."
+          }
+        },
+        "summary": "Explore Profile Route",
+        "tags": [
+          "explore"
+        ]
+      }
+    },
     "/api/project/explore/section": {
       "get": {
         "description": "The soundings of one line, in file order, with all layers of one statistic.\n\nRaw little-endian float32, shape `[n, 3 + L]`: `distance` (m, cumulative euclidean), `elevation` (m, NaN when\nabsent), `sounding_index` (index into the file), then the `L` layer values. At most 20,000 soundings and 1,000\nlayers (else `409`). `X-Array-Meta` carries `z` (layer depths from the PRIOR, or null) and the colours.\n\nFor a discrete model `stat` is `Mode` (class ids, `kind: categorical`, `lut` = the classes' colours, `classes`),\n`Entropy` (0..1) or `P` with the required `class_id` (probability of that class, 0..1). An unknown class id or\na statistic the model does not hold is the constant `409`; `class_id` without `stat=P` (or `P` without it) `422`.",
@@ -6768,7 +6968,7 @@
             "description": "Float32 `[n, 3 + L]`: distance, elevation, sounding_index, then L layer values.",
             "headers": {
               "X-Array-Meta": {
-                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model). colour_defined_in_prior, clim_defined, cmap_defined say whether the PRIOR's /M{k} defines the colour scale (false: library default or data range). Never a path.",
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or n_layers, z, z_source, buffer, polyline_length and n_vertices (profile: likewise) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model). colour_defined_in_prior, clim_defined, cmap_defined say whether the PRIOR's /M{k} defines the colour scale (false: library default or data range). Never a path.",
                 "schema": {
                   "type": "string"
                 }
@@ -6947,7 +7147,7 @@
             "description": "Float32 blocks (see `blocks` in `X-Array-Meta`): d_obs [G], d_std [G], d_pred [nr, G], models [nr, L], post_median [L], post_std [L], z [L], d_prior [nr_prior, G] last (a discrete model: post_mode [L], post_entropy [L], post_p [classes, L] instead of post_median and post_std, kind 'categorical', classes); blocks whose source is missing are left out.",
             "headers": {
               "X-Array-Meta": {
-                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model). colour_defined_in_prior, clim_defined, cmap_defined say whether the PRIOR's /M{k} defines the colour scale (false: library default or data range). Never a path.",
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or n_layers, z, z_source, buffer, polyline_length and n_vertices (profile: likewise) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model). colour_defined_in_prior, clim_defined, cmap_defined say whether the PRIOR's /M{k} defines the colour scale (false: library default or data range). Never a path.",
                 "schema": {
                   "type": "string"
                 }
