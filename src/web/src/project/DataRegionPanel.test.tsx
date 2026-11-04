@@ -379,8 +379,9 @@ describe("region data panel", () => {
     const text = (writeText.mock.calls[0] as unknown as [string])[0];
     expect(text).toContain("f_data_h5 = 'd.h5'");
     expect(text).toContain("ii = np.r_[1:4]  # the region: 3 soundings (file indices)");
-    expect(text).toContain('ig.plot_data(f_data_h5, i_plot=ii, Dkey="D1", plType="plot")');
-    expect(text).toContain('d_obs = ig.load_data(f_data_h5, id_arr=[1], ii=ii)["d_obs"][0]');
+    expect(text).toContain('ig.plot_data(f_data_h5, i_plot=ii, Dkey="D1", plType="plot", hardcopy=False)');
+    expect(text).toContain("DATA = ig.load_data(f_data_h5, id_arr=[1], ii=ii)");
+    expect(text).toContain("noise_band = obs_pct[1] + np.array([[-2.0], [2.0]]) * std_pct[1]");
   });
 
   it("shows the envelope as a table on request", async () => {

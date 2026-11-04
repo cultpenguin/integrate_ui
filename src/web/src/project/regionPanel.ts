@@ -54,7 +54,7 @@ export const NO_PRIOR_CHOSEN = "Choose a PRIOR file to see its data band.";
 export const PRIOR_UNFIT = "The chosen PRIOR has no data of this type: there is no prior band.";
 export const POST_PRIOR_MISSING = "The PRIOR this posterior names was not found or has no data of this type: there is no prior band.";
 export const PRIOR_MERGED = "This posterior is merged from flight-height intervals, each with its own prior: there is no single prior band.";
-export const NO_NOISE = "This data type has no noise (no d_std): there are no error bars.";
+export const NO_NOISE = "This data type has no noise (no d_std or Cd): there are no error bars.";
 export const NEED_POST = "Posterior predicted data need a POST file.";
 export const NO_PREDICTED = "None of the region's soundings has posterior predicted data.";
 export const ONE_SOUNDING = "One sounding has no spread.";
@@ -114,33 +114,143 @@ export function npRuns(indices: ArrayLike<number>): string {
   return `np.r_[${parts.join(", ")}]`;
 }
 
-/** The caption under the region plot (no library figure draws it). */
-export function regionCaption(dataId: number): string {
-  return `No exact library figure. Raw data: integrate.plot_data(f_data_h5, i_plot=ii, Dkey='D${dataId}', plType='plot'); statistics: numpy nanpercentile over the region's rows of /D${dataId}/d_obs.`;
+/** What the caption and Copy as Python say: the files, the region and the answers that were drawn. */
+export interface RegionCallInput {
+  /** The DATA or POST file of the browser. */
+  readonly path: string;
+  readonly isPost: boolean;
+  readonly dataId: number;
+  /** The region's file indices. */
+  readonly indices: ArrayLike<number>;
+  /** The PRIOR chosen for a DATA file (null: none; a POST file names its own). */
+  readonly prior: string | null;
+  /** The data type's `noise_model` attribute (null: missing; `plot_data` then fails). */
+  readonly noiseModel: string | null;
+  readonly data: RegionData | null;
+  readonly posterior: RegionPosterior | null;
 }
 
-/** Copy as Python: the region's raw data with the library, and the panel's envelope with numpy. */
-export function regionPython(path: string, isPost: boolean, dataId: number, indices: ArrayLike<number>): string {
+/**
+ * How many soundings the statistics used: all selected ones, or a seeded subsample (`n_stats`, `stats_subsampled`).
+ * Read defensively: the fields are new in the region route and may be absent.
+ */
+export function statsOf(data: RegionData): { nStats: number; subsampled: boolean } {
+  const d = data as RegionData & { nStats?: unknown; statsSubsampled?: unknown };
+  const m = data.meta as RegionData["meta"] & { n_stats?: unknown; stats_subsampled?: unknown };
+  const nStats = typeof d.nStats === "number" ? d.nStats : typeof m.n_stats === "number" ? m.n_stats : m.n_selected;
+  const subsampled = d.statsSubsampled === true || m.stats_subsampled === true || nStats < m.n_selected;
+  return { nStats, subsampled };
+}
+
+/** `plot_data` reads `/D{id}/d_std` and the `noise_model` attribute: without either it raises. */
+const plotDataWorks = (input: RegionCallInput): boolean =>
+  input.noiseModel !== null && (input.data === null || input.data.meta.noise_source === "d_std");
+
+const priorBand = (data: RegionData | null): boolean => data !== null && data.meta.prior_source === "first_rows" && data.prior !== null;
+const merged = (posterior: RegionPosterior | null): boolean => (posterior?.meta.n_bins ?? 0) > 1;
+const postBand = (input: RegionCallInput): boolean => input.isPost && input.posterior !== null && input.posterior.nPost > 0;
+
+/** The caption under the region plot: no library figure draws it, so it says where every layer comes from. */
+export function regionCaption(input: RegionCallInput): string {
+  const { dataId, data, posterior } = input;
+  const raw = plotDataWorks(input)
+    ? `Raw data: integrate.plot_data(f_data_h5, i_plot=ii, Dkey='D${dataId}', plType='plot')`
+    : `Raw data: the region's rows of /D${dataId}/d_obs (integrate.plot_data needs /D${dataId}/d_std and a noise_model)`;
+  const stats = data === null ? null : statsOf(data);
+  const sample = stats !== null && stats.subsampled ? ` (a seeded subsample of ${count(stats.nStats)} of the ${count(data?.meta.n_selected ?? 0)} soundings)` : "";
+  const parts = [`No exact library figure. ${raw}`, `statistics: numpy nanpercentile over the region's rows of /D${dataId}/d_obs${sample}`];
+  if (data !== null && priorBand(data)) {
+    parts.push(`prior band: PRIOR /D${data.meta.id_prior}: p5–p95 of the first ${count(data.meta.n_prior_quantile_rows)} realizations`);
+  }
+  if (posterior !== null && postBand(input)) {
+    const pm = posterior.meta;
+    parts.push(
+      `posterior band: median predicted data of ${count(posterior.nPost)} ${posterior.nPost === 1 ? "sounding" : "soundings"}, ${count(pm.nr)} realizations each, seed ${pm.seed}${merged(posterior) ? `, each from its own flight-height interval (${pm.n_bins})` : ""}`,
+    );
+  }
+  return `${parts.join("; ")}.`;
+}
+
+/** Copy as Python: the region's raw data with the library, and every layer of the panel with numpy and h5py. */
+export function regionPython(input: RegionCallInput): string {
+  const { path, isPost, dataId, indices, data, posterior } = input;
   const n = new Set(Array.from(indices)).size;
-  const file = isPost
-    ? [
-        "import h5py",
-        "import numpy as np",
-        "import integrate as ig",
-        "",
-        `f_post_h5 = ${pyString(path)}`,
-        "with h5py.File(f_post_h5, \"r\") as f:",
-        "    f_data_h5 = f.attrs[\"f5_data\"]  # the DATA file this posterior names",
-      ]
-    : ["import numpy as np", "import integrate as ig", "", `f_data_h5 = ${pyString(path)}`];
-  return [
-    ...file,
-    `ii = ${npRuns(indices)}  # the region: ${count(n)} ${n === 1 ? "sounding" : "soundings"} (file indices)`,
-    `ig.plot_data(f_data_h5, i_plot=ii, Dkey="D${dataId}", plType="plot")  # raw data of the region`,
-    `d_obs = ig.load_data(f_data_h5, id_arr=[${dataId}], ii=ii)["d_obs"][0]`,
-    "obs_pct = np.nanpercentile(d_obs, [5, 50, 95], axis=0)  # the panel's envelope, by data number",
-    "",
-  ].join("\n");
+  const noise = data?.meta.noise_source ?? "none";
+  const prior = priorBand(data);
+  const post = postBand(input) && posterior !== null;
+  const idPrior = data?.meta.id_prior ?? dataId;
+  const needH5 = isPost || prior || noise === "Cd";
+  const lines: string[] = [...(needH5 ? ["import h5py"] : []), "import numpy as np", "import integrate as ig", ""];
+  if (isPost) {
+    lines.push(
+      `f_post_h5 = ${pyString(path)}`,
+      'with h5py.File(f_post_h5, "r") as f:',
+      '    f_data_h5 = f.attrs["f5_data"]  # the DATA file this posterior names',
+      '    f_prior_h5 = f.attrs["f5_prior"]  # and its PRIOR file',
+    );
+  } else {
+    lines.push(`f_data_h5 = ${pyString(path)}`);
+    if (prior && input.prior !== null) lines.push(`f_prior_h5 = ${pyString(input.prior)}`);
+  }
+  lines.push(`ii = ${npRuns(indices)}  # the region: ${count(n)} ${n === 1 ? "sounding" : "soundings"} (file indices)`);
+  if (plotDataWorks(input)) {
+    lines.push(`ig.plot_data(f_data_h5, i_plot=ii, Dkey="D${dataId}", plType="plot", hardcopy=False)  # raw data of the region`);
+  } else {
+    const why = input.noiseModel === null ? `/D${dataId} has no noise_model attribute` : `/D${dataId} has no d_std${noise === "Cd" ? " (only Cd)" : ""}`;
+    lines.push(`# ig.plot_data(f_data_h5, i_plot=ii, Dkey="D${dataId}", plType="plot") is left out: it raises here (${why})`);
+  }
+  lines.push(`DATA = ig.load_data(f_data_h5, id_arr=[${dataId}], ii=ii)`, 'd_obs = DATA["d_obs"][0]');
+  const stats = data === null ? null : statsOf(data);
+  if (stats !== null && stats.subsampled) {
+    lines.push(`# the panel's statistics used a seeded subsample of ${count(stats.nStats)} of these ${count(n)} soundings; these lines use them all`);
+  }
+  lines.push("obs_pct = np.nanpercentile(d_obs, [5, 50, 95], axis=0)  # observed p5, p50, p95 by data number (the envelope)");
+  if (noise === "d_std") {
+    lines.push('std_pct = np.nanpercentile(DATA["d_std"][0], [5, 50, 95], axis=0)  # the same of d_std');
+  } else if (noise === "Cd") {
+    lines.push(
+      `Cd = DATA["Cd"][0]  # the whole /D${dataId}/Cd (load_data does not index it by ii)`,
+      "d_std = np.sqrt(np.diagonal(Cd[ii], axis1=1, axis2=2)) if Cd.ndim == 3 else np.sqrt(Cd[ii])",
+      "std_pct = np.nanpercentile(d_std, [5, 50, 95], axis=0)  # the same of sqrt(diag(Cd))",
+    );
+  }
+  if (noise !== "none") {
+    lines.push(`noise_band = obs_pct[1] + np.array([[-2.0], [2.0]]) * std_pct[1]  # the error bars: observed p50 -/+ 2 * median ${noise === "Cd" ? "sqrt(diag(Cd))" : "d_std"}`);
+  }
+  if (prior && data !== null) {
+    lines.push(
+      'with h5py.File(f_prior_h5, "r") as f:',
+      `    d_prior = f["/D${idPrior}"][:${data.meta.n_prior_quantile_rows}]  # its first ${count(data.meta.n_prior_quantile_rows)} realizations`,
+      "prior_pct = np.nanpercentile(d_prior, [5, 50, 95], axis=0)  # the prior band (p5, p95)",
+    );
+  }
+  if (isPost && posterior !== null && posterior.nPost === 0) {
+    lines.push("# no posterior band: none of the region's soundings has predicted data");
+  } else if (post && merged(posterior)) {
+    lines.push(
+      `# the posterior band is left out: this posterior is merged from ${posterior.meta.n_bins} flight-height intervals (f5_post_bin),`,
+      "# each sounding's i_use and PRIOR come from its own interval's files, which this script does not read",
+    );
+  } else if (post) {
+    const pm = posterior.meta;
+    lines.push(
+      `post_index = ${npRuns(posterior.postIndex)}  # the band's ${count(posterior.nPost)} soundings: a seeded subsample (seed ${pm.seed}) of the region`,
+      `nr = ${pm.nr}  # accepted realizations per sounding`,
+      'with h5py.File(f_post_h5, "r") as f:',
+      '    i_use = f["i_use"][post_index, :nr]  # the first nr accepted realizations of each',
+      "medians = []",
+      'with h5py.File(f_prior_h5, "r") as f:',
+      `    d_prior_all = f["/D${idPrior}"]`,
+      "    for rows in i_use:",
+      "        u, back = np.unique(rows, return_inverse=True)  # h5py reads sorted, distinct rows",
+      "        medians.append(np.nanmedian(d_prior_all[u][back], axis=0))  # the sounding's median predicted data",
+      "post_pct = np.nanpercentile(medians, [5, 50, 95], axis=0)  # the posterior band and its p50",
+    );
+  } else if (isPost) {
+    lines.push("# the posterior band was still being computed when this was copied");
+  }
+  lines.push("");
+  return lines.join("\n");
 }
 
 export interface TableRow {

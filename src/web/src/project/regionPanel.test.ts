@@ -6,12 +6,16 @@ import {
   POST_PRIOR_MISSING,
   PRIOR_MERGED,
   PRIOR_UNFIT,
+  regionCaption,
   regionPython,
+  statsOf,
+  NO_NOISE,
+  type RegionCallInput,
   regionTitle,
   strideHint,
   tableRows,
 } from "./regionPanel";
-import type { RegionData, RegionDataMeta } from "../viz";
+import type { RegionData, RegionDataMeta, RegionPosterior } from "../viz";
 
 const pct = (a: number[]) => ({ p5: Float32Array.of(a[0] as number, a[1] as number), p50: Float32Array.of(a[2] as number, a[3] as number), p95: Float32Array.of(a[4] as number, a[5] as number) });
 
@@ -53,6 +57,44 @@ function data(meta: Partial<RegionDataMeta> = {}, extra: Partial<RegionData> = {
   };
 }
 
+function posterior(index: number[], nBins: number | null = null): RegionPosterior {
+  return {
+    meta: {
+      blocks: [],
+      byteAlignment: 4,
+      data: 1,
+      dtype: "float32",
+      endianness: "little",
+      order: "C",
+      label: "",
+      n_bins: nBins,
+      n_gates: 2,
+      n_post_soundings: index.length,
+      n_sampled: index.length,
+      n_selected: 10,
+      nr: 100,
+      quantiles: [5, 50, 95],
+      seed: 7,
+    },
+    nGates: 2,
+    post: pct([1, 1, 2, 2, 3, 3]),
+    postIndex: Int32Array.from(index),
+    nPost: index.length,
+  };
+}
+
+const call = (over: Partial<RegionCallInput> = {}): RegionCallInput => ({
+  path: "d.h5",
+  isPost: false,
+  dataId: 1,
+  indices: [1, 2, 3],
+  prior: null,
+  noiseModel: "gaussian",
+  data: data(),
+  posterior: null,
+  ...over,
+});
+
 describe("region panel words", () => {
   it("titles the panel with thousands separators and the curves drawn", () => {
     expect(regionTitle(1234, 1, 1000)).toBe("Data of 1,234 soundings in the region (D1); 1,000 curves drawn");
@@ -74,12 +116,81 @@ describe("region panel words", () => {
     expect(npRuns([3, 3, 4, 5])).toBe("np.r_[3:6]");
   });
 
-  it("follows a POST file to the DATA file it names", () => {
-    const py = regionPython("runs/POST.h5", true, 2, [4, 5, 6]);
+  it("follows a POST file to the DATA file and PRIOR it names", () => {
+    const py = regionPython(call({ path: "runs/POST.h5", isPost: true, dataId: 2, indices: [4, 5, 6] }));
     expect(py).toContain("f_post_h5 = 'runs/POST.h5'");
     expect(py).toContain('f_data_h5 = f.attrs["f5_data"]');
+    expect(py).toContain('f_prior_h5 = f.attrs["f5_prior"]');
     expect(py).toContain('Dkey="D2"');
     expect(py).toContain("ii = np.r_[4:7]  # the region: 3 soundings (file indices)");
+  });
+
+  it("calls plot_data without writing a file, and reproduces the envelope and the noise band", () => {
+    const py = regionPython(call());
+    expect(py).toContain('ig.plot_data(f_data_h5, i_plot=ii, Dkey="D1", plType="plot", hardcopy=False)  # raw data of the region');
+    expect(py).toContain('DATA = ig.load_data(f_data_h5, id_arr=[1], ii=ii)');
+    expect(py).toContain("obs_pct = np.nanpercentile(d_obs, [5, 50, 95], axis=0)");
+    expect(py).toContain('std_pct = np.nanpercentile(DATA["d_std"][0], [5, 50, 95], axis=0)');
+    expect(py).toContain("noise_band = obs_pct[1] + np.array([[-2.0], [2.0]]) * std_pct[1]");
+    expect(py).not.toContain("import h5py"); // nothing read by hand
+    expect(py).not.toContain("subsample");
+  });
+
+  it("leaves plot_data out, saying why, without d_std or without a noise_model", () => {
+    const cd = regionPython(call({ data: data({ noise_source: "Cd" }) }));
+    expect(cd).toContain('# ig.plot_data(f_data_h5, i_plot=ii, Dkey="D1", plType="plot") is left out: it raises here (/D1 has no d_std (only Cd))');
+    expect(cd).toContain("d_std = np.sqrt(np.diagonal(Cd[ii], axis1=1, axis2=2)) if Cd.ndim == 3 else np.sqrt(Cd[ii])");
+    expect(cd).toContain("noise_band = obs_pct[1]");
+    expect(regionCaption(call({ data: data({ noise_source: "Cd" }) }))).toContain("Raw data: the region's rows of /D1/d_obs (integrate.plot_data needs /D1/d_std and a noise_model)");
+    const none = regionPython(call({ data: data({ noise_source: "none" }, { std: null }) }));
+    expect(none).toContain("is left out: it raises here (/D1 has no d_std)");
+    expect(none).not.toContain("noise_band");
+    expect(regionPython(call({ noiseModel: null }))).toContain("is left out: it raises here (/D1 has no noise_model attribute)");
+  });
+
+  it("reproduces the prior band from the first rows of the PRIOR, and names it in the caption", () => {
+    const input = call({ prior: "p.h5", data: data({ prior_source: "first_rows", n_prior_quantile_rows: 5000, id_prior: 3 }, { prior: pct([0, 0, 1, 1, 2, 2]) }) });
+    const py = regionPython(input);
+    expect(py).toContain("import h5py");
+    expect(py).toContain("f_prior_h5 = 'p.h5'");
+    expect(py).toContain('    d_prior = f["/D3"][:5000]  # its first 5,000 realizations');
+    expect(py).toContain("prior_pct = np.nanpercentile(d_prior, [5, 50, 95], axis=0)");
+    expect(regionCaption(input)).toContain("; prior band: PRIOR /D3: p5–p95 of the first 5,000 realizations");
+  });
+
+  it("reproduces the posterior band from the soundings it used, and names it in the caption", () => {
+    const input = call({ isPost: true, path: "POST.h5", posterior: posterior([2, 5, 9]) });
+    const py = regionPython(input);
+    expect(py).toContain("post_index = np.r_[2, 5, 9]  # the band's 3 soundings: a seeded subsample (seed 7) of the region");
+    expect(py).toContain("nr = 100");
+    expect(py).toContain('    i_use = f["i_use"][post_index, :nr]');
+    expect(py).toContain('    d_prior_all = f["/D1"]');
+    expect(py).toContain("        medians.append(np.nanmedian(d_prior_all[u][back], axis=0))");
+    expect(py).toContain("post_pct = np.nanpercentile(medians, [5, 50, 95], axis=0)");
+    expect(regionCaption(input)).toMatch(/; posterior band: median predicted data of 3 soundings, 100 realizations each, seed 7\.$/);
+  });
+
+  it("does not pretend to reproduce a merged posterior, nor a band without predicted data", () => {
+    const m = call({ isPost: true, posterior: posterior([2, 5], 4) });
+    expect(regionPython(m)).toContain("# the posterior band is left out: this posterior is merged from 4 flight-height intervals (f5_post_bin),");
+    expect(regionPython(m)).not.toContain('f["i_use"]');
+    expect(regionCaption(m)).toContain("each from its own flight-height interval (4)");
+    const empty = regionPython(call({ isPost: true, posterior: posterior([]) }));
+    expect(empty).toContain("# no posterior band: none of the region's soundings has predicted data");
+    expect(regionPython(call({ isPost: true }))).toContain("# the posterior band was still being computed when this was copied");
+  });
+
+  it("says when the statistics used a subsample (read from the new fields when they are there)", () => {
+    const viaMeta = call({ data: data({ n_selected: 10, ...({ n_stats: 4, stats_subsampled: true } as object) }) });
+    expect(regionPython(viaMeta)).toContain("# the panel's statistics used a seeded subsample of 4 of these 3 soundings; these lines use them all");
+    expect(regionCaption(viaMeta)).toContain("statistics: numpy nanpercentile over the region's rows of /D1/d_obs (a seeded subsample of 4 of the 10 soundings)");
+    const viaData = call({ data: { ...data({ n_selected: 10 }), ...({ nStats: 6, statsSubsampled: true } as object) } as RegionData });
+    expect(regionCaption(viaData)).toContain("(a seeded subsample of 6 of the 10 soundings)");
+    expect(statsOf(data())).toEqual({ nStats: 10, subsampled: false });
+  });
+
+  it("names Cd in the missing-noise reason", () => {
+    expect(NO_NOISE).toBe("This data type has no noise (no d_std or Cd): there are no error bars.");
   });
 
   it("gives the reason a prior band cannot be drawn", () => {
