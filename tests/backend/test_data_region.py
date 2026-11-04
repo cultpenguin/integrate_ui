@@ -8,6 +8,7 @@ of the sounding route. The real-example test is skipped when the sibling `integr
 
 import json
 import math
+import threading
 import time
 from pathlib import Path
 
@@ -16,6 +17,7 @@ import httpx
 import numpy as np
 import pytest
 import test_data_api
+from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
 from integrate_ui.adapter import data_arrays
 from test_data_api import (  # noqa: F401 - the autouse recorder fixture must be visible here
@@ -66,8 +68,9 @@ def median_of_sounding(client: TestClient, path: str, index: int, nr: int) -> np
 
 def test_region_of_a_data_file(opened: TestClient):
     meta, b = blocks(region(opened, indices=REGION))
-    assert list(b) == ["curves", "curve_index", "obs_pct", "n_valid", "std_pct"]
+    assert list(b) == ["curves", "curve_index", "obs_pct", "n_valid", "std_pct", "noise_band"]
     assert meta["n_selected"] == len(REGION) and meta["n_curves"] == len(REGION)
+    assert meta["n_stats"] == len(REGION) and meta["stats_subsampled"] is False
     assert meta["n_gates"] == G and meta["gates"] is None and meta["data"] == 1
     assert meta["unit"] == "V/Am^4" and meta["noise_source"] == "d_std"
     assert meta["label"] == f"{len(REGION)} soundings, D1 dB/dt (V/Am^4)"
@@ -75,6 +78,12 @@ def test_region_of_a_data_file(opened: TestClient):
     rows = OBS[REGION]
     np.testing.assert_allclose(b["obs_pct"], pct(rows), rtol=1e-5)
     np.testing.assert_allclose(b["std_pct"], pct(0.05 * rows), rtol=1e-5)
+    # the noise band: median observed data -/+ two median standard deviations, from the blocks themselves
+    middle, spread = b["obs_pct"][1].astype(float), 2 * b["std_pct"][1].astype(float)
+    np.testing.assert_allclose(b["noise_band"], [middle - spread, middle + spread], rtol=1e-6)
+    np.testing.assert_allclose(
+        b["noise_band"], [pct(rows)[1] * 0.9, pct(rows)[1] * 1.1], rtol=1e-5
+    )  # d_std = 0.05 d_obs
     np.testing.assert_array_equal(b["n_valid"], np.full(G, len(REGION)))
     np.testing.assert_array_equal(b["curve_index"], REGION)  # all of them, sorted by index
     np.testing.assert_allclose(b["curves"], rows.astype("<f4"))
@@ -116,6 +125,129 @@ def test_curve_caps(opened: TestClient, monkeypatch: pytest.MonkeyPatch):
     assert meta["n_curves"] == 3 and b["curves"].shape == (3, G)
 
 
+def test_above_the_budget_the_statistics_take_a_seeded_subsample(
+    opened: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    selection = list(range(N))
+    monkeypatch.setattr(data_arrays, "REGION_STATS_ELEMENTS", 7 * G)
+    first = region(opened, indices=selection)
+    meta, b = blocks(first)
+    assert meta["n_selected"] == N and meta["n_stats"] == 7 and meta["stats_subsampled"] is True
+    # the curves are drawn from the statistics' soundings: with n_curves above, they are all of them
+    used = b["curve_index"].astype(int)
+    expected = data_arrays.region_subsample(np, meta["seed"], np.arange(N), 7)
+    np.testing.assert_array_equal(used, expected)
+    np.testing.assert_allclose(b["obs_pct"], pct(OBS[used]), rtol=1e-5)
+    np.testing.assert_allclose(b["std_pct"], pct(0.05 * OBS[used]), rtol=1e-5)
+    np.testing.assert_array_equal(b["n_valid"], np.full(G, 7))
+    # the same request: the same soundings
+    assert region(opened, indices=selection[::-1]).content == first.content
+    meta, b = blocks(region(opened, indices=selection, n_curves=3))
+    assert meta["n_curves"] == 3 and set(b["curve_index"].astype(int)) <= set(used)
+    # at the budget: every sounding
+    monkeypatch.setattr(data_arrays, "REGION_STATS_ELEMENTS", N * G)
+    meta, _ = blocks(region(opened, indices=selection))
+    assert meta["n_stats"] == N and meta["stats_subsampled"] is False
+
+
+def test_a_file_beyond_float32_indices_is_422(opened: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(data_arrays, "MAX_FLOAT32_INDEX", N - 1)  # stands in for 2**24
+    for call in (region, posterior):
+        response = call(opened, indices=[0])
+        assert response.status_code == 422 and response.json() == INVALID
+    monkeypatch.setattr(data_arrays, "MAX_FLOAT32_INDEX", N)
+    assert region(opened, indices=[0]).status_code == 200
+    assert data_arrays.MAX_FLOAT32_INDEX == N and 2**24 == 16_777_216
+
+
+def test_at_most_two_region_reads_at_a_time(monkeypatch: pytest.MonkeyPatch):
+    from integrate_ui.api import data as data_api
+
+    assert isinstance(data_api.REGION_SLOTS, threading.BoundedSemaphore)
+    slots = threading.BoundedSemaphore(2)
+    monkeypatch.setattr(data_api, "REGION_SLOTS", slots)
+    lock, running, peak = threading.Lock(), [0], [0]
+
+    class Result:
+        body = b""
+        meta = data_arrays.RegionPosteriorMeta(
+            blocks=[],
+            data=1,
+            label="",
+            n_selected=1,
+            n_sampled=1,
+            n_post_soundings=0,
+            n_gates=1,
+            nr=1,
+            seed=0,
+            quantiles=[],
+        )
+
+    def slow() -> Result:
+        with lock:
+            running[0] += 1
+            peak[0] = max(peak[0], running[0])
+        time.sleep(0.2)
+        with lock:
+            running[0] -= 1
+        return Result()
+
+    threads = [threading.Thread(target=data_api._region_result, args=(slow,)) for _ in range(5)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert peak[0] == 2
+    # every slot is given back, also after an error
+    assert slots.acquire(blocking=False) and slots.acquire(blocking=False)
+    slots.release()
+    slots.release()
+
+    def failing() -> Result:
+        raise data_arrays.RegionOutOfRange("no such sounding")
+
+    with pytest.raises(RequestValidationError):
+        data_api._region_result(failing)
+    assert slots.acquire(blocking=False) and slots.acquire(blocking=False)
+
+
+def test_chunked_files_are_read_by_whole_chunk_rows(
+    opened: TestClient, folder: Path, monkeypatch: pytest.MonkeyPatch
+):
+    selection = [0, 1, 2, 9, 10, 25, 27, 38]
+    expected = region(opened, indices=selection).content
+    with h5py.File(folder / "data.h5", "a") as f:
+        for name in ("d_obs", "d_std"):
+            values = f[f"D1/{name}"][()]
+            del f[f"D1/{name}"]
+            f.create_dataset(f"D1/{name}", data=values, chunks=(4, 3), compression="gzip")
+    assert region(opened, indices=selection).content == expected
+    # one chunk row per read, and slices cut inside a chunk row: the same rows
+    monkeypatch.setattr(data_arrays, "READ_SLICE_ELEMENTS", 4 * G)
+    assert region(opened, indices=selection).content == expected
+    monkeypatch.setattr(data_arrays, "READ_SLICE_ELEMENTS", 2 * G)
+    assert region(opened, indices=selection).content == expected
+
+
+def test_slabs_never_skip_a_chunk_row_and_stay_bounded(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(
+        data_arrays, "READ_SLICE_ELEMENTS", 3 * 10 * 2
+    )  # 3 chunk rows of 10 rows x 2
+    rows = np.array([0, 3, 15, 22, 31, 47, 48, 49, 95, 96])
+    with h5py.File(folder / "chunked.h5", "w") as f:
+        ds = f.create_dataset("x", data=np.zeros((100, 2)), chunks=(10, 2))
+        pieces = data_arrays._slabs(np, rows, ds)
+    np.testing.assert_array_equal(np.concatenate(pieces), rows)
+    blocks_of = [sorted(set((p // 10).tolist())) for p in pieces]
+    assert blocks_of == [
+        [0, 1, 2],
+        [3, 4],
+        [9],
+    ]  # a cap of 3 chunk rows; a skipped chunk row starts a slab
+
+
 def test_short_reads_give_the_same_rows(opened: TestClient, monkeypatch: pytest.MonkeyPatch):
     """Gaps read and dropped, and slices cut short: the rows do not change."""
     selection = [0, 1, 2, 9, 10, 25, 27, 38]
@@ -144,7 +276,7 @@ def test_noise_from_cd_and_no_noise(opened: TestClient, folder: Path):
     with h5py.File(folder / "data.h5", "a") as f:
         f["D3/d_obs"] = np.arange(N * 2, dtype=float).reshape(N, 2)
     meta, b = blocks(region(opened, indices=REGION, data=3))
-    assert meta["noise_source"] == "none" and "std_pct" not in b
+    assert meta["noise_source"] == "none" and "std_pct" not in b and "noise_band" not in b
     assert meta["unit"] is None and meta["label"] == f"{len(REGION)} soundings, D3 D3"
     assert not meta["log"]  # starts at 0: not positive
 

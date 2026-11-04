@@ -30,7 +30,7 @@ import hashlib
 import math
 import os
 import re
-import warnings
+import time
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -92,15 +92,21 @@ DATA_INFO_CACHE_ENTRIES = 4
 _DATA_KEY = re.compile(r"D([1-9][0-9]?)")
 SOURCE_DATA_MAP = "plot_data_xy: cmap='viridis'; clim 1st-99th percentile; log when positive and spanning >= 2 decades"
 POST_MAP_SCALARS = ("CHI2", "T", "EV", "EV_post", "N_UNIQUE")
-READ_GAP_ELEMENTS = (
-    4096  # read up to this many unwanted values between two wanted rows rather than a new slice
-)
-READ_SLICE_ELEMENTS = 4_000_000  # values of one slice read (32 MB as float64)
+# read up to this many unwanted values between two wanted rows rather than a new slice (contiguous storage)
+READ_GAP_ELEMENTS = 4096
+# values of one slice read: bounds the memory of one read and how long one read holds h5py's global lock
+READ_SLICE_ELEMENTS = 1_000_000
+SLAB_PAUSE = 0.001  # s between two slab reads: lets a waiting thread take h5py's global lock
 MAX_REGION_SOUNDINGS = MAX_MAP_POINTS  # selected soundings of one region request
 MAX_REGION_CURVES = 2000
 DEFAULT_REGION_CURVES = 1000
 MAX_REGION_POSTERIOR = 500
 DEFAULT_REGION_POSTERIOR = 200
+# values (soundings x data numbers) of d_obs (and as many of d_std) read for the region statistics; above it a
+# seeded subsample of the soundings (`n_stats`, `stats_subsampled` in the meta). 20M float32 = 80 MB per array.
+REGION_STATS_ELEMENTS = 20_000_000
+# sounding indices travel as float32 (`curve_index`, `post_index`): exact up to 2**24
+MAX_FLOAT32_INDEX = 2**24
 
 
 class NotDataFile(NotPosterior):
@@ -108,7 +114,8 @@ class NotDataFile(NotPosterior):
 
 
 class RegionOutOfRange(NotDataFile):
-    """A region names a sounding index the file does not have (the route answers the constant `422`)."""
+    """A region names a sounding index the file does not have, or the file has more than `MAX_FLOAT32_INDEX`
+    soundings (the route answers the constant `422`)."""
 
 
 class DataType(BaseModel):
@@ -178,7 +185,8 @@ class PriorDataMeta(BaseModel):
 
 class RegionDataMeta(BaseModel):
     """`X-Array-Meta` of the region route: the blocks `curves [k, G]`, `curve_index [k]`, `obs_pct [3, G]`,
-    `n_valid [G]`, then `std_pct [3, G]` (only with noise) and `prior_pct [3, G]` (only with a compatible PRIOR)."""
+    `n_valid [G]`, then `std_pct [3, G]` and `noise_band [2, G]` (only with noise) and `prior_pct [3, G]` (only
+    with a compatible PRIOR)."""
 
     dtype: Literal["float32"] = "float32"
     endianness: Literal["little"] = "little"
@@ -189,6 +197,10 @@ class RegionDataMeta(BaseModel):
     label: str
     unit: str | None
     n_selected: int  # distinct soundings of the request
+    # soundings behind obs_pct, n_valid, std_pct, noise_band and the curves: all selected, or a seeded subsample
+    # of `REGION_STATS_ELEMENTS / n_gates` of them (`stats_subsampled`)
+    n_stats: int
+    stats_subsampled: bool
     n_curves: int  # rows of `curves`
     n_gates: int
     gates: list[float] | None = (
@@ -507,10 +519,10 @@ def summarize_data(path: Path, find: FindPrior, prior: Path | None = None) -> Da
 def _data_limits(np: Any, values: Any) -> tuple[float, float, bool] | None:
     """`(low, high, log)`: the 1st-99th percentile of the finite values, log when positive over >= 2 decades (the
     data map's rule, also the y axis of the region panel); None when no value is finite."""
-    finite = values[np.isfinite(values)]
+    finite = values[np.isfinite(values)]  # a copy: partitioned in place below
     if finite.size == 0:
         return None
-    low, high = (float(v) for v in np.percentile(finite, [1, 99]))
+    low, high = (float(v) for v in np.percentile(finite, [1, 99], overwrite_input=True))
     return low, high, bool(low > 0 and high / low >= LOG_MIN_RATIO)
 
 
@@ -606,14 +618,14 @@ def data_map(
 # -- rows of observed data ------------------------------------------------------------------------------
 
 
-def _spans(np: Any, rows: Any, per_row: int) -> list[Any]:
+def _spans(np: Any, rows: Any, per_row: int, *, gaps: bool = True) -> list[Any]:
     """The sorted unique `rows` cut into pieces, each read with ONE slice `ds[piece[0] : piece[-1] + 1]`: a gap of
     up to `READ_GAP_ELEMENTS / per_row` unwanted rows is read rather than paying another HDF5 call (a lasso holds
-    many short runs, one per pass of a flight line), and no slice is longer than `READ_SLICE_ELEMENTS / per_row`
-    rows (the memory of one read stays bounded)."""
+    many short runs, one per pass of a flight line; `gaps=False`: any gap), and no slice is longer than
+    `READ_SLICE_ELEMENTS / per_row` rows (the memory of one read stays bounded)."""
     if rows.size == 0:
         return []
-    gap = max(1, READ_GAP_ELEMENTS // per_row)
+    gap = max(1, READ_GAP_ELEMENTS // per_row) if gaps else int(rows[-1]) + 1
     longest = max(1, READ_SLICE_ELEMENTS // per_row)
     pieces = []
     for part in np.split(rows, np.flatnonzero(np.diff(rows) > gap) + 1):
@@ -624,9 +636,56 @@ def _spans(np: Any, rows: Any, per_row: int) -> list[Any]:
     return pieces
 
 
+def _slabs(np: Any, rows: Any, ds: Any) -> list[Any]:
+    """The sorted unique `rows` of `ds` cut into pieces, each read with ONE slice `ds[piece[0] : piece[-1] + 1]`.
+
+    Chunked storage (gzip): a piece covers whole chunk rows (`ds.chunks[0]` file rows): it never skips a chunk row
+    and spans at most `READ_SLICE_ELEMENTS` values' worth of chunk rows, so every chunk is decompressed once and one
+    read holds h5py's global lock (shared by every request) for a bounded time. Contiguous storage: `_spans`."""
+    per_row = max(1, math.prod(ds.shape[1:]))
+    chunks = getattr(ds, "chunks", None)
+    if rows.size == 0 or not chunks:
+        return _spans(np, rows, per_row)
+    block = max(1, int(chunks[0]))
+    per_slab = max(1, READ_SLICE_ELEMENTS // (block * per_row))  # chunk rows of one read
+    ids, starts = np.unique(rows // block, return_index=True)
+    pieces, first, begin = [], int(ids[0]), 0
+    for b, s, prev in zip(ids[1:], starts[1:], ids[:-1], strict=True):
+        if b - prev > 1 or b - first >= per_slab:
+            pieces.append(rows[begin:s])
+            first, begin = int(b), int(s)
+    pieces.append(rows[begin:])
+    # one chunk row larger than the budget (very wide rows): cut it by rows, never at a gap
+    return [p for piece in pieces for p in _spans(np, piece, per_row, gaps=False)]
+
+
+def _read_rows32(
+    np: Any, ds: Any, rows: Any, width: int, transform: Callable[[Any], Any] | None = None
+) -> Any:
+    """`ds[rows]` as ONE preallocated float32 `[len(rows), width]` array, non-finite values NaN, read slab by slab
+    (`_slabs`). Without `transform` HDF5 converts to float32 while reading (no float64 copy); with it (the
+    square root of a `Cd` diagonal) each bounded slab is transformed in its stored type, then stored as float32."""
+    out = np.empty((rows.size, width), dtype=np.float32)
+    source = ds if transform is not None else ds.astype("<f4")
+    pos = 0
+    for r in _slabs(np, rows, ds):
+        start = int(r[0])
+        block = np.asarray(source[start : int(r[-1]) + 1])
+        if transform is not None:
+            block = transform(block)
+        part = out[pos : pos + r.size]
+        part[...] = block.reshape(block.shape[0], width)[r - start]
+        part[~np.isfinite(part)] = np.nan
+        pos += r.size
+        if pos < rows.size:
+            # h5py's global lock is not fair: without a pause this thread takes it straight back and a request of
+            # another thread waits through every slab (measured: 0.5-0.75 s stalls of a 25 ms sounding request)
+            time.sleep(SLAB_PAUSE)
+    return out
+
+
 def _obs_rows(h5py: Any, np: Any, f: Any, t: _DataType, rows: Any) -> tuple[Any, Any]:
-    """`(d_obs [n, G], d_std [n, G] or None)` of the sorted unique file rows `rows`, read span by span
-    (`_spans`: contiguous slices, short gaps read and dropped).
+    """`(d_obs [n, G], d_std [n, G] or None)` float32 of the sorted unique file rows `rows` (`_read_rows32`).
 
     `d_std` as `plot_data_prior_post` takes it: the stored `d_std`, else the square root of the diagonal of a 3-D
     `Cd[i]` or of a 2-D `Cd[i, :]`; else none."""
@@ -634,26 +693,18 @@ def _obs_rows(h5py: Any, np: Any, f: Any, t: _DataType, rows: Any) -> tuple[Any,
     obs = _dataset(h5py, f, key, "d_obs")
     if obs is None:
         raise NotDataFile("array missing")
-
-    def read(ds: Any, transform: Callable[[Any], Any] | None = None) -> Any:
-        parts = []
-        for r in _spans(np, rows, max(1, math.prod(ds.shape[1:]))):
-            start = int(r[0])
-            block = np.asarray(ds[start : int(r[-1]) + 1], dtype=np.float64)[r - start]
-            parts.append(transform(block) if transform else block)
-        out = np.concatenate(parts) if parts else np.zeros((0, t.n_data))
-        return _finite32(np, out.reshape(rows.size, t.n_data))
-
-    d_obs = read(obs)
+    d_obs = _read_rows32(np, obs, rows, t.n_data)
     d_std = None
     if t.noise_source == "d_std":
-        d_std = read(_dataset(h5py, f, key, "d_std"))
+        d_std = _read_rows32(np, _dataset(h5py, f, key, "d_std"), rows, t.n_data)
     elif t.noise_source == "Cd":
         cd = _dataset(h5py, f, key, "Cd")
         if len(cd.shape) == 3 and cd.shape[1] == cd.shape[2] == t.n_data:
-            d_std = read(cd, lambda b: np.sqrt(np.diagonal(b, axis1=1, axis2=2)))
+            d_std = _read_rows32(
+                np, cd, rows, t.n_data, lambda b: np.sqrt(np.diagonal(b, axis1=1, axis2=2))
+            )
         elif len(cd.shape) == 2 and cd.shape[1] == t.n_data:
-            d_std = read(cd, np.sqrt)
+            d_std = _read_rows32(np, cd, rows, t.n_data, np.sqrt)
     return d_obs, d_std
 
 
@@ -898,24 +949,48 @@ def _prior_data(h5py: Any, fp: Any, t: _DataType) -> Any | None:
     return ds
 
 
-def _quantiles(np: Any, values: Any, width: int) -> Any:
-    """`[3, width]` float32: the nan-aware p5, p50, p95 per column (NaN where a column has no finite value)."""
-    values = np.asarray(values, dtype=np.float64).reshape(-1, width)
-    values = np.where(np.isfinite(values), values, np.nan)
-    if values.shape[0] == 0:
-        return np.full((3, width), np.nan, dtype=np.float32)
-    with warnings.catch_warnings():
-        warnings.simplefilter(
-            "ignore", RuntimeWarning
-        )  # an all-NaN column is NaN, said by `n_valid`
-        return _finite32(np, np.nanpercentile(values, QUANTILES, axis=0))
+def _column_stats(np: Any, values: Any, *, overwrite: bool = False) -> tuple[Any, Any]:
+    """`(p5/p50/p95 [3, G] float32, finite values [G])` per column of `values [n, G]`, over the finite values
+    only (what `np.nanpercentile` gives, without its all-NaN warning: a column with no finite value stays NaN).
+
+    Columns that are all finite are done together; the others one by one on a copy of their finite values.
+    `overwrite=True` lets the all-finite case partition `values` in place (the caller no longer needs it)."""
+    n, width = values.shape
+    out = np.full((3, width), np.nan, dtype=np.float32)
+    finite = np.isfinite(values)
+    counts = finite.sum(axis=0)
+    if n == 0:
+        return out, counts
+    full = counts == n
+    if full.all():
+        out[:] = np.percentile(values, QUANTILES, axis=0, overwrite_input=overwrite)
+    elif full.any():
+        columns = np.flatnonzero(full)
+        out[:, columns] = np.percentile(values[:, columns], QUANTILES, axis=0, overwrite_input=True)
+    for g in np.flatnonzero(~full & (counts > 0)):
+        out[:, g] = np.percentile(values[finite[:, g], g], QUANTILES, overwrite_input=True)
+    return out, counts
+
+
+def _column_median(np: Any, values: Any) -> Any:
+    """`[G]` float64: the median per column of `values [n, G]` over its finite values (NaN when none), as
+    `np.nanmedian` without its all-NaN warning."""
+    values = np.asarray(values, dtype=np.float64)
+    finite = np.isfinite(values)
+    if finite.all():
+        return np.median(values, axis=0)
+    out = np.full(values.shape[1], np.nan)
+    for g in np.flatnonzero(finite.any(axis=0)):
+        out[g] = np.median(values[finite[:, g], g])
+    return out
 
 
 def _prior_quantiles(np: Any, ds: Any) -> tuple[Any, int]:
     """`(p5/p50/p95 [3, G] float32, rows used)` of the PRIOR data `ds` over its first `PRIOR_QUANTILE_ROWS` rows
     (realizations are independent draws, so the first rows are a fair fixed sample)."""
     head = np.asarray(ds[: min(PRIOR_QUANTILE_ROWS, int(ds.shape[0]))], dtype=np.float64)
-    return _quantiles(np, head, int(ds.shape[1])), int(head.shape[0])
+    head = head.reshape(head.shape[0], -1)
+    return _column_stats(np, head, overwrite=True)[0], int(head.shape[0])
 
 
 def data_prior(
@@ -973,7 +1048,10 @@ def data_prior(
 
 def _region(np: Any, indices: Any, n: int) -> Any:
     """The sorted distinct sounding indices of a region (int64); any index outside `0..n-1` is
-    `RegionOutOfRange`, more than `MAX_REGION_SOUNDINGS` is refused."""
+    `RegionOutOfRange`, more than `MAX_REGION_SOUNDINGS` is refused, and so is a file of more than
+    `MAX_FLOAT32_INDEX` soundings (its indices would not survive float32 in `curve_index` / `post_index`)."""
+    if n > MAX_FLOAT32_INDEX:
+        raise RegionOutOfRange("too many soundings for float32 indices")
     unique = np.unique(np.asarray(indices, dtype=np.int64).ravel())
     if unique.size == 0 or unique.size > MAX_REGION_SOUNDINGS:
         raise RegionOutOfRange("empty or too large")
@@ -1028,15 +1106,19 @@ def data_region(
 ) -> ArrayResult:
     """The observed data of the soundings of a region (the map's lasso or box), as float32 blocks:
 
-    - `curves [k, G]`: `d_obs` of `k = min(n_curves, selected, MAX_SOUNDING_ELEMENTS // G)` random soundings
+    - `curves [k, G]`: `d_obs` of `k = min(n_curves, n_stats, MAX_SOUNDING_ELEMENTS // G)` random soundings
       (`region_subsample` with `region_seed(sample_key, data_id, indices)`), sorted by index; `curve_index [k]`;
-    - `obs_pct [3, G]`: the nan-aware p5, p50, p95 of `d_obs` over ALL selected soundings, `n_valid [G]` the
+    - `obs_pct [3, G]`: the nan-aware p5, p50, p95 of `d_obs` over the `n_stats` soundings, `n_valid [G]` their
       finite values per data number;
-    - `std_pct [3, G]`: the same of `d_std` (left out when the data type has no noise);
+    - `std_pct [3, G]`: the same of `d_std`, and `noise_band [2, G]`: `obs_pct[1] -/+ 2 * std_pct[1]` (lower,
+      upper; the median observed data +/- two median standard deviations); both left out without noise;
     - `prior_pct [3, G]`: the `/data/prior` percentiles of the PRIOR's `/D{id_prior}` (left out without a fitting
       PRIOR, and for a merged posterior, whose prior differs per flight-height interval: `prior_source`).
 
-    Only the selected rows are read (`_spans`). An index outside the file is `RegionOutOfRange`."""
+    `n_stats` is every selected sounding, or, when `selected * G > REGION_STATS_ELEMENTS`, a seeded subsample of
+    `REGION_STATS_ELEMENTS // G` of them (`stats_subsampled`; the curves are drawn from it, still a uniform random
+    sample of the selection). Only those rows are read, straight into float32 (`_read_rows32`). An index outside
+    the file, or a file of more than `MAX_FLOAT32_INDEX` soundings, is `RegionOutOfRange`."""
 
     def work(h5py: Any, np: Any) -> ArrayResult:
         src = _sources(h5py, np, path, find, prior)
@@ -1044,19 +1126,28 @@ def data_region(
         assert src.info is not None and src.data is not None
         unique = _region(np, indices, src.info.n)
         seed = region_seed(sample_key, data_id, unique)
-        count = min(n_curves, int(unique.size), MAX_SOUNDING_ELEMENTS // t.n_data)
-        chosen = region_subsample(np, seed, unique, count)
+        stats_rows = region_subsample(np, seed, unique, max(1, REGION_STATS_ELEMENTS // t.n_data))
+        count = min(n_curves, int(stats_rows.size), MAX_SOUNDING_ELEMENTS // t.n_data)
+        chosen = region_subsample(np, seed, stats_rows, count)
         with h5py.File(str(src.data), "r") as f:
-            d_obs, d_std = _obs_rows(h5py, np, f, t, unique)
-        curves = d_obs[np.searchsorted(unique, chosen)]
+            d_obs, d_std = _obs_rows(h5py, np, f, t, stats_rows)
+        curves = d_obs[np.searchsorted(stats_rows, chosen)]
+        limits = _data_limits(np, d_obs)
+        obs_pct, n_valid = _column_stats(np, d_obs, overwrite=True)  # d_obs is not used after this
+        del d_obs
         blocks: list[tuple[str, Any]] = [
             ("curves", curves),
             ("curve_index", chosen.astype(np.float32)),
-            ("obs_pct", _quantiles(np, d_obs, t.n_data)),
-            ("n_valid", np.isfinite(d_obs).sum(axis=0).astype(np.float32)),
+            ("obs_pct", obs_pct),
+            ("n_valid", n_valid.astype(np.float32)),
         ]
+        noise = "none" if d_std is None else t.noise_source
         if d_std is not None:
-            blocks.append(("std_pct", _quantiles(np, d_std, t.n_data)))
+            std_pct, _ = _column_stats(np, d_std, overwrite=True)
+            del d_std
+            middle, spread = obs_pct[1].astype(np.float64), 2.0 * std_pct[1].astype(np.float64)
+            blocks.append(("std_pct", std_pct))
+            blocks.append(("noise_band", np.stack([middle - spread, middle + spread])))
         prior_source, n_rows = "none", 0
         if _n_bins(h5py, np, src, find) > 0:
             prior_source = "merged"
@@ -1067,7 +1158,6 @@ def data_region(
                     quant, n_rows = _prior_quantiles(np, ds)
                     blocks.append(("prior_pct", quant))
                     prior_source = "first_rows"
-        limits = _data_limits(np, d_obs)
         described, body = _pack(np, blocks)
         meta = RegionDataMeta(
             blocks=described,
@@ -1075,12 +1165,14 @@ def data_region(
             label=f"{unique.size} soundings, D{t.id} {_what(t)}",
             unit=t.unit,
             n_selected=int(unique.size),
+            n_stats=int(stats_rows.size),
+            stats_subsampled=bool(stats_rows.size < unique.size),
             n_curves=int(chosen.size),
             n_gates=t.n_data,
             log=limits is not None and limits[2],
             seed=seed,
             quantiles=list(QUANTILES),
-            noise_source="none" if d_std is None else t.noise_source,  # type: ignore[arg-type]
+            noise_source=noise,  # type: ignore[arg-type]
             prior_source=prior_source,  # type: ignore[arg-type]
             n_prior_quantile_rows=n_rows,
             id_prior=t.id_prior,
@@ -1094,9 +1186,11 @@ def _region_medians(
     h5py: Any, np: Any, src: _Sources, t: _DataType, find: FindPrior, chosen: Any, nr: int
 ) -> tuple[dict[int, Any], int | None]:
     """`({sounding: median over its d_pred [G] float64}, n_bins)` for the soundings `chosen`: the rows of
-    `_accepted_rows` and `_kept`, as `_predicted` reads them for one sounding, but read with one fancy index per
-    PRIOR file and batch (a PRIOR's data are gzip chunks: reading them per sounding decompresses the same chunks
-    again and again). Soundings without predicted data are absent."""
+    `_accepted_rows` and `_kept`, as `_predicted` reads them for one sounding, but the union of the rows of a batch
+    of soundings is read once per PRIOR file (a PRIOR's data are gzip chunks: reading them per sounding decompresses
+    the same chunks again and again), slab by slab (`_read_rows32`: chunk-aligned contiguous slices of bounded size,
+    so no single read holds h5py's global lock for long). A batch holds at most `READ_SLICE_ELEMENTS` values of
+    rows. Soundings without predicted data are absent."""
     plan: dict[Path, list[tuple[int, Any]]] = {}
     shared: RowSource | None = None
     n_bins = None
@@ -1109,29 +1203,25 @@ def _region_medians(
             plan.setdefault(rows.prior, []).append((int(index), first))
     medians: dict[int, Any] = {}
     budget = max(1, READ_SLICE_ELEMENTS // t.n_data)  # rows of one read
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)  # an all-NaN data number stays NaN
-        for prior_file, items in plan.items():
-            with h5py.File(str(prior_file), "r") as fp:
-                ds = _prior_data(h5py, fp, t)
-                if ds is None:
-                    continue
-                kept = [(i, k) for i, first in items if (k := _kept(ds, t, first)) is not None]
-                start = 0
-                while start < len(kept):
-                    stop, size = start, 0
-                    while stop < len(kept) and (
-                        stop == start or size + kept[stop][1].size <= budget
-                    ):
-                        size += int(kept[stop][1].size)
-                        stop += 1
-                    batch = kept[start:stop]
-                    union = np.unique(np.concatenate([k for _, k in batch]))
-                    values = _finite32(np, ds[union, :])
-                    for i, k in batch:
-                        d_pred = values[np.searchsorted(union, k)]  # = `_rows(np, ds, k)`
-                        medians[i] = np.nanmedian(d_pred.astype(np.float64), axis=0)
-                    start = stop
+    for prior_file, items in plan.items():
+        with h5py.File(str(prior_file), "r") as fp:
+            ds = _prior_data(h5py, fp, t)
+            if ds is None:
+                continue
+            kept = [(i, k) for i, first in items if (k := _kept(ds, t, first)) is not None]
+            start = 0
+            while start < len(kept):
+                stop, size = start, 0
+                while stop < len(kept) and (stop == start or size + kept[stop][1].size <= budget):
+                    size += int(kept[stop][1].size)
+                    stop += 1
+                batch = kept[start:stop]
+                union = np.unique(np.concatenate([k for _, k in batch]))
+                values = _read_rows32(np, ds, union, t.n_data)
+                for i, k in batch:
+                    d_pred = values[np.searchsorted(union, k)]  # = `_rows(np, ds, k)`
+                    medians[i] = _column_median(np, d_pred)
+                start = stop
     return medians, n_bins
 
 
@@ -1172,7 +1262,7 @@ def data_region_posterior(
         described, body = _pack(
             np,
             [
-                ("post_pct", _quantiles(np, stacked, t.n_data)),
+                ("post_pct", _column_stats(np, stacked, overwrite=True)[0]),
                 ("post_index", np.asarray(used, dtype=np.float32)),
             ],
         )
