@@ -1,7 +1,7 @@
 // The region data panel of the data browser (docs/design/data-browser.md "Region data panel"): every observed curve
 // of the map's lasso or box region with its envelope, noise, prior band and, for a POST file, the posterior predicted
 // band. Title with counts, the legend as layer toggles, the plot, the caption with Copy as Python, and the table.
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import {
   cell,
   count,
@@ -72,17 +72,30 @@ export interface DataRegionPanelProps {
   readonly isPost: boolean;
   /** A DATA file with a PRIOR chosen in the picker. */
   readonly priorChosen: boolean;
+  /** The PRIOR chosen for a DATA file (null: none). */
+  readonly prior?: string | null;
+  /** The data type's `noise_model` attribute (null: missing). */
+  readonly noiseModel?: string | null;
   /** The map's stride (every Nth sounding drawn). */
   readonly stride: number;
   /** LINE of a file sounding (the map's), for the plot's tooltip and the focus of a clicked curve. */
   readonly lineOf?: ((index: number) => number | null) | null;
 }
 
-export default function DataRegionPanel({ region: r, path, dataId, isPost, priorChosen, stride, lineOf = null }: DataRegionPanelProps) {
+export default function DataRegionPanel({ region: r, path, dataId, isPost, priorChosen, prior = null, noiseModel = null, stride, lineOf = null }: DataRegionPanelProps) {
   const [layers, setLayers] = useState<RegionLayers>(readLayers);
   const height = usePlotHeight();
   const ids = { title: useId(), caption: useId() };
   const indices = r.indices;
+  const meta = r.data?.meta;
+  const postMeta = r.posterior?.meta;
+  // The region's np.r_ runs cost tens of ms on a large region: once per answer, not once per focus step.
+  const call = useMemo(() => {
+    if (indices === null || indices.length === 0) return null;
+    const input = { path, isPost, dataId, indices, prior, noiseModel, data: r.data, posterior: r.posterior };
+    return { caption: regionCaption(input), python: regionPython(input) };
+    // `meta` and `postMeta` stand for the answers (a new answer is a new meta object)
+  }, [path, isPost, dataId, indices, meta, postMeta, prior, noiseModel]);
   if (indices === null || indices.length === 0) return null;
   const data = r.data;
   const toggle = (key: RegionLayer) =>
@@ -122,7 +135,7 @@ export default function DataRegionPanel({ region: r, path, dataId, isPost, prior
               {`Posterior predicted data: ${r.posteriorError}`}
             </p>
           )}
-          <RegionCaption id={ids.caption} dataId={dataId} python={regionPython(path, isPost, dataId, indices)} loadingText={r.posteriorLoading ? posteriorLoadingText(m) : null} />
+          <RegionCaption id={ids.caption} caption={call?.caption ?? ""} python={call?.python ?? ""} loadingText={r.posteriorLoading ? posteriorLoadingText(m) : null} />
           <RegionTable r={r} isPost={isPost} />
         </>
       )}
@@ -229,7 +242,7 @@ function Legend({
   );
 }
 
-function RegionCaption({ id, dataId, python, loadingText }: { id: string; dataId: number; python: string; loadingText: string | null }) {
+function RegionCaption({ id, caption, python, loadingText }: { id: string; caption: string; python: string; loadingText: string | null }) {
   const [status, setStatus] = useState("");
   const [fallback, setFallback] = useState<string | null>(null);
   useEffect(() => {
@@ -256,7 +269,7 @@ function RegionCaption({ id, dataId, python, loadingText }: { id: string; dataId
         </p>
       )}
       <p id={id} className="hint explore-call">
-        {regionCaption(dataId)}
+        {caption}
       </p>
       <div className="button-row">
         <button type="button" className="button" aria-describedby={id} onClick={() => void copy()}>

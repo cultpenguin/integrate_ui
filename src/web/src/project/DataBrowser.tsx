@@ -171,7 +171,10 @@ export default function DataBrowser({
         </div>
       )}
       {data !== null && data.has_geometry && b.map.data !== null && b.dataId !== null && (
-        <DataRegionPanel region={r} path={path} dataId={b.dataId} isPost={isPost} priorChosen={!isPost && prior !== null} stride={b.map.data.meta.stride} lineOf={lineOf} />
+        <DataRegionPanel region={r} path={path} dataId={b.dataId} isPost={isPost} priorChosen={!isPost && prior !== null}
+          prior={isPost ? null : prior}
+          noiseModel={type?.noise_model ?? null}
+          stride={b.map.data.meta.stride} lineOf={lineOf} />
       )}
     </section>
   );
