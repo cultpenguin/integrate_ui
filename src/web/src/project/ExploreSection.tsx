@@ -11,7 +11,6 @@ import {
   polylineLength,
   SectionView,
   sectionHasXY,
-  setLine,
   setProfile,
   type ColourMeta,
   type MapArray,
@@ -19,7 +18,7 @@ import {
   type SectionXAxis,
 } from "../viz";
 import { LoadingBadge } from "../ui/loading";
-import { profileCaption } from "./profileCaption";
+import { profileCaption, type Caption } from "./profileCaption";
 import type { ExploreApi } from "./useExplore";
 
 /** The buffer is sent this long after the last valid change (§3). */
@@ -39,6 +38,18 @@ export function parseMetres(text: string): number | null {
 }
 
 const metres = (v: number): string => String(Number(v.toPrecision(6)));
+
+/**
+ * Which PRIOR file gave the colours (and depths), said under the colour bar so a wrong PRIOR cannot be picked silently:
+ * `PRIOR {file}`, or, when the backend found it by file name rather than by the path the POST refers to, that warning.
+ * Null when the meta names no PRIOR file (none found, or a server that does not send `prior_file` yet).
+ */
+export function priorText(meta: object): string | null {
+  const m = meta as { priorFile?: unknown; priorFoundBy?: unknown };
+  const file = typeof m.priorFile === "string" && m.priorFile !== "" ? m.priorFile : null;
+  if (file === null) return null;
+  return m.priorFoundBy === "name" ? `PRIOR ${file} found by file name; the POST refers to another path` : `PRIOR ${file}`;
+}
 
 /** LINE id of file sounding `i`, read from the map (point p is file sounding `p * stride`); null when unknown. */
 export function lineOfMap(map: MapArray): (fileIndex: number) => number | null {
@@ -132,8 +143,11 @@ export function ExploreSection({ explore, map, hasLines }: Props) {
           line,
           xAxis: shownAxis,
           gapThreshold,
+          // the profile route's rows are in chainage order: the order the distance axis shows
+          chainageOrder: isProfile && sectionData !== null && sectionHasXY(sectionData) ? sectionData.soundingIndex : null,
         })
       : null;
+  const prior = meta === null ? null : priorText(meta);
   const empty = isProfile && sectionData !== null && sectionData.n === 0;
 
   return (
@@ -224,7 +238,8 @@ export function ExploreSection({ explore, map, hasLines }: Props) {
         {isProfile && (
           <div className="button-row">
             {focus !== null && line !== null && (
-              <button type="button" className="button" onClick={() => setLine(line)}>
+              // The store already holds the focus's line: dropping the profile shows it and keeps the focus.
+              <button type="button" className="button" onClick={clearProfile}>
                 {`Show line ${line}`}
               </button>
             )}
@@ -261,12 +276,23 @@ export function ExploreSection({ explore, map, hasLines }: Props) {
       {showSection && !empty && (
         <>
           <Colorbar meta={sectionData.meta} />
-          {meta !== null && meta.colourSource !== "" && (
+          {meta !== null && (meta.colourSource !== "" || prior !== null) && (
             <p className="hint explore-colour-source">
-              Colour scale: <code>{meta.colourSource}</code>
+              {meta.colourSource !== "" && (
+                <>
+                  Colour scale: <code>{meta.colourSource}</code>
+                  {prior !== null ? ". " : ""}
+                </>
+              )}
+              {prior}
             </p>
           )}
-          {caption !== null && <CallCaption id={ids.caption} caption={caption} />}
+          {caption !== null &&
+            (caption.kind === "call" ? (
+              <CallCaption id={ids.caption} caption={caption} />
+            ) : (
+              <p className="hint explore-caption">{caption.text}</p>
+            ))}
           {/* Like SectionView's own readout: plain text, not live (hover would flood a screen reader; the summary is live). */}
           {readout !== "" && <p className="viz-readout">{readout}</p>}
         </>
@@ -275,7 +301,7 @@ export function ExploreSection({ explore, map, hasLines }: Props) {
   );
 }
 
-function CallCaption({ id, caption }: { id: string; caption: ReturnType<typeof profileCaption> }) {
+function CallCaption({ id, caption }: { id: string; caption: Extract<Caption, { kind: "call" }> }) {
   const [status, setStatus] = useState("");
   const [fallback, setFallback] = useState<string | null>(null);
   useEffect(() => {
