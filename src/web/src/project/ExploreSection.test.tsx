@@ -1,0 +1,354 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setFocus } from "../viz";
+import ExplorePanel from "./ExplorePanel";
+import { clear, setProfile } from "./profileShim";
+import { deferred, errorResponse, json, stubBackend, type Handler, type Recorded } from "./testBackend";
+import { PROFILE_INVALID, useExplore } from "./useExplore";
+
+// Canvas is not available in jsdom: the views are labelled stand-ins that print the props this panel decides.
+vi.mock("../viz", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../viz")>();
+  return {
+    ...actual,
+    MapView: ({ map }: { map: { meta: { label: string } } }) => <div role="img" aria-label={`map: ${map.meta.label}`} />,
+    SectionView: ({
+      section,
+      xAxis,
+      gapThreshold,
+    }: {
+      section: { n: number; meta: { label: string; buffer?: number } };
+      xAxis?: string;
+      gapThreshold?: number | null;
+    }) => (
+      <div role="img" aria-label={`section: ${section.meta.label}`}>
+        {`${section.meta.buffer === undefined ? "line" : "profile"} n=${section.n} x=${xAxis ?? "-"} gap=${gapThreshold === null ? "off" : (gapThreshold ?? "-")}`}
+      </div>
+    ),
+    RegionPanel: () => null,
+    SoundingView: () => null,
+    Colorbar: ({ meta }: { meta: { label: string } }) => <div>{`colourbar ${meta.label}`}</div>,
+  };
+});
+
+const LUT = Array.from({ length: 256 }, (_, i) => `#${i.toString(16).padStart(2, "0")}0000`);
+const DEFAULT_SOURCE = "get_colormap_and_limits('default'), range of the values";
+
+function colourMeta(label: string) {
+  return {
+    dtype: "float32",
+    endianness: "little",
+    order: "C",
+    byteAlignment: 4,
+    clim: [10, 500],
+    log: true,
+    cmap: "jet",
+    lut: LUT,
+    label,
+    colour_source: DEFAULT_SOURCE,
+    kind: "continuous",
+    classes: null,
+  };
+}
+
+const bytes = (values: number[]) => new Uint8Array(new Float32Array(values).buffer.slice(0));
+
+function mapResponse(label: string): Response {
+  const n = 3;
+  const values = [500000, 500010, 500020, 6100000, 6100010, 6100020, 20, 21, 22, 100, 100, 200];
+  const meta = { ...colourMeta(label), shape: [4, n], columns: ["x", "y", "value", "line_id"], stride: 1, n_total: n };
+  return new Response(bytes(values), { headers: { "X-Array-Meta": JSON.stringify(meta) } });
+}
+
+function sectionResponse(label: string, line: number): Response {
+  const values = [0, 5, 0, 20, 21, 10, 5, 1, 22, 23];
+  const meta = {
+    ...colourMeta(label),
+    shape: [2, 5],
+    columns: ["distance", "elevation", "sounding_index"],
+    line,
+    n_layers: 2,
+    z: [0, 5],
+    z_source: "prior",
+  };
+  return new Response(bytes(values), { headers: { "X-Array-Meta": JSON.stringify(meta) } });
+}
+
+function profileResponse(label: string, n: number, buffer: number): Response {
+  const layers = 2;
+  const values: number[] = [];
+  for (let i = 0; i < n; i++) values.push(i * 10, 500000 + i, 6100000 + i, 30, i, 1, 20 + i, 30 + i);
+  const meta = {
+    ...colourMeta(label),
+    shape: [n, 6 + layers],
+    columns: ["distance", "x", "y", "elevation", "sounding_index", "offset"],
+    n_layers: layers,
+    z: [0, 5],
+    z_source: "prior",
+    buffer,
+    polyline_length: 141.4,
+    n_vertices: 2,
+  };
+  return new Response(bytes(values), { headers: { "X-Array-Meta": JSON.stringify(meta) } });
+}
+
+const summary = {
+  n_soundings: 3,
+  has_geometry: true,
+  extent: { xmin: 500000, xmax: 500020, ymin: 6100000, ymax: 6100020 },
+  lines: [
+    { id: 100, count: 2 },
+    { id: 200, count: 1 },
+  ],
+  lines_truncated: false,
+  scalars: [],
+  f5_prior_found: false,
+  models: [
+    {
+      index: 1,
+      name: "resistivity",
+      n_layers: 2,
+      stats: ["Median", "Mean"],
+      is_discrete: false,
+      class_ids: [],
+      class_names: [],
+      class_colours: [],
+      class_source: "none",
+      depth: { z: [0, 5], source: "prior" },
+    },
+  ],
+};
+
+interface ProfileBody {
+  path: string;
+  model: number;
+  stat: string;
+  class_id?: number;
+  polyline: [number, number][];
+  buffer: number;
+}
+
+const profileBody = (c: Recorded) => JSON.parse(c.body) as ProfileBody;
+
+function backend(overrides: Record<string, Handler> = {}) {
+  return stubBackend({
+    "GET /api/project/explore/summary": () => json(summary),
+    "GET /api/project/explore/map": (c) => mapResponse(`${c.query.get("stat")} M${c.query.get("model")}`),
+    "GET /api/project/explore/section": (c) => sectionResponse(`${c.query.get("stat")} line`, Number(c.query.get("line"))),
+    "POST /api/project/explore/profile": (c) => {
+      const b = profileBody(c);
+      return profileResponse(`${b.stat} profile ${b.buffer}`, 3, b.buffer);
+    },
+    ...overrides,
+  });
+}
+
+const profileCalls = (calls: Recorded[]) => calls.filter((c) => c.path === "/api/project/explore/profile");
+const sectionCalls = (calls: Recorded[]) => calls.filter((c) => c.path === "/api/project/explore/section");
+
+function Harness({ path }: { path: string | null }) {
+  return <ExplorePanel explore={useExplore(path)} />;
+}
+
+const POLYLINE: [number, number][] = [
+  [500000, 6100000],
+  [500100, 6100100],
+];
+
+async function openWithLine() {
+  render(<Harness path="post.h5" />);
+  await screen.findByRole("img", { name: "section: Median line" });
+}
+
+async function drawProfile(buffer = 100) {
+  act(() => setProfile(POLYLINE, buffer));
+  return screen.findByRole("img", { name: `section: Median profile ${buffer}` });
+}
+
+describe("Explore section: drawn profile and flight line", () => {
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    clear();
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    clear();
+    vi.unstubAllGlobals();
+    expect(errorSpy).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
+  });
+
+  it("shows the flight line with its source, the call caption and X/Y disabled with a reason", async () => {
+    const { calls } = backend();
+    await openWithLine();
+    expect(screen.getByText("Flight line 100")).toBeTruthy();
+    expect(screen.getByText("line n=2 x=distance gap=100")).toBeTruthy();
+    expect((screen.getByRole("radio", { name: "Distance along the line" }) as HTMLInputElement).checked).toBe(true);
+    const easting = screen.getByRole("radio", { name: "Easting (X)" }) as HTMLInputElement;
+    expect(easting.disabled).toBe(true);
+    expect((screen.getByRole("radio", { name: "Northing (Y)" }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText("Easting and northing need a drawn profile for now.")).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Buffer [m]" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear profile" })).toBeNull();
+    expect(screen.getByLabelText("Library call").textContent).toBe(
+      "ii = np.where(LINE == 100)[0]\nig.plot_profile('post.h5', ii=ii, im=1, xaxis='index', gap_threshold=100, panels=['value'], key='Median')",
+    );
+    expect(screen.getByText(/the library spaces them evenly/)).toBeTruthy();
+    // The library-default fallback (no PRIOR) is visible under the colour bar.
+    expect(screen.getByText(DEFAULT_SOURCE)).toBeTruthy();
+    expect(profileCalls(calls)).toEqual([]);
+  });
+
+  it("with no line and no profile says how to get a section", async () => {
+    backend({ "GET /api/project/explore/summary": () => json({ ...summary, lines: [] }) });
+    render(<Harness path="post.h5" />);
+    expect(
+      await screen.findByText("No line information in this file: draw a profile with the Profile tool (D) to see a section."),
+    ).toBeTruthy();
+  });
+
+  it("says how to start when lines exist but none is chosen", async () => {
+    backend();
+    await openWithLine();
+    act(() => clear());
+    expect(await screen.findByText("Click a sounding on the map to see its flight line, or draw a profile with the Profile tool (D).")).toBeTruthy();
+  });
+
+  it("a drawn profile is POSTed with the colour choice and replaces the line section", async () => {
+    const { calls } = backend();
+    await openWithLine();
+    await drawProfile();
+    const posts = profileCalls(calls);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.method).toBe("POST");
+    expect(posts[0]?.contentType).toMatch(/^application\/json/);
+    expect(profileBody(posts[0] as Recorded)).toEqual({ path: "post.h5", model: 1, stat: "Median", polyline: POLYLINE, buffer: 100 });
+    expect(screen.getByText("profile n=3 x=distance gap=100")).toBeTruthy();
+    expect(screen.getByText("Profile: 2 points, 141 m, buffer 100 m")).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Distance along the profile" })).toBeTruthy();
+    expect(screen.getByLabelText("Library call").textContent).toContain(
+      "ii, _, _ = ig.find_points_along_line_segments(X, Y, Xl=[500000, 500100], Yl=[6100000, 6100100], tolerance=100)",
+    );
+
+    // A change of statistic re-fetches the profile, not the line.
+    const lineRequests = sectionCalls(calls).length;
+    fireEvent.change(screen.getByRole("combobox", { name: "Statistic" }), { target: { value: "Mean" } });
+    await screen.findByRole("img", { name: "section: Mean profile 100" });
+    expect(profileBody(profileCalls(calls)[1] as Recorded).stat).toBe("Mean");
+    // A click on a dot moves the focus (and its line) but the section stays on the profile.
+    act(() => setFocus(2, 200));
+    expect(screen.getByRole("img", { name: "section: Mean profile 100" })).toBeTruthy();
+    expect(sectionCalls(calls).length).toBe(lineRequests);
+  });
+
+  it("x axis and gap threshold change the view and the caption, never the request", async () => {
+    const { calls } = backend();
+    await openWithLine();
+    await drawProfile();
+    fireEvent.click(screen.getByRole("radio", { name: "Easting (X)" }));
+    expect(screen.getByText("profile n=3 x=x gap=100")).toBeTruthy();
+    expect(screen.getByLabelText("Library call").textContent).toContain("xaxis='x', gap_threshold=100");
+    expect(screen.queryByText(/the library spaces them evenly/)).toBeNull();
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Blank gaps wider than [m]" }), { target: { value: "250" } });
+    expect(screen.getByText("profile n=3 x=x gap=250")).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox", { name: "Blank gaps wider than [m]" }), { target: { value: "-1" } });
+    expect(screen.getByText("Enter a width above 0 m.")).toBeTruthy();
+    expect(screen.getByText("profile n=3 x=x gap=250")).toBeTruthy(); // the last valid width stays
+    fireEvent.click(screen.getByRole("checkbox", { name: "Off" }));
+    expect(screen.getByText("profile n=3 x=x gap=off")).toBeTruthy();
+    expect(screen.getByLabelText("Library call").textContent).toContain("gap_threshold=None");
+    expect(profileCalls(calls)).toHaveLength(1);
+  });
+
+  it("a buffer edit is sent once, after the pause; an invalid one is flagged and not sent", async () => {
+    const { calls } = backend();
+    await openWithLine();
+    await drawProfile();
+    const box = screen.getByRole("textbox", { name: "Buffer [m]" }) as HTMLInputElement;
+    expect(box.value).toBe("100");
+    fireEvent.change(box, { target: { value: "0" } });
+    expect(screen.getByText("Enter a buffer above 0 m.")).toBeTruthy();
+    expect(box.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.change(box, { target: { value: "2" } });
+    fireEvent.change(box, { target: { value: "25" } });
+    fireEvent.change(box, { target: { value: "250" } });
+    await screen.findByRole("img", { name: "section: Median profile 250" });
+    expect(profileCalls(calls).map((c) => profileBody(c).buffer)).toEqual([100, 250]);
+    expect(screen.getByText("Profile: 2 points, 141 m, buffer 250 m")).toBeTruthy();
+  });
+
+  it("an answer for a profile the user already replaced is not shown", async () => {
+    const first = deferred<Response>();
+    let n = 0;
+    backend({
+      "POST /api/project/explore/profile": (c) => {
+        n += 1;
+        const b = profileBody(c);
+        return n === 1 ? first.promise : profileResponse(`Median profile ${b.buffer}`, 3, b.buffer);
+      },
+    });
+    await openWithLine();
+    act(() => setProfile(POLYLINE, 100));
+    await screen.findByText("Loading the profile...");
+    await drawProfile(300);
+    first.resolve(profileResponse("Median profile 100", 3, 100));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("img", { name: "section: Median profile 100" })).toBeNull();
+    expect(screen.getByRole("img", { name: "section: Median profile 300" })).toBeTruthy();
+  });
+
+  it("no sounding in the corridor is the empty state, not an error", async () => {
+    backend({ "POST /api/project/explore/profile": () => profileResponse("Median profile 100", 0, 100) });
+    await openWithLine();
+    act(() => setProfile(POLYLINE, 100));
+    expect(
+      await screen.findByText("No soundings within 100 m of the profile. Widen the buffer or draw the profile closer to the soundings."),
+    ).toBeTruthy();
+    expect(screen.queryByRole("img", { name: /^section/ })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a refused profile shows a constant text, never the server's", async () => {
+    backend({ "POST /api/project/explore/profile": () => errorResponse(422) });
+    await openWithLine();
+    act(() => setProfile(POLYLINE, 100));
+    expect((await screen.findByRole("alert")).textContent).toBe(PROFILE_INVALID);
+    expect(screen.queryByText(/server text/)).toBeNull();
+  });
+
+  it("Show line and Clear profile go back to the flight line", async () => {
+    const { calls } = backend();
+    await openWithLine();
+    await drawProfile();
+    expect(screen.queryByRole("button", { name: /^Show line/ })).toBeNull(); // no focus yet
+    act(() => setFocus(2, 200));
+    fireEvent.click(screen.getByRole("button", { name: "Show line 200" }));
+    await screen.findByText("Flight line 200");
+    await waitFor(() => expect(sectionCalls(calls).at(-1)?.query.get("line")).toBe("200"));
+    expect(screen.queryByRole("button", { name: "Clear profile" })).toBeNull();
+
+    await drawProfile();
+    fireEvent.click(screen.getByRole("button", { name: "Clear profile" }));
+    await screen.findByText("Flight line 200");
+    expect(screen.queryByRole("textbox", { name: "Buffer [m]" })).toBeNull();
+  });
+
+  it("Copy as Python copies the full snippet; without a clipboard it is shown to copy by hand", async () => {
+    backend();
+    await openWithLine();
+    await drawProfile();
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    fireEvent.click(screen.getByRole("button", { name: "Copy as Python" }));
+    expect(await screen.findByText("Copied.")).toBeTruthy();
+    const text = (writeText.mock.calls[0] as unknown as [string])[0];
+    expect(text).toContain("X, Y, LINE, ELEVATION = ig.get_geometry(f_data_h5)");
+    expect(text).toContain("ig.plot_profile(f_post_h5, ii=ii, im=1, xaxis='index', gap_threshold=100, panels=['value'], key='Median')");
+
+    vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });
+    fireEvent.click(screen.getByRole("button", { name: "Copy as Python" }));
+    const box = (await screen.findByRole("textbox", { name: /copy the Python from here/ })) as HTMLTextAreaElement;
+    expect(box.value).toContain("find_points_along_line_segments");
+  });
+});

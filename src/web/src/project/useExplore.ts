@@ -1,25 +1,25 @@
 // The data side of the Explore panel: summary, the colour choice, the map and the section of the
-// selected line. The selection (line, focus) lives only in the viz store (one selection model); this
-// hook reads it and resets it when the file changes or closes. Every request carries an AbortSignal,
+// selected line, or of the drawn profile when the selection holds one (docs/design/explore-profile.md §1: the store alone
+// says what the section shows). The selection (line, focus, profile) lives only in the viz store (one selection model);
+// this hook reads it and resets it when the file changes or closes. Every request carries an AbortSignal,
 // so an answer for a file, colour or line the user already left is never applied.
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrayError,
-  clear,
   fetchMap,
   fetchSection,
   fetchSounding,
   fetchSummary,
   getSelection,
   isAbort,
-  setLine,
-  useSelection,
   type ExploreSummary,
   type MapArray,
   type SectionArray,
   type SoundingData,
 } from "../viz";
 import { statusMessage } from "./errors";
+import { clear, setLine, useSelection, type Profile, type ProfileArray } from "./profileShim";
+import { fetchProfile, profileRequest } from "./useProfile";
 import type { Status } from "./useProject";
 
 export interface Loaded<T> {
@@ -48,6 +48,8 @@ export interface Colour {
 }
 
 export interface ExploreApi {
+  /** The POST file explored (relative to the project root), or null. */
+  path: string | null;
   summary: Loaded<ExploreSummary>;
   colour: Colour | null;
   setColour: (patch: Partial<Colour>) => void;
@@ -55,6 +57,10 @@ export interface ExploreApi {
   commitLayer: () => void;
   map: Loaded<MapArray>;
   section: Loaded<SectionArray>;
+  /** The section along the drawn profile (fetched only while the selection holds a profile). */
+  profileSection: Loaded<ProfileArray>;
+  /** The drawn profile of the selection, or null: when set, the section shows `profileSection`, else `section`. */
+  profile: Profile | null;
   /** The data and models of the focus sounding; the previous one stays while the next loads. */
   sounding: Loaded<SoundingData>;
   line: number | null;
@@ -70,6 +76,14 @@ export function exploreText(error: unknown, kind: "explore" | "sounding" = "expl
     return "The array data could not be read";
   }
   return statusMessage(kind, null);
+}
+
+export const PROFILE_INVALID = "The profile is not valid: it needs 2 to 200 points and a buffer above 0 m.";
+
+/** A refused profile (422: vertex count, coordinates or buffer) gets its own constant text; the rest as any explore request. */
+export function profileText(error: unknown): string {
+  if (error instanceof ArrayError && error.kind === "status" && error.status === 422) return PROFILE_INVALID;
+  return exploreText(error);
 }
 
 type SummaryModel = ExploreSummary["models"][number];
@@ -116,6 +130,7 @@ export function useExplore(path: string | null): ExploreApi {
   const mapStatusRef = useRef<Status>("idle");
   mapStatusRef.current = map.status;
   const [section, setSection] = useState<Loaded<SectionArray>>(IDLE);
+  const [profileSection, setProfileSection] = useState<Loaded<ProfileArray>>(IDLE);
   const [sounding, setSounding] = useState<Loaded<SoundingData>>(IDLE);
 
   useEffect(() => {
@@ -123,6 +138,7 @@ export function useExplore(path: string | null): ExploreApi {
     setCommittedLayer(null);
     setMap(IDLE);
     setSection(IDLE);
+    setProfileSection(IDLE);
     setSounding(IDLE);
     if (path === null) {
       setSummary(IDLE);
@@ -180,9 +196,14 @@ export function useExplore(path: string | null): ExploreApi {
   }, [path, summaryData, mode, model, stat, classId, scalar, layer]);
 
   const line = selection.line;
+  const profile = selection.profile ?? null;
+  const profileActive = profile !== null;
   const hasModels = (summaryData?.models.length ?? 0) > 0;
 
   useEffect(() => {
+    // While a profile is drawn the section ignores `line` (a click on a dot still moves it): nothing to fetch, and the
+    // last line section stays for when the profile is cleared.
+    if (profileActive) return;
     if (path === null || summaryData === null || !hasModels || line === null || model === undefined) {
       setSection(IDLE);
       return;
@@ -198,7 +219,26 @@ export function useExplore(path: string | null): ExploreApi {
       },
     );
     return () => controller.abort();
-  }, [path, summaryData, hasModels, line, model, stat, classId]);
+  }, [path, summaryData, hasModels, line, model, stat, classId, profileActive]);
+
+  useEffect(() => {
+    if (path === null || summaryData === null || !hasModels || profile === null || model === undefined) {
+      setProfileSection(IDLE);
+      return;
+    }
+    const controller = new AbortController();
+    // The previous profile stays on screen until the new one arrives (no flicker).
+    setProfileSection((s) => ({ status: "loading", data: s.data, error: null }));
+    fetchProfile(profileRequest(path, profile, model, stat ?? "Median", classId), controller.signal).then(
+      (data) => {
+        if (!controller.signal.aborted) setProfileSection({ status: "ok", data, error: null });
+      },
+      (error: unknown) => {
+        if (!isAbort(error) && !controller.signal.aborted) setProfileSection({ status: "error", data: null, error: profileText(error) });
+      },
+    );
+    return () => controller.abort();
+  }, [path, summaryData, hasModels, profile, model, stat, classId]);
 
   const focus = selection.focus;
   const soundingModel = model ?? 1;
@@ -233,6 +273,7 @@ export function useExplore(path: string | null): ExploreApi {
     summaryData !== null && summaryData.has_geometry && (summaryData.models.length > 0 || summaryData.scalars.length > 0);
 
   return {
+    path,
     summary,
     colour,
     setColour: (patch) => {
@@ -255,6 +296,8 @@ export function useExplore(path: string | null): ExploreApi {
     },
     map,
     section,
+    profileSection,
+    profile,
     sounding,
     line,
     focus,

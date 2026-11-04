@@ -1,7 +1,9 @@
 import { useId } from "react";
-import { Colorbar, MapView, RegionPanel, SectionView, SoundingView, describeValue, setLine } from "../viz";
+import { Colorbar, MapView, RegionPanel, SoundingView, describeValue } from "../viz";
 import { safeText } from "./format";
 import { LoadingBadge } from "../ui/loading";
+import { ExploreSection } from "./ExploreSection";
+import { setLine } from "./profileShim";
 import { defaultClass, defaultStat, type ExploreApi } from "./useExplore";
 
 const STAT_LABEL: Record<string, string> = {
@@ -17,7 +19,7 @@ function depthText(z: number[] | null, layer: number): string {
 /** The linked map and section of a posterior (POST file). All selection state lives in the viz store. */
 export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
   const ids = { colour: useId(), model: useId(), stat: useId(), cls: useId(), layer: useId(), line: useId() };
-  const { summary, colour, map, section } = explore;
+  const { summary, colour, map } = explore;
   const data = summary.data;
 
   return (
@@ -88,9 +90,6 @@ export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
               </div>
             )}
           </div>
-          {data.lines.length === 0 && (
-            <p className="hint">No line information in this file: the section is unavailable.</p>
-          )}
           {data.lines_truncated && <p className="hint">Only the first lines are listed.</p>}
           <div className="explore-views">
             <div className="explore-view">
@@ -113,27 +112,8 @@ export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
                 </>
               )}
             </div>
-            {data.lines.length > 0 && data.models.length > 0 && (
-              <div className="explore-view">
-                {section.status === "loading" && section.data === null && (
-                  <p role="status" aria-live="polite" className="hint">
-                    Loading the section...
-                  </p>
-                )}
-                <LoadingBadge active={section.status === "loading" && section.data !== null} label="Loading the section…" />
-                {section.error !== null && (
-                  <p role="alert" className="app-status app-status--unavailable">
-                    {section.error}
-                  </p>
-                )}
-                {explore.line === null && <p className="hint">Click a dot on the map to choose a line.</p>}
-                {section.data !== null && (
-                  <>
-                    <SectionView section={section.data} mapStride={map.data?.meta.stride ?? 1} />
-                    <Colorbar meta={section.data.meta} />
-                  </>
-                )}
-              </div>
+            {data.models.length > 0 && (
+              <ExploreSection explore={explore} mapStride={map.data?.meta.stride ?? 1} hasLines={data.lines.length > 0} />
             )}
           </div>
           {map.data !== null && <RegionPanel map={map.data} />}
@@ -146,7 +126,8 @@ export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
 
 /** The data and the model realizations of the focus sounding (keyed on the one selection's focus). */
 function SoundingBlock({ explore }: { explore: ExploreApi }) {
-  const { focus, sounding, section, map, colour } = explore;
+  const { focus, sounding, map, colour } = explore;
+  const section = explore.profile !== null ? explore.profileSection : explore.section;
   const models = (explore.summary.data?.models.length ?? 0) > 0;
   if (!models) return null;
   const log = section.data?.meta.log ?? (colour?.mode === "stat" ? map.data?.meta.log : undefined) ?? true;

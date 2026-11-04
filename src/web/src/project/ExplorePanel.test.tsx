@@ -368,13 +368,13 @@ describe("ExplorePanel", () => {
     await waitFor(() => expect(calls.some((c) => c.path === "/api/project/figure")).toBe(true));
   });
 
-  it("without LINE information shows only the map and says the section is unavailable", async () => {
+  it("without LINE information shows the map and says a drawn profile gives the section", async () => {
     const { calls } = open({
       "GET /api/project/explore/summary": () => json({ ...exploreSummary, lines: [] }),
     });
     render(<ProjectView />);
     await select();
-    expect(await screen.findByText("No line information in this file: the section is unavailable.")).toBeTruthy();
+    expect(await screen.findByText("No line information in this file: draw a profile with the Profile tool (D) to see a section.")).toBeTruthy();
     await screen.findByRole("img", { name: "map: Median L10 M1" });
     expect(urls(calls, "section")).toEqual([]);
     expect(screen.queryByRole("img", { name: /^section/ })).toBeNull();
