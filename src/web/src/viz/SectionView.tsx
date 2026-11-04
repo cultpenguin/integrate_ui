@@ -49,6 +49,12 @@ export interface SectionViewProps {
    * LINE). Absent: the focus is stored without a line. Not used for a flight line (its line is known).
    */
   lineOf?: (fileIndex: number) => number | null;
+  /**
+   * Receives the readout line (hovered cell, else the focus; "" when there is none) whenever it changes. Given: the
+   * section does not render the readout itself, so the parent can place it below the colour bar and the caption
+   * (design §3). Absent: the readout is rendered under the canvas.
+   */
+  onReadout?: (text: string) => void;
 }
 
 /** Whether the source carries the soundings' easting and northing (the X / Y axes). */
@@ -111,7 +117,7 @@ function axisName(section: SectionSource, axis: SectionXAxis): string {
   return isProfileArray(section) ? "distance along the profile" : "distance along the line";
 }
 
-export function SectionView({ section, height = 320, mapStride = 1, xAxis = "distance", gapThreshold = DEFAULT_GAP_THRESHOLD, lineOf }: SectionViewProps) {
+export function SectionView({ section, height = 320, mapStride = 1, xAxis = "distance", gapThreshold = DEFAULT_GAP_THRESHOLD, lineOf, onReadout }: SectionViewProps) {
   const selection = useSelection();
   const theme = useThemeVersion();
   const summaryId = useId();
@@ -359,6 +365,28 @@ export function SectionView({ section, height = 320, mapStride = 1, xAxis = "dis
   const lineId = isProfileArray(section) ? null : section.meta.line;
   const where = profile === null ? "of this line" : "of this profile";
 
+  // readout: the hovered cell, else the focus (no layer, so no value)
+  const readoutColumn = hover?.column ?? column;
+  let readout = "";
+  if (readoutColumn >= 0 && readoutColumn < geom.n) {
+    const row = geom.order[readoutColumn] as number;
+    const along = profile !== null ? `${metres(section.distance[row] as number)} m along the profile, ${metres(profile.offset[row] as number)} m off it` : `${metres(section.distance[row] as number)} m along line ${lineId}`;
+    readout = `Sounding #${section.soundingIndex[row]}, ${along}, elevation ${metres(section.elevation[row] as number)} m`;
+    if (hover !== null && hover.layer < section.nLayers) {
+      const v = section.layerValue(row, hover.layer);
+      readout += `, ${label} ${Number.isNaN(v) ? "no data" : describeValue(section.meta, v, formatTick)}`;
+    }
+  }
+
+  // a parent that places the readout itself (below the colour bar and the caption) is told whenever it changes
+  const onReadoutRef = useRef(onReadout);
+  useEffect(() => {
+    onReadoutRef.current = onReadout;
+  });
+  useEffect(() => {
+    onReadoutRef.current?.(readout);
+  }, [readout]);
+
   if (profile !== null && empty) {
     return (
       <div className="viz-view">
@@ -399,19 +427,6 @@ export function SectionView({ section, height = 320, mapStride = 1, xAxis = "dis
         (marks.tested < n ? `; ${marks.tested} of them are on the map and could be tested` : "") +
         ".");
 
-  // readout: the hovered cell, else the focus (no layer, so no value)
-  const readoutColumn = hover?.column ?? column;
-  let readout = "";
-  if (readoutColumn >= 0 && readoutColumn < geom.n) {
-    const row = geom.order[readoutColumn] as number;
-    const along = profile !== null ? `${metres(section.distance[row] as number)} m along the profile, ${metres(profile.offset[row] as number)} m off it` : `${metres(section.distance[row] as number)} m along line ${lineId}`;
-    readout = `Sounding #${section.soundingIndex[row]}, ${along}, elevation ${metres(section.elevation[row] as number)} m`;
-    if (hover !== null && hover.layer < section.nLayers) {
-      const v = section.layerValue(row, hover.layer);
-      readout += `, ${label} ${Number.isNaN(v) ? "no data" : describeValue(section.meta, v, formatTick)}`;
-    }
-  }
-
   const notice =
     geom.mode === "depth"
       ? `No ELEVATION for ${geom.missingElevation} of ${n} soundings: depth below the surface is shown, not elevation.`
@@ -445,7 +460,7 @@ export function SectionView({ section, height = 320, mapStride = 1, xAxis = "dis
           <canvas ref={canvasRef} className="viz-canvas" aria-hidden="true" />
         </div>
       </div>
-      {readout !== "" && <p className="viz-readout">{readout}</p>}
+      {onReadout === undefined && readout !== "" && <p className="viz-readout">{readout}</p>}
       <p id={summaryId} className="viz-summary" aria-live="polite">
         {summary}
       </p>

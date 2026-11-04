@@ -148,7 +148,7 @@ describe("SectionView of a flight line", () => {
     const x = columnX(g, 2);
     fireEvent.click(stage(container), { clientX: x, clientY: SECTION_MARGIN.top + 20 });
     expect(getSelection()).toEqual({ line: 7, focus: 102 });
-    expect(summary()).toMatch(/Focus: sounding #102, position 3 of 4, 30 m along the line\./);
+    expect(summary()).toMatch(/Focus: sounding \u0023102, position 3 of 4, 30 m along the line\./);
     fireEvent.click(stage(container), { clientX: 2, clientY: 50 }); // in the margin: ignored
     fireEvent.click(stage(container), { clientX: x, clientY: H - 5 }); // below the plot: ignored
     expect(getSelection().focus).toBe(102);
@@ -182,7 +182,7 @@ describe("SectionView of a flight line", () => {
   it("starts from the last sounding with ArrowLeft when nothing is focused, and says when the focus is elsewhere", () => {
     render(<SectionView section={SECTION} />);
     act(() => setFocus(999, 3));
-    expect(summary()).toMatch(/The focused sounding #999 is not on this line\./);
+    expect(summary()).toMatch(/The focused sounding \u0023999 is not on this line\./);
     fireEvent.keyDown(screen.getByRole("application"), { key: "ArrowLeft" });
     expect(getSelection()).toEqual({ line: 7, focus: 103 });
   });
@@ -291,6 +291,18 @@ describe("SectionView of a drawn profile", () => {
     expect(container.querySelector(".viz-readout")).toBeNull();
     act(() => setFocus(30, null));
     expect(container.querySelector(".viz-readout")?.textContent).toBe("Sounding #30, 400 m along the profile, 80 m off it, elevation 25 m");
+  });
+
+  it("hands the readout to onReadout instead of rendering it, so the parent can place it below the caption", () => {
+    const onReadout = vi.fn();
+    const { container } = render(<SectionView section={PROFILE} onReadout={onReadout} />);
+    expect(onReadout).toHaveBeenLastCalledWith("");
+    act(() => setFocus(30, null));
+    expect(onReadout).toHaveBeenLastCalledWith("Sounding #30, 400 m along the profile, 80 m off it, elevation 25 m");
+    expect(container.querySelector(".viz-readout")).toBeNull();
+    const calls = onReadout.mock.calls.length;
+    act(() => setFocus(30, null)); // the same text: not repeated
+    expect(onReadout.mock.calls.length).toBe(calls);
   });
 
   it("says when there is no sounding within the buffer, and when there is only one", () => {
