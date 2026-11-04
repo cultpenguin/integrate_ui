@@ -1,7 +1,7 @@
 // Geometry and drawing of the region data panel (docs/design/data-browser.md, "Region data panel"): the layers
 // back to front, the hover pick and the text for screen readers. Already-computed arrays only (AGENT.md rule 2): the
 // percentiles come from the route; here they are only placed on the axes (y log when the meta says so).
-import type { RegionData, RegionPosterior } from "./regionData";
+import { statsOf, type RegionData, type RegionPosterior } from "./regionData";
 import { DATA_NUMBER_BASE, SOUNDING_MARGIN, appendPath, clipTo, drawAxes, drawEmpty, frameOf, type Frame } from "./SoundingView";
 import { lineVertices, makeScale, padRange, valueRange, type Scale } from "./soundingLayout";
 import { formatTick } from "./ticks";
@@ -26,8 +26,7 @@ export const DEFAULT_REGION_LAYERS: RegionLayers = Object.freeze({ curves: true,
 export const REGION_MARGIN = SOUNDING_MARGIN;
 /** Hover picks the nearest curve within this screen distance (CSS px). */
 export const REGION_PICK_PX = 6;
-/** The noise bars: ±2·median d_std (as the focus plot's ±2 std band), caps of 6 px. */
-export const NOISE_K = 2;
+/** Half the width of the noise bars' caps (6 px). */
 const CAP_HALF_PX = 3;
 const PRIOR_FILL_ALPHA = 0.25;
 const ENVELOPE_FILL_ALPHA = 0.15;
@@ -58,21 +57,13 @@ export function gated(values: ArrayLike<number>, nValid: ArrayLike<number>): Flo
   return out;
 }
 
-/** The noise bars' ends: observed p50 ∓ 2·median d_std (NaN where either is missing). */
-export function noiseEnds(data: RegionData): { lo: Float64Array; hi: Float64Array } | null {
-  if (data.std === null) return null;
-  const p50 = gated(data.obs.p50, data.nValid);
-  const s = data.std.p50;
-  const lo = new Float64Array(p50.length);
-  const hi = new Float64Array(p50.length);
-  for (let i = 0; i < p50.length; i++) {
-    const v = p50[i] as number;
-    const d = s[i] as number;
-    const ok = Number.isFinite(v) && Number.isFinite(d) && d >= 0;
-    lo[i] = ok ? v - NOISE_K * d : Number.NaN;
-    hi[i] = ok ? v + NOISE_K * d : Number.NaN;
-  }
-  return { lo, hi };
+/**
+ * The noise bars' ends as the route computed them (`noise_band`: observed p50 ∓ 2·median d_std), with the data numbers
+ * without values blanked; null when the route sent no band (the layer is unavailable). No arithmetic here (rule 2).
+ */
+export function noiseBars(data: RegionData): { lo: Float64Array; hi: Float64Array } | null {
+  if (data.noiseBand === null || data.noiseBand === undefined) return null;
+  return { lo: gated(data.noiseBand.lo, data.nValid), hi: gated(data.noiseBand.hi, data.nValid) };
 }
 
 export interface RegionLayout {
@@ -91,7 +82,7 @@ export function regionRange(data: RegionData, posterior: RegionPosterior | null,
   const single = isSingle(data);
   const post = fittingPosterior(data, posterior);
   const v = data.nValid;
-  const noise = layers.noise ? noiseEnds(data) : null;
+  const noise = layers.noise ? noiseBars(data) : null;
   return valueRange(
     [
       layers.prior && data.prior !== null ? data.prior.p5 : null,
@@ -249,7 +240,7 @@ export function drawRegionData(
     strokeLine(ctx, hi, l, buf);
   }
   // 4. noise: error bars at the observed p50; a lower end <= 0 on a log axis ends at the axis with no cap
-  const noise = layers.noise ? noiseEnds(data) : null;
+  const noise = layers.noise ? noiseBars(data) : null;
   if (noise !== null) {
     ctx.strokeStyle = t.series;
     ctx.lineWidth = 1;
@@ -427,7 +418,7 @@ export function curveTooltip(data: RegionData, row: number, gate: number, line: 
 export function statsTooltip(data: RegionData, gate: number): string {
   const o = data.obs;
   const n = data.nValid[gate] as number;
-  return `data number ${gate}: p5 ${value(o.p5[gate] as number)}, p50 ${value(o.p50[gate] as number)}, p95 ${value(o.p95[gate] as number)} (${formatCount(n)} of ${formatCount(data.meta.n_selected)} with a value)`;
+  return `data number ${gate}: p5 ${value(o.p5[gate] as number)}, p50 ${value(o.p50[gate] as number)}, p95 ${value(o.p95[gate] as number)} (${formatCount(n)} of ${formatCount(statsOf(data).nStats)} with a value)`;
 }
 
 /** The layers drawn now, in drawing order, as the summary names them. */
@@ -438,7 +429,7 @@ export function visibleLayerNames(data: RegionData, posterior: RegionPosterior |
   if (layers.prior && data.prior !== null) out.push("prior data p5–p95");
   if (layers.curves && data.nCurves > 0) out.push(`observed data of ${formatCount(data.nCurves)} ${data.nCurves === 1 ? "sounding" : "soundings"}`);
   if (layers.envelope && !single) out.push("observed p5–p95");
-  if (layers.noise && data.std !== null) out.push(`±2·median d_std (${data.meta.noise_source})`);
+  if (layers.noise && noiseBars(data) !== null) out.push(`±2·median d_std (${data.meta.noise_source})`);
   if (layers.posterior && post !== null && post.nPost > 0) {
     if (!single) out.push(`posterior predicted p5–p95 (${formatCount(post.nPost)} soundings)`);
     out.push("posterior predicted p50");
@@ -447,18 +438,59 @@ export function visibleLayerNames(data: RegionData, posterior: RegionPosterior |
   return out;
 }
 
-/** The canvas description (`aria-describedby`): what is in the region and what is drawn. */
-export function regionSummary(data: RegionData, posterior: RegionPosterior | null, layers: RegionLayers, posteriorLoading = false): string {
+/** Over which soundings the statistics were computed (the route's `n_stats`, `stats_subsampled`). */
+export function statsNote(data: RegionData): string {
+  const n = data.meta.n_selected;
+  const { nStats, subsampled } = statsOf(data);
+  if (subsampled) return `Statistics over a random subsample of ${formatCount(nStats)} of the ${formatCount(n)} soundings.`;
+  return n === 1 ? "Statistics of the one sounding." : `Statistics over all ${formatCount(nStats)} soundings.`;
+}
+
+/** True when `index` is in `sorted` (ascending, as `regionIndices` gives them). */
+function sortedHas(sorted: ArrayLike<number>, index: number): boolean {
+  let lo = 0;
+  let hi = sorted.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const v = sorted[mid] as number;
+    if (v === index) return true;
+    if (v < index) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return false;
+}
+
+/**
+ * What the plot says about the focus: highlighted when it is one of the drawn curves, else a note when it is in the
+ * region (`indices`: the region's file indices, ascending) but not drawn; null otherwise.
+ */
+export function regionFocusNote(data: RegionData, focus: number | null, indices: ArrayLike<number> | null = null): string | null {
+  if (focus === null) return null;
+  if (curveRowOf(data, focus) >= 0) return `Sounding #${focus}, the focus, is highlighted.`;
+  if (indices !== null && sortedHas(indices, focus)) return `Sounding #${focus} is in the region but not among the drawn curves.`;
+  return null;
+}
+
+/** The canvas description (`aria-describedby`): what is in the region, what is drawn and, when given, the focus note. */
+export function regionSummary(
+  data: RegionData,
+  posterior: RegionPosterior | null,
+  layers: RegionLayers,
+  posteriorLoading = false,
+  focusNote: string | null = null,
+): string {
   const m = data.meta;
   const r = valueRange([gated(data.obs.p50, data.nValid)], false);
   const unit = m.unit ? ` ${m.unit}` : "";
   const parts = [
     `${formatCount(m.n_selected)} ${m.n_selected === 1 ? "sounding" : "soundings"} in the region, D${m.data}, ${formatCount(data.nGates)} data ${data.nGates === 1 ? "number" : "numbers"}.`,
+    statsNote(data),
     r === null ? "No observed values." : `Observed p50 from ${formatTick(r.lo)} to ${formatTick(r.hi)}${unit}.`,
     `Shown: ${visibleLayerNames(data, posterior, layers).join(", ")}.`,
   ];
   const post = fittingPosterior(data, posterior);
   if (posteriorLoading) parts.push("Posterior predicted data are loading.");
   else if (layers.posterior && post !== null && post.nPost === 0) parts.push("No predicted data: no sounding of the region has accepted realizations.");
+  if (focusNote !== null) parts.push(focusNote);
   return parts.join(" ");
 }

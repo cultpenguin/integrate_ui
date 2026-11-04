@@ -9,8 +9,10 @@ import {
   curvePixels,
   drawRegionData,
   nearestCurve,
+  regionFocusNote,
   regionLayout,
   regionSummary,
+  statsNote,
   statsTooltip,
   type RegionLayers,
 } from "./regionDataLayout";
@@ -266,13 +268,55 @@ describe("picking and text", () => {
 
   it("summarises the region and the visible layers", () => {
     expect(regionSummary(DATA, POST, DEFAULT_REGION_LAYERS)).toBe(
-      "5 soundings in the region, D1, 4 data numbers. Observed p50 from 0.15 to 200 V/A/m4. Shown: prior data p5–p95, observed data of 3 soundings, " +
-        "observed p5–p95, ±2·median d_std (d_std), posterior predicted p5–p95 (2 soundings), posterior predicted p50, observed p50.",
+      "5 soundings in the region, D1, 4 data numbers. Statistics over all 5 soundings. Observed p50 from 0.15 to 200 V/A/m4. Shown: prior data p5–p95, " +
+        "observed data of 3 soundings, observed p5–p95, ±2·median d_std (d_std), posterior predicted p5–p95 (2 soundings), posterior predicted p50, observed p50.",
     );
-    expect(regionSummary(DATA, null, { ...DEFAULT_REGION_LAYERS, curves: false, prior: false }, true)).toBe(
-      "5 soundings in the region, D1, 4 data numbers. Observed p50 from 0.15 to 200 V/A/m4. Shown: observed p5–p95, ±2·median d_std (d_std), observed p50. " +
-        "Posterior predicted data are loading.",
+    expect(regionSummary(DATA, null, { ...DEFAULT_REGION_LAYERS, curves: false, prior: false }, true, "Sounding #7 is in the region but not among the drawn curves.")).toBe(
+      "5 soundings in the region, D1, 4 data numbers. Statistics over all 5 soundings. Observed p50 from 0.15 to 200 V/A/m4. Shown: observed p5–p95, " +
+        "±2·median d_std (d_std), observed p50. Posterior predicted data are loading. Sounding #7 is in the region but not among the drawn curves.",
     );
+  });
+
+  it("says when the statistics come from a subsample, and counts the tooltip against it", () => {
+    const sub = makeRegionData({ ...SPEC, nSelected: 50000, nStats: 20000, statsSubsampled: true, nValid: [20000, 19999, 20000, 15000] });
+    expect(statsNote(sub)).toBe("Statistics over a random subsample of 20,000 of the 50,000 soundings.");
+    expect(regionSummary(sub, null, DEFAULT_REGION_LAYERS)).toContain("Statistics over a random subsample of 20,000 of the 50,000 soundings.");
+    expect(statsTooltip(sub, 1)).toBe("data number 1: p5 11, p50 20, p95 38 (19,999 of 20,000 with a value)");
+  });
+
+  it("notes the focus: highlighted when drawn, in the region but not drawn, else nothing", () => {
+    const indices = Int32Array.from([40, 77, 120, 30000, 30001]);
+    expect(regionFocusNote(DATA, 40, indices)).toBe("Sounding #40, the focus, is highlighted.");
+    expect(regionFocusNote(DATA, 77, indices)).toBe("Sounding #77 is in the region but not among the drawn curves.");
+    expect(regionFocusNote(DATA, 78, indices)).toBeNull();
+    expect(regionFocusNote(DATA, 77)).toBeNull(); // the region's indices not given
+    expect(regionFocusNote(DATA, null, indices)).toBeNull();
+  });
+
+  it("draws no noise layer without the route's band (an older server), even with d_std", () => {
+    const old = makeRegionData({ ...SPEC, noiseBand: null });
+    const { ctx, ops } = recorder();
+    drawRegionData(ctx, W, H, old, null, { curves: false, envelope: false, noise: true, prior: false, posterior: false }, T);
+    expect(drawn(ops).map(describeOp)).toEqual(["stroke data w2 a1"]);
+    expect(regionSummary(old, null, DEFAULT_REGION_LAYERS)).not.toMatch(/d_std/);
+  });
+
+  it("draws the noise bars at the route's band values, not computed in the browser", () => {
+    const band = makeRegionData({
+      ...SPEC,
+      noiseBand: [
+        [50, 5, 0.5, 0.05],
+        [500, 50, 5, 0.5],
+      ],
+    });
+    const layers = { curves: false, envelope: false, noise: true, prior: false, posterior: false };
+    const { ctx, ops } = recorder();
+    drawRegionData(ctx, W, H, band, null, layers, T);
+    const l = regionLayout(band, null, layers, W, H);
+    if (l === null) throw new Error("no layout");
+    const bars = drawn(ops)[0] as Op;
+    expect(bars.path[0]?.[1]).toBeCloseTo(l.y.px(500), 6); // upper end of data number 0
+    expect(bars.path[1]?.[1]).toBeCloseTo(l.y.px(50), 6); // lower end
   });
 });
 
@@ -416,5 +460,36 @@ describe("RegionDataPlot", () => {
     expect(tooltip()).not.toBeNull();
     rerender(<RegionDataPlot data={makeRegionData(SPEC)} posterior={null} posteriorLoading={false} layers={DEFAULT_REGION_LAYERS} stale={false} height={H} />);
     expect(tooltip()).toBeNull();
+  });
+
+  it("does not pick while stale: no tooltip, no focus, and a hover from before is hidden", () => {
+    const { container, rerender } = render(<RegionDataPlot data={DATA} posterior={null} posteriorLoading={false} layers={DEFAULT_REGION_LAYERS} stale={false} height={H} />);
+    const l = regionLayout(DATA, null, DEFAULT_REGION_LAYERS, W, H);
+    if (l === null) throw new Error("no layout");
+    const at = { clientX: l.xPx[2] as number, clientY: l.y.px(4) };
+    fireEvent.mouseMove(stage(container), at);
+    expect(tooltip()).not.toBeNull();
+    rerender(<RegionDataPlot data={DATA} posterior={null} posteriorLoading={false} layers={DEFAULT_REGION_LAYERS} stale height={H} />);
+    expect(tooltip()).toBeNull();
+    fireEvent.mouseMove(stage(container), at);
+    expect(tooltip()).toBeNull();
+    expect(stage(container).className).not.toMatch(/on-curve/);
+    fireEvent.click(stage(container), at);
+    expect(getSelection().focus).toBeNull();
+  });
+
+  it("says in the readout and the summary when the focus is in the region but not drawn", () => {
+    const indices = Int32Array.from([40, 77, 120, 30000, 30001]);
+    render(<RegionDataPlot data={DATA} posterior={null} posteriorLoading={false} layers={DEFAULT_REGION_LAYERS} stale={false} height={H} indices={indices} />);
+    expect(screen.queryByTestId("region-data-focus")).toBeNull();
+    act(() => setFocus(77, 2));
+    const note = "Sounding #77 is in the region but not among the drawn curves.";
+    expect(screen.getByTestId("region-data-focus").textContent).toBe(note);
+    const img = screen.getByRole("img");
+    expect(document.getElementById(img.getAttribute("aria-describedby") ?? "")?.textContent).toContain(note);
+    act(() => setFocus(40, 1));
+    expect(screen.getByTestId("region-data-focus").textContent).toBe("Sounding #40, the focus, is highlighted.");
+    act(() => setFocus(5, 1)); // outside the region
+    expect(screen.queryByTestId("region-data-focus")).toBeNull();
   });
 });

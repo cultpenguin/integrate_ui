@@ -9,7 +9,13 @@ import type { Region } from "./selection";
 
 export type RegionRequest = components["schemas"]["RegionRequest"];
 export type RegionPosteriorRequest = components["schemas"]["RegionPosteriorRequest"];
-export type RegionDataMeta = components["schemas"]["RegionDataMeta"];
+/**
+ * The generated meta plus the statistics fields `n_stats` (soundings the percentiles were computed over) and
+ * `stats_subsampled`, which the parser always sets (an older server leaves them out: then all `n_selected` soundings
+ * were used). Optional in the type until the generated contract carries them.
+ */
+export type RegionDataMeta = components["schemas"]["RegionDataMeta"] & { n_stats?: number; stats_subsampled?: boolean };
+type ParsedRegionDataMeta = RegionDataMeta & { n_stats: number; stats_subsampled: boolean };
 export type RegionPosteriorMeta = components["schemas"]["RegionPosteriorMeta"];
 
 /**
@@ -79,16 +85,33 @@ export interface RegionData {
   readonly curves: Float32Array;
   /** File index of each curve, ascending `[nCurves]`. */
   readonly curveIndex: Int32Array;
-  /** p5, p50, p95 of `d_obs` over ALL selected soundings (NaN where none has a value). */
+  /** p5, p50, p95 of `d_obs` over the `nStats` soundings of the statistics (NaN where none has a value). */
   readonly obs: Percentiles;
-  /** Finite values per data number `[G]`. */
+  /** Finite values per data number `[G]` among the `nStats` soundings. */
   readonly nValid: Float32Array;
+  /**
+   * Soundings the statistics were computed over (`n_selected` unless `statsSubsampled`). `parseRegionData` always sets
+   * it and `statsSubsampled`; absent (a hand-built value) means `meta.n_selected` and false. Read through `statsOf`.
+   */
+  readonly nStats?: number;
+  /** The statistics come from a random subsample of the selected soundings. */
+  readonly statsSubsampled?: boolean;
   /** The same percentiles of `d_std`; null when the data type has no noise. */
   readonly std: Percentiles | null;
+  /**
+   * The noise bars, computed by the route (`noise_band [2, G]`): lower and upper = observed p50 ∓ 2·median d_std.
+   * null or absent when the route sends none (no noise, or an older server): then the noise layer is unavailable.
+   */
+  readonly noiseBand?: { readonly lo: Float32Array; readonly hi: Float32Array } | null;
   /** The PRIOR's data percentiles; null without a fitting PRIOR (`prior_source` `none` or `merged`). */
   readonly prior: Percentiles | null;
   /** The curve of row `j` (a view `[G]`). */
   curve(j: number): Float32Array;
+}
+
+/** The statistics' sounding count and whether it is a subsample (defaults for a value without the fields). */
+export function statsOf(data: RegionData): { nStats: number; subsampled: boolean } {
+  return { nStats: data.nStats ?? data.meta.n_stats ?? data.meta.n_selected, subsampled: data.statsSubsampled ?? data.meta.stats_subsampled ?? false };
 }
 
 export interface RegionPosterior {
@@ -159,7 +182,7 @@ function checkLabel(v: unknown): asserts v is string {
 }
 
 /** The `X-Array-Meta` of the region route, checked against the generated `RegionDataMeta`; `total` float32 elements. */
-export function parseRegionDataMeta(header: string | null): { meta: RegionDataMeta; blocks: Map<string, Block>; total: number } {
+export function parseRegionDataMeta(header: string | null): { meta: ParsedRegionDataMeta; blocks: Map<string, Block>; total: number } {
   const m = parseJsonHeader(header);
   checkFormat(m);
   const { data, n_selected: nSel, n_curves: k, n_gates: g, seed, id_prior: idPrior, n_prior_quantile_rows: nRows } = m;
@@ -176,6 +199,11 @@ export function parseRegionDataMeta(header: string | null): { meta: RegionDataMe
     if (!Array.isArray(m.gates) || m.gates.length !== g || m.gates.some((v) => typeof v !== "number" || !Number.isFinite(v))) fail();
     gates = m.gates as number[];
   }
+  // The statistics fields: absent (an older server) means all selected soundings were used.
+  const nStats = m.n_stats === undefined || m.n_stats === null ? nSel : m.n_stats;
+  if (!isInt(nStats, 1, nSel)) fail();
+  const subsampled = m.stats_subsampled === undefined || m.stats_subsampled === null ? false : m.stats_subsampled;
+  if (typeof subsampled !== "boolean") fail();
   const hasStd = m.noise_source !== "none";
   const hasPrior = m.prior_source === "first_rows";
   const { blocks, total } = readBlocks(m.blocks, {
@@ -184,11 +212,13 @@ export function parseRegionDataMeta(header: string | null): { meta: RegionDataMe
     obs_pct: [3, g],
     n_valid: [g],
     std_pct: hasStd ? [3, g] : null,
+    // optional even with noise (an older server sends none): the noise layer is then unavailable
+    noise_band: hasStd ? [2, g] : null,
     prior_pct: hasPrior ? [3, g] : null,
   });
   for (const name of ["curves", "curve_index", "obs_pct", "n_valid"]) if (!blocks.has(name)) fail();
   if (blocks.has("std_pct") !== hasStd || blocks.has("prior_pct") !== hasPrior) fail();
-  const meta: RegionDataMeta = {
+  const meta: ParsedRegionDataMeta = {
     blocks: (m.blocks as Json[]).map((b) => ({ name: b.name as string, offset: b.offset as number, shape: [...(b.shape as number[])] })),
     byteAlignment: 4,
     data,
@@ -202,6 +232,8 @@ export function parseRegionDataMeta(header: string | null): { meta: RegionDataMe
     n_gates: g,
     n_prior_quantile_rows: nRows,
     n_selected: nSel,
+    n_stats: nStats,
+    stats_subsampled: subsampled,
     noise_source: m.noise_source,
     order: "C",
     prior_source: m.prior_source,
@@ -269,8 +301,8 @@ function indicesOf(values: Float32Array): Int32Array {
 
 /**
  * Body and `X-Array-Meta` of `POST data/region`: float32 LE blocks `curves [k, G]`, `curve_index [k]`, `obs_pct [3, G]`,
- * `n_valid [G]`, optional `std_pct [3, G]` and `prior_pct [3, G]`. Malformed input is an `ArrayError` ("meta" for the
- * header, "body" for the bytes).
+ * `n_valid [G]`, optional `std_pct [3, G]`, `noise_band [2, G]` and `prior_pct [3, G]`. Malformed input is an
+ * `ArrayError` ("meta" for the header, "body" for the bytes).
  */
 export function parseRegionData(body: ArrayBuffer, header: string | null): RegionData {
   const { meta, blocks, total } = parseRegionDataMeta(header);
@@ -280,8 +312,10 @@ export function parseRegionData(body: ArrayBuffer, header: string | null): Regio
   const k = meta.n_curves;
   const curves = view(all, blocks.get("curves"));
   const nValid = view(all, blocks.get("n_valid"));
-  for (const v of nValid) if (!Number.isInteger(v) || v < 0 || v > meta.n_selected) throw new ArrayError("body");
+  for (const v of nValid) if (!Number.isInteger(v) || v < 0 || v > meta.n_stats) throw new ArrayError("body");
   const stdBlock = blocks.get("std_pct");
+  const bandBlock = blocks.get("noise_band");
+  const band = bandBlock === undefined ? null : view(all, bandBlock);
   const priorBlock = blocks.get("prior_pct");
   return {
     meta,
@@ -291,7 +325,10 @@ export function parseRegionData(body: ArrayBuffer, header: string | null): Regio
     curveIndex: indicesOf(view(all, blocks.get("curve_index"))),
     obs: percentiles(view(all, blocks.get("obs_pct")), g),
     nValid,
+    nStats: meta.n_stats,
+    statsSubsampled: meta.stats_subsampled,
     std: stdBlock === undefined ? null : percentiles(view(all, stdBlock), g),
+    noiseBand: band === null ? null : { lo: band.subarray(0, g), hi: band.subarray(g, 2 * g) },
     prior: priorBlock === undefined ? null : percentiles(view(all, priorBlock), g),
     curve: (j) => {
       if (!Number.isInteger(j) || j < 0 || j >= k) throw new RangeError("no such curve");
