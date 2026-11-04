@@ -29,6 +29,8 @@ pytestmark = [pytest.mark.slow, pytest.mark.xdist_group("golden_data_region")]
 
 RTOL = 1e-6
 REL = 1e-9  # a fresh run of the library side against the committed numbers (JSON floats round-trip)
+# blocks the fresh-run check requires on both sides (the optional ones are compared when both have them)
+REQUIRED = {"curves", "curve_index", "obs_pct", "n_valid", "post_pct", "post_index"}
 
 
 @pytest.fixture(scope="module")
@@ -111,7 +113,9 @@ def _cases(posterior: bool = False) -> list[str]:
 
 def test_reference_matches_a_fresh_run(committed, fresh):
     """The library side equals a fresh run (ints exactly, floats to 1e-9), and so does every route answer, read
-    block by block (a change of the block order alone does not fail here)."""
+    block by block. A change of the block order alone does not fail here. Neither does a block or meta field that
+    only one side has (an additive contract change, e.g. `noise_band`, `n_stats`): the tests below check those on
+    the fresh run. A block or field both sides have must be identical."""
     out: list[str] = []
     library_meta = ("library", "library_version", "library_git_sha", "matplotlib_version")
     _diff(
@@ -131,10 +135,11 @@ def test_reference_matches_a_fresh_run(committed, fresh):
             a, b = _decoded(case[route]), _decoded(new[route])
             a["meta"].pop("blocks")
             b["meta"].pop("blocks")
-            if a["meta"] != b["meta"]:
-                out.append(f"{name}.{route} meta: {a['meta']} != {b['meta']}")
-            names = {k for k in a if k != "meta"} | {k for k in b if k != "meta"}
-            for block in sorted(names):
+            for key in sorted(a["meta"].keys() & b["meta"].keys()):
+                if a["meta"][key] != b["meta"][key]:
+                    out.append(f"{name}.{route} meta.{key}: {a['meta'][key]} != {b['meta'][key]}")
+            names = ({k for k in a if k != "meta"} & {k for k in b if k != "meta"}) | REQUIRED
+            for block in sorted(names & (a.keys() | b.keys())):
                 if block not in a or block not in b or not _same(a[block], b[block], 0.0):
                     out.append(f"{name}.{route}.{block} differs")
     assert not out, "regenerate after review (README.md):\n" + "\n".join(out)
@@ -182,6 +187,36 @@ def test_obs_and_std_percentiles_are_the_librarys(build, name):
     assert meta["noise_source"] == ("Cd" if case.data == 2 else "d_std")
     # NaN exactly where no selected sounding has a value
     np.testing.assert_array_equal(np.isnan(got["obs_pct"]).all(axis=0), lib["n_valid"] == 0)
+
+
+@pytest.mark.parametrize("name", _cases())
+def test_noise_band_is_p50_minus_and_plus_two_p50_std(build, name):
+    """`noise_band [2, G]`, when the route sends it (an additive block): the library's p50(d_obs) -/+ 2 * p50(d_std),
+    NaN where either is NaN. Compared to 1e-6 of |p50| + 2 |p50 std| (the subtraction may cancel)."""
+    case = build.cases[name]
+    got, lib = case.region, case.library
+    if "noise_band" not in got:
+        pytest.skip("the route sends no noise_band (yet)")
+    p50, s50 = lib["obs_pct"][1], lib["std_pct"][1]
+    expected = np.stack([p50 - 2.0 * s50, p50 + 2.0 * s50])
+    band = np.asarray(got["noise_band"], dtype=np.float64)
+    assert band.shape == expected.shape
+    np.testing.assert_array_equal(np.isnan(band), np.isnan(expected))
+    scale = np.abs(p50) + 2.0 * np.abs(s50)
+    ok = np.isfinite(expected)
+    err = np.abs(band - expected)[ok] / np.broadcast_to(scale, expected.shape)[ok]
+    assert float(err.max(initial=0.0)) <= RTOL, f"{name} noise_band: worst {err.max():.3g}"
+
+
+@pytest.mark.parametrize("name", _cases())
+def test_statistics_use_every_selected_sounding_under_the_budget(build, name):
+    """`n_stats` / `stats_subsampled`, when the route sends them: these regions are far below the 20M-value budget,
+    so the statistics come from all selected soundings (and the percentiles above are over all of them)."""
+    meta = build.cases[name].region["meta"]
+    if "n_stats" not in meta and "stats_subsampled" not in meta:
+        pytest.skip("the route sends no n_stats / stats_subsampled (yet)")
+    assert meta["n_stats"] == meta["n_selected"] == build.cases[name].unique.size
+    assert meta["stats_subsampled"] is False
 
 
 @pytest.mark.parametrize("name", _cases())

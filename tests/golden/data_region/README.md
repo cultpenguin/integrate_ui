@@ -68,9 +68,14 @@ The region is sent unsorted. Each request is sent a second time in another order
      gives other medians for the 26 sampled soundings of the second interval (at least 0.39 relative).
    - The design's own wording is also checked: each median equals the median of what `GET data/sounding` returns
      for `j`.
-4. **Determinism** (pytest). The second request (other order, duplicates) gives the same bytes: the same seed,
+4. **Additive fields** (pytest, skipped while the route does not send them).
+   - `noise_band [2, G]` equals the library's p50(d_obs) ∓ 2·p50(d_std), with NaN at the same places. The
+     tolerance is 1e-6 of |p50| + 2·|p50 std|, because the subtraction may cancel.
+   - `n_stats` equals `n_selected` and `stats_subsampled` is false. These regions are far below the 20M-value
+     budget.
+5. **Determinism** (pytest). The second request (other order, duplicates) gives the same bytes: the same seed,
    `curve_index` and `post_index`.
-5. **Browser** (vitest).
+6. **Browser** (vitest).
    - The parsers decode the stored bytes to the library numbers above.
    - The y that `drawRegionData` strokes for layers 3 (observed p5 and p95 edges), 6 (posterior p50) and 7
      (observed p50) is `lineVertices` of the gated values. It equals the library value placed on the panel's log
@@ -83,13 +88,19 @@ The region is sent unsorted. Each request is sent a second time in another order
   the percentiles. The largest error measured on this case is 8.4e-8. Counts and indices must match exactly.
 - **Drawn y.** 1e-3 px on an 800 x 320 panel.
 - **Fresh run.** Library numbers to 1e-9 relative. The route blocks must be identical, read block by block (a
-  change of block order alone does not fail). The meta must be equal except for `blocks`.
+  change of block order alone does not fail). The meta must be equal except for `blocks`. A block or meta field
+  that only one side has does not fail. This is for additive contract changes (`noise_band`, `n_stats`,
+  `stats_subsampled`), so the committed wire keeps working before and after them. The tests on the fresh run
+  check those.
 
 ## Not covered
 
 - `plot_data_prior_post` reads the PRIOR's `/D{id}` (its `Dkey`), not `/D{id_prior}`. The route reads
   `/D{id_prior}`, as the inversion does. Here `id_prior` equals the id, so both agree. With a remapped
   `id_prior`, the library figure would disagree with the route (and with the inversion).
+- A region over the 20M-value statistics budget (subsampled statistics), and a file with more than 2^24
+  soundings. Either needs a file of 80 MB or more (for example 20,001 soundings x 1000 data numbers), which is
+  too large for a golden fixture. These belong in a backend test that lowers the budget.
 - A merged posterior with a missing interval file. `tests/backend/test_data_region.py` covers it (core-dev).
 
 ## Run and regenerate
