@@ -1,9 +1,8 @@
 import { useId } from "react";
-import { Colorbar, MapView, RegionPanel, SoundingView, describeValue } from "../viz";
+import { Colorbar, MapView, RegionPanel, SoundingView, describeValue, setLine } from "../viz";
 import { safeText } from "./format";
 import { LoadingBadge } from "../ui/loading";
 import { ExploreSection } from "./ExploreSection";
-import { setLine } from "./profileShim";
 import { defaultClass, defaultStat, type ExploreApi } from "./useExplore";
 
 const STAT_LABEL: Record<string, string> = {
@@ -106,14 +105,14 @@ export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
               )}
               {map.data !== null && (
                 <>
-                  <MapView map={map.data} />
+                  <MapView map={map.data} profilePoints={explore.profile === null ? null : explore.profileSection.data} />
                   <Colorbar meta={map.data.meta} />
                   <FocusLine explore={explore} />
                 </>
               )}
             </div>
             {data.models.length > 0 && (
-              <ExploreSection explore={explore} mapStride={map.data?.meta.stride ?? 1} hasLines={data.lines.length > 0} />
+              <ExploreSection explore={explore} map={map.data} hasLines={data.lines.length > 0} />
             )}
           </div>
           {map.data !== null && <RegionPanel map={map.data} />}

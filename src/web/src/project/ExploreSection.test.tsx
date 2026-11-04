@@ -1,8 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setFocus } from "../viz";
+import { clear, setFocus, setProfile } from "../viz";
 import ExplorePanel from "./ExplorePanel";
-import { clear, setProfile } from "./profileShim";
 import { deferred, errorResponse, json, stubBackend, type Handler, type Recorded } from "./testBackend";
 import { PROFILE_INVALID, useExplore } from "./useExplore";
 
@@ -11,20 +10,19 @@ vi.mock("../viz", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../viz")>();
   return {
     ...actual,
-    MapView: ({ map }: { map: { meta: { label: string } } }) => <div role="img" aria-label={`map: ${map.meta.label}`} />,
-    SectionView: ({
-      section,
-      xAxis,
-      gapThreshold,
-    }: {
-      section: { n: number; meta: { label: string; buffer?: number } };
-      xAxis?: string;
-      gapThreshold?: number | null;
-    }) => (
-      <div role="img" aria-label={`section: ${section.meta.label}`}>
-        {`${section.meta.buffer === undefined ? "line" : "profile"} n=${section.n} x=${xAxis ?? "-"} gap=${gapThreshold === null ? "off" : (gapThreshold ?? "-")}`}
-      </div>
+    MapView: ({ map, profilePoints }: { map: { meta: { label: string } }; profilePoints?: { n: number } | null }) => (
+      <div role="img" aria-label={`map: ${map.meta.label}`} data-corridor={profilePoints === null || profilePoints === undefined ? "none" : profilePoints.n} />
     ),
+    SectionView: (props: Parameters<typeof actual.SectionView>[0]) => {
+      const { section, xAxis, gapThreshold, lineOf } = props;
+      // An empty profile renders the real view: it only writes its notice (no canvas), and the text must appear once.
+      if (section.n === 0) return <actual.SectionView {...props} />;
+      return (
+        <div role="img" aria-label={`section: ${section.meta.label}`} data-line-of-2={lineOf === undefined ? "absent" : String(lineOf(2))}>
+          {`${"buffer" in section.meta ? "profile" : "line"} n=${section.n} x=${xAxis ?? "-"} gap=${gapThreshold === null ? "off" : (gapThreshold ?? "-")}`}
+        </div>
+      );
+    },
     RegionPanel: () => null,
     SoundingView: () => null,
     Colorbar: ({ meta }: { meta: { label: string } }) => <div>{`colourbar ${meta.label}`}</div>,
@@ -183,6 +181,7 @@ describe("Explore section: drawn profile and flight line", () => {
     await openWithLine();
     expect(screen.getByText("Flight line 100")).toBeTruthy();
     expect(screen.getByText("line n=2 x=distance gap=100")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "map: Median M1" }).getAttribute("data-corridor")).toBe("none");
     expect((screen.getByRole("radio", { name: "Distance along the line" }) as HTMLInputElement).checked).toBe(true);
     const easting = screen.getByRole("radio", { name: "Easting (X)" }) as HTMLInputElement;
     expect(easting.disabled).toBe(true);
@@ -225,6 +224,9 @@ describe("Explore section: drawn profile and flight line", () => {
     expect(profileBody(posts[0] as Recorded)).toEqual({ path: "post.h5", model: 1, stat: "Median", polyline: POLYLINE, buffer: 100 });
     expect(screen.getByText("profile n=3 x=distance gap=100")).toBeTruthy();
     expect(screen.getByText("Profile: 2 points, 141 m, buffer 100 m")).toBeTruthy();
+    // The corridor soundings go to the map; a click in the profile can store the sounding's LINE (read from the map).
+    expect(screen.getByRole("img", { name: "map: Median M1" }).getAttribute("data-corridor")).toBe("3");
+    expect(screen.getByRole("img", { name: "section: Median profile 100" }).getAttribute("data-line-of-2")).toBe("200");
     expect(screen.getByRole("radio", { name: "Distance along the profile" })).toBeTruthy();
     expect(screen.getByLabelText("Library call").textContent).toContain(
       "ii, _, _ = ig.find_points_along_line_segments(X, Y, Xl=[500000, 500100], Yl=[6100000, 6100100], tolerance=100)",
@@ -302,11 +304,14 @@ describe("Explore section: drawn profile and flight line", () => {
     backend({ "POST /api/project/explore/profile": () => profileResponse("Median profile 100", 0, 100) });
     await openWithLine();
     act(() => setProfile(POLYLINE, 100));
-    expect(
-      await screen.findByText("No soundings within 100 m of the profile. Widen the buffer or draw the profile closer to the soundings."),
-    ).toBeTruthy();
+    const text = "No soundings within 100 m of the profile. Widen the buffer or draw the profile closer to the soundings.";
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.getAllByText(text)).toHaveLength(1); // viz writes it; the panel does not repeat it
     expect(screen.queryByRole("img", { name: /^section/ })).toBeNull();
+    expect(screen.queryByText(/^colourbar Median profile/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy as Python" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("img", { name: "map: Median M1" }).getAttribute("data-corridor")).toBe("0");
   });
 
   it("a refused profile shows a constant text, never the server's", async () => {

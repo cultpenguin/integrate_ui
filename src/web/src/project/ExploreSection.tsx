@@ -2,16 +2,28 @@
 // gap threshold, Show line, Clear profile), the section itself, the colour scale and its source, and the library call with
 // Copy as Python. The source (drawn profile or flight line) is read from the one selection; x axis and gap threshold are
 // view state of this tab, never selection.
-import { useEffect, useId, useRef, useState } from "react";
-import { Colorbar, type ColourMeta } from "../viz";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  clearProfile,
+  Colorbar,
+  DEFAULT_GAP_THRESHOLD,
+  DEFAULT_PROFILE_BUFFER,
+  polylineLength,
+  SectionView,
+  sectionHasXY,
+  setLine,
+  setProfile,
+  type ColourMeta,
+  type MapArray,
+  type Profile,
+  type SectionXAxis,
+} from "../viz";
 import { LoadingBadge } from "../ui/loading";
 import { profileCaption } from "./profileCaption";
-import { clearProfile, SectionView, setLine, setProfile, type Profile, type SectionXAxis } from "./profileShim";
 import type { ExploreApi } from "./useExplore";
 
 /** The buffer is sent this long after the last valid change (§3). */
 export const BUFFER_DEBOUNCE_MS = 300;
-export const DEFAULT_GAP_M = 100;
 const MAX_METRES = 1e7;
 
 export const EMPTY_HINT = "Click a sounding on the map to see its flight line, or draw a profile with the Profile tool (D).";
@@ -28,14 +40,14 @@ export function parseMetres(text: string): number | null {
 
 const metres = (v: number): string => String(Number(v.toPrecision(6)));
 
-export function polylineLength(polyline: Profile["polyline"]): number {
-  let total = 0;
-  for (let i = 1; i < polyline.length; i++) {
-    const a = polyline[i - 1];
-    const b = polyline[i];
-    if (a !== undefined && b !== undefined) total += Math.hypot(b[0] - a[0], b[1] - a[1]);
-  }
-  return total;
+/** LINE id of file sounding `i`, read from the map (point p is file sounding `p * stride`); null when unknown. */
+export function lineOfMap(map: MapArray): (fileIndex: number) => number | null {
+  const stride = map.meta.stride;
+  return (i) => {
+    if (!Number.isInteger(i) || i < 0 || i % stride !== 0) return null;
+    const v = map.line[i / stride];
+    return v !== undefined && Number.isFinite(v) ? v : null;
+  };
 }
 
 export function sourceText(profile: Profile | null, line: number | null): string | null {
@@ -47,22 +59,22 @@ export function sourceText(profile: Profile | null, line: number | null): string
 
 interface Props {
   explore: ExploreApi;
-  /** `map.meta.stride` (the region's grid). */
-  mapStride: number;
+  /** The map shown next to the section: its stride (the region's grid) and the LINE of each sounding. */
+  map: MapArray | null;
   /** The file has LINE information (else only a drawn profile gives a section). */
   hasLines: boolean;
 }
 
-export function ExploreSection({ explore, mapStride, hasLines }: Props) {
+export function ExploreSection({ explore, map, hasLines }: Props) {
   const ids = { buffer: useId(), bufferErr: useId(), gap: useId(), gapErr: useId(), gapOff: useId(), xyHint: useId(), caption: useId() };
   const { profile, line, focus, colour } = explore;
   const [xAxis, setXAxis] = useState<SectionXAxis>("distance");
-  const [gapText, setGapText] = useState(String(DEFAULT_GAP_M));
-  const [gap, setGap] = useState(DEFAULT_GAP_M);
+  const [gapText, setGapText] = useState(String(DEFAULT_GAP_THRESHOLD));
+  const [gap, setGap] = useState(DEFAULT_GAP_THRESHOLD);
   const [gapOff, setGapOff] = useState(false);
 
   // The buffer field: its text follows the selection's buffer; a valid edit is sent after a pause.
-  const [bufferText, setBufferText] = useState(profile === null ? "" : metres(profile.buffer));
+  const [bufferText, setBufferText] = useState(metres(profile?.buffer ?? DEFAULT_PROFILE_BUFFER));
   const bufferTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const profileRef = useRef(profile);
   profileRef.current = profile;
@@ -93,13 +105,14 @@ export function ExploreSection({ explore, mapStride, hasLines }: Props) {
   const gapInvalid = !gapOff && parseMetres(gapText) === null;
 
   const isProfile = profile !== null;
-  const shownAxis: SectionXAxis = isProfile ? xAxis : "distance";
+  const loaded = isProfile ? explore.profileSection : explore.section;
+  const sectionData = loaded.data;
+  const hasXY = sectionData !== null && sectionHasXY(sectionData);
+  const shownAxis: SectionXAxis = hasXY ? xAxis : "distance";
   const gapThreshold = gapOff ? null : gap;
   const along = isProfile ? "Distance along the profile" : "Distance along the line";
   const source = sourceText(profile, line);
-
-  const loaded = isProfile ? explore.profileSection : explore.section;
-  const sectionData = loaded.data;
+  const lineOf = useMemo(() => (map === null ? undefined : lineOfMap(map)), [map]);
   const meta: ColourMeta | null = sectionData?.meta ?? null;
   const model = explore.summary.data?.models.find((m) => m.index === colour?.model);
   const caption =
@@ -132,7 +145,7 @@ export function ExploreSection({ explore, mapStride, hasLines }: Props) {
               type="radio"
               name={`${ids.caption}-xaxis`}
               checked={shownAxis === "x"}
-              disabled={!isProfile}
+              disabled={!hasXY}
               aria-describedby={isProfile ? undefined : ids.xyHint}
               onChange={() => setXAxis("x")}
             />
@@ -143,7 +156,7 @@ export function ExploreSection({ explore, mapStride, hasLines }: Props) {
               type="radio"
               name={`${ids.caption}-xaxis`}
               checked={shownAxis === "y"}
-              disabled={!isProfile}
+              disabled={!hasXY}
               aria-describedby={isProfile ? undefined : ids.xyHint}
               onChange={() => setXAxis("y")}
             />
@@ -228,14 +241,18 @@ export function ExploreSection({ explore, mapStride, hasLines }: Props) {
         </p>
       )}
       {!isProfile && line === null && <p className="hint">{hasLines ? EMPTY_HINT : "No line information in this file: draw a profile with the Profile tool (D) to see a section."}</p>}
-      {empty && profile !== null && (
-        <p role="status" className="hint">
-          {`No soundings within ${metres(profile.buffer)} m of the profile. Widen the buffer or draw the profile closer to the soundings.`}
-        </p>
+      {/* The section (with its readout, summary and the empty-profile notice, all owned by viz), then the scale and the call. */}
+      {sectionData !== null && (isProfile || line !== null) && (
+        <SectionView
+          section={sectionData}
+          mapStride={map?.meta.stride ?? 1}
+          xAxis={shownAxis}
+          gapThreshold={gapThreshold}
+          {...(lineOf === undefined ? {} : { lineOf })}
+        />
       )}
       {sectionData !== null && !empty && (isProfile || line !== null) && (
         <>
-          <SectionView section={sectionData} mapStride={mapStride} xAxis={shownAxis} gapThreshold={gapThreshold} />
           <Colorbar meta={sectionData.meta} />
           {meta !== null && meta.colourSource !== "" && (
             <p className="hint explore-colour-source">

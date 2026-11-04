@@ -1,6 +1,6 @@
 // The library call that draws the section shown in Explore (AGENT.md §9, docs/design/explore-profile.md §5): a short
 // caption under the section and the full, runnable snippet behind "Copy as Python". Text only, built from the view state.
-import type { Profile, SectionXAxis } from "./profileShim";
+import type { Profile, SectionXAxis } from "../viz";
 
 export interface CaptionInput {
   /** The POST file, relative to the project root. */

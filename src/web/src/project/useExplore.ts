@@ -6,20 +6,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrayError,
+  clear,
   fetchMap,
+  fetchProfile,
   fetchSection,
   fetchSounding,
   fetchSummary,
   getSelection,
   isAbort,
+  setLine,
+  useSelection,
   type ExploreSummary,
   type MapArray,
+  type Profile,
+  type ProfileArray,
+  type ProfileRequest,
   type SectionArray,
   type SoundingData,
 } from "../viz";
 import { statusMessage } from "./errors";
-import { clear, setLine, useSelection, type Profile, type ProfileArray } from "./profileShim";
-import { fetchProfile, profileRequest } from "./useProfile";
 import type { Status } from "./useProject";
 
 export interface Loaded<T> {
@@ -76,6 +81,18 @@ export function exploreText(error: unknown, kind: "explore" | "sounding" = "expl
     return "The array data could not be read";
   }
   return statusMessage(kind, null);
+}
+
+/** The body of `POST explore/profile` for the selection's profile and the colour choice. */
+export function profileRequest(path: string, profile: Profile, model: number, stat: string, classId?: number): ProfileRequest {
+  return {
+    path,
+    model,
+    stat,
+    ...(classId === undefined ? {} : { class_id: classId }),
+    polyline: profile.polyline.map(([x, y]) => [x, y] as [number, number]),
+    buffer: profile.buffer,
+  };
 }
 
 export const PROFILE_INVALID = "The profile is not valid: it needs 2 to 200 points and a buffer above 0 m.";
