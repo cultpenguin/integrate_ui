@@ -1,6 +1,20 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clear, clearRegion, getSelection, setFocus, setLine, setRegion, subscribe, subscriberCount, useSelection } from "./selection";
+import {
+  clear,
+  clearProfile,
+  clearRegion,
+  getSelection,
+  normaliseProfile,
+  polylineLength,
+  setFocus,
+  setLine,
+  setProfile,
+  setRegion,
+  subscribe,
+  subscriberCount,
+  useSelection,
+} from "./selection";
 
 afterEach(() => clear());
 
@@ -102,5 +116,115 @@ describe("region in the selection store", () => {
     const { result } = renderHook(() => useSelection());
     act(() => setRegion(mask(0, 1), 2, "range"));
     expect(result.current.region?.count).toBe(2);
+  });
+});
+
+describe("profile in the selection store (explore-profile.md §1)", () => {
+  const LINE: [number, number][] = [
+    [600000, 6100000],
+    [600300, 6100400],
+    [600900, 6100400],
+  ];
+  const along = (n: number): [number, number][] => Array.from({ length: n }, (_, i) => [i, 0] as [number, number]);
+
+  it("sets a frozen profile with a version, keeping focus, line and region", () => {
+    const m = new Uint8Array(4);
+    m[1] = 1;
+    setFocus(12, 3);
+    setRegion(m, 1, "lasso");
+    const region = getSelection().region;
+    setProfile(LINE, 100);
+    const s = getSelection();
+    expect(s).toMatchObject({ line: 3, focus: 12, region });
+    expect(s.profile?.polyline).toEqual(LINE);
+    expect(s.profile?.buffer).toBe(100);
+    expect(Object.isFrozen(s.profile)).toBe(true);
+    expect(Object.isFrozen(s.profile?.polyline)).toBe(true);
+    // only the buffer changes: a new profile with a new version
+    const before = s.profile;
+    setProfile(LINE, 250);
+    expect(getSelection().profile?.buffer).toBe(250);
+    expect(getSelection().profile?.version).toBeGreaterThan(before?.version ?? 0);
+    expect(getSelection().profile).not.toBe(before);
+  });
+
+  it("does not keep a reference to the caller's array", () => {
+    const line = LINE.map((v) => [...v] as [number, number]);
+    setProfile(line, 100);
+    (line[0] as [number, number])[0] = 0;
+    expect(getSelection().profile?.polyline[0]).toEqual([600000, 6100000]);
+  });
+
+  it("drops consecutive vertices closer than 0.5 m and refuses unusable polylines without publishing", () => {
+    setProfile([[0, 0], [0.3, 0], [10, 0], [10, 0.2]], 5);
+    expect(getSelection().profile?.polyline).toEqual([[0, 0], [10, 0]]);
+    clear();
+    const fn = vi.fn();
+    const off = subscribe(fn);
+    setProfile([[0, 0]], 5);
+    setProfile([[0, 0], [0.4, 0]], 5); // one vertex after merging
+    setProfile(LINE, 0);
+    setProfile(LINE, -1);
+    setProfile(LINE, Number.NaN);
+    setProfile(LINE, Number.POSITIVE_INFINITY);
+    setProfile([[0, 0], [Number.NaN, 1]], 5);
+    setProfile(along(201), 5);
+    expect(fn).not.toHaveBeenCalled();
+    expect(getSelection().profile).toBeUndefined();
+    setProfile(along(200), 5);
+    expect(getSelection().profile?.polyline.length).toBe(200);
+    off();
+  });
+
+  it("setLine clears the profile; setFocus and the region keep it", () => {
+    setProfile(LINE, 100);
+    const profile = getSelection().profile;
+    setFocus(7, 2);
+    expect(getSelection().profile).toBe(profile);
+    expect(getSelection().line).toBe(2); // the focus's line is still stored
+    const m = new Uint8Array(3);
+    m[0] = 1;
+    setRegion(m, 1, "rect");
+    expect(getSelection().profile).toBe(profile);
+    clearRegion();
+    expect(getSelection().profile).toBe(profile);
+    setLine(2);
+    expect(getSelection()).toEqual({ line: 2, focus: null });
+    expect("profile" in getSelection()).toBe(false);
+  });
+
+  it("clearProfile drops only the profile; clear drops everything", () => {
+    const m = new Uint8Array(3);
+    m[2] = 1;
+    setFocus(7, 2);
+    setRegion(m, 1, "rect");
+    setProfile(LINE, 100);
+    const fn = vi.fn();
+    const off = subscribe(fn);
+    clearProfile();
+    expect(getSelection().profile).toBeUndefined();
+    expect(getSelection()).toMatchObject({ line: 2, focus: 7 });
+    expect(getSelection().region?.count).toBe(1);
+    clearProfile(); // nothing to clear: no notification
+    expect(fn).toHaveBeenCalledTimes(1);
+    setProfile(LINE, 100);
+    clear();
+    expect(getSelection()).toEqual({ line: null, focus: null });
+    expect("profile" in getSelection()).toBe(false);
+    off();
+  });
+
+  it("measures and normalises polylines", () => {
+    expect(polylineLength([[0, 0], [3, 4], [3, 10]])).toBe(11);
+    expect(normaliseProfile([[1, 2]])).toBeNull();
+    expect(normaliseProfile([[1, 2], [4, 6]])).toEqual([[1, 2], [4, 6]]);
+  });
+
+  it("drives React readers", () => {
+    const { result } = renderHook(() => useSelection());
+    act(() => setProfile(LINE, 30));
+    expect(result.current.profile?.buffer).toBe(30);
+    act(() => clearProfile());
+    expect(result.current.profile).toBeUndefined();
   });
 });

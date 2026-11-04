@@ -109,14 +109,14 @@ const ids = (): number[] => {
 const alphas = (r: ReturnType<typeof makeRenderer>): number[] => Array.from({ length: 100 }, (_, i) => (r.colours.at(-1) as Uint8Array)[4 * i + 3] as number);
 
 describe("MapView region tools", () => {
-  it("has a keyboard toolbar: Pan, Lasso, Box and Clear selection, with aria-pressed and the keys P, L, B", async () => {
+  it("has a keyboard toolbar: Pan, Lasso, Box and Clear region, with aria-pressed and the keys P, L, B", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     render(<MapView map={MAP} createRenderer={makeRenderer().factory} />);
     await flush();
     const pressed = (name: string): string | null => screen.getByRole("button", { name }).getAttribute("aria-pressed");
-    expect(screen.getByRole("toolbar", { name: "Selection tools" })).toBeTruthy();
+    expect(screen.getByRole("toolbar", { name: "Map tools" })).toBeTruthy();
     expect([pressed("Pan"), pressed("Lasso"), pressed("Box")]).toEqual(["true", "false", "false"]);
-    expect((screen.getByRole("button", { name: "Clear selection" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Clear region" }) as HTMLButtonElement).disabled).toBe(true);
     const app = screen.getByRole("application");
     fireEvent.keyDown(app, { key: "l" });
     expect([pressed("Pan"), pressed("Lasso"), pressed("Box")]).toEqual(["false", "true", "false"]);
@@ -143,7 +143,7 @@ describe("MapView region tools", () => {
     expect([a[42], a[43], a[52], a[53], a[0], a[99]]).toEqual([255, 255, 255, 255, REGION_DIM_ALPHA, REGION_DIM_ALPHA]);
     expect(seen).toEqual([null, 4]);
     expect(screen.getByText(/Region: 4 of 100 points selected by lasso/)).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Clear selection" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "Clear region" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("selects the points in a box, and Shift adds, Alt subtracts, a plain drag replaces", async () => {
@@ -228,7 +228,7 @@ describe("MapView region tools", () => {
     fireEvent.keyDown(screen.getByRole("application"), { key: "Delete" });
     expect(getSelection().region).toBeUndefined();
     clearable();
-    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear region" }));
     expect(getSelection().region).toBeUndefined();
     expect(getSelection().focus).toBe(5);
   });

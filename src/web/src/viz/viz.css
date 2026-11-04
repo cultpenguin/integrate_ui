@@ -46,6 +46,7 @@
 
 .viz-summary,
 .viz-hint,
+.viz-readout,
 .viz-notice {
   margin: 0;
   font-size: var(--size-text-sm);
@@ -57,6 +58,11 @@
 
 .viz-hint {
   color: var(--color-text-muted);
+}
+
+.viz-readout {
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
 }
 
 .viz-notice {

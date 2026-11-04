@@ -6,7 +6,21 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type Keyboard
 import type { MapArray } from "./arrays";
 import { buildGridIndex, nearestPoint, type GridIndex } from "./gridIndex";
 import { colourPoints, DIM_ALPHA, REGION_DIM_ALPHA, describeValue, lutToRgba } from "./lut";
-import { clear, clearRegion, regionSourceLabel, setFocus, setRegion, useSelection, type Region } from "./selection";
+import {
+  clear,
+  clearProfile,
+  clearRegion,
+  DEFAULT_PROFILE_BUFFER,
+  normaliseProfile,
+  polylineLength,
+  PROFILE_MAX_VERTICES,
+  regionSourceLabel,
+  setFocus,
+  setProfile,
+  setRegion,
+  useSelection,
+  type Region,
+} from "./selection";
 import { lineSegments, placeLabel, type LineSegments } from "./lineSegments";
 import { combineMasks, polygonMask, rectMask, type CombineMode } from "./regionSelect";
 import { formatTick } from "./ticks";
@@ -30,7 +44,22 @@ const DRAG_THRESHOLD_PX = 4;
 const KEY_ZOOM = 1.5;
 const KEY_PAN = 0.15;
 
-export type MapTool = "pan" | "lasso" | "box";
+export type MapTool = "pan" | "lasso" | "box" | "profile";
+
+/** What each tool is for: the line under the toolbar and the button's title (docs/design/explore-profile.md §2). */
+export const MAP_TOOL_PURPOSE: Readonly<Record<MapTool, string>> = {
+  pan: "Pan: drag to move, wheel to zoom. Click a dot to focus it; the section shows its flight line unless a profile is drawn.",
+  lasso:
+    'Lasso: drag a free shape to select a region. The region is counted in the Region panel, ticked on top of the section and offered in Decision as "My lasso or box region".',
+  box: "Box: drag a rectangle to select a region (the same region as the lasso: Region panel, section ticks, Decision).",
+  profile:
+    "Profile: click to add points, double-click or Enter to finish, Backspace removes the last point, Escape cancels. The section shows every sounding within the buffer of the line.",
+};
+/** Added to the purpose line when Enter or a double-click finds fewer than two points. */
+export const PROFILE_TOO_FEW = "Add at least two points.";
+/** Fill opacity of the profile corridor. */
+const CORRIDOR_ALPHA = 0.12;
+const VERTEX_PX = 6;
 /** Minimum screen distance between two vertices of a freehand lasso (CSS px). */
 export const LASSO_MIN_DIST_PX = 3;
 
@@ -56,6 +85,11 @@ export interface MapViewProps {
   arrowKeys?: "pan" | "none";
   /** Keep the focus sounding in view: when it moves near the edge or out of the map, the map is centred on it. */
   followFocus?: boolean;
+  /**
+   * The soundings of the drawn profile (the profile route's `x`, `y`: absolute UTM metres; a `ProfileArray` fits), outlined
+   * on top of the points while `selection.profile` is set.
+   */
+  profilePoints?: { readonly n: number; readonly x: ArrayLike<number>; readonly y: ArrayLike<number> } | null;
   /** Test seam: replaces the WebGL2 / Canvas2D choice. */
   createRenderer?: (host: HTMLElement, hooks: RendererHooks) => PointsRenderer | null;
 }
@@ -125,6 +159,86 @@ interface RegionGesture {
   cancelled: boolean;
 }
 
+/** A profile being drawn: vertices in absolute UTM metres (map coordinates) and the pointer for the rubber band. */
+interface ProfileDraft {
+  vertices: [number, number][];
+  pointer: [number, number] | null;
+}
+
+/**
+ * The corridor of a polyline (screen points, CSS px) of half-width `r` px: the union of capsules around its segments, the
+ * library's test (distance to the nearest segment, t clamped to [0, 1]). The fill is ONE stroke of the whole path with
+ * round caps and joins (a single path never paints its overlaps twice); the dashed outline is every capsule's boundary
+ * with the corridor's inside erased, drawn on `layer` (resized to `size`, the overlay's device pixels) and copied over.
+ */
+function drawCorridor(
+  ctx: CanvasRenderingContext2D,
+  layer: HTMLCanvasElement | null,
+  pts: readonly (readonly [number, number])[],
+  r: number,
+  dpr: number,
+  accent: string,
+  size: { width: number; height: number },
+): void {
+  if (pts.length === 0 || !(r > 0) || !Number.isFinite(r)) return;
+  const trace = (c: CanvasRenderingContext2D): void => {
+    c.beginPath();
+    pts.forEach(([x, y], i) => (i === 0 ? c.moveTo(x, y) : c.lineTo(x, y)));
+    const [x0, y0] = pts[0] as readonly [number, number];
+    if (pts.length === 1) c.lineTo(x0, y0); // one point: the round caps make a disc
+  };
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.globalAlpha = CORRIDOR_ALPHA;
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 2 * r;
+  trace(ctx);
+  ctx.stroke();
+  ctx.restore();
+  const lc = layer?.getContext("2d");
+  if (layer === null || lc === null || lc === undefined || typeof ctx.drawImage !== "function") return;
+  if (layer.width !== size.width || layer.height !== size.height) {
+    layer.width = size.width;
+    layer.height = size.height;
+  }
+  lc.save();
+  lc.setTransform(1, 0, 0, 1, 0, 0);
+  lc.clearRect(0, 0, layer.width, layer.height);
+  lc.setTransform(dpr, 0, 0, dpr, 0, 0);
+  lc.strokeStyle = accent;
+  lc.lineWidth = 1;
+  lc.setLineDash([4, 3]);
+  lc.beginPath();
+  for (let k = 0; k < Math.max(1, pts.length - 1); k++) {
+    const [ax, ay] = pts[k] as readonly [number, number];
+    const [bx, by] = (pts[k + 1] ?? pts[k]) as readonly [number, number];
+    const th = Math.atan2(by - ay, bx - ax);
+    // a capsule: one side, the cap around b (through the forward direction), the other side, the cap around a
+    lc.moveTo(ax + r * Math.cos(th - Math.PI / 2), ay + r * Math.sin(th - Math.PI / 2));
+    lc.lineTo(bx + r * Math.cos(th - Math.PI / 2), by + r * Math.sin(th - Math.PI / 2));
+    lc.arc(bx, by, r, th - Math.PI / 2, th + Math.PI / 2, false);
+    lc.lineTo(ax + r * Math.cos(th + Math.PI / 2), ay + r * Math.sin(th + Math.PI / 2));
+    lc.arc(ax, ay, r, th + Math.PI / 2, th + (3 * Math.PI) / 2, false);
+    lc.closePath();
+  }
+  lc.stroke();
+  lc.setLineDash([]);
+  if (r > 0.5) {
+    lc.globalCompositeOperation = "destination-out"; // erase what lies inside the corridor: the union's boundary stays
+    lc.lineCap = "round";
+    lc.lineJoin = "round";
+    lc.lineWidth = 2 * r - 1;
+    trace(lc);
+    lc.stroke();
+  }
+  lc.restore();
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(layer, 0, 0);
+  ctx.restore();
+}
+
 const FOCUS_RING_PX = 7;
 /** `followFocus` recentres when the focus comes within this fraction of the view size from an edge. */
 const FOLLOW_MARGIN = 0.1; // 14 px across, whatever the zoom
@@ -162,6 +276,7 @@ export function MapView({
   height = 420,
   arrowKeys = "pan",
   followFocus = false,
+  profilePoints = null,
   createRenderer = createPointsRenderer,
 }: MapViewProps) {
   const selection = useSelection();
@@ -186,6 +301,12 @@ export function MapView({
   const lineRef = useRef<LineSegments | null>(null);
   const outlineRef = useRef(outline);
   const markerRef = useRef(marker);
+  const profilePointsRef = useRef(profilePoints);
+  const draftRef = useRef<ProfileDraft | null>(null);
+  const corridorLayerRef = useRef<HTMLCanvasElement | null>(null);
+  /** Vertices of the profile being drawn (re-renders the summary), and whether Enter found too few. */
+  const [draftCount, setDraftCount] = useState(0);
+  const [tooFew, setTooFew] = useState(false);
 
   const prepared = useMemo(() => prepareMap(map), [map]);
   const scale = useMemo(() => {
@@ -209,6 +330,7 @@ export function MapView({
     onRegionChangeRef.current = onRegionChange;
     outlineRef.current = outline;
     markerRef.current = marker;
+    profilePointsRef.current = profilePoints;
   });
   // A region is valid for this map when it has one byte per point (the same file keeps its point order).
   const regionMask = selection.region !== undefined && selection.region.mask.length === map.n ? selection.region.mask : null;
@@ -233,6 +355,69 @@ export function MapView({
         ? globalThis.requestAnimationFrame(run)
         : (globalThis.setTimeout(run, 16) as unknown as number);
   }, []);
+
+  // ---- drawing a profile (the pointer handlers reach these through refs) ----
+  const addVertexRef = useRef<(px: number, py: number) => void>(() => undefined);
+  const finishRef = useRef<() => void>(() => undefined);
+
+  /** Drop the profile being drawn (an earlier profile stays). */
+  const cancelDraft = useCallback(() => {
+    draftRef.current = null;
+    setDraftCount(0);
+    setTooFew(false);
+  }, []);
+
+  const selectTool = useCallback(
+    (t: MapTool) => {
+      if (t !== "profile") cancelDraft();
+      setTooFew(false);
+      toolRef.current = t;
+      setTool(t);
+    },
+    [cancelDraft],
+  );
+
+  /** A vertex at screen point (px, py) (CSS px). Within the drag threshold of the last vertex nothing is added (a double-click). */
+  const addVertex = useCallback(
+    (px: number, py: number) => {
+      const { w, h } = sizeRef.current;
+      const v = viewRef.current;
+      const [ox, oy] = preparedRef.current.origin;
+      const draft: ProfileDraft = draftRef.current ?? { vertices: [], pointer: null };
+      const last = draft.vertices.at(-1);
+      if (last !== undefined) {
+        const lx = w / 2 + (last[0] - ox - v.cx) * v.scale;
+        const ly = h / 2 - (last[1] - oy - v.cy) * v.scale;
+        if (Math.hypot(px - lx, py - ly) <= DRAG_THRESHOLD_PX) return;
+      }
+      if (draft.vertices.length >= PROFILE_MAX_VERTICES) return;
+      const [wx, wy] = toWorld(v, px, py, w, h);
+      draft.vertices.push([wx + ox, wy + oy]);
+      draftRef.current = draft;
+      setDraftCount(draft.vertices.length);
+      setTooFew(false);
+      schedule();
+    },
+    [schedule],
+  );
+
+  /** Enter or a double-click: publish the profile (two points at least) and return to Pan. */
+  const finish = useCallback(() => {
+    const draft = draftRef.current;
+    const vertices = draft === null ? null : normaliseProfile(draft.vertices);
+    if (vertices === null) {
+      setTooFew(true);
+      return;
+    }
+    setProfile(vertices, selRef.current.profile?.buffer ?? DEFAULT_PROFILE_BUFFER);
+    selectTool("pan");
+    schedule();
+  }, [selectTool, schedule]);
+
+  useEffect(() => {
+    addVertexRef.current = addVertex;
+    finishRef.current = finish;
+  }, [addVertex, finish]);
 
   const fit = useCallback(() => {
     const { w, h } = sizeRef.current;
@@ -271,8 +456,81 @@ export function MapView({
         ctx.lineWidth = width;
         draw();
       };
+      const [ox0, oy0] = preparedRef.current.origin;
+      const toPx = (x: number, y: number): [number, number] => [w / 2 + (x - ox0 - view.cx) * view.scale, h / 2 - (y - oy0 - view.cy) * view.scale];
+      if (corridorLayerRef.current === null) corridorLayerRef.current = globalThis.document.createElement("canvas");
+      // a profile (set or being drawn): corridor, polyline, vertices and the "0 m" / length labels
+      const drawProfile = (vertices: readonly (readonly [number, number])[], buffer: number, rubber: [number, number] | null): void => {
+        const pts = vertices.map(([x, y]) => toPx(x, y));
+        const all = rubber === null || pts.length === 0 ? pts : [...pts, toPx(rubber[0], rubber[1])];
+        if (all.length === 0) return;
+        drawCorridor(ctx, corridorLayerRef.current, all, buffer * view.scale, dpr, tokens.accent, canvas);
+        ctx.strokeStyle = tokens.accent;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+        ctx.stroke();
+        if (all.length > pts.length) {
+          // the rubber band from the last vertex to the pointer
+          const [lx, ly] = pts[pts.length - 1] as [number, number];
+          const [rx, ry] = all[all.length - 1] as [number, number];
+          ctx.setLineDash([6, 4]);
+          ctx.beginPath();
+          ctx.moveTo(lx, ly);
+          ctx.lineTo(rx, ry);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        ctx.fillStyle = tokens.surfaceRaised;
+        ctx.lineWidth = 1;
+        for (const [x, y] of pts) {
+          ctx.fillRect(x - VERTEX_PX / 2, y - VERTEX_PX / 2, VERTEX_PX, VERTEX_PX);
+          ctx.strokeRect(x - VERTEX_PX / 2, y - VERTEX_PX / 2, VERTEX_PX, VERTEX_PX);
+        }
+        if (pts.length >= 2) {
+          const halo = { ...tokens, surfaceRaised: tokens.surface };
+          const [fx, fy] = pts[0] as [number, number];
+          const [lx, ly] = pts[pts.length - 1] as [number, number];
+          if (fx >= 0 && fx <= w && fy >= 0 && fy <= h) drawLabel(ctx, "0 m", fx, fy, w, h, halo, VERTEX_PX + 2, true);
+          if (lx >= 0 && lx <= w && ly >= 0 && ly <= h) drawLabel(ctx, `${Math.round(polylineLength(vertices))} m`, lx, ly, w, h, halo, VERTEX_PX + 2, true);
+        }
+      };
+      const prof = sel.profile;
+      if (prof !== undefined) {
+        drawProfile(prof.polyline, prof.buffer, null);
+        // the soundings in the corridor (the route's), outlined on top of the points
+        const pp = profilePointsRef.current;
+        if (pp !== null && pp !== undefined && pp.n > 0) {
+          const rr = POINT_CSS_PX / 2 + 1;
+          ctx.strokeStyle = tokens.text;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          for (let i = 0; i < pp.n; i++) {
+            const [px, py] = toPx(pp.x[i] as number, pp.y[i] as number);
+            if (!(px >= -rr && px <= w + rr && py >= -rr && py <= h + rr)) continue;
+            ctx.moveTo(px + rr, py);
+            ctx.arc(px, py, rr, 0, 2 * Math.PI);
+          }
+          ctx.stroke();
+        }
+      }
+      const draft = draftRef.current;
+      if (draft !== null) drawProfile(draft.vertices, prof?.buffer ?? DEFAULT_PROFILE_BUFFER, draft.pointer);
+      if (toolRef.current === "profile") {
+        // the crosshair where Space adds a vertex
+        const arm = 8;
+        twoTone(() => {
+          ctx.beginPath();
+          ctx.moveTo(w / 2 - arm, h / 2);
+          ctx.lineTo(w / 2 + arm, h / 2);
+          ctx.moveTo(w / 2, h / 2 - arm);
+          ctx.lineTo(w / 2, h / 2 + arm);
+          ctx.stroke();
+        }, 1.5);
+      }
       const ls = lineRef.current;
-      if (sel.line !== null && ls !== null && ls.count > 0) {
+      // while a profile is set the section does not show the line: neither does the map
+      if (prof === undefined && sel.line !== null && ls !== null && ls.count > 0) {
         // the selected line: polylines through its soundings in file order, broken where they were not flown contiguously
         const path = (): void => {
           ctx.beginPath();
@@ -481,14 +739,15 @@ export function MapView({
       pointers.set(e.pointerId, at);
       if (pointers.size === 1) {
         gesture = { moved: 0, multi: false };
-        if (toolRef.current !== "pan") {
+        const t = toolRef.current;
+        if (t === "lasso" || t === "box") {
           const wx = toWorldX(at[0]);
           const wy = toWorldY(at[1]);
           const poly = new Float64Array(2048);
           poly[0] = wx;
           poly[1] = wy;
           gestureRef.current = {
-            tool: toolRef.current,
+            tool: t,
             poly,
             n: 1,
             sx: at[0],
@@ -512,6 +771,14 @@ export function MapView({
     };
     const onMove = (e: PointerEvent): void => {
       const prev = pointers.get(e.pointerId);
+      const draft = draftRef.current;
+      if (draft !== null && toolRef.current === "profile") {
+        // the rubber band follows the pointer (hovering or dragging)
+        const at = local(e);
+        const [ox, oy] = preparedRef.current.origin;
+        draft.pointer = [toWorldX(at[0]) + ox, toWorldY(at[1]) + oy];
+        schedule();
+      }
       if (prev === undefined) return;
       const cur = local(e);
       const { w, h } = sizeRef.current;
@@ -581,7 +848,8 @@ export function MapView({
         // not dragged: a plain click selects a sounding in every tool
       }
       if (pos !== undefined && !gesture.multi && gesture.moved <= DRAG_THRESHOLD_PX && pointers.size === 0) {
-        pickAt(pos[0], pos[1], PICK_RADIUS_PX / viewRef.current.scale);
+        if (toolRef.current === "profile") addVertexRef.current(pos[0], pos[1]); // a click adds a vertex; it does not focus
+        else pickAt(pos[0], pos[1], PICK_RADIUS_PX / viewRef.current.scale);
       }
     };
     const onCancel = (e: PointerEvent): void => {
@@ -592,7 +860,8 @@ export function MapView({
       }
     };
     const onDouble = (): void => {
-      if (toolRef.current !== "pan") clearRegion();
+      if (toolRef.current === "profile") finishRef.current();
+      else if (toolRef.current !== "pan") clearRegion();
     };
     const onWheel = (e: WheelEvent): void => {
       e.preventDefault();
@@ -660,7 +929,7 @@ export function MapView({
   // The focus marker and the line highlight are overlay-only: redraw without recolouring.
   useEffect(() => {
     schedule();
-  }, [selection.focus, selection.line, line, outline, marker, schedule]);
+  }, [selection.focus, selection.line, selection.profile, line, outline, marker, profilePoints, tool, draftCount, schedule]);
 
   // Follow the focus: centre on it when it leaves the inner part of the view (stepping with the arrow keys).
   useEffect(() => {
@@ -719,27 +988,48 @@ export function MapView({
         break;
       }
       case "Enter":
-        pickCentreRef.current();
+        if (tool === "profile") finish();
+        else pickCentreRef.current();
+        break;
+      case " ":
+        // the profile tool: a vertex at the centre (the crosshair); a held key adds no more. Other tools leave Space alone.
+        if (tool !== "profile") handled = false;
+        else if (!e.repeat) addVertex(w / 2, h / 2);
         break;
       case "p":
       case "P":
-        setTool("pan");
+        selectTool("pan");
         break;
       case "l":
       case "L":
-        setTool("lasso");
+        selectTool("lasso");
         break;
       case "b":
       case "B":
-        setTool("box");
+        selectTool("box");
+        break;
+      case "d":
+      case "D":
+        selectTool("profile");
+        break;
+      case "Backspace":
+        if (tool === "profile") {
+          // the last vertex of the profile being drawn (never the region in this tool)
+          const draft = draftRef.current;
+          if (draft !== null) {
+            draft.vertices.pop();
+            setDraftCount(draft.vertices.length);
+            if (draft.vertices.length === 0) draftRef.current = null;
+          }
+        } else clearRegion();
         break;
       case "Delete":
-      case "Backspace":
         clearRegion();
         break;
       case "Escape": {
         const g = gestureRef.current;
         if (g !== null && !g.cancelled) g.cancelled = true; // first cancel the gesture in progress
+        else if (draftRef.current !== null) cancelDraft(); // then the profile being drawn (an earlier profile stays)
         else clear();
         break;
       }
@@ -768,10 +1058,14 @@ export function MapView({
       : line !== null && line.count > 0
         ? ` Selected line ${selection.line} with ${line.count} soundings${map.meta.stride > 1 ? " shown" : ""} is drawn on the map.`
         : ` Selected line ${selection.line} has no sounding on this map.`) +
-    (region === null ? "" : ` Region: ${region.count} of ${map.n} points selected by ${regionSourceLabel(region.source)}; the others are dimmed.`);
+    (region === null ? "" : ` Region: ${region.count} of ${map.n} points selected by ${regionSourceLabel(region.source)}; the others are dimmed.`) +
+    (selection.profile === undefined
+      ? ""
+      : ` Profile of ${selection.profile.polyline.length} points, ${Math.round(polylineLength(selection.profile.polyline))} m long, buffer ${selection.profile.buffer} m, is drawn with its corridor.`) +
+    (draftCount > 0 ? ` Drawing a profile: ${draftCount} ${draftCount === 1 ? "point" : "points"}.` : "");
 
   const toolButton = (t: MapTool, label: string, key: string) => (
-    <button type="button" className="viz-tool" aria-pressed={tool === t} aria-keyshortcuts={key} onClick={() => setTool(t)}>
+    <button type="button" className="viz-tool" aria-pressed={tool === t} aria-keyshortcuts={key} title={MAP_TOOL_PURPOSE[t]} onClick={() => selectTool(t)}>
       {label}
     </button>
   );
@@ -783,14 +1077,22 @@ export function MapView({
           {notice}
         </p>
       )}
-      <div className="viz-toolbar" role="toolbar" aria-label="Selection tools">
+      <div className="viz-toolbar" role="toolbar" aria-label="Map tools">
         {toolButton("pan", "Pan", "P")}
         {toolButton("lasso", "Lasso", "L")}
         {toolButton("box", "Box", "B")}
+        {toolButton("profile", "Profile", "D")}
         <button type="button" className="viz-tool" disabled={region === null} onClick={() => clearRegion()} aria-keyshortcuts="Delete">
-          Clear selection
+          Clear region
+        </button>
+        <button type="button" className="viz-tool" disabled={selection.profile === undefined} onClick={() => clearProfile()}>
+          Clear profile
         </button>
       </div>
+      <p className="viz-hint" aria-live="polite" data-testid="map-tool-purpose">
+        {MAP_TOOL_PURPOSE[tool]}
+        {tooFew ? ` ${PROFILE_TOO_FEW}` : ""}
+      </p>
       <div
         ref={wrapperRef}
         className="viz-wrapper"
@@ -809,8 +1111,9 @@ export function MapView({
       </p>
       <p id={hintId} className="viz-hint">
         Drag to pan, wheel or pinch to zoom, click a dot to select it. Keys: + and - zoom, {arrowKeys === "pan" ? "arrows pan" : "arrows move the focus (Ctrl + arrows pan)"}, 0 fits all, F centres on the focus,
-        Enter selects the sounding at the centre. Tools: P pan, L lasso (drag a free shape), B box (drag a rectangle); a drag in a tool replaces the
-        region, Shift adds to it, Alt removes from it, double-click or Delete clears it. Escape cancels a drag in progress, else clears the selection.
+        Enter selects the sounding at the centre. Tools: P pan, L lasso (drag a free shape), B box (drag a rectangle); a drag in the lasso or box
+        replaces the region, Shift adds to it, Alt removes from it, double-click or Delete clears it. D draw a profile (Space adds a point at the
+        centre, Enter finishes, Backspace removes the last point, Escape cancels). Escape cancels a drag in progress, else clears the selection.
       </p>
     </div>
   );
