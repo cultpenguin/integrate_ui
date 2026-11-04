@@ -10,8 +10,9 @@
   no-store`. A valid query for something the file does not hold is the constant `409`; a malformed one the
   constant `422`.
 - The PRIOR named by `f5_prior` (and the DATA named by `f5_data`) is looked up relative to the POST file's folder
-  first, then as the other forms the library may have stored (see `_reference_candidates`), each as given and with
-  `.h5`, through `resolve_file`: it must be a regular file inside the project without a symlink on the way.
+  (`..` allowed while it stays inside the project) or, for an absolute path, as itself when it lies inside the
+  project (see `_reference_candidates`), as given and with `.h5`, through `resolve_file`: it must be a regular file
+  inside the project without a symlink on the way. A file is never guessed by its name: anything else is not found.
 
 This module never imports `integrate`.
 """
@@ -61,11 +62,11 @@ HEADER_TEXT = (
     "z, z_source, buffer, polyline_length, n_vertices and origin [x0, y0] (profile: x and y are relative to "
     "origin; columns after the named ones are the layer values) or blocks "
     "[{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the "
-    "sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model). "
+    "sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model, by the section's rule). "
     "colour_defined_in_prior, clim_defined, cmap_defined say whether the PRIOR's /M{k} defines the colour scale "
     "(false: library default or data range). prior_file is the project-relative path of the PRIOR used for the "
     "colours, depths and classes (null: none) and prior_found_by how it was found: 'reference' (what the POST "
-    "file's f5_prior means) or 'name' (a fallback: the same name at the project root or next to the POST file) "
+    "file's f5_prior means; a file is never guessed by name, so 'reference' or null) "
     "(map, section, profile). Never an absolute path."
 )
 
@@ -191,35 +192,26 @@ def _inside(text: str) -> str | None:
 def _reference_candidates(
     service: ProjectService, folder: PurePosixPath, name: str
 ) -> list[tuple[str, PriorFoundBy]]:
-    """Project-relative places where the file `name` (an `f5_prior` / `f5_data` attribute) may be, in order, each
-    with how it relates to the reference: `reference` (what the attribute means: relative to the POST file's folder,
-    or the absolute path itself) or `name` (a fallback: the same relative path or name at the project root, or the
-    same file name next to the POST file).
+    """The project-relative place the file `name` (an `f5_prior` / `f5_data` attribute) refers to, with how it
+    was found (always `reference`: what the attribute means), or nothing.
 
-    The library writes these attributes exactly as its caller passed the file name, so a real project holds bare
-    names (the usual case), paths relative to the POST file's folder (the library's own `get_prior_model_info` reads
-    them so), paths relative to the folder the script ran in (here: the project root), absolute paths, and
-    Windows paths. In order: relative to the POST file's folder (`..` allowed while it stays inside the project);
-    an absolute path that lies inside the project; a relative path from the project root; for an absolute path
-    that is not inside the project (a project copied from another machine) the same file name next to the POST
-    file. Every candidate still goes through `resolve_file` (inside the project, regular file, no symlink).
+    Only the forms the attribute really means count: a relative path is relative to the POST file's folder (the
+    library's own `get_prior_model_info` reads it so; `..` allowed while it stays inside the project), an absolute
+    path is itself and counts only when it lies inside the project. No file is ever guessed by its name: a path
+    that climbs out of the project, an absolute path outside it (a project copied from another machine) or a
+    Windows path on another system is "not found", which gives the no-PRIOR behaviour. Every candidate still goes
+    through `resolve_file` (inside the project, regular file, no symlink).
     """
     text = name.replace("\\", "/")
     absolute = text.startswith("/") or _WINDOWS_ABSOLUTE.match(text) is not None
-    found: list[tuple[str | None, PriorFoundBy]] = []
+    place: str | None = None
     if absolute:
         with contextlib.suppress(ValueError):  # not below the project root
             below = PurePath(os.path.normpath(name)).relative_to(service.root().path)
-            found.append((_inside(below.as_posix()), "reference"))
-        found.append(((folder / PurePosixPath(text).name).as_posix(), "name"))
+            place = _inside(below.as_posix())
     else:
-        found.append((_inside((folder / text).as_posix()), "reference"))
-        found.append((_inside(text), "name"))
-    unique: dict[str, PriorFoundBy] = {}
-    for place, by in found:
-        if place and place != "." and place not in unique:
-            unique[place] = by
-    return list(unique.items())
+        place = _inside((folder / text).as_posix())
+    return [] if not place or place == "." else [(place, "reference")]
 
 
 class _ProjectFinder:
@@ -393,7 +385,7 @@ def explore_profile_route(service: Service, body: ProfileRequest) -> Response:
     buffer is a `200` with `n = 0`. At most 20,000 soundings and 1,000 layers (else the constant `409`).
     `X-Array-Meta` (`ProfileMeta`) carries `z` (layer depths from the PRIOR, or null), `buffer`, `polyline_length`
     (m), `n_vertices`, `origin`, the colours, and `prior_file` / `prior_found_by` (the PRIOR used, project-relative,
-    and whether `f5_prior` names it or a fallback found a file of that name).
+    and `reference`: what `f5_prior` means; a file is never guessed by its name, so both are null without it).
 
     Same statistics as `/section`: for a discrete model `Mode`, `Entropy` or `P` with the required `class_id`. An
     unknown class id or a statistic the model does not hold is the constant `409`; `class_id` without `stat=P` (or
