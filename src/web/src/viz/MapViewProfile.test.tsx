@@ -1,7 +1,7 @@
 // The map's Profile tool (docs/design/explore-profile.md §2): pointer and keyboard paths, the purpose line, drawing.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DATA_BROWSER_TOOL_PURPOSE, MAP_TOOL_PURPOSE, MapView, PROFILE_TOO_FEW, prepareMap } from "./MapView";
+import { DATA_BROWSER_TOOL_PURPOSE, DATA_BROWSER_TOOLS, MAP_TOOL_PURPOSE, MapView, PROFILE_TOO_FEW, prepareMap } from "./MapView";
 import { clear, getSelection, setFocus, setProfile, setRegion } from "./selection";
 import { fitView, panBy, toScreen } from "./viewMath";
 import { makeMap, stubCanvas, stubSize, type CanvasStub } from "./testUtils";
@@ -98,6 +98,50 @@ describe("MapView toolbar and purpose line", () => {
     expect(screen.getByRole("button", { name: "Profile" }).getAttribute("title")).toBe(MAP_TOOL_PURPOSE.profile);
     key("D");
     expect(purpose()).toBe(MAP_TOOL_PURPOSE.profile);
+  });
+
+  it("offers only the tools it is given: no button, and the hidden tool's key does nothing", async () => {
+    render(<MapView map={MAP} createRenderer={renderer} tools={DATA_BROWSER_TOOLS} toolPurpose={DATA_BROWSER_TOOL_PURPOSE} />);
+    await flush();
+    expect(DATA_BROWSER_TOOLS).toEqual(["pan", "lasso", "box"]);
+    const toolbar = screen.getByRole("toolbar", { name: "Map tools" });
+    expect([...toolbar.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Pan", "Lasso", "Box", "Clear region"]);
+    key("L");
+    expect(pressed("Lasso")).toBe("true");
+    key("D"); // the Profile tool is not offered
+    expect(pressed("Lasso")).toBe("true");
+    expect(purpose()).toBe(DATA_BROWSER_TOOL_PURPOSE.lasso);
+    expect(screen.queryByRole("button", { name: "Profile" })).toBeNull();
+    key(" "); // Space adds no vertex: there is no profile being drawn
+    key("Enter");
+    expect(getSelection().profile).toBeUndefined();
+    expect(screen.queryByText(/D draw a profile/)).toBeNull();
+    expect(screen.getByText(/Tools: P pan, L lasso \(drag a free shape\), B box \(drag a rectangle\); a drag in the lasso or box replaces the region/)).toBeTruthy();
+  });
+
+  it("shows Clear profile without the Profile tool only while a profile is set (from another view)", async () => {
+    render(<MapView map={MAP} createRenderer={renderer} tools={DATA_BROWSER_TOOLS} />);
+    await flush();
+    expect(screen.queryByRole("button", { name: "Clear profile" })).toBeNull();
+    act(() =>
+      setProfile(
+        [
+          [5000, 7000],
+          [5500, 7000],
+        ],
+        50,
+      ),
+    );
+    expect((screen.getByRole("button", { name: "Clear profile" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("starts on the first offered tool when the initial tool is not offered", async () => {
+    render(<MapView map={MAP} createRenderer={renderer} tools={["lasso", "box"]} initialTool="profile" />);
+    await flush();
+    expect(pressed("Lasso")).toBe("true");
+    key("P"); // Pan is not offered either
+    expect(pressed("Lasso")).toBe("true");
+    expect(screen.getByText(/Tools: L lasso \(drag a free shape\), B box \(drag a rectangle\); a drag in the lasso or box/)).toBeTruthy();
   });
 
   it("has Pan, Lasso, Box, Profile, Clear region and Clear profile, with one purpose line per tool", async () => {

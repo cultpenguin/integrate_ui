@@ -42,7 +42,7 @@ export type { ClassLegendProps } from "./ClassLegend";
 export { Colorbar } from "./Colorbar";
 export { classOf, describeValue } from "./lut";
 export type { ColourbarProps } from "./Colorbar";
-export { DATA_BROWSER_TOOL_PURPOSE, MAP_TOOL_PURPOSE, MapView, PROFILE_TOO_FEW } from "./MapView";
+export { DATA_BROWSER_TOOL_PURPOSE, DATA_BROWSER_TOOLS, MAP_TOOL_PURPOSE, MAP_TOOLS, MapView, PROFILE_TOO_FEW } from "./MapView";
 export type { MapTool, MapViewProps } from "./MapView";
 export { RegionPanel } from "./RegionPanel";
 export type { RegionPanelProps } from "./RegionPanel";

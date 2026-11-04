@@ -45,6 +45,25 @@ const KEY_ZOOM = 1.5;
 const KEY_PAN = 0.15;
 
 export type MapTool = "pan" | "lasso" | "box" | "profile";
+/** Every tool, in toolbar order (the default of `tools`). */
+export const MAP_TOOLS: readonly MapTool[] = Object.freeze(["pan", "lasso", "box", "profile"]);
+/** The key of each tool (either case). */
+const TOOL_KEYS: Readonly<Record<string, MapTool>> = { p: "pan", l: "lasso", b: "box", d: "profile" };
+
+/** The keyboard hint for the tools a view offers (all tools: the full text). */
+function toolKeysHint(tools: readonly MapTool[]): string {
+  const has = (t: MapTool): boolean => tools.includes(t);
+  const names = [has("pan") ? "P pan" : null, has("lasso") ? "L lasso (drag a free shape)" : null, has("box") ? "B box (drag a rectangle)" : null].filter((s) => s !== null);
+  let text = names.length > 0 ? `Tools: ${names.join(", ")}` : "";
+  if (has("lasso") || has("box")) {
+    const which = has("lasso") && has("box") ? "the lasso or box" : has("lasso") ? "the lasso" : "the box";
+    text += `${text === "" ? "A" : "; a"} drag in ${which} replaces the region, Shift adds to it, Alt removes from it, double-click or Delete clears it.`;
+  } else if (text !== "") text += ".";
+  if (has("profile")) {
+    text += `${text === "" ? "" : " "}D draw a profile (Space adds a point at the centre, Enter finishes, Backspace removes the last point, Escape cancels).`;
+  }
+  return text === "" ? "" : `${text} `;
+}
 
 /** What each tool is for: the line under the toolbar and the button's title (docs/design/explore-profile.md §2). */
 export const MAP_TOOL_PURPOSE: Readonly<Record<MapTool, string>> = {
@@ -64,6 +83,8 @@ export const DATA_BROWSER_TOOL_PURPOSE: Readonly<Partial<Record<MapTool, string>
   lasso: "Lasso: select soundings to plot all their data. Drag a free shape; the data appear below the map.",
   box: "Box: select soundings to plot all their data. Drag a rectangle; the data appear below the map.",
 };
+/** The tools of the data browser: no Profile tool yet (docs/design/data-browser.md, slice 3). Pass as `tools`. */
+export const DATA_BROWSER_TOOLS: readonly MapTool[] = Object.freeze(["pan", "lasso", "box"]);
 /** Added to the purpose line when Enter or a double-click finds fewer than two points. */
 export const PROFILE_TOO_FEW = "Add at least two points.";
 /** Fill opacity of the profile corridor. */
@@ -110,6 +131,11 @@ export interface MapViewProps {
    * `MAP_TOOL_PURPOSE`. The data browser passes `DATA_BROWSER_TOOL_PURPOSE`.
    */
   toolPurpose?: Readonly<Partial<Record<MapTool, string>>>;
+  /**
+   * The tools this view offers (default: all of `MAP_TOOLS`). A tool left out has no button and its key does nothing;
+   * an `initialTool` left out starts on the first tool given. The data browser passes `DATA_BROWSER_TOOLS`.
+   */
+  tools?: readonly MapTool[];
   /** Test seam: replaces the WebGL2 / Canvas2D choice. */
   createRenderer?: (host: HTMLElement, hooks: RendererHooks) => PointsRenderer | null;
 }
@@ -298,9 +324,13 @@ export function MapView({
   followFocus = false,
   profilePoints = null,
   toolPurpose,
+  tools,
   createRenderer = createPointsRenderer,
 }: MapViewProps) {
   const purposeOf = (t: MapTool): string => toolPurpose?.[t] ?? MAP_TOOL_PURPOSE[t];
+  const allowed: readonly MapTool[] = tools !== undefined && tools.length > 0 ? tools : MAP_TOOLS;
+  const has = (t: MapTool): boolean => allowed.includes(t);
+  const startTool: MapTool = has(initialTool) ? initialTool : (allowed[0] as MapTool);
   const selection = useSelection();
   const theme = useThemeVersion();
   const summaryId = useId();
@@ -315,8 +345,8 @@ export function MapView({
   const rafRef = useRef<number | null>(null);
   const drawRef = useRef<() => void>(() => undefined);
   const [notice, setNotice] = useState<string | null>(null);
-  const [tool, setTool] = useState<MapTool>(initialTool);
-  const toolRef = useRef<MapTool>(initialTool);
+  const [tool, setTool] = useState<MapTool>(startTool);
+  const toolRef = useRef<MapTool>(startTool);
   const gestureRef = useRef<RegionGesture | null>(null);
   const scratchRef = useRef<Uint8Array | null>(null);
   const onRegionChangeRef = useRef(onRegionChange);
@@ -1031,20 +1061,18 @@ export function MapView({
         break;
       case "p":
       case "P":
-        selectTool("pan");
-        break;
       case "l":
       case "L":
-        selectTool("lasso");
-        break;
       case "b":
       case "B":
-        selectTool("box");
-        break;
       case "d":
-      case "D":
-        selectTool("profile");
+      case "D": {
+        // a tool this view does not offer: its key does nothing
+        const t = TOOL_KEYS[e.key.toLowerCase()] as MapTool;
+        if (has(t)) selectTool(t);
+        else handled = false;
         break;
+      }
       case "Backspace":
         if (tool === "profile") {
           // the last vertex of the profile being drawn (never the region in this tool)
@@ -1111,16 +1139,18 @@ export function MapView({
         </p>
       )}
       <div className="viz-toolbar" role="toolbar" aria-label="Map tools">
-        {toolButton("pan", "Pan", "P")}
-        {toolButton("lasso", "Lasso", "L")}
-        {toolButton("box", "Box", "B")}
-        {toolButton("profile", "Profile", "D")}
+        {has("pan") && toolButton("pan", "Pan", "P")}
+        {has("lasso") && toolButton("lasso", "Lasso", "L")}
+        {has("box") && toolButton("box", "Box", "B")}
+        {has("profile") && toolButton("profile", "Profile", "D")}
         <button type="button" className="viz-tool" disabled={region === null} onClick={() => clearRegion()} aria-keyshortcuts="Delete">
           Clear region
         </button>
-        <button type="button" className="viz-tool" disabled={selection.profile === undefined} onClick={() => clearProfile()}>
-          Clear profile
-        </button>
+        {(has("profile") || selection.profile !== undefined) && (
+          <button type="button" className="viz-tool" disabled={selection.profile === undefined} onClick={() => clearProfile()}>
+            Clear profile
+          </button>
+        )}
       </div>
       <p className="viz-hint" aria-live="polite" data-testid="map-tool-purpose">
         {purposeOf(tool)}
@@ -1144,9 +1174,7 @@ export function MapView({
       </p>
       <p id={hintId} className="viz-hint">
         Drag to pan, wheel or pinch to zoom, click a dot to select it. Keys: + and - zoom, {arrowKeys === "pan" ? "arrows pan" : "arrows move the focus (Ctrl + arrows pan)"}, 0 fits all, F centres on the focus,
-        Enter selects the sounding at the centre. Tools: P pan, L lasso (drag a free shape), B box (drag a rectangle); a drag in the lasso or box
-        replaces the region, Shift adds to it, Alt removes from it, double-click or Delete clears it. D draw a profile (Space adds a point at the
-        centre, Enter finishes, Backspace removes the last point, Escape cancels). Escape cancels a drag in progress, else clears the selection.
+        Enter selects the sounding at the centre. {toolKeysHint(allowed)}Escape cancels a drag in progress, else clears the selection.
       </p>
     </div>
   );
