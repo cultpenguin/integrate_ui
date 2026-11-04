@@ -9,6 +9,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.exceptions import RequestValidationError
 
 from integrate_ui import __version__
+from integrate_ui.adapter.data_arrays import RegionDataMeta, RegionPosteriorMeta
 from integrate_ui.adapter.library import library_info
 from integrate_ui.adapter.render import FigureRenderer
 from integrate_ui.api.data import router as data_router
@@ -37,7 +38,7 @@ router = APIRouter(prefix="/api")
 
 # Models that describe a binary response's `X-Array-Meta` header rather than a JSON body: FastAPI does not list them,
 # so they are added to `components.schemas` for the generated TypeScript types (AGENT.md rule 4).
-HEADER_MODELS = (Voronoi3dMeta,)
+HEADER_MODELS = (Voronoi3dMeta, RegionDataMeta, RegionPosteriorMeta)
 
 
 def _with_header_models(app: FastAPI) -> None:

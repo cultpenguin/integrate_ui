@@ -12,17 +12,27 @@ browser", `docs/superpowers/plans/2026-11-03-data-browser.md`).
   no-store`, sync routes (threadpool). This module never imports `integrate`.
 """
 
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, Response
 from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from integrate_ui.adapter.data_arrays import (
+    DEFAULT_REGION_CURVES,
+    DEFAULT_REGION_POSTERIOR,
+    MAX_REGION_CURVES,
+    MAX_REGION_POSTERIOR,
+    MAX_REGION_SOUNDINGS,
     DataSummary,
+    RegionOutOfRange,
     data_line,
     data_map,
     data_prior,
+    data_region,
+    data_region_posterior,
     data_sounding,
     summarize_data,
 )
@@ -42,7 +52,8 @@ HEADER_TEXT = (
     "shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, "
     "colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields "
     "(blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, "
-    "prior_sample_seed, n_prior. Never a path."
+    "prior_sample_seed, n_prior; region - RegionDataMeta (blocks curves, curve_index, obs_pct, n_valid, std_pct, "
+    "prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index). Never a path."
 )
 
 router = APIRouter(prefix="/project/data", tags=["data"], responses=_RESPONSES)
@@ -244,3 +255,147 @@ def data_prior_route(
         key = PurePosixPath(path).as_posix() + ("\0" + prior if prior else "")
         result = data_prior(file, find, chosen, data_id=data, nr=nr, sample_key=key)
     return _array(result)
+
+
+# -- a region (the map's lasso or box) -------------------------------------------------------------------
+
+SoundingIndex = Annotated[StrictInt, Field(ge=0, le=2_000_000_000)]
+
+
+class RegionRequest(BaseModel):
+    """The soundings of a region selected on the map (lasso or box) and the data type to show."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    path: str = Field(
+        min_length=1,
+        max_length=4096,
+        description="A DATA or POST HDF5 file of the project, relative to its root.",
+    )
+    data: Annotated[StrictInt, Field(ge=1, le=99)] = Field(
+        description="The data type `/D{data}` (the library's 1-based id)."
+    )
+    prior: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=4096,
+        description="A PRIOR file of the project, relative to its root (DATA files only).",
+    )
+    indices: list[SoundingIndex] = Field(
+        min_length=1,
+        max_length=MAX_REGION_SOUNDINGS,
+        description="The selected soundings: 0-based file indices, any order, duplicates ignored. An index the "
+        "file does not have is the constant `422`.",
+    )
+    n_curves: Annotated[StrictInt, Field(ge=0, le=MAX_REGION_CURVES)] = Field(
+        default=DEFAULT_REGION_CURVES,
+        description="At most this many observed curves (a seeded random subsample of the selection).",
+    )
+
+
+class RegionPosteriorRequest(RegionRequest):
+    """A region of a POST file: the posterior predicted data of a subsample of its soundings."""
+
+    max_soundings: Annotated[StrictInt, Field(ge=1, le=MAX_REGION_POSTERIOR)] = Field(
+        default=DEFAULT_REGION_POSTERIOR,
+        description="At most this many soundings (a seeded random subsample) give the posterior band; "
+        "`n_curves` plays no part here.",
+    )
+    nr: Annotated[StrictInt, Field(ge=1, le=500)] = Field(
+        default=100,
+        description="Accepted realizations per sounding (the first of `i_use`, as the sounding route).",
+    )
+
+
+def _region_result(call: Callable[[], Any]) -> Response:
+    """Run a region read under the constant errors; an index outside the file is the constant `422`."""
+    out_of_range = False
+    with _mapped():
+        try:
+            result = call()
+        except RegionOutOfRange:
+            out_of_range = True
+    if out_of_range:
+        raise RequestValidationError([])
+    return _array(result)
+
+
+@router.post(
+    "/region",
+    response_class=Response,
+    responses={
+        **_binary(
+            "Float32 blocks (`blocks` in `X-Array-Meta`, `RegionDataMeta`): curves [k, G], curve_index [k], "
+            "obs_pct [3, G], n_valid [G], std_pct [3, G] (with noise), prior_pct [3, G] (with a fitting PRIOR)."
+        ),
+        **_COMMON,
+    },
+)
+def data_region_route(service: Service, body: RegionRequest) -> Response:
+    """All the observed data of the soundings selected on the map (lasso or box).
+
+    - `curves [k, G]`: `d_obs` of `k = min(n_curves, selected)` soundings drawn at random (seed `seed` in the meta,
+      from the path, the data type and the sorted distinct indices: the same request draws the same curves),
+      sorted by sounding index; `curve_index [k]` their indices. `k` is also capped at 500,000 values.
+    - `obs_pct [3, G]`: p5, p50, p95 of `d_obs` over ALL selected soundings (NaN ignored), `n_valid [G]` the
+      finite values per data number.
+    - `std_pct [3, G]`: the same of `d_std` (or the square root of the diagonal of `Cd`); left out when the data type
+      has no noise (`noise_source` 'none').
+    - `prior_pct [3, G]`: the `/data/prior` percentiles of the PRIOR's `/D{id_prior}` (its first 5,000
+      realizations, `prior_source` 'first_rows'): the `prior` file for a DATA file, the POST's own PRIOR otherwise.
+      Left out without a fitting PRIOR (`none`) and for a merged posterior, whose prior differs per flight-height
+      interval (`merged`).
+
+    `log` says to draw y on a log axis (positive over >= 2 decades, the data map's rule)."""
+    key = PurePosixPath(body.path).as_posix()
+
+    def call() -> Any:
+        file, find, chosen = _files(service, body.path, body.prior)
+        return data_region(
+            file,
+            find,
+            chosen,
+            data_id=body.data,
+            indices=body.indices,
+            n_curves=body.n_curves,
+            sample_key=key,
+        )
+
+    return _region_result(call)
+
+
+@router.post(
+    "/region/posterior",
+    response_class=Response,
+    responses={
+        **_binary(
+            "Float32 blocks (`blocks` in `X-Array-Meta`, `RegionPosteriorMeta`): post_pct [3, G], post_index [m]."
+        ),
+        **_COMMON,
+    },
+)
+def data_region_posterior_route(service: Service, body: RegionPosteriorRequest) -> Response:
+    """The posterior predicted data of a region of a POST file (any other file, or a `prior`, is the constant
+    `409`).
+
+    At most `max_soundings` of the selected soundings are drawn at random (the seed of `/data/region`). For each,
+    the median over its first `nr` accepted realizations of the predicted data `PRIOR/D{id_prior}[i_use[i, :nr]]`,
+    exactly as `/data/sounding` reads them (a merged posterior through the sounding's flight-height interval);
+    `post_pct [3, G]` is the p5, p50, p95 across those medians and `post_index [m]` the soundings that had
+    predicted data (`n_post_soundings`; 0 is a `200` with NaN percentiles)."""
+    key = PurePosixPath(body.path).as_posix()
+
+    def call() -> Any:
+        file, find, chosen = _files(service, body.path, body.prior)
+        return data_region_posterior(
+            file,
+            find,
+            chosen,
+            data_id=body.data,
+            indices=body.indices,
+            max_soundings=body.max_soundings,
+            nr=body.nr,
+            sample_key=key,
+        )
+
+    return _region_result(call)
