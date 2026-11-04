@@ -8,3 +8,4 @@ node_modules/
 src/web/dist/
 spikes/*/dist/
 uv.lock
+.claude/worktrees/
