@@ -188,6 +188,9 @@ describe("figure options", () => {
       const view = render(<ProjectView />);
       fireEvent.click(await screen.findByRole("button", { name }));
       const input = (await screen.findByRole("textbox", { name: "Sounding" })) as HTMLInputElement;
+      // The stubbed fetch records a call only after reading its body (a task later): wait until the first figure
+      // request is on record, so counts taken now are not overtaken by it (the flake seen under load).
+      await waitFor(() => expect(figureCalls(backend.calls)).toHaveLength(1));
       return { ...backend, ...view, input };
     }
 

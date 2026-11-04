@@ -8,14 +8,13 @@ import {
   PRIOR_UNFIT,
   regionCaption,
   regionPython,
-  statsOf,
   NO_NOISE,
   type RegionCallInput,
   regionTitle,
   strideHint,
   tableRows,
 } from "./regionPanel";
-import type { RegionData, RegionDataMeta, RegionPosterior } from "../viz";
+import { statsOf, type RegionData, type RegionDataMeta, type RegionPosterior } from "../viz";
 
 const pct = (a: number[]) => ({ p5: Float32Array.of(a[0] as number, a[1] as number), p50: Float32Array.of(a[2] as number, a[3] as number), p95: Float32Array.of(a[4] as number, a[5] as number) });
 
@@ -51,6 +50,9 @@ function data(meta: Partial<RegionDataMeta> = {}, extra: Partial<RegionData> = {
     obs: pct([1, 2, 3, NaN, 5, 6]),
     nValid: new Float32Array([10, 0]),
     std: pct([0, 0, 0.5, 0.6, 1, 1]),
+    noiseBand: { lo: Float32Array.of(2, NaN), hi: Float32Array.of(4, NaN) },
+    nStats: meta.n_selected ?? 10,
+    statsSubsampled: false,
     prior: null,
     curve: () => new Float32Array(2),
     ...extra,
@@ -142,7 +144,7 @@ describe("region panel words", () => {
     expect(cd).toContain("d_std = np.sqrt(np.diagonal(Cd[ii], axis1=1, axis2=2)) if Cd.ndim == 3 else np.sqrt(Cd[ii])");
     expect(cd).toContain("noise_band = obs_pct[1]");
     expect(regionCaption(call({ data: data({ noise_source: "Cd" }) }))).toContain("Raw data: the region's rows of /D1/d_obs (integrate.plot_data needs /D1/d_std and a noise_model)");
-    const none = regionPython(call({ data: data({ noise_source: "none" }, { std: null }) }));
+    const none = regionPython(call({ data: data({ noise_source: "none" }, { std: null, noiseBand: null }) }));
     expect(none).toContain("is left out: it raises here (/D1 has no d_std)");
     expect(none).not.toContain("noise_band");
     expect(regionPython(call({ noiseModel: null }))).toContain("is left out: it raises here (/D1 has no noise_model attribute)");
@@ -180,13 +182,19 @@ describe("region panel words", () => {
     expect(regionPython(call({ isPost: true }))).toContain("# the posterior band was still being computed when this was copied");
   });
 
-  it("says when the statistics used a subsample (read from the new fields when they are there)", () => {
-    const viaMeta = call({ data: data({ n_selected: 10, ...({ n_stats: 4, stats_subsampled: true } as object) }) });
-    expect(regionPython(viaMeta)).toContain("# the panel's statistics used a seeded subsample of 4 of these 3 soundings; these lines use them all");
-    expect(regionCaption(viaMeta)).toContain("statistics: numpy nanpercentile over the region's rows of /D1/d_obs (a seeded subsample of 4 of the 10 soundings)");
-    const viaData = call({ data: { ...data({ n_selected: 10 }), ...({ nStats: 6, statsSubsampled: true } as object) } as RegionData });
-    expect(regionCaption(viaData)).toContain("(a seeded subsample of 6 of the 10 soundings)");
+  it("says when the statistics used a subsample", () => {
+    const sub = call({ data: data({ n_selected: 10 }, { nStats: 4, statsSubsampled: true }) });
+    expect(regionPython(sub)).toContain("# the panel's statistics used a seeded subsample of 4 of these 3 soundings; these lines use them all");
+    expect(regionCaption(sub)).toContain("statistics: numpy nanpercentile over the region's rows of /D1/d_obs (a seeded subsample of 4 of the 10 soundings)");
+    expect(regionCaption(call())).not.toContain("subsample");
     expect(statsOf(data())).toEqual({ nStats: 10, subsampled: false });
+  });
+
+  it("offers the noise toggle only with the route's noise band", () => {
+    const noise = (d: RegionData) => layerStates(d, null, { isPost: false, priorChosen: false }).find((x) => x.key === "noise")?.reason;
+    expect(noise(data())).toBeNull();
+    expect(noise(data({}, { noiseBand: null }))).toBe(NO_NOISE); // d_std, but an older server sent no band
+    expect(noise(data({ noise_source: "none" }, { std: null, noiseBand: null }))).toBe(NO_NOISE);
   });
 
   it("names Cd in the missing-noise reason", () => {

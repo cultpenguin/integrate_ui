@@ -2,7 +2,7 @@
 // title, layer toggles (with the reason a layer cannot be drawn), caption, Copy as Python and the table rows.
 // Pure functions; the only place that reads the fields of `RegionData` / `RegionPosterior` outside the plot.
 import { pyString } from "./profileCaption";
-import type { RegionData, RegionLayers, RegionPosterior } from "../viz";
+import { statsOf, type RegionData, type RegionLayers, type RegionPosterior } from "../viz";
 
 export type RegionLayer = keyof RegionLayers;
 
@@ -73,7 +73,8 @@ export function layerStates(data: RegionData, posterior: RegionPosterior | null,
           : ctx.priorChosen
             ? PRIOR_UNFIT
             : NO_PRIOR_CHOSEN;
-  const noise = m.noise_source === "none" || data.std === null ? NO_NOISE : null;
+  // the error bars are the route's noise band (absent without noise, or from an older server)
+  const noise = (data.noiseBand ?? null) === null ? NO_NOISE : null;
   const post = !ctx.isPost ? NEED_POST : posterior !== null && posterior.nPost === 0 ? NO_PREDICTED : null;
   const nPost = posteriorSoundings(m.n_selected, posterior);
   const soundings = (n: number) => `${count(n)} ${n === 1 ? "sounding" : "soundings"}`;
@@ -128,18 +129,6 @@ export interface RegionCallInput {
   readonly noiseModel: string | null;
   readonly data: RegionData | null;
   readonly posterior: RegionPosterior | null;
-}
-
-/**
- * How many soundings the statistics used: all selected ones, or a seeded subsample (`n_stats`, `stats_subsampled`).
- * Read defensively: the fields are new in the region route and may be absent.
- */
-export function statsOf(data: RegionData): { nStats: number; subsampled: boolean } {
-  const d = data as RegionData & { nStats?: unknown; statsSubsampled?: unknown };
-  const m = data.meta as RegionData["meta"] & { n_stats?: unknown; stats_subsampled?: unknown };
-  const nStats = typeof d.nStats === "number" ? d.nStats : typeof m.n_stats === "number" ? m.n_stats : m.n_selected;
-  const subsampled = d.statsSubsampled === true || m.stats_subsampled === true || nStats < m.n_selected;
-  return { nStats, subsampled };
 }
 
 /** `plot_data` reads `/D{id}/d_std` and the `noise_model` attribute: without either it raises. */

@@ -129,6 +129,7 @@ function regionResponse(call: Recorded, { noise = true, prior = "none" }: Region
   add("obs_pct", [3, G], [1, 2, 10, 20, 100, 200]);
   add("n_valid", [G], [k, k - 1]);
   if (noise) add("std_pct", [3, G], [0.1, 0.2, 0.5, 0.25, 0.9, 0.95]);
+  if (noise) add("noise_band", [2, G], [9, 19.5, 11, 20.5]);
   if (prior === "first_rows") add("prior_pct", [3, G], [0.5, 1, 50, 60, 500, 600]);
   return arrayResponse(
     {
@@ -151,6 +152,8 @@ function regionResponse(call: Recorded, { noise = true, prior = "none" }: Region
       n_prior_quantile_rows: prior === "first_rows" ? 100 : 0,
       id_prior: 1,
       gates: null,
+      n_stats: k,
+      stats_subsampled: false,
     },
     new Float32Array(values).buffer,
   );
@@ -310,6 +313,7 @@ describe("region data panel", () => {
     expect(screen.queryByText(/Computing posterior/)).toBeNull();
     expect(toggle(/^Posterior predicted p5–p95 and p50 \(3 soundings\)$/).hasAttribute("disabled")).toBe(false);
     expect(toggle(/Prior data p5–p95/).hasAttribute("disabled")).toBe(false);
+    expect(toggle(/±2·median d_std \(d_std\)/).hasAttribute("disabled")).toBe(false); // the route sent its noise band
   });
 
   it("disables the posterior toggles when no sounding has predicted data, and keeps the observed layers on a posterior error", async () => {

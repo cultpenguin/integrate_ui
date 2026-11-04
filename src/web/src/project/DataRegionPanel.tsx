@@ -129,7 +129,7 @@ export default function DataRegionPanel({ region: r, path, dataId, isPost, prior
       {data !== null && (
         <>
           <Legend states={states} layers={layers} onToggle={toggle} posteriorLoading={r.posteriorLoading} />
-          <RegionDataPlot data={data} posterior={r.posterior} posteriorLoading={r.posteriorLoading} layers={layers} stale={r.stale} height={height} lineOf={lineOf ?? undefined} />
+          <RegionDataPlot data={data} posterior={r.posterior} posteriorLoading={r.posteriorLoading} layers={layers} stale={r.stale} height={height} lineOf={lineOf ?? undefined} indices={indices} />
           {r.posteriorError !== null && (
             <p role="alert" className="app-status app-status--unavailable">
               {`Posterior predicted data: ${r.posteriorError}`}
