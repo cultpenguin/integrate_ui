@@ -1,4 +1,8 @@
-"""Command line entry point: `integrate-ui serve [PROJECT_DIR] [--host 127.0.0.1] [--port 8000]`."""
+"""Command line entry point: `integrate-ui [serve] [PROJECT_DIR] [--host 127.0.0.1] [--port 8000]`.
+
+`serve` is the default command: `integrate-ui` alone, or `integrate-ui PROJECT_DIR [options]`, is
+`integrate-ui serve [PROJECT_DIR] [options]`.
+"""
 
 import argparse
 import ipaddress
@@ -8,6 +12,7 @@ import sys
 
 import uvicorn
 
+from integrate_ui import __version__
 from integrate_ui.api.app import create_app
 from integrate_ui.api.security import allowed_hosts, is_loopback, normalize_allowed_host
 
@@ -52,10 +57,23 @@ def _host(text: str) -> str:
     return text[1:-1] if text.startswith("[") and text.endswith("]") else text
 
 
+# argv tokens that the top-level parser itself handles; any other first token goes to `serve`
+_TOP_LEVEL_OPTIONS = frozenset({"-h", "--help", "--version"})
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="integrate-ui")
+    parser = argparse.ArgumentParser(
+        prog="integrate-ui",
+        description="Start the INTEGRATE UI workbench. `serve` is the default command:\n"
+        "`integrate-ui [PROJECT_DIR] [options]` is the same as\n"
+        "`integrate-ui serve [PROJECT_DIR] [options]`.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
-    serve = commands.add_parser("serve", help="start the local web server")
+    serve = commands.add_parser(
+        "serve", help="start the local web server that serves the GUI (the default command)"
+    )
     serve.add_argument(
         "project_dir",
         nargs="?",
@@ -95,7 +113,25 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="never write into the project: saving decision results is refused (403) and the UI hides it",
     )
+    parser.epilog = "The default command, serve:\n\n" + serve.format_help()
     return parser
+
+
+def _with_default_command(argv: list[str], commands: frozenset[str]) -> list[str]:
+    """`argv` with `serve` inserted when it names no subcommand (and is not -h/--help/--version).
+
+    Only the first token is checked, so a project folder named `serve` is `integrate-ui serve serve`.
+    """
+    if argv and (argv[0] in commands or argv[0] in _TOP_LEVEL_OPTIONS):
+        return argv
+    return ["serve", *argv]
+
+
+def _commands(parser: argparse.ArgumentParser) -> frozenset[str]:
+    for action in parser._actions:  # argparse exposes subcommands no other way
+        if isinstance(action, argparse._SubParsersAction):
+            return frozenset(action.choices)
+    return frozenset()
 
 
 def _bind(host: str, port: int) -> socket.socket:
@@ -242,7 +278,9 @@ def _serve(
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    tokens = sys.argv[1:] if argv is None else list(argv)
+    args = parser.parse_args(_with_default_command(tokens, _commands(parser)))
     if args.command == "serve":
         return _serve(
             args.host,

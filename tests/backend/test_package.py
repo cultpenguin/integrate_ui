@@ -1,8 +1,11 @@
 """Smoke test: the package and the pinned upstream library are importable."""
 
 import re
+import tomllib
 from importlib.metadata import version
+from pathlib import Path
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
 MIN_LIBRARY_VERSION = (1, 0, 0)
 
 
@@ -16,7 +19,10 @@ def _release_tuple(text: str) -> tuple[int, ...]:
 def test_version_and_library_importable():
     import integrate_ui
 
-    assert integrate_ui.__version__ == "0.0.0"
+    # one source: pyproject's static `version`, read back through the installed metadata
+    assert integrate_ui.__version__ == version("integrate-ui")
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pyproject["project"]["version"] == "0.1.0"
 
     import integrate  # noqa: F401
 
