@@ -32,8 +32,14 @@ plus the projection onto the closest one), labelled as such.
 
 Wire layout (the route adds `X-Array-Meta`): little-endian float32, C order. Map: `[4, M]` rows `x, y, value,
 line_id`, point `i` is sounding `i * stride` of the file. Section: `[n, 3 + L]` rows per sounding, columns
-`distance, elevation, sounding_index`, then the `L` layer values. Profile: `[n, 6 + L]`, columns `distance, x, y,
-elevation, sounding_index, offset`, then the `L` layer values, sorted by distance (ties by sounding index).
+`distance, elevation, sounding_index`, then the `L` layer values. Profile: `[n, 7 + L]`, columns `distance, x, y,
+elevation, sounding_index, offset, line_id`, then the `L` layer values, sorted by distance (ties by sounding index);
+`x`, `y` relative to the meta's `origin` `[x0, y0]` (the first vertex rounded to whole metres; float32 would
+otherwise keep only about 0.5 m at a northing of 6e6 m), `line_id` NaN without a LINE dataset.
+
+The metas of the map, the section and the profile name the PRIOR they used (`prior_file`, project-relative) and
+how it was found (`prior_found_by`: `reference` when it is what `f5_prior` means, `name` when a fallback of the
+project's resolver found a file of that name).
 """
 
 import contextlib
@@ -96,7 +102,7 @@ SCALAR_LABELS = {
 }
 COLUMNS_MAP = ["x", "y", "value", "line_id"]
 COLUMNS_SECTION = ["distance", "elevation", "sounding_index"]
-COLUMNS_PROFILE = ["distance", "x", "y", "elevation", "sounding_index", "offset"]
+COLUMNS_PROFILE = ["distance", "x", "y", "elevation", "sounding_index", "offset", "line_id"]
 SOURCE_PRIOR = "h5_get_clim_cmap(PRIOR, '/M{k}')"
 SOURCE_DEFAULT = "get_colormap_and_limits('default'), range of the values"
 SOURCE_RESISTIVITY = (
@@ -181,6 +187,11 @@ class ArrayMeta(BaseModel):
     colour_rule: str = ""
     kind: Literal["continuous", "categorical"] = "continuous"
     classes: list[ClassInfo] | None = None
+    # the PRIOR used for the colours, depths and classes (explore map, section, profile; null elsewhere): its
+    # project-relative path, and whether the POST file's `f5_prior` names it (`reference`) or a fallback found a
+    # file of that name (`name`: at the project root, or next to the POST file for an absolute reference)
+    prior_file: str | None = None
+    prior_found_by: Literal["reference", "name"] | None = None
 
 
 class MapMeta(ArrayMeta):
@@ -197,7 +208,9 @@ class SectionMeta(ArrayMeta):
 
 class ProfileMeta(ArrayMeta):
     """The `X-Array-Meta` of a profile along a drawn polyline: the section's fields without `line`, plus the
-    polyline's description (the buffer and the length are in metres)."""
+    polyline's description (the buffer and the length are in metres) and `origin` `[x0, y0]` (m, the first vertex
+    rounded to whole metres): the columns `x` and `y` are `UTMX - x0` and `UTMY - y0`, so that float32 keeps
+    sub-millimetre resolution at UTM northings of millions of metres."""
 
     n_layers: int
     z: list[float] | None
@@ -205,6 +218,7 @@ class ProfileMeta(ArrayMeta):
     buffer: float
     polyline_length: float
     n_vertices: int
+    origin: list[float]
 
 
 class ArrayBlock(BaseModel):
@@ -339,6 +353,18 @@ class _Colours:
 
 
 FindPrior = Callable[[str], Path | None]
+PriorFoundBy = Literal["reference", "name"]
+
+
+@dataclass(frozen=True)
+class Located:
+    """A file named by a POST file's attribute, as the project's resolver found it (`find.locate(name)`)."""
+
+    path: Path
+    relative: str  # project-relative, `/`-separated
+    by: PriorFoundBy
+
+
 _INFO_CACHE: OrderedDict[tuple[str, int, int], _Info] = OrderedDict()
 
 
@@ -537,6 +563,21 @@ def _usable_file(h5py: Any, name: str | None, find: FindPrior) -> Path | None:
 def _usable_prior(h5py: Any, info: _Info, find_prior: FindPrior) -> Path | None:
     """The PRIOR named by `f5_prior` when `find_prior` locates it and it is a safe HDF5 file, else `None`."""
     return _usable_file(h5py, info.f5_prior, find_prior)
+
+
+def _prior_fields(info: _Info, find_prior: FindPrior, prior: Path | None) -> dict[str, Any]:
+    """`prior_file` and `prior_found_by` of the meta for the PRIOR in use (`None` both when there is none, or when
+    `find_prior` cannot say where it found it: only the project's resolver has `locate`)."""
+    locate = getattr(find_prior, "locate", None)
+    if prior is None or info.f5_prior is None or locate is None:
+        return {"prior_file": None, "prior_found_by": None}
+    try:
+        found = locate(info.f5_prior)
+    except Exception:  # noqa: BLE001 - not locatable now: unknown
+        found = None
+    if not isinstance(found, Located) or found.path != prior:
+        return {"prior_file": None, "prior_found_by": None}
+    return {"prior_file": found.relative, "prior_found_by": found.by}
 
 
 # -- merged posteriors (one posterior and one prior per flight-height interval) ---------------------------
@@ -1248,6 +1289,7 @@ def explore_map(
             stride=stride,
             n_total=info.n,
             **_meta_fields(np, colours, label),
+            **_prior_fields(info, find_prior, prior),
         )
         return ArrayResult(body.tobytes(), meta)
 
@@ -1330,6 +1372,7 @@ def explore_section(
             z=z,
             z_source="prior" if z is not None else "none",
             **_meta_fields(np, colours, f"M{model} {name}, line {line}"),
+            **_prior_fields(info, find_prior, prior),
         )
         return ArrayResult(body.tobytes(), meta)
 
@@ -1422,12 +1465,14 @@ def explore_profile(
     buffer: float,
     class_id: int | None = None,
 ) -> ArrayResult:
-    """`[n, 6 + L]` float32: distance, x, y, elevation, sounding index, offset, then the L layer values of the
-    soundings within `buffer` m of a drawn polyline, sorted by distance along it (ties by sounding index).
+    """`[n, 7 + L]` float32: distance, x, y, elevation, sounding index, offset, line id, then the L layer values of
+    the soundings within `buffer` m of a drawn polyline, sorted by distance along it (ties by sounding index). `x`
+    and `y` are relative to the meta's `origin` (the first vertex rounded to whole metres); `line_id` is NaN when
+    the file has no LINE.
 
     The counterpart of the library's `plot_profile(f_post_h5, ii=find_points_along_line_segments(X, Y, Xl, Yl,
     tolerance=buffer)[0], xaxis='x')`; see `_along_polyline` for the selection and the chainage. No sounding in the
-    buffer gives shape `[0, 6 + L]` (not an error). Same statistics and `class_id` rules as `explore_section`.
+    buffer gives shape `[0, 7 + L]` (not an error). Same statistics and `class_id` rules as `explore_section`.
     """
 
     def work(h5py: Any, np: Any) -> ArrayResult:
@@ -1472,17 +1517,22 @@ def explore_profile(
         else:
             colours = _colours(np, scalar=None, stat=stat, model=model, values=values, prior=prior)
         name = stat if table is None or cls is None else f"P({table.names[cls]})"
+        line_ids = (
+            _vector(h5py, np, path, "LINE")[index] if info.has_line else np.full(index.size, np.nan)
+        )
+        origin = [float(round(line[0, 0])), float(round(line[0, 1]))]
         sort = np.lexsort((index, distance))  # by distance, ties by sounding index
-        body = np.empty((index.size, 6 + layers), dtype="<f4")
-        body[:, 0], body[:, 1], body[:, 2], body[:, 3], body[:, 4], body[:, 5] = (
+        body = np.empty((index.size, 7 + layers), dtype="<f4")
+        body[:, 0], body[:, 1], body[:, 2], body[:, 3], body[:, 4], body[:, 5], body[:, 6] = (
             distance[sort],
-            x[index][sort],
-            y[index][sort],
+            x[index][sort] - origin[0],  # in float64 before the cast: no loss at large UTM values
+            y[index][sort] - origin[1],
             _finite32(np, elevation[sort]),
             index[sort],
             offset[sort],
+            _finite32(np, line_ids[sort]),
         )
-        body[:, 6:] = values[sort]
+        body[:, 7:] = values[sort]
         length = float(np.hypot(np.diff(line[:, 0]), np.diff(line[:, 1])).sum())
         meta = ProfileMeta(
             shape=list(body.shape),
@@ -1493,6 +1543,8 @@ def explore_profile(
             buffer=float(buffer),
             polyline_length=length,
             n_vertices=int(line.shape[0]),
+            origin=origin,
+            **_prior_fields(info, find_prior, prior),
             **_meta_fields(
                 np,
                 colours,

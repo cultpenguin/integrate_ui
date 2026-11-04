@@ -267,6 +267,7 @@ def test_status_and_map_meta_formats(opened: TestClient, folder: Path):
         "colour_defined_in_prior": False, "clim_defined": False, "cmap_defined": False,
         "colour_rule": "",
         "kind": "continuous", "classes": None, "stride": 1, "n_total": N,
+        "prior_file": None, "prior_found_by": None,  # a probability: no PRIOR colours, depths or classes
     }  # fmt: skip
     assert meta["lut"] == lut_of(cmap)
     assert listing(folder) == before  # nothing written into the project, no __pycache__ either
