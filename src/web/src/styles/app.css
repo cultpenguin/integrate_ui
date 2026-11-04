@@ -552,6 +552,69 @@ input:focus-visible {
   overflow-wrap: anywhere;
 }
 
+/* The section panel of Explore (docs/design/explore-profile.md §3, §5) */
+.explore-section-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+}
+
+.explore-source {
+  flex-basis: 100%;
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.explore-axis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.explore-axis legend {
+  padding: 0 var(--space-1);
+  font-weight: 600;
+}
+
+.explore-number {
+  width: 6rem;
+}
+
+.explore-colour-source {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.explore-colour-source code,
+.explore-call {
+  font-family: var(--font-mono);
+}
+
+.explore-caption {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.explore-call {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.explore-fallback {
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: var(--size-text-sm);
+}
+
 .figure-reference > summary {
   font-weight: 600;
   cursor: pointer;
