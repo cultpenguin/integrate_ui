@@ -21,6 +21,12 @@ if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
     echo "Uncommitted changes: commit them first, so the release matches a commit." >&2
     exit 1
 fi
+# The app version is part of the API contract (openapi.json info.version)
+uv sync -q
+if ! uv run python tools/gen_api.py --check; then
+    echo "src/web/openapi.json is out of date (version bump?): run 'uv run python tools/gen_api.py' and commit." >&2
+    exit 1
+fi
 
 echo "=== Building $MODULE_NAME v$VERSION ==="
 
