@@ -186,8 +186,8 @@ def test_class_colours_are_the_figures(build):
         assert library == browser == colour_of[class_id] == to_hex(mpr.CLASS_RGB[class_id - 1])
 
 
-# Known disagreements beyond docs/design/explore-profile.md §10 (reported, not fixed here; strict: an XPASS means the
-# view now matches the library and the mark must go).
+# Formerly known disagreements beyond docs/design/explore-profile.md §10, fixed in the adapter (`_profile_scale`
+# follows plot_profile_continuous); kept as the record of what each variant checks.
 COLOUR_MISMATCH = {
     "no_colour_attrs": (
         "PRIOR /M1 without clim/cmap (as prior_model_layered writes it): plot_profile_continuous uses "
@@ -201,13 +201,7 @@ COLOUR_MISMATCH = {
 }
 
 
-@pytest.mark.parametrize(
-    "variant",
-    [
-        pytest.param(v, marks=pytest.mark.xfail(strict=True, reason=r))
-        for v, r in COLOUR_MISMATCH.items()
-    ],
-)
+@pytest.mark.parametrize("variant", list(COLOUR_MISMATCH))
 def test_colour_scale_without_prior_colours_is_the_figures(build, variant):
     fig = build.figures[variant]["M1_x"]
     meta = build.profiles[variant][1]["meta"]

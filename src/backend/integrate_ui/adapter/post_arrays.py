@@ -7,9 +7,14 @@ What comes from where:
   accessors yet (`docs/parity/upstream-requests.md`). Only the needed slices are read: a column `[:, layer]`
   (strided when decimated), the rows of one line, never a whole `(N, layers)` statistics array. Read-only.
 - colormap, colour limits and log/linear come from the library as its own plots take them for the same data
-  (`integrate_plot.h5_get_clim_cmap` of the PRIOR for Median/Mean/LogMean/HarmonicMean as `plot_feature_2d` and
-  `plot_profile_continuous` do; `get_colormap_and_limits` otherwise; the scalar conventions of `plot_T_EV`). The
-  256-colour `lut` is that matplotlib colormap sampled at 256 points; `colour_source` names what was used.
+  (Median/Mean/LogMean/HarmonicMean: on the map as `plot_feature_2d` does, `_model_scale`; in the section and the
+  profile as `plot_profile_continuous` does, `_profile_scale`: the PRIOR's `clim` and `cmap` attributes, else
+  `get_colormap_and_limits('resistivity')`, always log; `get_colormap_and_limits` otherwise; the scalar conventions
+  of `plot_T_EV`). The 256-colour `lut` is that matplotlib colormap sampled at 256 points; `colour_source` names
+  what was used. Labelled deviations from `plot_profile_continuous`: a model that is clearly not a resistivity
+  (its name does not say so and its PRIOR values are integers or not all positive, e.g. 'Number of layers' or
+  'Waterlevel') keeps the map's rule, because a log scale with resistivity colours means nothing for it; without a
+  PRIOR (the library cannot draw a profile then) the range of the shown values is used.
 - layer depths and model names: `integrate.integrate_query.get_prior_model_info` on the PRIOR the POST file names
   in `f5_prior`, when the caller finds it (`find_prior`: a regular file inside the project, no symlink).
 
@@ -1071,6 +1076,89 @@ def _model_scale(
     return dataclasses.replace(colours, rule="data_range")
 
 
+SOURCE_PROFILE = "plot_profile_continuous: clim {clim}, cmap {cmap}, LogNorm"  # the library's profile always uses LogNorm
+
+
+def _not_a_resistivity(facts: tuple[str, float, float, bool] | None) -> bool:
+    """The PRIOR's model is clearly not a resistivity: its name does not say so and its values are integers or not
+    all positive (e.g. 'Number of layers', 'Waterlevel'); a log scale with resistivity colours means nothing there."""
+    if facts is None:
+        return False
+    name, low, _, integer = facts
+    return "resistiv" not in name.lower() and (integer or low <= 0)
+
+
+def _profile_scale(
+    np: Any,
+    plot: Any,
+    named: Callable[[Any], tuple[Any, str]],
+    prior: Path | None,
+    model: int,
+    finite: Any,
+    values: Any,
+    helper: Callable[..., _Colours],
+) -> _Colours:
+    """The colours of `plot_profile_continuous` for a value statistic (Median, Mean, LogMean, HarmonicMean).
+
+    The library takes the PRIOR's `/M{k}` `clim` attribute, else the limits of
+    `get_colormap_and_limits('resistivity')`; its `cmap` attribute as a ListedColormap, else the resistivity map;
+    and ALWAYS a LogNorm. Labelled deviations: a model that is clearly not a resistivity (`_not_a_resistivity`)
+    keeps the map's rule (`_model_scale`: its PRIOR's values, linear, or the PRIOR's limits with log only from two
+    decades), and without a PRIOR (the library cannot draw the profile then) the map's data-range rule applies; a
+    `clim` that LogNorm cannot use (not positive, not increasing) falls back to the library default limits.
+    """
+    if prior is None:
+        return _model_scale(np, plot, named, prior, model, finite, values, helper)
+    facts = None
+    try:
+        st = prior.stat()
+        facts = _prior_model_facts(str(prior), st.st_mtime_ns, st.st_size, model)
+    except OSError:
+        facts = None
+    if _not_a_resistivity(facts):
+        return _model_scale(np, plot, named, prior, model, finite, values, helper)
+    clim_defined, cmap_defined = _defined_in_prior(prior, model)
+    default_cmap, default_clim = plot.get_colormap_and_limits("resistivity")
+    limits = [float(v) for v in np.asarray(default_clim, dtype=np.float64).ravel()[:2]]
+    cmap, name = named(default_cmap)
+    clim_text, cmap_text = (
+        "get_colormap_and_limits('resistivity')",
+        "get_colormap_and_limits('resistivity')",
+    )
+    if clim_defined or cmap_defined:
+        try:
+            prior_clim, prior_cmap = plot.h5_get_clim_cmap(str(prior), f"/M{model}")
+        except Exception:  # unreadable attributes: the library defaults (logged)
+            logger.warning("the PRIOR colours could not be read", exc_info=True)
+            clim_defined = cmap_defined = False
+        else:
+            if clim_defined:
+                found = [float(v) for v in np.asarray(prior_clim, dtype=np.float64).ravel()[:2]]
+                if (
+                    len(found) == 2
+                    and all(math.isfinite(v) for v in found)
+                    and 0 < found[0] < found[1]
+                ):
+                    limits, clim_text = found, f"the PRIOR's /M{model} clim"
+                else:
+                    clim_defined = False
+            if cmap_defined:
+                cmap, name = named(prior_cmap)
+                if name in ("colormap", "from_list"):
+                    name = f"M{model} colormap of the PRIOR"
+                cmap_text = f"the PRIOR's /M{model} cmap"
+    return _Colours(
+        cmap,
+        name,
+        limits,
+        True,
+        SOURCE_PROFILE.format(clim=clim_text, cmap=cmap_text),
+        clim_defined=clim_defined,
+        cmap_defined=cmap_defined,
+        rule="prior_attrs" if clim_defined else "library_default",
+    )
+
+
 def _colours(
     np: Any,
     *,
@@ -1079,8 +1167,13 @@ def _colours(
     model: int,
     values: Any,
     prior: Path | None,
+    scheme: Literal["feature", "profile"] = "feature",
 ) -> _Colours:
-    """Colormap, limits and scale the library's own plots use for this kind of data (see the module docstring)."""
+    """Colormap, limits and scale the library's own plots use for this kind of data (see the module docstring).
+
+    `scheme` picks the library plot a continuous model's value statistic follows: `feature` (the map,
+    `plot_feature_2d`: `_model_scale`) or `profile` (the section and the profile, `plot_profile_continuous`:
+    `_profile_scale`)."""
     matplotlib = importlib.import_module("matplotlib")
     matplotlib.use("Agg")  # the server never opens a window
 
@@ -1158,7 +1251,9 @@ def _colours(
                 [0.0, high if high > 0 else 1.0],
                 False,
             )
-        # Median, Mean, LogMean, HarmonicMean: the scale of the PRIOR's model (see `_model_scale`)
+        # Median, Mean, LogMean, HarmonicMean: the scale of the PRIOR's model (see `_model_scale`, `_profile_scale`)
+        if scheme == "profile":
+            return _profile_scale(np, plot, named, prior, model, finite, values, helper)
         return _model_scale(np, plot, named, prior, model, finite, values, helper)
 
     return _library(call)
@@ -1355,7 +1450,15 @@ def explore_section(
         if stat == "Mode":
             colours = _categorical(_class_table(np, prior, model, n_classes, values))
         else:
-            colours = _colours(np, scalar=None, stat=stat, model=model, values=values, prior=prior)
+            colours = _colours(
+                np,
+                scalar=None,
+                stat=stat,
+                model=model,
+                values=values,
+                prior=prior,
+                scheme="profile",
+            )
         name = stat if table is None or cls is None else f"P({table.names[cls]})"
         body = np.empty((index.size, 3 + layers), dtype="<f4")
         body[:, 0], body[:, 1], body[:, 2], body[:, 3:] = (
@@ -1515,7 +1618,15 @@ def explore_profile(
         if stat == "Mode":
             colours = _categorical(_class_table(np, prior, model, n_classes, values))
         else:
-            colours = _colours(np, scalar=None, stat=stat, model=model, values=values, prior=prior)
+            colours = _colours(
+                np,
+                scalar=None,
+                stat=stat,
+                model=model,
+                values=values,
+                prior=prior,
+                scheme="profile",
+            )
         name = stat if table is None or cls is None else f"P({table.names[cls]})"
         line_ids = (
             _vector(h5py, np, path, "LINE")[index] if info.has_line else np.full(index.size, np.nan)

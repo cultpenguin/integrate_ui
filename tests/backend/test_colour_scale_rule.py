@@ -4,6 +4,7 @@ The library's `plot_feature_2d` takes `h5_get_clim_cmap` for every continuous mo
 scale even for a model such as 'Number of layers'. `post_arrays._model_scale` keeps that default for resistivities only.
 """
 
+import importlib
 from pathlib import Path
 
 import h5py
@@ -97,3 +98,80 @@ def test_a_constant_model_gets_a_nonempty_range(tmp_path: Path):
     p = prior_with(tmp_path / "c.h5", {1: ("Count", np.full((N, 1), 7.0), {})})
     c = scale(p, 1)
     assert c.clim[0] < c.clim[1] and c.log is False
+
+
+# -- the section and the profile: plot_profile_continuous ---------------------------------------------------
+
+
+def profile_scale(prior: Path | None, model: int, shown: np.ndarray | None = None):
+    post_arrays._prior_model_facts.cache_clear()
+    values = shown if shown is not None else np.array([1.0, 2.0, 3.0], dtype="f4")
+    return post_arrays._colours(
+        np, scalar=None, stat="Median", model=model, values=values, prior=prior, scheme="profile"
+    )
+
+
+def resistivity_default() -> tuple[list[float], str]:
+    cmap, clim = importlib.import_module("integrate.integrate_plot").get_colormap_and_limits(
+        "resistivity"
+    )
+    return [float(v) for v in np.ravel(clim)], cmap.name
+
+
+def test_profile_without_prior_colours_uses_the_resistivity_default_on_a_log_scale(prior: Path):
+    clim, name = resistivity_default()
+    c = profile_scale(prior, 1)
+    assert (c.clim, c.log, c.name, c.rule) == (clim, True, name, "library_default")
+    assert c.clim == [0.1, 2600.0] and (c.clim_defined, c.cmap_defined) == (False, False)
+    assert c.source == (
+        "plot_profile_continuous: clim get_colormap_and_limits('resistivity'), "
+        "cmap get_colormap_and_limits('resistivity'), LogNorm"
+    )
+    # a positive, non-integer model that does not say resistivity (an altitude, a conductance): the same
+    for model in (3, 4):
+        c = profile_scale(prior, model)
+        assert c.clim == clim and c.log is True and c.rule == "library_default"
+
+
+def test_profile_follows_the_priors_clim_always_on_a_log_scale(tmp_path: Path):
+    rng = np.random.default_rng(2)
+    p = prior_with(
+        tmp_path / "p.h5",
+        {1: ("Resistivity", 10 ** rng.uniform(0, 3, (N, 5)), {"clim": np.array([5.0, 300.0])})},
+    )
+    c = profile_scale(p, 1)  # 1.8 decades: the map is linear, plot_profile_continuous is LogNorm
+    assert (c.clim, c.log, c.rule, c.clim_defined) == ([5.0, 300.0], True, "prior_attrs", True)
+    assert c.name == resistivity_default()[1] and c.cmap_defined is False
+    assert scale(p, 1).log is False  # the map keeps plot_feature_2d's rule
+
+
+def test_profile_keeps_the_map_rule_for_a_model_that_is_not_a_resistivity(
+    prior: Path, tmp_path: Path
+):
+    # 'Number of layers' (integers), with and without its own clim: never a log scale with resistivity colours
+    for model in (2, 6):
+        c = profile_scale(prior, model)
+        assert (c.clim, c.log, c.name, c.rule) == (
+            scale(prior, model).clim,
+            False,
+            scale(prior, model).name,
+            scale(prior, model).rule,
+        )
+    rng = np.random.default_rng(3)
+    water = prior_with(tmp_path / "w.h5", {1: ("Waterlevel", rng.uniform(-5, 5, (N, 1)), {})})
+    c = profile_scale(water, 1)  # not all positive
+    assert c.log is False and c.rule == "prior_values" and c.clim == scale(water, 1).clim
+
+
+def test_profile_without_a_prior_uses_the_shown_values():
+    c = profile_scale(None, 1, np.array([1.0, 30.0], dtype="f4"))
+    assert c.rule == "data_range" and c.clim == [1.0, 30.0] and c.log is False
+
+
+def test_profile_falls_back_to_the_default_limits_for_a_clim_lognorm_cannot_use(tmp_path: Path):
+    p = prior_with(
+        tmp_path / "p.h5",
+        {1: ("Resistivity", np.full((N, 3), 50.0), {"clim": np.array([0.0, 100.0])})},
+    )
+    c = profile_scale(p, 1)
+    assert c.clim == resistivity_default()[0] and c.clim_defined is False and c.log is True
