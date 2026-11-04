@@ -79,3 +79,205 @@ Observed against the pinned library while rendering figures for the UI (nothing 
 - Without selectors, `plot_prior_stats` draws every model and `plot_data` every `/D{i}`; the UI returns only the
   first figure. Request: a way to get the `Figure` objects back (return value) instead of relying on the current
   matplotlib figure.
+
+## Explore profile drafts (7 to 9)
+
+Found while building the Explore profile (`docs/design/explore-profile.md` §10 and §12, golden test
+`tests/golden/explore_profile/`). Written by `parity-scout`; not filed on GitHub. Each numbered section is the text of
+one upstream issue.
+
+Line numbers refer to `integrate/integrate_plot.py` at upstream `0e642ccbe1d9392dc6417fe601246411c28a2d2f` (the
+`../integrate_module` checkout on 2026-11-04, 4 commits after the pin `4d9c00b`). Up to line 2932 the file is
+identical at the pin; from line 2933 on, the pin's lines are 2 lower (`find_points_along_line_segments` is at 3905
+there, `h5_get_clim_cmap` at 4977). Every item below was reproduced against that checkout with the script at the end
+of section 7.
+
+## 7. Bug: `plot_profile` cell geometry (corners, last layer, last column, gaps) and the discrete clim fallback
+
+`plot_profile_continuous` (2282) and `plot_profile_discrete` (1595) build the pcolormesh corners `DDc`, `ZZc` from the
+cell centres `IID` (axis value per sounding) and `IIZ` (layer tops as elevation) with the same code: continuous
+2741-2748, discrete 2020-2027. The gap mask is continuous 2752-2792, discrete 2031-2071. Items 7.1 to 7.5 hold for
+both functions; 7.6 is the discrete colour scale.
+
+### 7.1 The last layer is drawn as a 1 m cell above its own top
+
+- Now: `ZZc[-1,:] = ZZc[-2,:] + 1` (2748; discrete 2027). Rows of `ZZc` are elevations going down (`ELEVATION - z`),
+  so the bottom boundary of the last layer is 1 m *above* that layer's top: the last layer is a thin, upside-down
+  cell, and nothing is drawn below the last top.
+- Repro: tops at 50, 40, 20 m give `ZZc[:, 0] = [50, 40, 20, 21]`.
+- Fix: subtract, and give the last layer the thickness of the one above it (or a documented constant):
+  `dz = z[-1] - z[-2] if len(z) > 1 else 1.0; ZZc[-1, :] = ZZc[-2, :] - dz`. The code comment at 2740 ("plus 100")
+  suggests a thick bottom layer was intended.
+
+### 7.2 The last column's right corners are at elevation 0
+
+- Now: `ZZc` is created with `np.zeros` (2742; discrete 2021) and only `ZZc[:-1, :-1]` and the last row are set
+  (2747-2748), so `ZZc[:-1, -1]` stays 0. The last sounding's cells are trapezoids whose right side runs to elevation
+  0: with terrain at 50 m the last column covers 0 to 50 m whatever the layers are.
+- Repro: `ZZc[:, -1] = [0, 0, 0, 1]`.
+- Fix: `ZZc[:-1, -1] = IIZ[:, -1]` (the last column flat at its own sounding's elevation), before the bottom row is
+  set.
+
+### 7.3 The bottom corners are shifted one axis unit to the right
+
+- Now: `DDc[-1,:] = DDc[-2,:] + 1` (2745; discrete 2024). `DDc` holds x positions, so the bottom boundary's corners
+  move 1 unit along the axis: every cell of the last layer is sheared by one column on `xaxis='index'|'id'` and by 1 m
+  on `'x'|'y'`.
+- Repro: `DDc[0] = [-0.5, 9.5, ...]`, `DDc[-1] = [0.5, 10.5, ...]`.
+- Fix: `DDc[-1, :] = DDc[-2, :]`.
+
+### 7.4 The half-unit shift `DDc = IID - 0.5` only fits the index and id axes
+
+- Now: `DDc[:-1,:-1] = IID - 0.5` and `DDc[:-1,-1] = IID[:,-1] + 0.5` (2743-2744; discrete 2022-2023) give unit cells
+  centred on each sounding. That is right for `xaxis='index'` and `'id'` (integer steps). For `'x'` and `'y'` the axis
+  is in metres: column `j` then spans `a_j - 0.5 m` to `a_{j+1} - 0.5 m` (the sounding sits 0.5 m right of its
+  column's left edge, not in the middle) and the last column is 1 m wide.
+- Repro: soundings at x = 0, 10, 20, 120, 130, 140 m give the column edges
+  `[-0.5, 9.5, 19.5, 119.5, 129.5, 139.5, 140.5]`.
+- Fix (minimal; this is what integrate-ui draws): on the metre axes column `j` spans `a_j` to `a_{j+1}`, and the last
+  column is as wide as the median positive spacing `w`:
+
+  ```python
+  a = x_axis_values                      # sorted, as now
+  if xaxis in ('x', 'y'):
+      d = np.diff(a)
+      w = np.median(d[d > 0]) if np.any(d > 0) else 1.0
+      edges = np.append(a, a[-1] + w)
+  else:                                  # 'index', 'id': unchanged, unit cells centred on the sounding
+      edges = np.append(a - 0.5, a[-1] + 0.5)
+  DDc = np.tile(edges, (IID.shape[0] + 1, 1))
+  ```
+
+  Alternative: centred cells on the metre axes too (edges at the midpoints between neighbours, half a spacing past
+  each end). Then a gap cannot be blanked without blanking half of a real column, so 7.5 would need a transparent
+  column inserted at each gap. Either is fine for us; integrate-ui will follow what you choose.
+
+### 7.5 A gap also blanks the column after it, which holds a real sounding
+
+- Now: for a gap between `a_i` and `a_{i+1}`, every column whose `[DDc[0, col], DDc[0, col+1]]` overlaps
+  `(a_i, a_{i+1})` is blanked (2783-2792; discrete 2062-2071). Because of the -0.5 shift (7.4), column `i+1` starts at
+  `a_{i+1} - 0.5`, inside the gap, so it is blanked too, although it is the column of sounding `i+1` and its data.
+- Repro: one gap between columns 2 and 3 (x = 20 and 120 m, `gap_threshold=50`) blanks columns `[2, 3]`.
+- Fix: blank only the column that spans the gap,
+  `gap_alpha[:, np.flatnonzero(np.diff(x_axis_values) > gap_threshold)] = 0.0`, which also replaces the nested loop.
+  With the 7.4 edges that column is exactly `a_i -> a_{i+1}`.
+
+### 7.6 `plot_profile_discrete` falls back to clim [10, 500] for a model without `clim`
+
+- Now: when the PRIOR's discrete model has no `clim` attribute and no `clim` kwarg, `clim = [10, 500]` (1822-1824; the
+  `[.1, 2600]` on 1823 is overwritten). The mode is drawn with `vmin=clim[0]-.5, vmax=clim[1]+.5` (2125-2128; the
+  realization panel 2099-2102), so class ids 1, 2 and 3 all fall below `vmin`: every class gets the first colour and
+  the class legend no longer matches the figure. Also, a `clim` kwarg is used only when the attribute is missing
+  (1816-1821), the opposite precedence of `plot_profile_continuous` (2519-2527).
+- Repro: a discrete `/M2` with `class_id = [1, 2, 3]`, `cmap` red, green, blue and no `clim` gives
+  `vmin, vmax = 9.5, 500.5`, and classes 1, 2 and 3 are all drawn red.
+- Fix: default to the class range, `clim = [np.min(class_id), np.max(class_id)]` when `class_id` exists, and let a
+  `clim` kwarg win over the attribute as in the continuous function. (A colormap indexed by class position instead of
+  class id would also survive class ids that are not consecutive.)
+
+### Reproduction script (7.1 to 7.6)
+
+Uses only the library, h5py, numpy and matplotlib (Agg); writes three small files to a temporary folder.
+
+```python
+import contextlib, io, os, tempfile
+import h5py, matplotlib, numpy as np
+matplotlib.use("Agg")
+import integrate as ig
+import matplotlib.pyplot as plt
+from matplotlib.collections import QuadMesh
+
+d = tempfile.mkdtemp()
+fd, fp, fpo = (os.path.join(d, n) for n in ("DATA.h5", "PRIOR.h5", "POST.h5"))
+X = np.array([0.0, 10, 20, 120, 130, 140]); n = len(X)          # a 100 m hole after the 3rd sounding
+with h5py.File(fd, "w") as f:
+    f["UTMX"] = X; f["UTMY"] = np.zeros(n); f["LINE"] = np.ones(n); f["ELEVATION"] = np.full(n, 50.0)
+z = np.array([0.0, 10, 30])                                       # layer tops (depth)
+with h5py.File(fp, "w") as f:
+    m = f.create_dataset("M1", data=np.ones((5, 3)))
+    m.attrs["z"] = z; m.attrs["is_discrete"] = 0; m.attrs["name"] = "Resistivity"
+    m = f.create_dataset("M2", data=np.ones((5, 3)))
+    m.attrs["z"] = z; m.attrs["is_discrete"] = 1; m.attrs["class_id"] = np.array([1, 2, 3])
+    m.attrs["class_name"] = np.array([b"a", b"b", b"c"])
+    m.attrs["cmap"] = np.array([[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]]).T   # red, green, blue; no clim
+with h5py.File(fpo, "w") as f:
+    f.attrs["f5_prior"] = fp; f.attrs["f5_data"] = fd
+    for k in ("Mean", "Median", "HarmonicMean"):
+        f[f"M1/{k}"] = np.tile([10.0, 100.0, 1000.0], (n, 1))
+    f["M1/Std"] = np.full((n, 3), 0.1)
+    f["M2/Mode"] = np.tile([1.0, 2.0, 3.0], (n, 1)); f["M2/Entropy"] = np.zeros((n, 3))
+    f["M2/P"] = np.zeros((n, 3, 3)); f["T"] = np.ones(n)
+
+mesh = lambda: [c for c in plt.gcf().axes[0].collections if isinstance(c, QuadMesh)][0]
+with contextlib.redirect_stdout(io.StringIO()):
+    ig.plot_profile(fpo, ii=np.arange(n), im=1, xaxis="x", gap_threshold=50, panels=["value"])
+c = mesh().get_coordinates(); DDc, ZZc = c[..., 0], c[..., 1]
+print(DDc[0])     # [ -0.5   9.5  19.5 119.5 129.5 139.5 140.5]   7.4
+print(DDc[-1])    # [  0.5  10.5  20.5 120.5 130.5 140.5 141.5]   7.3
+print(ZZc[:, 0])  # [50. 40. 20. 21.]                              7.1
+print(ZZc[:, -1]) # [0. 0. 0. 1.]                                  7.2
+mask = np.ma.getmaskarray(mesh().get_array()).reshape(3, n).all(axis=0)
+print(np.flatnonzero(mask))  # [2 3]; column 3 is sounding 3        7.5
+plt.close("all")
+with contextlib.redirect_stdout(io.StringIO()):
+    ig.plot_profile(fpo, ii=np.arange(n), im=2, xaxis="x", panels=["mode"])
+qm = mesh()
+print(qm.norm.vmin, qm.norm.vmax)                             # 9.5 500.5          7.6
+print(qm.to_rgba(np.array([1.0, 2.0, 3.0]))[:, :3].tolist())  # red, red, red      7.6
+```
+
+What integrate-ui does today: the Explore profile draws 7.1 to 7.5 the fixed way (`docs/design/explore-profile.md`
+§4 and §10). Its golden test (`tests/golden/explore_profile/test_profile_reference.py`,
+`test_the_library_still_has_the_section_10_quirks`) asserts that 7.1, 7.2, 7.4 and 7.5 are still in the library, so
+an upstream fix shows up as a failing test on our side and we tighten the comparison then. 7.3 and 7.6 are not
+asserted there yet (the fixture's `/M2` has a `clim`, so 7.6 does not occur in it).
+
+## 8. Feature request: chainage from `find_points_along_line_segments`, and a polyline profile in `plot_profile`
+
+- Now: `find_points_along_line_segments(X, Y, Xl, Yl, ID=None, tolerance=None, method='closest')` (3907) returns
+  `(indices, distances, segment_ids)` (4037-4039). It computes each point's projection parameter `t` on each segment
+  (4004, clamped to [0, 1] at 4007) and discards it, so a caller that wants the position along the line (chainage)
+  must redo the projection. `plot_profile` (1444) cannot take a line: the caller passes `ii` and picks
+  `xaxis='x'|'y'`, which folds a profile that turns (east, then north) onto one coordinate.
+- Why: a profile along a drawn polyline is the natural section when the survey is not one straight flight line.
+  integrate-ui recomputes the chainage from the returned `segment_ids` and the clamped `t` (`_along_polyline` in
+  `src/backend/integrate_ui/adapter/post_arrays.py`), which duplicates library geometry.
+- Request A, chainage: an opt-in fourth return value, so the 3-tuple stays the default.
+
+  ```python
+  idx, dist, seg, chainage = find_points_along_line_segments(X, Y, Xl, Yl, tolerance=100, return_chainage=True)
+  # chainage[k] = sum of the lengths of the segments before seg[k] + t[k] * length(seg[k]), t clamped to [0, 1]
+  ```
+
+  Please also document what happens past the ends. With the clamp, every point beyond an end of the line but within
+  `tolerance` gets chainage 0 (or the line length), so several soundings stack in one column. An option to return
+  the unclamped `t` on the first and last segment (negative chainage, or beyond the length), or to exclude those
+  points, would let callers choose. And document the tie rule at a vertex: today the first segment wins
+  (`distances < min_distances`, 4017).
+- Request B, polyline in `plot_profile`: for example `plot_profile(f_post_h5, line=(Xl, Yl), buffer=100,
+  xaxis='chainage', ...)` selects the soundings with request A, sorts them by chainage, uses chainage in metres as the
+  x axis (label "Distance along the profile (m)") and applies `gap_threshold` on that axis.
+- Request C, speed: the loop over segments (3988-4019) is vectorised over points but not over segments. On 200 000
+  random soundings it takes 0.02 s for 1 segment, 0.15 s for 49 and 0.53 s for 199 (our measurement, one machine). A
+  broadcast over `(points, segments)` in chunks of points, plus a bounding-box prefilter (a point outside the line's
+  bounding box grown by `tolerance` cannot be selected), keeps it interactive. integrate-ui does that prefilter
+  itself before calling the function today.
+- Small: `method` accepts `'closest'`, `'within_tolerance'` and `'perpendicular'`, but all three select
+  `min_distances <= tolerance` (4022-4032). Document that they are the same, or remove the parameter.
+
+## 9. Note: the library's map and profile use different defaults for a model without `clim` / `cmap`
+
+- Now: `h5_get_clim_cmap` (4979) falls back to `clim = [10, 500]` (5015; the `[.1, 2600]` on 5014 is overwritten)
+  and `cmap = 'jet'` (5021). `plot_xy` (386), `plot_feature_2d` (811), `plot_prior_stats` (4180), `plot_post_stats`
+  (4661) and `post_to_voronoi_columns` (5810) use it. `plot_profile_continuous` instead uses
+  `get_colormap_and_limits('resistivity')` (2446): the 443-colour GEUS map with `clim = [0.1, 2600]` (202), always
+  with `LogNorm` (2820, 2839, 2859, 2879). Neither docstring mentions the other.
+- Effect: for a PRIOR written by `prior_model_layered` (no `clim`, no `cmap`) the library's own map of a posterior
+  resistivity statistic (jet, 10 to 500) and its profile of the same values (GEUS colours, 0.1 to 2600) disagree, so
+  one value has two colours in two figures of the same result.
+- Request: one default for continuous models, defined in one place. For example, `h5_get_clim_cmap` returns
+  `get_colormap_and_limits('resistivity')` for a resistivity model, and `plot_profile_continuous` calls
+  `h5_get_clim_cmap`. At least, a note in both docstrings.
+- What integrate-ui does: it follows each library function (the map with the rule of `h5_get_clim_cmap`, the profile
+  and line section with that of `plot_profile_continuous`, `_profile_scale` in `adapter/post_arrays.py`) and prints
+  the colour source under the profile and line sections, so the difference is visible. If upstream unifies the defaults, we follow.

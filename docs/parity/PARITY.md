@@ -100,7 +100,7 @@ Statuses:
 | `integrate.integrate_io.write_data_multinomial` |  | unreviewed |  |  |
 | `integrate.integrate_io.write_stm_files` |  | unreviewed |  |  |
 | `integrate.integrate_io.xyz_to_h5` |  | unreviewed |  |  |
-| `integrate.integrate_plot.find_points_along_line_segments` |  | unreviewed |  |  |
+| `integrate.integrate_plot.find_points_along_line_segments` |  | covered | `explore` Profile tool, `POST /api/project/explore/profile` (`adapter/post_arrays.py` `_along_polyline`, `docs/design/explore-profile.md`) | Called with `X, Y, Xl, Yl, tolerance=buffer`; selection and offsets are the library's (golden `tests/golden/explore_profile`). `ID` and `method` unused (all three methods select the same). The chainage is recomputed in the adapter from `segment_ids` and the clamped `t`: [upstream request 8](upstream-requests.md#8-feature-request-chainage-from-find_points_along_line_segments-and-a-polyline-profile-in-plot_profile) (chainage return, polyline `plot_profile`, vectorise). |
 | `integrate.integrate_plot.get_colormap_and_limits` |  | unreviewed |  |  |
 | `integrate.integrate_plot.h5_get_clim_cmap` |  | unreviewed |  |  |
 | `integrate.integrate_plot.plot_T_EV` |  | unreviewed |  |  |
@@ -116,9 +116,9 @@ Statuses:
 | `integrate.integrate_plot.plot_post_stats` |  | unreviewed |  |  |
 | `integrate.integrate_plot.plot_posterior_cumulative_thickness` |  | unreviewed |  |  |
 | `integrate.integrate_plot.plot_prior_stats` |  | unreviewed |  |  |
-| `integrate.integrate_plot.plot_profile` |  | unreviewed |  |  |
-| `integrate.integrate_plot.plot_profile_continuous` |  | unreviewed |  |  |
-| `integrate.integrate_plot.plot_profile_discrete` |  | unreviewed |  |  |
+| `integrate.integrate_plot.plot_profile` |  | partial | `explore` Profile tool and line section, Tier 2 (`docs/design/explore-profile.md`; golden `tests/golden/explore_profile`) | Top panel only (value / mode along a polyline within a buffer, or a flight line), x axis chainage, `x` or `y`, `gap_threshold`. Missing: std / entropy panel, stats panel (T, CHI2), borehole overlay (`BHOLES`), realization panel, `alpha`, `xaxis='index'\|'id'`, the Tier-1 figure in the Plot workbench. Geometry deliberately differs where the library is wrong: [upstream request 7](upstream-requests.md#7-bug-plot_profile-cell-geometry-corners-last-layer-last-column-gaps-and-the-discrete-clim-fallback). The UI never calls it, so it never writes stats into POST (request 6). |
+| `integrate.integrate_plot.plot_profile_continuous` |  | partial | `explore` Profile tool, Tier 2 (`adapter/post_arrays.py` `explore_profile`, `_profile_scale`) | Value panel: `key` Median / Mean / HarmonicMean (and LogMean), clim / cmap / LogNorm as the library (PRIOR attributes, else `get_colormap_and_limits('resistivity')`). Missing: `std` panel (`LogStd`, `plot_kl`), `stats` panel, `realization`, `alpha`, `show_n_unique`, `BHOLES`. Cell geometry follows design §4, not the library's (request 7.1 to 7.5). Its default colours differ from `h5_get_clim_cmap` (map): [upstream note 9](upstream-requests.md#9-note-the-librarys-map-and-profile-use-different-defaults-for-a-model-without-clim--cmap). |
+| `integrate.integrate_plot.plot_profile_discrete` |  | partial | `explore` Profile tool, Tier 2 (`adapter/post_arrays.py` `explore_profile`) | Mode panel with the PRIOR's class ids, names and colours. Missing: `entropy` panel, `stats`, `realization`, `alpha`, `plot_kl`, `BHOLES`. Library bug: without a `clim` attribute it falls back to [10, 500] and draws every class in the first colour (request 7.6); the UI colours by class id, so it disagrees with the library figure for such PRIORs. |
 | `integrate.integrate_plot.plot_voronoi_3d` |  | planned | native viewer `integrate-ui view3d` (ADR-0012) | [ROADMAP: 3D posterior view](../ROADMAP.md#3d-posterior-view-adr-0011-adr-0012). The web 3D tab offers threshold/opacity/exaggeration itself (Tier 2); the golden test against pyvista is still open. |
 | `integrate.integrate_plot.plot_voronoi_cells` |  | unreviewed |  |  |
 | `integrate.integrate_plot.plot_voronoi_slices` |  | planned | native viewer `integrate-ui view3d` (ADR-0012) | [ROADMAP: 3D posterior view](../ROADMAP.md#3d-posterior-view-adr-0011-adr-0012). The web 3D tab draws X/Y/Z slices itself (Tier 2). |
