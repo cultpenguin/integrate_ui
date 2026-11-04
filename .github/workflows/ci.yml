@@ -116,6 +116,9 @@ jobs:
           git diff --exit-code -- src/web/src/api/generated
       - run: npm --prefix src/web run typecheck
       - run: npm --prefix src/web run test
+      - name: Browser halves of the golden tests (tests/golden, against the committed library references)
+        # src/web's own suite collects only src/web; these tests live with their references under tests/golden.
+        run: npm --prefix src/web exec -- vitest run --config tests/golden/vitest.config.mjs
       - run: npm --prefix src/web run build
 
   guards:
