@@ -37,10 +37,11 @@ CLASS_COLOURS = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
 M1_CMAP = np.array(  # (3, 5) as the library stores a `cmap` attribute: one column per colour
     [[0.0, 0.2, 0.5, 0.8, 1.0], [0.0, 0.6, 1.0, 0.4, 0.0], [1.0, 0.8, 0.2, 0.1, 0.0]]
 )
-COLUMNS = ["distance", "x", "y", "elevation", "sounding_index", "offset"]
+COLUMNS = ["distance", "x", "y", "elevation", "sounding_index", "offset", "line_id"]
 # two segments: 93 m east along y = 2003, then 94 m north along x = 1098
 POLYLINE = [[1005.0, 2003.0], [1098.0, 2003.0], [1098.0, 2097.0]]
 BUFFER = 4.0
+UTM_SHIFT = (541736.37, 6172470.61)  # real UTM magnitudes, not whole metres
 
 
 def grid() -> tuple[np.ndarray, np.ndarray]:
@@ -55,6 +56,8 @@ def grid() -> tuple[np.ndarray, np.ndarray]:
 
 X, Y = grid()
 N = X.size
+LINES = 100.0 + np.arange(N) % 7  # a LINE value per sounding
+ORIGIN = [1005.0, 2003.0]  # the first vertex of POLYLINE, rounded to whole metres
 
 
 def median() -> np.ndarray:
@@ -70,11 +73,20 @@ def probabilities() -> np.ndarray:
     return np.where(c == (i + layer) % 3, 0.6, 0.2)
 
 
-def make_post(path: Path, *, f5_prior: str | None = "prior.h5", geometry: bool = True) -> Path:
+def make_post(
+    path: Path,
+    *,
+    f5_prior: str | None = "prior.h5",
+    geometry: bool = True,
+    lines: bool = True,
+    shift: tuple[float, float] = (0.0, 0.0),
+) -> Path:
     with h5py.File(path, "w") as f:
         if geometry:
-            f["UTMX"] = X[:, None]
-            f["UTMY"] = Y[:, None]
+            f["UTMX"] = (X + shift[0])[:, None]
+            f["UTMY"] = (Y + shift[1])[:, None]
+        if lines:
+            f["LINE"] = LINES[:, None]
         f["ELEVATION"] = (50.0 - 0.1 * np.arange(N))[:, None]
         f["EV"] = -np.arange(N, dtype="f8")
         f["T"] = 1 + np.arange(N, dtype="f8")
@@ -116,6 +128,8 @@ def folder(tmp_path: Path) -> Path:
     make_prior(root / "prior.h5")
     make_post(root / "nogeom.h5", geometry=False)
     make_post(root / "noprior.h5", f5_prior="missing.h5")
+    make_post(root / "nolines.h5", lines=False)
+    make_post(root / "utm.h5", shift=UTM_SHIFT)
     with h5py.File(root / "data.h5", "w") as f:
         f["UTMX"] = X[:, None]
         f["UTMY"] = Y[:, None]
@@ -204,15 +218,41 @@ def test_distance_is_the_chainage_along_a_two_segment_polyline(opened: TestClien
     expected[at(1100.0, 2000.0)[0]] = (93.0, math.sqrt(13.0))
     expected[at(1100.0, 2100.0)[0]] = (187.0, math.sqrt(13.0))
     assert set(rows) == set(expected)
-    assert meta["shape"] == [len(expected), 6 + L]
+    assert meta["shape"] == [len(expected), 7 + L]
     for i, (distance, offset) in expected.items():
         assert rows[i][0] == pytest.approx(distance, abs=1e-4)
         assert rows[i][5] == pytest.approx(offset, abs=1e-4)
-        assert (rows[i][1], rows[i][2]) == (np.float32(X[i]), np.float32(Y[i]))
+        assert (rows[i][1], rows[i][2]) == (np.float32(X[i] - 1005.0), np.float32(Y[i] - 2003.0))
         assert rows[i][3] == np.float32(50.0 - 0.1 * i)
-        np.testing.assert_array_equal(rows[i][6:], median()[i].astype("f4"))
+        assert rows[i][6] == LINES[i]
+        np.testing.assert_array_equal(rows[i][7:], median()[i].astype("f4"))
     assert meta["polyline_length"] == pytest.approx(187.0)
     assert meta["n_vertices"] == 3 and meta["buffer"] == BUFFER
+    assert meta["origin"] == ORIGIN
+
+
+def test_x_and_y_are_relative_to_the_origin_and_keep_their_resolution_at_utm_scale(
+    opened: TestClient,
+):
+    polyline = [[x + UTM_SHIFT[0], y + UTM_SHIFT[1]] for x, y in POLYLINE]
+    meta, body = served(profile(opened, path="utm.h5", polyline=polyline))
+    x0, y0 = meta["origin"]
+    assert (x0, y0) == (float(round(polyline[0][0])), float(round(polyline[0][1])))
+    assert (x0, y0) == (542741.0, 6174474.0) and x0.is_integer() and y0.is_integer()
+    index = body[:, 4].astype(np.int64)
+    assert index.size == 21  # the same soundings as without the shift
+    utmx, utmy = X[index] + UTM_SHIFT[0], Y[index] + UTM_SHIFT[1]
+    # float64 from the float32 column plus the origin: well below a millimetre (absolute float32 would be ~0.5 m)
+    assert np.max(np.abs(body[:, 1].astype(np.float64) + x0 - utmx)) < 1e-3
+    assert np.max(np.abs(body[:, 2].astype(np.float64) + y0 - utmy)) < 1e-3
+    np.testing.assert_array_equal(body[:, 1], (utmx - x0).astype("f4"))
+
+
+def test_line_id_is_nan_without_a_line_dataset(opened: TestClient):
+    meta, body = served(profile(opened, path="nolines.h5"))
+    assert meta["shape"][0] == 21 and np.isnan(body[:, 6]).all()
+    _, body = served(profile(opened))
+    np.testing.assert_array_equal(body[:, 6], LINES[body[:, 4].astype(np.int64)])
 
 
 def test_rows_are_sorted_by_distance_then_by_sounding_index(opened: TestClient):
@@ -236,13 +276,13 @@ def test_a_sounding_without_coordinates_is_never_selected(opened: TestClient):
 
 def test_no_sounding_in_the_buffer_is_an_empty_200(opened: TestClient):
     meta, body = served(profile(opened, polyline=[[5000.0, 5000.0], [6000.0, 6000.0]]))
-    assert meta["shape"] == [0, 6 + L] and body.size == 0
+    assert meta["shape"] == [0, 7 + L] and body.size == 0
     assert meta["n_layers"] == L and meta["z"] == [3.0 * k for k in range(L)]
     assert meta["clim"] == [0.1, 2600.0]  # the colours do not depend on the (absent) values
     meta, body = served(
         profile(opened, model=2, stat="Mode", polyline=[[5000.0, 5000.0], [6000.0, 6000.0]])
     )
-    assert meta["shape"] == [0, 6 + L2] and meta["kind"] == "categorical"
+    assert meta["shape"] == [0, 7 + L2] and meta["kind"] == "categorical"
 
 
 # -- colours and statistics -------------------------------------------------------------------------------
@@ -263,29 +303,31 @@ def test_colours_come_from_the_priors_clim_and_cmap(opened: TestClient, folder: 
     assert meta["kind"] == "continuous" and len(meta["lut"]) == 256
     assert meta["z"] == [3.0 * k for k in range(L)] and meta["z_source"] == "prior"
     assert meta["label"] == "M1 Median, profile of 3 vertices, buffer 4 m"
+    assert (meta["prior_file"], meta["prior_found_by"]) == ("prior.h5", "reference")
 
 
 def test_without_the_prior_there_are_no_depths_and_the_data_range(opened: TestClient):
     meta, _ = served(profile(opened, path="noprior.h5"))
     assert meta["z"] is None and meta["z_source"] == "none"
     assert meta["colour_rule"] == "data_range" and meta["colour_defined_in_prior"] is False
+    assert meta["prior_file"] is None and meta["prior_found_by"] is None
 
 
 def test_discrete_mode_entropy_and_p(opened: TestClient):
     meta, body = served(profile(opened, model=2, stat="Mode"))
     index = body[:, 4].astype(np.int64)
-    assert meta["shape"] == [index.size, 6 + L2] and meta["kind"] == "categorical"
+    assert meta["shape"] == [index.size, 7 + L2] and meta["kind"] == "categorical"
     assert meta["clim"] == [0.5, 3.5] and meta["lut"] == ["#ff0000", "#00ff00", "#0000ff"]
     assert [(c["id"], c["name"]) for c in meta["classes"]] == list(
         zip([1, 2, 3], NAMES, strict=True)
     )
-    np.testing.assert_array_equal(body[:, 6:], mode_ids()[index])
+    np.testing.assert_array_equal(body[:, 7:], mode_ids()[index])
     meta, body = served(profile(opened, model=2, stat="Entropy"))
-    assert meta["clim"] == [0.0, 1.0] and np.all(body[:, 6:] == np.float32(0.25))
+    assert meta["clim"] == [0.0, 1.0] and np.all(body[:, 7:] == np.float32(0.25))
     meta, body = served(profile(opened, model=2, stat="P", class_id=2))
     index = body[:, 4].astype(np.int64)
     assert meta["clim"] == [0.0, 1.0] and meta["label"].startswith("M2 P(Clay), profile")
-    np.testing.assert_allclose(body[:, 6:], probabilities()[index, 1, :].astype("f4"))
+    np.testing.assert_allclose(body[:, 7:], probabilities()[index, 1, :].astype("f4"))
 
 
 def test_rows_are_read_by_contiguous_runs_only(opened: TestClient, monkeypatch: pytest.MonkeyPatch):

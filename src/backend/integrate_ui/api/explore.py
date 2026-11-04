@@ -32,6 +32,8 @@ from integrate_ui.adapter.post_arrays import (
     MAX_PROFILE_VERTICES,
     ExploreSummary,
     FindPrior,
+    Located,
+    PriorFoundBy,
     explore_map,
     explore_profile,
     explore_section,
@@ -56,11 +58,15 @@ HEADER_TEXT = (
     "lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or "
     "'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) "
     "or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or n_layers, "
-    "z, z_source, buffer, polyline_length and n_vertices (profile: likewise) or blocks "
+    "z, z_source, buffer, polyline_length, n_vertices and origin [x0, y0] (profile: x and y are relative to "
+    "origin; columns after the named ones are the layer values) or blocks "
     "[{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the "
     "sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model). "
     "colour_defined_in_prior, clim_defined, cmap_defined say whether the PRIOR's /M{k} defines the colour scale "
-    "(false: library default or data range). Never a path."
+    "(false: library default or data range). prior_file is the project-relative path of the PRIOR used for the "
+    "colours, depths and classes (null: none) and prior_found_by how it was found: 'reference' (what the POST "
+    "file's f5_prior means) or 'name' (a fallback: the same name at the project root or next to the POST file) "
+    "(map, section, profile). Never an absolute path."
 )
 
 router = APIRouter(prefix="/project/explore", tags=["explore"], responses=_RESPONSES)
@@ -182,8 +188,13 @@ def _inside(text: str) -> str | None:
     return None if normal == ".." or normal.startswith("../") else normal
 
 
-def _reference_candidates(service: ProjectService, folder: PurePosixPath, name: str) -> list[str]:
-    """Project-relative places where the file `name` (an `f5_prior` / `f5_data` attribute) may be, in order.
+def _reference_candidates(
+    service: ProjectService, folder: PurePosixPath, name: str
+) -> list[tuple[str, PriorFoundBy]]:
+    """Project-relative places where the file `name` (an `f5_prior` / `f5_data` attribute) may be, in order, each
+    with how it relates to the reference: `reference` (what the attribute means: relative to the POST file's folder,
+    or the absolute path itself) or `name` (a fallback: the same relative path or name at the project root, or the
+    same file name next to the POST file).
 
     The library writes these attributes exactly as its caller passed the file name, so a real project holds bare
     names (the usual case), paths relative to the POST file's folder (the library's own `get_prior_model_info` reads
@@ -195,32 +206,47 @@ def _reference_candidates(service: ProjectService, folder: PurePosixPath, name: 
     """
     text = name.replace("\\", "/")
     absolute = text.startswith("/") or _WINDOWS_ABSOLUTE.match(text) is not None
-    found: list[str | None] = []
+    found: list[tuple[str | None, PriorFoundBy]] = []
     if absolute:
         with contextlib.suppress(ValueError):  # not below the project root
             below = PurePath(os.path.normpath(name)).relative_to(service.root().path)
-            found.append(_inside(below.as_posix()))
-        found.append((folder / PurePosixPath(text).name).as_posix())
+            found.append((_inside(below.as_posix()), "reference"))
+        found.append(((folder / PurePosixPath(text).name).as_posix(), "name"))
     else:
-        found.append(_inside((folder / text).as_posix()))
-        found.append(_inside(text))
-    return list(dict.fromkeys(c for c in found if c and c != "."))
+        found.append((_inside((folder / text).as_posix()), "reference"))
+        found.append((_inside(text), "name"))
+    unique: dict[str, PriorFoundBy] = {}
+    for place, by in found:
+        if place and place != "." and place not in unique:
+            unique[place] = by
+    return list(unique.items())
 
 
-def _prior_finder(service: ProjectService, relative: str) -> FindPrior:
-    """`find_prior(f5_prior) -> real path | None` (see `_reference_candidates`), each as written and with `.h5`."""
-    folder = PurePosixPath(relative).parent
+class _ProjectFinder:
+    """`find(f5_prior) -> real path | None` (see `_reference_candidates`), each place as written and with `.h5`;
+    `locate` also says where it was found (project-relative) and how (`Located`)."""
 
-    def find(name: str) -> Path | None:
-        for place in _reference_candidates(service, folder, name):
+    def __init__(self, service: ProjectService, relative: str) -> None:
+        self._service = service
+        self._folder = PurePosixPath(relative).parent
+
+    def locate(self, name: str) -> Located | None:
+        for place, by in _reference_candidates(self._service, self._folder, name):
             for candidate in (place, f"{place}.h5"):
                 with contextlib.suppress(
                     Exception
                 ):  # not found, outside, a symlink, not a regular file
-                    return service.resolve_file(candidate)
+                    return Located(self._service.resolve_file(candidate), candidate, by)
         return None
 
-    return find
+    def __call__(self, name: str) -> Path | None:
+        found = self.locate(name)
+        return None if found is None else found.path
+
+
+def _prior_finder(service: ProjectService, relative: str) -> FindPrior:
+    """The resolver of the files a POST file names (`_ProjectFinder`), for the adapter's `find_prior`."""
+    return _ProjectFinder(service, relative)
 
 
 def _invalid() -> RequestValidationError:
@@ -347,7 +373,8 @@ def explore_section_route(
     response_class=Response,
     responses={
         **_binary(
-            "Float32 `[n, 6 + L]`: distance, x, y, elevation, sounding_index, offset, then L layer values."
+            "Float32 `[n, 7 + L]`: distance, x, y (relative to the meta's origin), elevation, sounding_index, "
+            "offset, line_id, then L layer values."
         ),
         **_COMMON,
     },
@@ -359,11 +386,14 @@ def explore_profile_route(service: Service, body: ProfileRequest) -> Response:
     `find_points_along_line_segments(X, Y, Xl, Yl, tolerance=buffer)`; `distance` (m) is the chainage of the
     sounding's projection onto that segment: the length of the segments before it plus the position along it.
 
-    Raw little-endian float32, shape `[n, 6 + L]`: `distance`, `x`, `y`, `elevation` (m, NaN when absent),
-    `sounding_index` (index into the file), `offset`, then the `L` layer values; rows sorted by `distance`, ties by
-    `sounding_index`. No sounding within the buffer is a `200` with `n = 0`. At most 20,000 soundings and 1,000
-    layers (else the constant `409`). `X-Array-Meta` (`ProfileMeta`) carries `z` (layer depths from the PRIOR, or
-    null), `buffer`, `polyline_length` (m), `n_vertices` and the colours.
+    Raw little-endian float32, shape `[n, 7 + L]`: `distance`, `x`, `y` (m, relative to the meta's `origin`
+    `[x0, y0]`, the first vertex rounded to whole metres: `x = UTMX - x0`, `y = UTMY - y0`), `elevation` (m, NaN when
+    absent), `sounding_index` (index into the file), `offset`, `line_id` (the sounding's LINE, NaN when the file has
+    none), then the `L` layer values; rows sorted by `distance`, ties by `sounding_index`. No sounding within the
+    buffer is a `200` with `n = 0`. At most 20,000 soundings and 1,000 layers (else the constant `409`).
+    `X-Array-Meta` (`ProfileMeta`) carries `z` (layer depths from the PRIOR, or null), `buffer`, `polyline_length`
+    (m), `n_vertices`, `origin`, the colours, and `prior_file` / `prior_found_by` (the PRIOR used, project-relative,
+    and whether `f5_prior` names it or a fallback found a file of that name).
 
     Same statistics as `/section`: for a discrete model `Mode`, `Entropy` or `P` with the required `class_id`. An
     unknown class id or a statistic the model does not hold is the constant `409`; `class_id` without `stat=P` (or
