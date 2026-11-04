@@ -20,6 +20,7 @@ roles:
     - .gitattributes
     - spikes/**
     - run_gui.sh
+    - pypi_build_script
   ux-architect:
     - docs/design/**
     - tools/gen_design.py

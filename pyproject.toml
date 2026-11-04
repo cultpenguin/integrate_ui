@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "Thomas Mejer Hansen and INTEGRATE Working Group" }]
+authors = [{ name = "Thomas Mejer Hansen" }]
 dependencies = [
     "fastapi",
     "uvicorn[standard]",
