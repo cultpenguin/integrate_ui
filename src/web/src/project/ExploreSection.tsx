@@ -113,6 +113,12 @@ export function ExploreSection({ explore, map, hasLines }: Props) {
   const along = isProfile ? "Distance along the profile" : "Distance along the line";
   const source = sourceText(profile, line);
   const lineOf = useMemo(() => (map === null ? undefined : lineOfMap(map)), [map]);
+  // The section's readout (hover, else focus), placed below the caption (§3); SectionView reports it through onReadout.
+  const [readout, setReadout] = useState("");
+  const showSection = sectionData !== null && (isProfile || line !== null);
+  useEffect(() => {
+    if (!showSection) setReadout(""); // no section, no readout left over from the last one
+  }, [showSection]);
   const meta: ColourMeta | null = sectionData?.meta ?? null;
   const model = explore.summary.data?.models.find((m) => m.index === colour?.model);
   const caption =
@@ -241,17 +247,18 @@ export function ExploreSection({ explore, map, hasLines }: Props) {
         </p>
       )}
       {!isProfile && line === null && <p className="hint">{hasLines ? EMPTY_HINT : "No line information in this file: draw a profile with the Profile tool (D) to see a section."}</p>}
-      {/* The section (with its readout, summary and the empty-profile notice, all owned by viz), then the scale and the call. */}
-      {sectionData !== null && (isProfile || line !== null) && (
+      {/* §3 order: the section (summary and the empty-profile notice owned by viz), the scale, its source, the call, the readout. */}
+      {showSection && (
         <SectionView
           section={sectionData}
           mapStride={map?.meta.stride ?? 1}
           xAxis={shownAxis}
           gapThreshold={gapThreshold}
+          onReadout={setReadout}
           {...(lineOf === undefined ? {} : { lineOf })}
         />
       )}
-      {sectionData !== null && !empty && (isProfile || line !== null) && (
+      {showSection && !empty && (
         <>
           <Colorbar meta={sectionData.meta} />
           {meta !== null && meta.colourSource !== "" && (
@@ -260,6 +267,8 @@ export function ExploreSection({ explore, map, hasLines }: Props) {
             </p>
           )}
           {caption !== null && <CallCaption id={ids.caption} caption={caption} />}
+          {/* Like SectionView's own readout: plain text, not live (hover would flood a screen reader; the summary is live). */}
+          {readout !== "" && <p className="viz-readout">{readout}</p>}
         </>
       )}
     </div>

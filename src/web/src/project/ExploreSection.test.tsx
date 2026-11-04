@@ -8,21 +8,26 @@ import { PROFILE_INVALID, useExplore } from "./useExplore";
 // Canvas is not available in jsdom: the views are labelled stand-ins that print the props this panel decides.
 vi.mock("../viz", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../viz")>();
+  const { useEffect } = await import("react");
+  type Props = Parameters<typeof actual.SectionView>[0];
+  function StandIn({ section, xAxis, gapThreshold, lineOf, onReadout }: Props) {
+    // Like the real view: the readout (here the first sounding) goes to the parent when it asks for it.
+    const readout = `Sounding #${section.soundingIndex[0]}, readout of ${section.meta.label}`;
+    useEffect(() => onReadout?.(readout), [onReadout, readout]);
+    return (
+      <div role="img" aria-label={`section: ${section.meta.label}`} data-line-of-2={lineOf === undefined ? "absent" : String(lineOf(2))}>
+        {`${"buffer" in section.meta ? "profile" : "line"} n=${section.n} x=${xAxis ?? "-"} gap=${gapThreshold === null ? "off" : (gapThreshold ?? "-")}`}
+        {onReadout === undefined && <p>{readout}</p>}
+      </div>
+    );
+  }
   return {
     ...actual,
     MapView: ({ map, profilePoints }: { map: { meta: { label: string } }; profilePoints?: { n: number } | null }) => (
       <div role="img" aria-label={`map: ${map.meta.label}`} data-corridor={profilePoints === null || profilePoints === undefined ? "none" : profilePoints.n} />
     ),
-    SectionView: (props: Parameters<typeof actual.SectionView>[0]) => {
-      const { section, xAxis, gapThreshold, lineOf } = props;
-      // An empty profile renders the real view: it only writes its notice (no canvas), and the text must appear once.
-      if (section.n === 0) return <actual.SectionView {...props} />;
-      return (
-        <div role="img" aria-label={`section: ${section.meta.label}`} data-line-of-2={lineOf === undefined ? "absent" : String(lineOf(2))}>
-          {`${"buffer" in section.meta ? "profile" : "line"} n=${section.n} x=${xAxis ?? "-"} gap=${gapThreshold === null ? "off" : (gapThreshold ?? "-")}`}
-        </div>
-      );
-    },
+    // An empty profile renders the real view: it only writes its notice (no canvas), and the text must appear once.
+    SectionView: (props: Props) => (props.section.n === 0 ? <actual.SectionView {...props} /> : <StandIn {...props} />),
     RegionPanel: () => null,
     SoundingView: () => null,
     Colorbar: ({ meta }: { meta: { label: string } }) => <div>{`colourbar ${meta.label}`}</div>,
@@ -241,6 +246,23 @@ describe("Explore section: drawn profile and flight line", () => {
     act(() => setFocus(2, 200));
     expect(screen.getByRole("img", { name: "section: Mean profile 100" })).toBeTruthy();
     expect(sectionCalls(calls).length).toBe(lineRequests);
+  });
+
+  it("places the section readout below the caption (design §3), once and not live", async () => {
+    backend();
+    await openWithLine();
+    await drawProfile();
+    const readout = await screen.findByText("Sounding #0, readout of Median profile 100");
+    expect(screen.getAllByText(/^Sounding #0, readout of/)).toHaveLength(1);
+    expect(readout.className).toBe("viz-readout");
+    expect(readout.closest("[aria-live]")).toBeNull();
+    const copy = screen.getByRole("button", { name: "Copy as Python" });
+    const caption = screen.getByLabelText("Library call");
+    expect(caption.compareDocumentPosition(readout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(copy.compareDocumentPosition(readout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    act(() => clear()); // no section: no readout left behind
+    await waitFor(() => expect(screen.queryByText(/readout of/)).toBeNull());
   });
 
   it("x axis and gap threshold change the view and the caption, never the request", async () => {
