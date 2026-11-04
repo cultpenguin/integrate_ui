@@ -12,6 +12,7 @@ import {
   drawRegionHighlight,
   nearestCurve,
   nearestGate,
+  regionFocusNote,
   regionLayout,
   regionSummary,
   statsTooltip,
@@ -40,6 +41,11 @@ export interface RegionDataPlotProps {
    * the line is not known and the focus is set without one.
    */
   lineOf?: (index: number) => number | null;
+  /**
+   * The region's file indices, ascending (`regionIndices`): lets the plot say that the focus is in the region but not
+   * among the drawn curves. Absent: only a drawn focus is mentioned.
+   */
+  indices?: ArrayLike<number> | null;
 }
 
 interface Hover {
@@ -64,7 +70,7 @@ interface Picking {
 
 const TOOLTIP_GAP_PX = 12;
 
-export function RegionDataPlot({ data, posterior, posteriorLoading, layers, stale, height = 320, lineOf }: RegionDataPlotProps) {
+export function RegionDataPlot({ data, posterior, posteriorLoading, layers, stale, height = 320, lineOf, indices = null }: RegionDataPlotProps) {
   const selection = useSelection();
   const summaryId = useId();
   const stageRef = useRef<HTMLDivElement>(null);
@@ -91,7 +97,8 @@ export function RegionDataPlot({ data, posterior, posteriorLoading, layers, stal
     return next;
   };
 
-  const live = hover !== null && data !== null && hover.source.data === data && hover.source.posterior === posterior && hover.source.layers === shown && hover.source.h === height ? hover : null;
+  // A stale drawing (a new region loads) is not picked: its curves may not be in the region any more.
+  const live = !stale && hover !== null && data !== null && hover.source.data === data && hover.source.posterior === posterior && hover.source.layers === shown && hover.source.h === height ? hover : null;
   const focusRow = data === null ? -1 : curveRowOf(data, selection.focus);
   const hoverRow = live?.row ?? -1;
 
@@ -108,7 +115,7 @@ export function RegionDataPlot({ data, posterior, posteriorLoading, layers, stal
 
   const pick = (e: MouseEvent<HTMLDivElement>): Hover | null => {
     const stage = stageRef.current;
-    if (stage === null || data === null) return null;
+    if (stage === null || data === null || stale) return null;
     const r = stage.getBoundingClientRect();
     const source = pickingFor(data, r.width);
     const l = source.layout;
@@ -150,7 +157,8 @@ export function RegionDataPlot({ data, posterior, posteriorLoading, layers, stal
           ...(below ? { top: live.py + TOOLTIP_GAP_PX } : { bottom: height - live.py + TOOLTIP_GAP_PX }),
         };
 
-  const summary = data === null ? (stale ? "Loading the data of the region." : "No region data.") : regionSummary(data, posterior, shown, posteriorLoading);
+  const focusNote = data === null ? null : regionFocusNote(data, selection.focus, indices);
+  const summary = data === null ? (stale ? "Loading the data of the region." : "No region data.") : regionSummary(data, posterior, shown, posteriorLoading, focusNote);
 
   return (
     <div className={`viz-view viz-region-data${stale ? " viz-region-data--stale" : ""}`} aria-busy={stale || posteriorLoading}>
@@ -178,6 +186,11 @@ export function RegionDataPlot({ data, posterior, posteriorLoading, layers, stal
           </div>
         )}
       </div>
+      {focusNote !== null && (
+        <p className="viz-readout" data-testid="region-data-focus">
+          {focusNote}
+        </p>
+      )}
       <p id={summaryId} className="viz-summary">
         {summary}
       </p>

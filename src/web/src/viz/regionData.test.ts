@@ -108,6 +108,47 @@ describe("parseRegionData", () => {
     expect(d.meta.prior_source).toBe("first_rows");
   });
 
+  it("decodes the route's noise_band as it is (no arithmetic), and none when an older server leaves it out", () => {
+    const std = [
+      [1, 0.5, 0.1],
+      [2, 0.6, 0.2],
+      [3, 0.7, 0.3],
+    ];
+    const d = parse({
+      ...SPEC,
+      std,
+      noiseBand: [
+        [11, 4.5, 0.5],
+        [19, 7.5, 1.5],
+      ],
+    });
+    expect([...(d.noiseBand?.lo ?? [])]).toEqual([11, 4.5, 0.5]);
+    expect([...(d.noiseBand?.hi ?? [])]).toEqual([19, 7.5, 1.5]);
+    expect(parse({ ...SPEC, std, noiseBand: null }).noiseBand).toBeNull();
+    expect(parse(SPEC).noiseBand).toBeNull(); // no noise
+  });
+
+  it("refuses a noise_band without noise or of the wrong shape", () => {
+    const withBand = regionDataParts({ ...SPEC, std: SPEC.obs, noiseBand: [SPEC.obs[0] as number[], SPEC.obs[2] as number[]] });
+    expect(() => parseRegionData(withBand.body, JSON.stringify({ ...withBand.meta, noise_source: "none" }))).toThrow(ArrayError);
+    const blocks = (withBand.meta.blocks as { name: string; offset: number; shape: number[] }[]).map((b) => (b.name === "noise_band" ? { ...b, shape: [3, 3] } : b));
+    expect(() => parseRegionData(withBand.body, JSON.stringify({ ...withBand.meta, blocks }))).toThrow(ArrayError);
+  });
+
+  it("reads n_stats and stats_subsampled; an older server without them means all selected soundings", () => {
+    const sub = parse({ ...SPEC, nSelected: 50000, nStats: 20000, statsSubsampled: true, nValid: [20000, 19000, 3] });
+    expect(sub.nStats).toBe(20000);
+    expect(sub.statsSubsampled).toBe(true);
+    const old = parse(SPEC, { n_stats: undefined, stats_subsampled: undefined }); // JSON leaves undefined out
+    expect(old.nStats).toBe(3);
+    expect(old.statsSubsampled).toBe(false);
+    expect(() => parse(SPEC, { n_stats: 4 })).toThrow(ArrayError); // more than selected
+    expect(() => parse(SPEC, { n_stats: 0 })).toThrow(ArrayError);
+    expect(() => parse(SPEC, { stats_subsampled: "yes" })).toThrow(ArrayError);
+    // n_valid counts among the statistics' soundings
+    expect(() => parse({ ...SPEC, nStats: 2, nValid: [3, 3, 1] })).toThrow(new ArrayError("body"));
+  });
+
   it("parses a merged posterior's region (prior left out, prior_source 'merged') and zero curves", () => {
     const d = parse({ ...SPEC, curves: [], curveIndex: [] }, { prior_source: "merged" });
     expect(d.nCurves).toBe(0);

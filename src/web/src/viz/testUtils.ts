@@ -336,8 +336,16 @@ export interface RegionDataSpec {
   obs: number[][];
   nValid: number[];
   std?: number[][] | null;
+  /**
+   * `[lower, upper][gate]` as the route computes it. Default with `std`: observed p50 ∓ 2·median d_std (what the server
+   * sends); null: no block (an older server).
+   */
+  noiseBand?: number[][] | null;
   prior?: number[][] | null;
   nSelected?: number;
+  /** Soundings of the statistics (default `nSelected`) and whether they are a subsample (default false). */
+  nStats?: number;
+  statsSubsampled?: boolean;
   log?: boolean;
   unit?: string | null;
   data?: number;
@@ -354,7 +362,13 @@ export function regionDataParts(spec: RegionDataSpec): { meta: Record<string, un
     ["obs_pct", spec.obs.flat(), [3, g]],
     ["n_valid", spec.nValid, [g]],
   ];
-  if (spec.std) parts.push(["std_pct", spec.std.flat(), [3, g]]);
+  if (spec.std) {
+    parts.push(["std_pct", spec.std.flat(), [3, g]]);
+    const p50 = spec.obs[1] as number[];
+    const s = spec.std[1] as number[];
+    const band = spec.noiseBand === undefined ? [p50.map((v, i) => v - 2 * (s[i] as number)), p50.map((v, i) => v + 2 * (s[i] as number))] : spec.noiseBand;
+    if (band !== null) parts.push(["noise_band", band.flat(), [2, g]]);
+  }
   if (spec.prior) parts.push(["prior_pct", spec.prior.flat(), [3, g]]);
   const { blocks, body } = packBlocks(parts);
   const nSelected = spec.nSelected ?? Math.max(1, k);
@@ -368,6 +382,8 @@ export function regionDataParts(spec: RegionDataSpec): { meta: Record<string, un
     label: `${nSelected} soundings, D1 dB/dt (V/A/m4)`,
     unit: spec.unit === undefined ? "V/A/m4" : spec.unit,
     n_selected: nSelected,
+    n_stats: spec.nStats ?? nSelected,
+    stats_subsampled: spec.statsSubsampled ?? false,
     n_curves: k,
     n_gates: g,
     gates: null,

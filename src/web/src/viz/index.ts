@@ -116,6 +116,7 @@ export {
   parseRegionData,
   parseRegionPosterior,
   regionIndices,
+  statsOf,
 } from "./regionData";
 export type {
   Percentiles,
@@ -128,7 +129,7 @@ export type {
   RegionRequest,
   RegionRequestBody,
 } from "./regionData";
-export { DEFAULT_REGION_LAYERS, formatCount, regionSummary, visibleLayerNames } from "./regionDataLayout";
+export { DEFAULT_REGION_LAYERS, formatCount, regionFocusNote, regionSummary, statsNote, visibleLayerNames } from "./regionDataLayout";
 export type { RegionLayers } from "./regionDataLayout";
 export { RegionDataPlot } from "./RegionDataPlot";
 export type { RegionDataPlotProps } from "./RegionDataPlot";
