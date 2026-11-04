@@ -24,9 +24,16 @@ Discrete models (`Mode`, `Entropy` `(N, layers)`, `P` `(N, classes, layers)`, cl
 (`get_colormap_and_limits('entropy')`, 0..1), `P` with `get_colormap_and_limits('temperature')`, 0..1 (the library
 has no map for a probability). Without the PRIOR's classes the ids are assumed `1..n` from the width of `P`.
 
+Profile along a drawn polyline (`explore_profile`, the counterpart of `plot_profile(..., ii=
+find_points_along_line_segments(X, Y, Xl, Yl, tolerance=buffer)[0], xaxis='x')`): the soundings and their offsets
+come from the library's `find_points_along_line_segments`. The chainage along the polyline is computed here (the
+library returns none): pure geometry from the library's `segment_ids` (cumulative length of the earlier segments
+plus the projection onto the closest one), labelled as such.
+
 Wire layout (the route adds `X-Array-Meta`): little-endian float32, C order. Map: `[4, M]` rows `x, y, value,
 line_id`, point `i` is sounding `i * stride` of the file. Section: `[n, 3 + L]` rows per sounding, columns
-`distance, elevation, sounding_index`, then the `L` layer values.
+`distance, elevation, sounding_index`, then the `L` layer values. Profile: `[n, 6 + L]`, columns `distance, x, y,
+elevation, sounding_index, offset`, then the `L` layer values, sorted by distance (ties by sounding index).
 """
 
 import contextlib
@@ -64,6 +71,7 @@ _T = TypeVar("_T")
 MAX_MAP_POINTS = 200_000
 MAX_SECTION_SOUNDINGS = 20_000
 MAX_SECTION_LAYERS = 1000
+MAX_PROFILE_VERTICES = 200
 MAX_LINES = 5000
 MAX_MODEL = 99
 MAX_SOUNDING_REALIZATIONS = 500
@@ -88,6 +96,7 @@ SCALAR_LABELS = {
 }
 COLUMNS_MAP = ["x", "y", "value", "line_id"]
 COLUMNS_SECTION = ["distance", "elevation", "sounding_index"]
+COLUMNS_PROFILE = ["distance", "x", "y", "elevation", "sounding_index", "offset"]
 SOURCE_PRIOR = "h5_get_clim_cmap(PRIOR, '/M{k}')"
 SOURCE_DEFAULT = "get_colormap_and_limits('default'), range of the values"
 SOURCE_RESISTIVITY = (
@@ -184,6 +193,18 @@ class SectionMeta(ArrayMeta):
     n_layers: int
     z: list[float] | None
     z_source: Literal["prior", "none"]
+
+
+class ProfileMeta(ArrayMeta):
+    """The `X-Array-Meta` of a profile along a drawn polyline: the section's fields without `line`, plus the
+    polyline's description (the buffer and the length are in metres)."""
+
+    n_layers: int
+    z: list[float] | None
+    z_source: Literal["prior", "none"]
+    buffer: float
+    polyline_length: float
+    n_vertices: int
 
 
 class ArrayBlock(BaseModel):
@@ -1309,6 +1330,174 @@ def explore_section(
             z=z,
             z_source="prior" if z is not None else "none",
             **_meta_fields(np, colours, f"M{model} {name}, line {line}"),
+        )
+        return ArrayResult(body.tobytes(), meta)
+
+    return _run(path, work)
+
+
+def _read_rows(h5py: Any, np: Any, path: Path, key: str, index: Any, cls: int | None) -> Any:
+    """Rows `index` (sorted, unique) of `M<k>/<stat>` read by contiguous runs, as float64 with NaN for non-finite."""
+    if index.size == 0:
+        return None
+    runs = np.split(index, np.flatnonzero(np.diff(index) != 1) + 1)
+    with h5py.File(str(path), "r") as f:
+        ds = _dataset(h5py, f, *key.split("/"))
+        if ds is None:
+            raise NotPosterior("array missing")
+        values = np.concatenate(
+            [
+                np.asarray(
+                    ds[r[0] : r[-1] + 1, :] if cls is None else ds[r[0] : r[-1] + 1, cls, :],
+                    dtype=np.float64,
+                )
+                for r in runs
+            ]
+        )
+    return np.where(np.isfinite(values), values, np.nan)
+
+
+def _along_polyline(np: Any, x: Any, y: Any, polyline: Any, buffer: float) -> tuple[Any, Any, Any]:
+    """`(indices, offset, distance)` of the soundings within `buffer` of the polyline, unsorted (file order).
+
+    The selection and the offsets are the library's `find_points_along_line_segments(X, Y, Xl, Yl,
+    tolerance=buffer)` (under the module lock). It is given only the soundings inside the polyline's bounding box
+    grown by the buffer (plus a margin): a sounding outside it is farther than `buffer` from every segment, so the
+    selection is the same as on all soundings, at a fraction of the cost on a large file. Soundings with a
+    non-finite coordinate are never selected (the library's distance is NaN for them, too).
+
+    `distance` (chainage) is computed here because the library returns none: the cumulative length of the
+    segments before the sounding's closest segment (the library's `segment_ids`) plus `t` times that segment's
+    length, with `t` the clamped projection parameter the library uses for its distance.
+    """
+    xl, yl = polyline[:, 0], polyline[:, 1]
+    margin = buffer * 1e-6 + 1e-3
+    low_x, high_x = xl.min() - buffer - margin, xl.max() + buffer + margin
+    low_y, high_y = yl.min() - buffer - margin, yl.max() + buffer + margin
+    with np.errstate(invalid="ignore"):
+        near = np.flatnonzero(
+            np.isfinite(x)
+            & np.isfinite(y)
+            & (x >= low_x)
+            & (x <= high_x)
+            & (y >= low_y)
+            & (y <= high_y)
+        )
+    if near.size == 0:
+        empty = np.zeros(0)
+        return np.zeros(0, dtype=np.int64), empty, empty
+
+    def call() -> tuple[Any, Any, Any]:
+        plot = importlib.import_module("integrate.integrate_plot")
+        return plot.find_points_along_line_segments(
+            x[near], y[near], xl, yl, tolerance=float(buffer)
+        )
+
+    picked, offset, segment = _library(call)
+    picked = np.asarray(picked, dtype=np.int64)
+    offset = np.asarray(offset, dtype=np.float64)
+    segment = np.asarray(segment, dtype=np.int64)
+    index = near[picked]
+    dx, dy = np.diff(xl), np.diff(yl)
+    length = np.hypot(dx, dy)
+    start = np.concatenate([[0.0], np.cumsum(length)[:-1]])
+    square = dx * dx + dy * dy
+    sx, sy = dx[segment], dy[segment]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        t = ((x[index] - xl[segment]) * sx + (y[index] - yl[segment]) * sy) / square[segment]
+    t = np.where(
+        square[segment] < 1e-12, 0.0, np.clip(t, 0.0, 1.0)
+    )  # degenerate segment: its start
+    distance = start[segment] + t * length[segment]
+    return index, offset, distance
+
+
+def explore_profile(
+    path: Path,
+    find_prior: FindPrior,
+    *,
+    model: int,
+    stat: str,
+    polyline: list[tuple[float, float]],
+    buffer: float,
+    class_id: int | None = None,
+) -> ArrayResult:
+    """`[n, 6 + L]` float32: distance, x, y, elevation, sounding index, offset, then the L layer values of the
+    soundings within `buffer` m of a drawn polyline, sorted by distance along it (ties by sounding index).
+
+    The counterpart of the library's `plot_profile(f_post_h5, ii=find_points_along_line_segments(X, Y, Xl, Yl,
+    tolerance=buffer)[0], xaxis='x')`; see `_along_polyline` for the selection and the chainage. No sounding in the
+    buffer gives shape `[0, 6 + L]` (not an error). Same statistics and `class_id` rules as `explore_section`.
+    """
+
+    def work(h5py: Any, np: Any) -> ArrayResult:
+        info = _info(h5py, path)
+        if not info.geometry:
+            raise NotPosterior("no geometry")
+        stats, layers, n_classes, _ = _kind_of(info, model)
+        if (
+            stat not in stats
+            or layers > MAX_SECTION_LAYERS
+            or (stat == "P") != (class_id is not None)
+        ):
+            raise NotPosterior("no such statistic")
+        line = np.asarray(polyline, dtype=np.float64).reshape(-1, 2)
+        if (
+            not 2 <= line.shape[0] <= MAX_PROFILE_VERTICES
+            or not np.isfinite(line).all()
+            or not (math.isfinite(buffer) and buffer > 0)
+        ):
+            raise NotPosterior("no usable polyline")
+        prior = _usable_prior(h5py, info, find_prior)
+        table = _class_table(np, prior, model, n_classes) if stat == "P" else None
+        cls = None if table is None else _class_index(table, class_id)
+        x = _vector(h5py, np, path, "UTMX")
+        y = _vector(h5py, np, path, "UTMY")
+        index, offset, distance = _along_polyline(np, x, y, line, buffer)
+        if index.size > MAX_SECTION_SOUNDINGS:
+            raise NotPosterior("too many soundings")
+        order = np.argsort(index, kind="stable")  # the library returns file order; be sure of it
+        index, offset, distance = index[order], offset[order], distance[order]
+        elevation = (
+            _vector(h5py, np, path, "ELEVATION")[index]
+            if info.has_elevation
+            else np.full(index.size, np.nan)
+        )
+        values = _read_rows(h5py, np, path, f"M{model}/{stat}", index, cls)
+        if values is None:
+            values = np.zeros((0, layers))
+        z = _prior_depth(h5py, np, prior, model, layers)[1]
+        if stat == "Mode":
+            colours = _categorical(_class_table(np, prior, model, n_classes, values))
+        else:
+            colours = _colours(np, scalar=None, stat=stat, model=model, values=values, prior=prior)
+        name = stat if table is None or cls is None else f"P({table.names[cls]})"
+        sort = np.lexsort((index, distance))  # by distance, ties by sounding index
+        body = np.empty((index.size, 6 + layers), dtype="<f4")
+        body[:, 0], body[:, 1], body[:, 2], body[:, 3], body[:, 4], body[:, 5] = (
+            distance[sort],
+            x[index][sort],
+            y[index][sort],
+            _finite32(np, elevation[sort]),
+            index[sort],
+            offset[sort],
+        )
+        body[:, 6:] = values[sort]
+        length = float(np.hypot(np.diff(line[:, 0]), np.diff(line[:, 1])).sum())
+        meta = ProfileMeta(
+            shape=list(body.shape),
+            columns=COLUMNS_PROFILE,
+            n_layers=layers,
+            z=z,
+            z_source="prior" if z is not None else "none",
+            buffer=float(buffer),
+            polyline_length=length,
+            n_vertices=int(line.shape[0]),
+            **_meta_fields(
+                np,
+                colours,
+                f"M{model} {name}, profile of {line.shape[0]} vertices, buffer {buffer:g} m",
+            ),
         )
         return ArrayResult(body.tobytes(), meta)
 
