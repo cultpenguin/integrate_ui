@@ -1,7 +1,11 @@
 import { useEffect, useId, useMemo } from "react";
-import { Colorbar, DataPlot, MapView, describeValue, pointOfSounding, setLine } from "../viz";
+import { Colorbar, DataPlot, describeValue, pointOfSounding, setLine, useSelection } from "../viz";
 import { LoadingBadge } from "../ui/loading";
+import DataRegionPanel from "./DataRegionPanel";
 import { safeText } from "./format";
+import { REGION_EMPTY } from "./regionPanel";
+import { DATA_BROWSER_TOOL_PURPOSE, MapView, mapLineOf } from "./regionShim";
+import { useRegionData } from "./useRegionData";
 import { NO_DATA_TEXT, initialGate, useDataBrowser, type DataBrowserApi } from "./useDataBrowser";
 
 /** The PRIOR picker of a DATA file: the PRIOR files of the project and the chosen one (null: none). */
@@ -36,6 +40,11 @@ export default function DataBrowser({
   const type = data?.data_types.find((t) => t.id === b.dataId) ?? null;
   const settled = b.summary.status === "ok" || b.summary.status === "error";
   const available = data !== null && data.has_geometry && data.data_found;
+  const isPost = data?.source === "post";
+  const { region } = useSelection();
+  const mapData = b.map.data;
+  const lineOf = useMemo(() => (mapData === null ? null : mapLineOf(mapData)), [mapData]);
+  const r = useRegionData({ path, prior, dataId: b.dataId, map: b.map.data, region, isPost, enabled: data?.data_found === true });
   useEffect(() => {
     if (settled) onSettled?.(available);
   }, [settled, available, onSettled]);
@@ -126,9 +135,10 @@ export default function DataBrowser({
             )}
             {b.map.data !== null && (
               <>
-                <MapView map={b.map.data} arrowKeys="none" followFocus height={460} />
+                <MapView map={b.map.data} arrowKeys="none" followFocus height={460} toolPurpose={DATA_BROWSER_TOOL_PURPOSE} />
                 <Colorbar meta={b.map.data.meta} />
                 <FocusLine b={b} />
+                {r.indices !== null && r.indices.length === 0 && <p className="hint">{REGION_EMPTY}</p>}
               </>
             )}
           </div>
@@ -149,6 +159,9 @@ export default function DataBrowser({
             <p className="hint">{KEY_HINT}</p>
           </div>
         </div>
+      )}
+      {data !== null && data.has_geometry && b.map.data !== null && b.dataId !== null && (
+        <DataRegionPanel region={r} path={path} dataId={b.dataId} isPost={isPost} priorChosen={!isPost && prior !== null} stride={b.map.data.meta.stride} lineOf={lineOf} />
       )}
     </section>
   );
