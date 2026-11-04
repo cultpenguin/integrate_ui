@@ -26,7 +26,10 @@ import "./viz.css";
 
 export const SECTION_MARGIN = { left: 64, right: 12, top: 26, bottom: 38 } as const;
 export const NO_DATA = 0xffff;
-/** Default of the gap threshold (m): the library's `gap_threshold` default in the profile header. */
+/**
+ * Default of the gap threshold (m): a UI default, not the library's (`plot_profile` defaults to `gap_threshold=None`, no
+ * blanking; the caption states the value actually used).
+ */
 export const DEFAULT_GAP_THRESHOLD = 100;
 
 export interface SectionViewProps {
@@ -45,8 +48,9 @@ export interface SectionViewProps {
   /** Columns wider than this (m, on the active axis) are blank (transparent); null: no blanking. Default 100. */
   gapThreshold?: number | null;
   /**
-   * LINE id of a file sounding, stored with the focus when a profile column is clicked (the profile array carries no
-   * LINE). Absent: the focus is stored without a line. Not used for a flight line (its line is known).
+   * LINE id of a file sounding, stored with the focus when a profile column is clicked and the profile's own `line_id`
+   * is unknown (NaN, or a server without it). When neither knows the line, the selection's current line is kept (a known
+   * line is never overwritten with null). Not used for a flight line (its line is known).
    */
   lineOf?: (fileIndex: number) => number | null;
   /**
@@ -202,14 +206,17 @@ export function SectionView({ section, height = 320, mapStride = 1, xAxis = "dis
     ctx.textBaseline = "top";
     ctx.textAlign = "center";
     ctx.fillStyle = tokens.textMuted;
-    for (const v of niceTicks(geom.x0, geom.x1, Math.max(2, Math.floor(plotW / 90)))) {
+    // easting / northing are sent relative to the profile's origin: ticks and labels in real UTM metres
+    const shift = profile === null || axis === "distance" ? 0 : axis === "x" ? profile.origin[0] : profile.origin[1];
+    for (const tick of niceTicks(geom.x0 + shift, geom.x1 + shift, Math.max(2, Math.floor(plotW / 90)))) {
+      const v = tick - shift;
       if (!geom.positionsUsable && !Number.isInteger(v)) continue;
       const px = xPx(v);
       ctx.beginPath();
       ctx.moveTo(px, top + plotH);
       ctx.lineTo(px, top + plotH + 4);
       ctx.stroke();
-      ctx.fillText(axisTick(v), px, top + plotH + 6);
+      ctx.fillText(axisTick(tick), px, top + plotH + 6);
     }
     ctx.fillStyle = tokens.text;
     ctx.fillText(xTitle(section, axis, geom.positionsUsable), left + plotW / 2, top + plotH + 6 + tokens.fontSizePx + 4);
@@ -295,16 +302,18 @@ export function SectionView({ section, height = 320, mapStride = 1, xAxis = "dis
     }
   }, [size, plotW, plotH, section, axis, geom, indices, lut, column, marks, theme]);
 
+  /** The LINE of a row: the line's own id; for a profile its `line_id`, else the `lineOf` prop; null when unknown. */
   const lineOfRow = (row: number): number | null => {
     if (!isProfileArray(section)) return section.meta.line;
-    return lineOf?.(section.soundingIndex[row] as number) ?? null;
+    return section.lineOf(row) ?? lineOf?.(section.soundingIndex[row] as number) ?? null;
   };
 
   const focusTo = (col: number): void => {
     if (geom.n === 0) return;
     const c = Math.min(Math.max(col, 0), geom.n - 1);
     const row = geom.order[c] as number;
-    setFocus(section.soundingIndex[row] as number, lineOfRow(row));
+    // an unknown line keeps the current one: a known line is never overwritten with null
+    setFocus(section.soundingIndex[row] as number, lineOfRow(row) ?? selection.line);
   };
 
   const plotPoint = (e: MouseEvent<HTMLDivElement>): [number, number] | null => {
@@ -318,7 +327,7 @@ export function SectionView({ section, height = 320, mapStride = 1, xAxis = "dis
     const p = plotPoint(e);
     if (p === null || p[0] < 0 || p[0] >= plotW || p[1] < 0 || p[1] > plotH) return;
     const col = geometryColumnAt(geom, geometryX(geom, p[0], plotW));
-    if (col >= 0) focusTo(col);
+    if (col >= 0 && geom.gap[col] !== 1) focusTo(col); // a gap is blank: nothing to focus there (as for the hover)
   };
 
   const onMove = (e: MouseEvent<HTMLDivElement>): void => {

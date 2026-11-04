@@ -1,7 +1,7 @@
-// The profile route's wire format (docs/design/explore-profile.md §8): float32 LE `[n, 6 + L]` and `ProfileMeta`.
+// The profile route's wire format (docs/design/explore-profile.md §8): float32 LE `[n, 7 + L]` and `ProfileMeta`.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ArrayError, PROFILE_URL, fetchProfile, isProfileArray, parseProfile, parseProfileMeta, sectionColumnOf } from "./arrays";
-import { arrayResponse, floatBytes, makeSection, profileBody, profileMetaJson, type ProfileSpec } from "./testUtils";
+import { ArrayError, PROFILE_URL, fetchProfile, isProfileArray, parseProfile, parseProfileMeta, parseSectionMeta, sectionColumnOf } from "./arrays";
+import { arrayResponse, floatBytes, makeSection, profileBody, profileMetaJson, sectionMetaJson, type ProfileSpec } from "./testUtils";
 
 const SPEC: ProfileSpec = {
   distance: [0, 12.5, 40],
@@ -10,6 +10,10 @@ const SPEC: ProfileSpec = {
   elevation: [21.5, 22, Number.NaN],
   soundingIndex: [17, 4, 250],
   offset: [3, 0.5, 99],
+  lineId: [100, 100, Number.NaN],
+  origin: [599990.25, 6099999.5],
+  priorFile: "prior/PRIOR.h5",
+  priorFoundBy: "reference",
   values: [
     [1, 2],
     [3, Number.NaN],
@@ -28,8 +32,12 @@ describe("parseProfile", () => {
     expect(p.n).toBe(3);
     expect(p.nLayers).toBe(2);
     expect(Array.from(p.distance)).toEqual([0, 12.5, 40]);
-    expect(Array.from(p.x)).toEqual([600000, 600010, 600030]);
-    expect(Array.from(p.y)).toEqual([6100000, 6100005, 6100020]);
+    // x, y relative to the float64 origin; absX / absY give real easting and northing
+    expect(Array.from(p.x)).toEqual([9.75, 19.75, 39.75]);
+    expect(Array.from(p.y)).toEqual([0.5, 5.5, 20.5]);
+    expect(p.origin).toEqual([599990.25, 6099999.5]);
+    expect([p.absX(0), p.absX(2), p.absY(1)]).toEqual([600000, 600030, 6100005]);
+    expect([p.lineOf(0), p.lineOf(1), p.lineOf(2)]).toEqual([100, 100, null]);
     expect(p.elevation[0]).toBe(21.5);
     expect(Number.isNaN(p.elevation[2])).toBe(true);
     expect(Array.from(p.soundingIndex)).toEqual([17, 4, 250]);
@@ -37,7 +45,8 @@ describe("parseProfile", () => {
     expect(p.layerValue(0, 1)).toBe(2);
     expect(Number.isNaN(p.layerValue(1, 1))).toBe(true);
     expect(p.layerValue(2, 0)).toBe(5);
-    expect(p.meta).toMatchObject({ nLayers: 2, z: [0, 4], zSource: "prior", buffer: 100, polylineLength: 812.25, nVertices: 3, shape: [3, 8] });
+    expect(p.meta).toMatchObject({ nLayers: 2, z: [0, 4], zSource: "prior", buffer: 100, polylineLength: 812.25, nVertices: 3, shape: [3, 9], nColumns: 7 });
+    expect(p.meta).toMatchObject({ priorFile: "prior/PRIOR.h5", priorFoundBy: "reference" });
     expect(isProfileArray(p)).toBe(true);
     expect(sectionColumnOf(p, 250)).toBe(2);
   });
@@ -47,7 +56,7 @@ describe("parseProfile", () => {
     const p = parseProfile(new ArrayBuffer(0), header(empty));
     expect(p.n).toBe(0);
     expect(p.nLayers).toBe(4);
-    expect(p.meta.shape).toEqual([0, 10]);
+    expect(p.meta.shape).toEqual([0, 11]);
     expect(p.distance.length).toBe(0);
   });
 
@@ -60,7 +69,14 @@ describe("parseProfile", () => {
     const body = profileBody(SPEC);
     const bad: [string, Record<string, unknown>][] = [
       ["columns", { columns: ["distance", "elevation", "sounding_index"] }],
-      ["width", { shape: [3, 7] }],
+      ["width", { shape: [3, 8] }],
+      ["no origin", { origin: undefined }],
+      ["origin length", { origin: [1] }],
+      ["origin type", { origin: ["1", 2] }],
+      ["origin too far", { origin: [1e10, 0] }],
+      ["prior_found_by", { prior_found_by: "guess" }],
+      ["prior_file", { prior_file: 3 }],
+      ["columns without line_id", { columns: ["distance", "x", "y", "elevation", "sounding_index", "offset"] }],
       ["layers", { n_layers: 0 }],
       ["buffer", { buffer: 0 }],
       ["buffer type", { buffer: "100" }],
@@ -69,19 +85,39 @@ describe("parseProfile", () => {
       ["too many vertices", { n_vertices: 201 }],
       ["z length", { z: [0] }],
       ["z with none", { z_source: "none" }],
-      ["too many soundings", { shape: [20_001, 8] }],
+      ["too many soundings", { shape: [20_001, 9] }],
     ];
     for (const [, patch] of bad) {
       expect(() => parseProfile(body, header(SPEC, patch))).toThrow(ArrayError);
     }
     expect(() => parseProfile(body, "not json")).toThrow(ArrayError);
     expect(() => parseProfile(body.slice(0, body.byteLength - 4), header(SPEC))).toThrow(ArrayError);
-    expect(() => parseProfile(floatBytes([0, 1, 2, 3, -1, 0, 1, 2]), header({ ...SPEC, distance: [0], soundingIndex: [-1], values: [[1, 2]] }))).toThrow(ArrayError);
+    expect(() => parseProfile(floatBytes([0, 1, 2, 3, -1, 0, Number.NaN, 1, 2]), header({ ...SPEC, distance: [0], soundingIndex: [-1], values: [[1, 2]] }))).toThrow(ArrayError);
     try {
       parseProfile(body, header(SPEC, { buffer: -5 }));
     } catch (e) {
       expect((e as ArrayError).kind).toBe("meta");
     }
+  });
+
+  it("still reads the first format (6 columns, absolute x / y, no LINE)", () => {
+    const p = parseProfile(profileBody({ ...SPEC, legacy: true }), header({ ...SPEC, legacy: true }));
+    expect(p.meta.nColumns).toBe(6);
+    expect(p.origin).toEqual([0, 0]);
+    expect(p.absX(1)).toBe(600010);
+    expect(p.lineOf(0)).toBeNull();
+    expect(p.layerValue(2, 1)).toBe(6);
+    expect(p.meta).toMatchObject({ priorFile: null, priorFoundBy: null });
+  });
+
+  it("reads the PRIOR reference of a flight-line section, null when an older server does not send it", () => {
+    const spec = { distance: [0], soundingIndex: [1], values: [[1]] };
+    expect(parseSectionMeta(JSON.stringify({ ...sectionMetaJson(spec), prior_file: "a/PRIOR.h5", prior_found_by: "name" }))).toMatchObject({
+      priorFile: "a/PRIOR.h5",
+      priorFoundBy: "name",
+    });
+    expect(parseSectionMeta(JSON.stringify(sectionMetaJson(spec)))).toMatchObject({ priorFile: null, priorFoundBy: null });
+    expect(() => parseSectionMeta(JSON.stringify({ ...sectionMetaJson(spec), prior_found_by: 1 }))).toThrow(ArrayError);
   });
 
   it("parses a profile without depths (z null)", () => {

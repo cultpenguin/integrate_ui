@@ -145,8 +145,17 @@ export function makeSection(spec: SectionSpec): SectionArray {
 
 export interface ProfileSpec extends CategoricalSpec, ColourSourceSpec {
   distance: number[];
+  /** ABSOLUTE easting / northing (m); the body carries them relative to `origin`. */
   x?: number[];
   y?: number[];
+  /** Default [600000, 6100000]. */
+  origin?: [number, number];
+  /** LINE of each sounding; default NaN (no LINE in the file). */
+  lineId?: number[];
+  priorFile?: string | null;
+  priorFoundBy?: "reference" | "name" | null;
+  /** The first format: 6 columns, absolute x / y, no `line_id` and no `origin`. */
+  legacy?: boolean;
   elevation?: number[];
   soundingIndex: number[];
   offset?: number[];
@@ -163,17 +172,24 @@ export interface ProfileSpec extends CategoricalSpec, ColourSourceSpec {
   label?: string;
 }
 
+const PROFILE_ORIGIN: [number, number] = [600000, 6100000];
+
 /** `X-Array-Meta` of `POST explore/profile` as the backend's `ProfileMeta` sends it. */
 export function profileMetaJson(spec: ProfileSpec): Record<string, unknown> {
   const n = spec.distance.length;
   const layers = spec.values[0]?.length ?? spec.nLayers ?? 1;
+  const columns = ["distance", "x", "y", "elevation", "sounding_index", "offset", "line_id"].slice(0, spec.legacy ? 6 : 7);
+  const current = spec.legacy
+    ? {}
+    : { origin: spec.origin ?? PROFILE_ORIGIN, prior_file: spec.priorFile ?? null, prior_found_by: spec.priorFoundBy ?? null };
   return {
     dtype: "float32",
     endianness: "little",
     order: "C",
     byteAlignment: 4,
-    shape: [n, 6 + layers],
-    columns: ["distance", "x", "y", "elevation", "sounding_index", "offset"],
+    shape: [n, columns.length + layers],
+    columns,
+    ...current,
     clim: spec.clim ?? [1, 100],
     log: spec.log ?? false,
     cmap: "ramp",
@@ -194,14 +210,16 @@ export function profileMetaJson(spec: ProfileSpec): Record<string, unknown> {
 
 export function profileBody(spec: ProfileSpec): ArrayBuffer {
   const rows: number[] = [];
+  const [ox, oy] = spec.legacy ? [0, 0] : (spec.origin ?? PROFILE_ORIGIN);
   spec.distance.forEach((d, i) => {
     rows.push(
       d,
-      spec.x?.[i] ?? 600000 + d,
-      spec.y?.[i] ?? 6100000,
+      (spec.x?.[i] ?? PROFILE_ORIGIN[0] + d) - ox,
+      (spec.y?.[i] ?? PROFILE_ORIGIN[1]) - oy,
       spec.elevation?.[i] ?? Number.NaN,
       spec.soundingIndex[i] as number,
       spec.offset?.[i] ?? 0,
+      ...(spec.legacy ? [] : [spec.lineId?.[i] ?? Number.NaN]),
       ...(spec.values[i] as number[]),
     );
   });
