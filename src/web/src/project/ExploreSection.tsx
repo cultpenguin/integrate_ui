@@ -2,7 +2,7 @@
 // gap threshold, Show line, Clear profile), the section itself, the colour scale and its source, and the library call with
 // Copy as Python. The source (drawn profile or flight line) is read from the one selection; x axis and gap threshold are
 // view state of this tab, never selection.
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   clearProfile,
   Colorbar,
@@ -14,6 +14,7 @@ import {
   setProfile,
   type ColourMeta,
   type MapArray,
+  type PriorRef,
   type Profile,
   type SectionXAxis,
 } from "../viz";
@@ -42,23 +43,12 @@ const metres = (v: number): string => String(Number(v.toPrecision(6)));
 /**
  * Which PRIOR file gave the colours (and depths), said under the colour bar so a wrong PRIOR cannot be picked silently:
  * `PRIOR {file}`, or, when the backend found it by file name rather than by the path the POST refers to, that warning.
- * Null when the meta names no PRIOR file (none found, or a server that does not send `prior_file` yet).
+ * Null when the meta names no PRIOR file (none was found).
  */
-export function priorText(meta: object): string | null {
-  const m = meta as { priorFile?: unknown; priorFoundBy?: unknown };
-  const file = typeof m.priorFile === "string" && m.priorFile !== "" ? m.priorFile : null;
-  if (file === null) return null;
-  return m.priorFoundBy === "name" ? `PRIOR ${file} found by file name; the POST refers to another path` : `PRIOR ${file}`;
-}
-
-/** LINE id of file sounding `i`, read from the map (point p is file sounding `p * stride`); null when unknown. */
-export function lineOfMap(map: MapArray): (fileIndex: number) => number | null {
-  const stride = map.meta.stride;
-  return (i) => {
-    if (!Number.isInteger(i) || i < 0 || i % stride !== 0) return null;
-    const v = map.line[i / stride];
-    return v !== undefined && Number.isFinite(v) ? v : null;
-  };
+export function priorText(meta: PriorRef): string | null {
+  const file = meta.priorFile;
+  if (file === null || file === "") return null;
+  return meta.priorFoundBy === "name" ? `PRIOR ${file} found by file name; the POST refers to another path` : `PRIOR ${file}`;
 }
 
 export function sourceText(profile: Profile | null, line: number | null): string | null {
@@ -70,7 +60,7 @@ export function sourceText(profile: Profile | null, line: number | null): string
 
 interface Props {
   explore: ExploreApi;
-  /** The map shown next to the section: its stride (the region's grid) and the LINE of each sounding. */
+  /** The map shown next to the section: its stride is the region's grid. (A profile carries its own LINE column.) */
   map: MapArray | null;
   /** The file has LINE information (else only a drawn profile gives a section). */
   hasLines: boolean;
@@ -123,7 +113,6 @@ export function ExploreSection({ explore, map, hasLines }: Props) {
   const gapThreshold = gapOff ? null : gap;
   const along = isProfile ? "Distance along the profile" : "Distance along the line";
   const source = sourceText(profile, line);
-  const lineOf = useMemo(() => (map === null ? undefined : lineOfMap(map)), [map]);
   // The section's readout (hover, else focus), placed below the caption (§3); SectionView reports it through onReadout.
   const [readout, setReadout] = useState("");
   const showSection = sectionData !== null && (isProfile || line !== null);
@@ -147,7 +136,7 @@ export function ExploreSection({ explore, map, hasLines }: Props) {
           chainageOrder: isProfile && sectionData !== null && sectionHasXY(sectionData) ? sectionData.soundingIndex : null,
         })
       : null;
-  const prior = meta === null ? null : priorText(meta);
+  const prior = sectionData === null ? null : priorText(sectionData.meta);
   const empty = isProfile && sectionData !== null && sectionData.n === 0;
 
   return (
@@ -270,7 +259,6 @@ export function ExploreSection({ explore, map, hasLines }: Props) {
           xAxis={shownAxis}
           gapThreshold={gapThreshold}
           onReadout={setReadout}
-          {...(lineOf === undefined ? {} : { lineOf })}
         />
       )}
       {showSection && !empty && (

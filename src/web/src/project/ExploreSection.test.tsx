@@ -2,6 +2,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clear, clearProfile, getSelection, setFocus, setProfile } from "../viz";
 import ExplorePanel from "./ExplorePanel";
+import { makeProfile, profileBody as profileFixtureBody, profileMetaJson, type ProfileSpec } from "../viz/testUtils";
 import { priorText } from "./ExploreSection";
 import { NO_LIBRARY_CALL } from "./profileCaption";
 import { deferred, errorResponse, json, stubBackend, type Handler, type Recorded } from "./testBackend";
@@ -17,7 +18,12 @@ vi.mock("../viz", async (importOriginal) => {
     const readout = `Sounding #${section.soundingIndex[0]}, readout of ${section.meta.label}`;
     useEffect(() => onReadout?.(readout), [onReadout, readout]);
     return (
-      <div role="img" aria-label={`section: ${section.meta.label}`} data-line-of-2={lineOf === undefined ? "absent" : String(lineOf(2))}>
+      <div
+        role="img"
+        aria-label={`section: ${section.meta.label}`}
+        data-line-prop={lineOf === undefined ? "absent" : "given"}
+        data-row-2-line={"lineOf" in section ? String(section.lineOf(2)) : "-"}
+      >
         {`${"buffer" in section.meta ? "profile" : "line"} n=${section.n} x=${xAxis ?? "-"} gap=${gapThreshold === null ? "off" : (gapThreshold ?? "-")}`}
         {onReadout === undefined && <p>{readout}</p>}
       </div>
@@ -79,22 +85,35 @@ function sectionResponse(label: string, line: number): Response {
   return new Response(bytes(values), { headers: { "X-Array-Meta": JSON.stringify(meta) } });
 }
 
-function profileResponse(label: string, n: number, buffer: number): Response {
-  const layers = 2;
-  const values: number[] = [];
-  for (let i = 0; i < n; i++) values.push(i * 10, 500000 + i, 6100000 + i, 30, i, 1, 20 + i, 30 + i);
-  const meta = {
-    ...colourMeta(label),
-    shape: [n, 6 + layers],
-    columns: ["distance", "x", "y", "elevation", "sounding_index", "offset"],
-    n_layers: layers,
+/** The current 7-column profile (`line_id`, x / y relative to `origin`), built by viz's fixture helpers. */
+function profileSpec(label: string, n: number, buffer: number, extra: Partial<ProfileSpec> = {}): ProfileSpec {
+  const rows = Array.from({ length: n }, (_, i) => i);
+  return {
+    distance: rows.map((i) => i * 10),
+    x: rows.map((i) => 500000 + i),
+    y: rows.map((i) => 6100000 + i),
+    origin: [500000, 6100000],
+    elevation: rows.map(() => 30),
+    soundingIndex: rows,
+    offset: rows.map(() => 1),
+    lineId: rows.map((i) => (i < 2 ? 100 : 200)),
+    values: rows.map((i) => [20 + i, 30 + i]),
+    nLayers: 2,
     z: [0, 5],
-    z_source: "prior",
+    clim: [10, 500],
+    log: true,
+    label,
+    colourSource: DEFAULT_SOURCE,
     buffer,
-    polyline_length: 141.4,
-    n_vertices: 2,
+    polylineLength: 141.4,
+    nVertices: 2,
+    ...extra,
   };
-  return new Response(bytes(values), { headers: { "X-Array-Meta": JSON.stringify(meta) } });
+}
+
+function profileResponse(label: string, n: number, buffer: number, extra: Partial<ProfileSpec> = {}): Response {
+  const spec = profileSpec(label, n, buffer, extra);
+  return new Response(profileFixtureBody(spec), { headers: { "X-Array-Meta": JSON.stringify(profileMetaJson(spec)) } });
 }
 
 const summary = {
@@ -231,9 +250,12 @@ describe("Explore section: drawn profile and flight line", () => {
     expect(profileBody(posts[0] as Recorded)).toEqual({ path: "post.h5", model: 1, stat: "Median", polyline: POLYLINE, buffer: 100 });
     expect(screen.getByText("profile n=3 x=distance gap=100")).toBeTruthy();
     expect(screen.getByText("Profile: 2 points, 141 m, buffer 100 m")).toBeTruthy();
-    // The corridor soundings go to the map; a click in the profile can store the sounding's LINE (read from the map).
+    // The corridor soundings go to the map; a click in the profile stores the sounding's LINE from the profile's own
+    // `line_id` column (no map lookup is passed).
     expect(screen.getByRole("img", { name: "map: Median M1" }).getAttribute("data-corridor")).toBe("3");
-    expect(screen.getByRole("img", { name: "section: Median profile 100" }).getAttribute("data-line-of-2")).toBe("200");
+    const section = screen.getByRole("img", { name: "section: Median profile 100" });
+    expect(section.getAttribute("data-row-2-line")).toBe("200");
+    expect(section.getAttribute("data-line-prop")).toBe("absent");
     expect(screen.getByRole("radio", { name: "Distance along the profile" })).toBeTruthy();
     expect(screen.getByLabelText("Library call").textContent).toContain(
       "ii, _, _ = ig.find_points_along_line_segments(X, Y, Xl=[500000, 500100], Yl=[6100000, 6100100], tolerance=100)",
@@ -437,13 +459,25 @@ describe("Explore section: drawn profile and flight line", () => {
     expect(corridor()).toBe("2");
   });
 
-  it("names the PRIOR under the colour bar and warns when it was found by file name", () => {
-    expect(priorText({ priorFile: "PRIOR.h5", priorFoundBy: "reference" })).toBe("PRIOR PRIOR.h5");
-    expect(priorText({ priorFile: "sub/PRIOR_b.h5", priorFoundBy: "name" })).toBe(
+  it("names the PRIOR from the parsed meta and warns when it was found by file name", () => {
+    const parsed = (extra: Partial<ProfileSpec>) => makeProfile(profileSpec("Median profile 100", 3, 100, extra)).meta; // through parseProfile
+    expect(priorText(parsed({ priorFile: "PRIOR.h5", priorFoundBy: "reference" }))).toBe("PRIOR PRIOR.h5");
+    expect(priorText(parsed({ priorFile: "sub/PRIOR_b.h5", priorFoundBy: "name" }))).toBe(
       "PRIOR sub/PRIOR_b.h5 found by file name; the POST refers to another path",
     );
-    expect(priorText({ priorFile: null, priorFoundBy: null })).toBeNull();
-    expect(priorText({})).toBeNull(); // a server that does not send it yet
+    expect(priorText(parsed({ priorFile: null, priorFoundBy: null }))).toBeNull();
+  });
+
+  it("shows the by-name PRIOR warning under the colour bar of a fetched profile", async () => {
+    backend({
+      "POST /api/project/explore/profile": () =>
+        profileResponse("Median profile 100", 3, 100, { priorFile: "sub/PRIOR_b.h5", priorFoundBy: "name" }),
+    });
+    await openWithLine();
+    await drawProfile();
+    const line = screen.getByText(/PRIOR sub\/PRIOR_b\.h5 found by file name; the POST refers to another path/);
+    expect(line.className).toContain("explore-colour-source");
+    expect(line.textContent).toBe(`Colour scale: ${DEFAULT_SOURCE}. PRIOR sub/PRIOR_b.h5 found by file name; the POST refers to another path`);
   });
 
   it("Copy as Python copies the full snippet; without a clipboard it is shown to copy by hand", async () => {
