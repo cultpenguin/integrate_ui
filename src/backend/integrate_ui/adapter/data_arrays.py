@@ -26,9 +26,11 @@ Wire layouts (little-endian float32, C order, the route adds `X-Array-Meta`):
 - prior: `[3 + k, G]`: rows p5, p50, p95 of the PRIOR's data over its first rows, then `k` random realizations.
 """
 
+import hashlib
 import math
 import os
 import re
+import warnings
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -90,10 +92,23 @@ DATA_INFO_CACHE_ENTRIES = 4
 _DATA_KEY = re.compile(r"D([1-9][0-9]?)")
 SOURCE_DATA_MAP = "plot_data_xy: cmap='viridis'; clim 1st-99th percentile; log when positive and spanning >= 2 decades"
 POST_MAP_SCALARS = ("CHI2", "T", "EV", "EV_post", "N_UNIQUE")
+READ_GAP_ELEMENTS = (
+    4096  # read up to this many unwanted values between two wanted rows rather than a new slice
+)
+READ_SLICE_ELEMENTS = 4_000_000  # values of one slice read (32 MB as float64)
+MAX_REGION_SOUNDINGS = MAX_MAP_POINTS  # selected soundings of one region request
+MAX_REGION_CURVES = 2000
+DEFAULT_REGION_CURVES = 1000
+MAX_REGION_POSTERIOR = 500
+DEFAULT_REGION_POSTERIOR = 200
 
 
 class NotDataFile(NotPosterior):
     """The file holds no observed data the browser can show (or the selection does not exist in it)."""
+
+
+class RegionOutOfRange(NotDataFile):
+    """A region names a sounding index the file does not have (the route answers the constant `422`)."""
 
 
 class DataType(BaseModel):
@@ -159,6 +174,56 @@ class PriorDataMeta(BaseModel):
     nr_returned: int
     prior_sample_seed: int | None
     n_prior: int
+
+
+class RegionDataMeta(BaseModel):
+    """`X-Array-Meta` of the region route: the blocks `curves [k, G]`, `curve_index [k]`, `obs_pct [3, G]`,
+    `n_valid [G]`, then `std_pct [3, G]` (only with noise) and `prior_pct [3, G]` (only with a compatible PRIOR)."""
+
+    dtype: Literal["float32"] = "float32"
+    endianness: Literal["little"] = "little"
+    order: Literal["C"] = "C"
+    byteAlignment: int = 4
+    blocks: list[ArrayBlock]
+    data: int
+    label: str
+    unit: str | None
+    n_selected: int  # distinct soundings of the request
+    n_curves: int  # rows of `curves`
+    n_gates: int
+    gates: list[float] | None = (
+        None  # as the sounding meta: the library plots against the data number
+    )
+    log: bool  # y on a log axis: the values are positive over >= 2 decades (the data map's rule)
+    seed: int  # of the curve subsample, from (path, data, the sorted distinct indices)
+    quantiles: list[float]
+    noise_source: Literal["d_std", "Cd", "none"]
+    # `prior_pct`: `first_rows` = the p5/p50/p95 of `/data/prior` (the PRIOR's first `n_prior_quantile_rows`
+    # realizations of `/D{id_prior}`); `merged` = left out, a merged posterior has one prior per flight-height
+    # interval; `none` = no PRIOR, or its `/D{id_prior}` does not fit
+    prior_source: Literal["first_rows", "merged", "none"]
+    n_prior_quantile_rows: int
+    id_prior: int
+
+
+class RegionPosteriorMeta(BaseModel):
+    """`X-Array-Meta` of the region posterior route: the blocks `post_pct [3, G]`, `post_index [m]`."""
+
+    dtype: Literal["float32"] = "float32"
+    endianness: Literal["little"] = "little"
+    order: Literal["C"] = "C"
+    byteAlignment: int = 4
+    blocks: list[ArrayBlock]
+    data: int
+    label: str
+    n_selected: int
+    n_sampled: int  # soundings drawn (at most `max_soundings`)
+    n_post_soundings: int  # of those, the ones with predicted data (rows of `post_index`)
+    n_gates: int
+    nr: int
+    seed: int
+    quantiles: list[float]
+    n_bins: int | None = None  # a merged posterior: its number of flight-height intervals
 
 
 @dataclass(frozen=True)
@@ -439,6 +504,16 @@ def summarize_data(path: Path, find: FindPrior, prior: Path | None = None) -> Da
 # -- map -------------------------------------------------------------------------------------------------
 
 
+def _data_limits(np: Any, values: Any) -> tuple[float, float, bool] | None:
+    """`(low, high, log)`: the 1st-99th percentile of the finite values, log when positive over >= 2 decades (the
+    data map's rule, also the y axis of the region panel); None when no value is finite."""
+    finite = values[np.isfinite(values)]
+    if finite.size == 0:
+        return None
+    low, high = (float(v) for v in np.percentile(finite, [1, 99]))
+    return low, high, bool(low > 0 and high / low >= LOG_MIN_RATIO)
+
+
 def _data_colours(np: Any, values: Any) -> _Colours:
     """`plot_data_xy`'s viridis, limits the 1st-99th percentile, log when positive over >= 2 decades."""
     matplotlib = __import__("matplotlib")
@@ -446,13 +521,12 @@ def _data_colours(np: Any, values: Any) -> _Colours:
 
     def call() -> _Colours:
         cmap = matplotlib.colormaps["viridis"]
-        finite = values[np.isfinite(values)]
-        if finite.size == 0:
+        limits = _data_limits(np, values)
+        if limits is None:
             return _Colours(
                 cmap, "viridis", [0.0, 1.0], False, SOURCE_DATA_MAP, rule="data_percentiles"
             )
-        low, high = (float(v) for v in np.percentile(finite, [1, 99]))
-        log = bool(low > 0 and high / low >= LOG_MIN_RATIO)
+        low, high, log = limits
         if not high > low:
             high = low * 10 if log or low > 0 else low + 1.0
         return _Colours(cmap, "viridis", [low, high], log, SOURCE_DATA_MAP, rule="data_percentiles")
@@ -532,8 +606,27 @@ def data_map(
 # -- rows of observed data ------------------------------------------------------------------------------
 
 
+def _spans(np: Any, rows: Any, per_row: int) -> list[Any]:
+    """The sorted unique `rows` cut into pieces, each read with ONE slice `ds[piece[0] : piece[-1] + 1]`: a gap of
+    up to `READ_GAP_ELEMENTS / per_row` unwanted rows is read rather than paying another HDF5 call (a lasso holds
+    many short runs, one per pass of a flight line), and no slice is longer than `READ_SLICE_ELEMENTS / per_row`
+    rows (the memory of one read stays bounded)."""
+    if rows.size == 0:
+        return []
+    gap = max(1, READ_GAP_ELEMENTS // per_row)
+    longest = max(1, READ_SLICE_ELEMENTS // per_row)
+    pieces = []
+    for part in np.split(rows, np.flatnonzero(np.diff(rows) > gap) + 1):
+        while part.size:
+            take = max(1, int(np.searchsorted(part, int(part[0]) + longest)))
+            pieces.append(part[:take])
+            part = part[take:]
+    return pieces
+
+
 def _obs_rows(h5py: Any, np: Any, f: Any, t: _DataType, rows: Any) -> tuple[Any, Any]:
-    """`(d_obs [n, G], d_std [n, G] or None)` of the sorted file rows `rows`, read run by run (contiguous slices).
+    """`(d_obs [n, G], d_std [n, G] or None)` of the sorted unique file rows `rows`, read span by span
+    (`_spans`: contiguous slices, short gaps read and dropped).
 
     `d_std` as `plot_data_prior_post` takes it: the stored `d_std`, else the square root of the diagonal of a 3-D
     `Cd[i]` or of a 2-D `Cd[i, :]`; else none."""
@@ -541,12 +634,12 @@ def _obs_rows(h5py: Any, np: Any, f: Any, t: _DataType, rows: Any) -> tuple[Any,
     obs = _dataset(h5py, f, key, "d_obs")
     if obs is None:
         raise NotDataFile("array missing")
-    runs = np.split(rows, np.flatnonzero(np.diff(rows) != 1) + 1) if rows.size else []
 
     def read(ds: Any, transform: Callable[[Any], Any] | None = None) -> Any:
         parts = []
-        for r in runs:
-            block = np.asarray(ds[int(r[0]) : int(r[-1]) + 1], dtype=np.float64)
+        for r in _spans(np, rows, max(1, math.prod(ds.shape[1:]))):
+            start = int(r[0])
+            block = np.asarray(ds[start : int(r[-1]) + 1], dtype=np.float64)[r - start]
             parts.append(transform(block) if transform else block)
         out = np.concatenate(parts) if parts else np.zeros((0, t.n_data))
         return _finite32(np, out.reshape(rows.size, t.n_data))
@@ -623,6 +716,58 @@ def data_line(
 # -- one sounding ---------------------------------------------------------------------------------------
 
 
+# The predicted data of a sounding are `PRIOR/D{id_prior}[i_use[index, :nr]]` (stored order, duplicates kept, as
+# `plot_data_prior_post` draws them). Which rows of which PRIOR: `_accepted_rows`; whether the PRIOR's array fits
+# and how many rows are kept: `_prior_data` and `_kept`. The sounding route reads them with `_predicted`, the region
+# route with ONE read of all its soundings' rows per PRIOR file (`_region_medians`): same rows, same values.
+
+
+def _accepted_rows(
+    h5py: Any,
+    np: Any,
+    src: _Sources,
+    find: FindPrior,
+    index: int,
+    nr: int,
+    rows: RowSource | None = None,
+) -> tuple[Any | None, RowSource]:
+    """`(i_use[index, :nr] or None, where to read them)`. A merged posterior (`f5_post_bin`) is read through the
+    sounding's flight-height interval (`post_arrays.row_source`): that interval's `i_use` into that interval's
+    prior, nothing when either is missing. `rows` may pass the `RowSource` of an ORDINARY posterior from an
+    earlier call (it is the file itself and its `f5_prior` for every sounding)."""
+    if rows is None:
+        rows = RowSource(post=None, prior=src.prior)
+        if src.post is not None:
+            rows = row_source(h5py, np, src.post, _info(h5py, src.post), find, index)
+    first = accepted(h5py, np, rows.post, index, nr) if src.post is not None else None
+    if rows.prior is None or first is None or not first.size:
+        return None, rows
+    return first, rows
+
+
+def _kept(ds: Any, t: _DataType, first: Any) -> Any | None:
+    """The accepted rows read from the PRIOR data `ds` (a `_prior_data`): all inside it, at most
+    `MAX_SOUNDING_ELEMENTS` values; None when a row is outside."""
+    if int(first.min()) < 0 or int(first.max()) >= int(ds.shape[0]):
+        return None
+    return first[: max(1, min(int(first.size), MAX_SOUNDING_ELEMENTS // t.n_data))]
+
+
+def _predicted(
+    h5py: Any, np: Any, src: _Sources, t: _DataType, find: FindPrior, index: int, nr: int
+) -> tuple[Any | None, RowSource]:
+    """`(d_pred [nr, G] float32 or None, where it was read)`: the data predicted by the first `nr` accepted
+    realizations of sounding `index`. None without a POST, a prior, accepted realizations or a matching
+    `/D{id_prior}`."""
+    first, rows = _accepted_rows(h5py, np, src, find, index, nr)
+    if first is None or rows.prior is None:
+        return None, rows
+    with h5py.File(str(rows.prior), "r") as fp:
+        ds = _prior_data(h5py, fp, t)
+        kept = _kept(ds, t, first) if ds is not None else None
+        return (_rows(np, ds, kept) if kept is not None else None), rows
+
+
 def data_sounding(
     path: Path,
     find: FindPrior,
@@ -657,32 +802,13 @@ def data_sounding(
                 _scalar_at(h5py, np, f, "ELEVATION", index) if src.info.has_elevation else None
             )
         scalars: dict[str, float | None] = {"EV": None, "CHI2": None, "T": None, "N_UNIQUE": None}
-        first = None
-        rows = RowSource(post=None, prior=src.prior)
         if src.post is not None:
             post_info = _info(h5py, src.post)
             with h5py.File(str(src.post), "r") as f:
                 for name in scalars:
                     if name in post_info.scalars:
                         scalars[name] = _scalar_at(h5py, np, f, name, index)
-            # a merged posterior (`f5_post_bin`): the posterior and prior of the sounding's interval
-            rows = row_source(h5py, np, src.post, post_info, find, index)
-            first = accepted(h5py, np, rows.post, index, nr)
-        d_pred = None
-        if rows.prior is not None and first is not None and first.size:
-            with h5py.File(str(rows.prior), "r") as fp:
-                ds = _dataset(h5py, fp, f"D{t.id_prior}")
-                if (
-                    ds is not None
-                    and _numeric(ds)
-                    and len(ds.shape) == 2
-                    and int(ds.shape[1]) == t.n_data
-                    and int(first.min()) >= 0
-                    and int(first.max()) < int(ds.shape[0])
-                ):
-                    keep = max(1, min(int(first.size), MAX_SOUNDING_ELEMENTS // t.n_data))
-                    first = first[:keep]
-                    d_pred = _rows(np, ds, first)
+        d_pred, rows = _predicted(h5py, np, src, t, find, index, nr)
         # The prior curves of a merged posterior differ per interval: they come with the sounding (the same sample
         # for every sounding of one interval), never from the first prior.
         sample = None
@@ -764,6 +890,34 @@ def data_sounding(
 # -- the prior's data ------------------------------------------------------------------------------------
 
 
+def _prior_data(h5py: Any, fp: Any, t: _DataType) -> Any | None:
+    """The PRIOR's `/D{id_prior}` when it fits the data type (2-D, `n_data` columns), else None."""
+    ds = _dataset(h5py, fp, f"D{t.id_prior}")
+    if ds is None or not _numeric(ds) or len(ds.shape) != 2 or ds.shape[1] != t.n_data:
+        return None
+    return ds
+
+
+def _quantiles(np: Any, values: Any, width: int) -> Any:
+    """`[3, width]` float32: the nan-aware p5, p50, p95 per column (NaN where a column has no finite value)."""
+    values = np.asarray(values, dtype=np.float64).reshape(-1, width)
+    values = np.where(np.isfinite(values), values, np.nan)
+    if values.shape[0] == 0:
+        return np.full((3, width), np.nan, dtype=np.float32)
+    with warnings.catch_warnings():
+        warnings.simplefilter(
+            "ignore", RuntimeWarning
+        )  # an all-NaN column is NaN, said by `n_valid`
+        return _finite32(np, np.nanpercentile(values, QUANTILES, axis=0))
+
+
+def _prior_quantiles(np: Any, ds: Any) -> tuple[Any, int]:
+    """`(p5/p50/p95 [3, G] float32, rows used)` of the PRIOR data `ds` over its first `PRIOR_QUANTILE_ROWS` rows
+    (realizations are independent draws, so the first rows are a fair fixed sample)."""
+    head = np.asarray(ds[: min(PRIOR_QUANTILE_ROWS, int(ds.shape[0]))], dtype=np.float64)
+    return _quantiles(np, head, int(ds.shape[1])), int(head.shape[0])
+
+
 def data_prior(
     path: Path,
     find: FindPrior,
@@ -786,20 +940,17 @@ def data_prior(
             raise NotDataFile("a merged posterior has one prior per interval")
         stat = src.prior.stat()
         with h5py.File(str(src.prior), "r") as fp:
-            ds = _dataset(h5py, fp, f"D{t.id_prior}")
-            if ds is None or not _numeric(ds) or len(ds.shape) != 2 or ds.shape[1] != t.n_data:
+            ds = _prior_data(h5py, fp, t)
+            if ds is None:
                 raise NotDataFile("the prior has no matching data")
             n_prior = int(ds.shape[0])
-            head = np.asarray(ds[: min(PRIOR_QUANTILE_ROWS, n_prior)], dtype=np.float64)
-            head = np.where(np.isfinite(head), head, np.nan)
-            quant = np.nanpercentile(head, QUANTILES, axis=0) if head.size else None
+            quant, n_rows = _prior_quantiles(np, ds)
             count = min(nr, MAX_PRIOR_SAMPLE, n_prior)
             seed = None
             sample = np.zeros((0, t.n_data), dtype=np.float32)
             if count > 0:
                 seed = prior_sample_seed(sample_key, stat.st_size, stat.st_mtime_ns, data_id, nr)
                 sample = _rows(np, ds, prior_sample_indices(np, seed, n_prior, count))
-        quant = _finite32(np, quant if quant is not None else np.full((3, t.n_data), np.nan))
         body = np.concatenate([quant, sample]).astype("<f4")
         meta = PriorDataMeta(
             shape=list(body.shape),
@@ -807,7 +958,7 @@ def data_prior(
             id_prior=t.id_prior,
             n_data=t.n_data,
             quantiles=list(QUANTILES),
-            n_quantile_rows=int(head.shape[0]),
+            n_quantile_rows=n_rows,
             nr_returned=int(sample.shape[0]),
             prior_sample_seed=seed,
             n_prior=n_prior,
@@ -817,15 +968,251 @@ def data_prior(
     return _run(path, work)
 
 
+# -- a region (the map's lasso or box) -------------------------------------------------------------------
+
+
+def _region(np: Any, indices: Any, n: int) -> Any:
+    """The sorted distinct sounding indices of a region (int64); any index outside `0..n-1` is
+    `RegionOutOfRange`, more than `MAX_REGION_SOUNDINGS` is refused."""
+    unique = np.unique(np.asarray(indices, dtype=np.int64).ravel())
+    if unique.size == 0 or unique.size > MAX_REGION_SOUNDINGS:
+        raise RegionOutOfRange("empty or too large")
+    if int(unique[0]) < 0 or int(unique[-1]) >= n:
+        raise RegionOutOfRange("no such sounding")
+    return unique
+
+
+def region_seed(key: str, data_id: int, unique: Any) -> int:
+    """The seed of a region's random subsample: the first 6 bytes (a JSON-safe integer) of the SHA-256 of
+    `"{key}\\0{data_id}\\0"` and the sorted distinct indices as little-endian int64 (`key` is the project-relative
+    path), so the same request draws the same soundings."""
+    digest = hashlib.sha256(f"{key}\0{data_id}\0".encode())
+    digest.update(unique.astype("<i8").tobytes())
+    return int.from_bytes(digest.digest()[:6], "big")
+
+
+def region_subsample(np: Any, seed: int, unique: Any, count: int) -> Any:
+    """`count` distinct soundings of `unique` (all of them when `count >= unique.size`), sorted:
+    `unique[sort(default_rng(seed).choice(unique.size, count, replace=False))]`."""
+    if count >= unique.size:
+        return unique
+    if count <= 0:
+        return unique[:0]
+    picks = np.random.default_rng(seed).choice(unique.size, size=count, replace=False)
+    return unique[np.sort(picks)]
+
+
+def _pack(np: Any, blocks: list[tuple[str, Any]]) -> tuple[list[ArrayBlock], bytes]:
+    described, offset = [], 0
+    for name, array in blocks:
+        described.append(ArrayBlock(name=name, offset=offset, shape=list(array.shape)))
+        offset += int(array.size)
+    body = b"".join(np.ascontiguousarray(a, dtype="<f4").tobytes() for _, a in blocks)
+    return described, body
+
+
+def _what(t: _DataType) -> str:
+    unit = f"({t.unit})" if t.unit else None
+    return " ".join(part for part in (t.label or t.name or f"D{t.id}", unit) if part)
+
+
+def data_region(
+    path: Path,
+    find: FindPrior,
+    prior: Path | None = None,
+    *,
+    data_id: int,
+    indices: Any,
+    n_curves: int = DEFAULT_REGION_CURVES,
+    sample_key: str,
+) -> ArrayResult:
+    """The observed data of the soundings of a region (the map's lasso or box), as float32 blocks:
+
+    - `curves [k, G]`: `d_obs` of `k = min(n_curves, selected, MAX_SOUNDING_ELEMENTS // G)` random soundings
+      (`region_subsample` with `region_seed(sample_key, data_id, indices)`), sorted by index; `curve_index [k]`;
+    - `obs_pct [3, G]`: the nan-aware p5, p50, p95 of `d_obs` over ALL selected soundings, `n_valid [G]` the
+      finite values per data number;
+    - `std_pct [3, G]`: the same of `d_std` (left out when the data type has no noise);
+    - `prior_pct [3, G]`: the `/data/prior` percentiles of the PRIOR's `/D{id_prior}` (left out without a fitting
+      PRIOR, and for a merged posterior, whose prior differs per flight-height interval: `prior_source`).
+
+    Only the selected rows are read (`_spans`). An index outside the file is `RegionOutOfRange`."""
+
+    def work(h5py: Any, np: Any) -> ArrayResult:
+        src = _sources(h5py, np, path, find, prior)
+        t = _type_of(src, data_id)
+        assert src.info is not None and src.data is not None
+        unique = _region(np, indices, src.info.n)
+        seed = region_seed(sample_key, data_id, unique)
+        count = min(n_curves, int(unique.size), MAX_SOUNDING_ELEMENTS // t.n_data)
+        chosen = region_subsample(np, seed, unique, count)
+        with h5py.File(str(src.data), "r") as f:
+            d_obs, d_std = _obs_rows(h5py, np, f, t, unique)
+        curves = d_obs[np.searchsorted(unique, chosen)]
+        blocks: list[tuple[str, Any]] = [
+            ("curves", curves),
+            ("curve_index", chosen.astype(np.float32)),
+            ("obs_pct", _quantiles(np, d_obs, t.n_data)),
+            ("n_valid", np.isfinite(d_obs).sum(axis=0).astype(np.float32)),
+        ]
+        if d_std is not None:
+            blocks.append(("std_pct", _quantiles(np, d_std, t.n_data)))
+        prior_source, n_rows = "none", 0
+        if _n_bins(h5py, np, src, find) > 0:
+            prior_source = "merged"
+        elif src.prior is not None:
+            with h5py.File(str(src.prior), "r") as fp:
+                ds = _prior_data(h5py, fp, t)
+                if ds is not None:
+                    quant, n_rows = _prior_quantiles(np, ds)
+                    blocks.append(("prior_pct", quant))
+                    prior_source = "first_rows"
+        limits = _data_limits(np, d_obs)
+        described, body = _pack(np, blocks)
+        meta = RegionDataMeta(
+            blocks=described,
+            data=data_id,
+            label=f"{unique.size} soundings, D{t.id} {_what(t)}",
+            unit=t.unit,
+            n_selected=int(unique.size),
+            n_curves=int(chosen.size),
+            n_gates=t.n_data,
+            log=limits is not None and limits[2],
+            seed=seed,
+            quantiles=list(QUANTILES),
+            noise_source="none" if d_std is None else t.noise_source,  # type: ignore[arg-type]
+            prior_source=prior_source,  # type: ignore[arg-type]
+            n_prior_quantile_rows=n_rows,
+            id_prior=t.id_prior,
+        )
+        return ArrayResult(body, meta)  # type: ignore[arg-type]
+
+    return _run(path, work)
+
+
+def _region_medians(
+    h5py: Any, np: Any, src: _Sources, t: _DataType, find: FindPrior, chosen: Any, nr: int
+) -> tuple[dict[int, Any], int | None]:
+    """`({sounding: median over its d_pred [G] float64}, n_bins)` for the soundings `chosen`: the rows of
+    `_accepted_rows` and `_kept`, as `_predicted` reads them for one sounding, but read with one fancy index per
+    PRIOR file and batch (a PRIOR's data are gzip chunks: reading them per sounding decompresses the same chunks
+    again and again). Soundings without predicted data are absent."""
+    plan: dict[Path, list[tuple[int, Any]]] = {}
+    shared: RowSource | None = None
+    n_bins = None
+    for index in chosen:
+        first, rows = _accepted_rows(h5py, np, src, find, int(index), nr, shared)
+        if rows.n_bins is None and rows.post is not None:
+            shared = rows  # an ordinary posterior: the same files for every sounding
+        n_bins = rows.n_bins
+        if first is not None and rows.prior is not None:
+            plan.setdefault(rows.prior, []).append((int(index), first))
+    medians: dict[int, Any] = {}
+    budget = max(1, READ_SLICE_ELEMENTS // t.n_data)  # rows of one read
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # an all-NaN data number stays NaN
+        for prior_file, items in plan.items():
+            with h5py.File(str(prior_file), "r") as fp:
+                ds = _prior_data(h5py, fp, t)
+                if ds is None:
+                    continue
+                kept = [(i, k) for i, first in items if (k := _kept(ds, t, first)) is not None]
+                start = 0
+                while start < len(kept):
+                    stop, size = start, 0
+                    while stop < len(kept) and (
+                        stop == start or size + kept[stop][1].size <= budget
+                    ):
+                        size += int(kept[stop][1].size)
+                        stop += 1
+                    batch = kept[start:stop]
+                    union = np.unique(np.concatenate([k for _, k in batch]))
+                    values = _finite32(np, ds[union, :])
+                    for i, k in batch:
+                        d_pred = values[np.searchsorted(union, k)]  # = `_rows(np, ds, k)`
+                        medians[i] = np.nanmedian(d_pred.astype(np.float64), axis=0)
+                    start = stop
+    return medians, n_bins
+
+
+def data_region_posterior(
+    path: Path,
+    find: FindPrior,
+    prior: Path | None = None,
+    *,
+    data_id: int,
+    indices: Any,
+    max_soundings: int = DEFAULT_REGION_POSTERIOR,
+    nr: int = 100,
+    sample_key: str,
+) -> ArrayResult:
+    """The posterior predicted data of a region of a POST file, as float32 blocks `post_pct [3, G]` and
+    `post_index [m]`.
+
+    At most `max_soundings` of the selected soundings are drawn (`region_subsample`, the seed of `data_region`).
+    For each, the median over its first `nr` accepted realizations of the predicted data, read exactly as the
+    sounding route reads them (`_predicted`: `PRIOR/D{id_prior}[i_use[i, :nr]]`, a merged posterior through the
+    sounding's flight-height interval); `post_pct` is the p5, p50, p95 across those medians. Soundings without
+    predicted data (an interval file missing, a PRIOR that does not fit) are left out of `post_index`; none at all
+    is a `200` with `m = 0` and NaN percentiles. A DATA file, or a `prior` with a POST file, is `NotDataFile`
+    (the constant `409`)."""
+
+    def work(h5py: Any, np: Any) -> ArrayResult:
+        src = _sources(h5py, np, path, find, prior)
+        if src.post is None:
+            raise NotDataFile("not a posterior")
+        t = _type_of(src, data_id)
+        assert src.info is not None
+        unique = _region(np, indices, src.info.n)
+        seed = region_seed(sample_key, data_id, unique)
+        chosen = region_subsample(np, seed, unique, max_soundings)
+        medians, n_bins = _region_medians(h5py, np, src, t, find, chosen, nr)
+        used = sorted(medians)
+        stacked = np.asarray([medians[i] for i in used], dtype=np.float64).reshape(-1, t.n_data)
+        described, body = _pack(
+            np,
+            [
+                ("post_pct", _quantiles(np, stacked, t.n_data)),
+                ("post_index", np.asarray(used, dtype=np.float32)),
+            ],
+        )
+        meta = RegionPosteriorMeta(
+            blocks=described,
+            data=data_id,
+            label=f"{unique.size} soundings, D{t.id} {_what(t)}",
+            n_selected=int(unique.size),
+            n_sampled=int(chosen.size),
+            n_post_soundings=len(used),
+            n_gates=t.n_data,
+            nr=nr,
+            seed=seed,
+            quantiles=list(QUANTILES),
+            n_bins=n_bins,
+        )
+        return ArrayResult(body, meta)  # type: ignore[arg-type]
+
+    return _run(path, work)
+
+
 __all__ = [
+    "DEFAULT_REGION_CURVES",
+    "DEFAULT_REGION_POSTERIOR",
+    "MAX_REGION_CURVES",
+    "MAX_REGION_POSTERIOR",
+    "MAX_REGION_SOUNDINGS",
     "DataSummary",
     "DataType",
     "LineMeta",
     "NotDataFile",
     "PriorDataMeta",
+    "RegionDataMeta",
+    "RegionOutOfRange",
+    "RegionPosteriorMeta",
     "data_line",
     "data_map",
     "data_prior",
+    "data_region",
+    "data_region_posterior",
     "data_sounding",
     "summarize_data",
 ]

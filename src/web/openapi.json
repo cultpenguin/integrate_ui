@@ -1,6 +1,33 @@
 {
   "components": {
     "schemas": {
+      "ArrayBlock": {
+        "description": "One array inside the body of the sounding route: `offset` in float32 elements, C order.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "shape": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Shape",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "offset",
+          "shape"
+        ],
+        "title": "ArrayBlock",
+        "type": "object"
+      },
       "CloseResponse": {
         "properties": {
           "closed": {
@@ -2352,6 +2379,146 @@
         "title": "RecordRequest",
         "type": "object"
       },
+      "RegionDataMeta": {
+        "description": "`X-Array-Meta` of the region route: the blocks `curves [k, G]`, `curve_index [k]`, `obs_pct [3, G]`,\n`n_valid [G]`, then `std_pct [3, G]` (only with noise) and `prior_pct [3, G]` (only with a compatible PRIOR).",
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/ArrayBlock"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "byteAlignment": {
+            "default": 4,
+            "title": "Bytealignment",
+            "type": "integer"
+          },
+          "data": {
+            "title": "Data",
+            "type": "integer"
+          },
+          "dtype": {
+            "const": "float32",
+            "default": "float32",
+            "title": "Dtype",
+            "type": "string"
+          },
+          "endianness": {
+            "const": "little",
+            "default": "little",
+            "title": "Endianness",
+            "type": "string"
+          },
+          "gates": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Gates"
+          },
+          "id_prior": {
+            "title": "Id Prior",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "log": {
+            "title": "Log",
+            "type": "boolean"
+          },
+          "n_curves": {
+            "title": "N Curves",
+            "type": "integer"
+          },
+          "n_gates": {
+            "title": "N Gates",
+            "type": "integer"
+          },
+          "n_prior_quantile_rows": {
+            "title": "N Prior Quantile Rows",
+            "type": "integer"
+          },
+          "n_selected": {
+            "title": "N Selected",
+            "type": "integer"
+          },
+          "noise_source": {
+            "enum": [
+              "d_std",
+              "Cd",
+              "none"
+            ],
+            "title": "Noise Source",
+            "type": "string"
+          },
+          "order": {
+            "const": "C",
+            "default": "C",
+            "title": "Order",
+            "type": "string"
+          },
+          "prior_source": {
+            "enum": [
+              "first_rows",
+              "merged",
+              "none"
+            ],
+            "title": "Prior Source",
+            "type": "string"
+          },
+          "quantiles": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Quantiles",
+            "type": "array"
+          },
+          "seed": {
+            "title": "Seed",
+            "type": "integer"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "blocks",
+          "data",
+          "label",
+          "unit",
+          "n_selected",
+          "n_curves",
+          "n_gates",
+          "log",
+          "seed",
+          "quantiles",
+          "noise_source",
+          "prior_source",
+          "n_prior_quantile_rows",
+          "id_prior"
+        ],
+        "title": "RegionDataMeta",
+        "type": "object"
+      },
       "RegionJobRequest": {
         "additionalProperties": false,
         "description": "Grow a coherent high-probability area on the probability of a FINISHED query job (`parent`).",
@@ -2485,6 +2652,244 @@
           "simplify_tolerance_m"
         ],
         "title": "RegionPolygon",
+        "type": "object"
+      },
+      "RegionPosteriorMeta": {
+        "description": "`X-Array-Meta` of the region posterior route: the blocks `post_pct [3, G]`, `post_index [m]`.",
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/ArrayBlock"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "byteAlignment": {
+            "default": 4,
+            "title": "Bytealignment",
+            "type": "integer"
+          },
+          "data": {
+            "title": "Data",
+            "type": "integer"
+          },
+          "dtype": {
+            "const": "float32",
+            "default": "float32",
+            "title": "Dtype",
+            "type": "string"
+          },
+          "endianness": {
+            "const": "little",
+            "default": "little",
+            "title": "Endianness",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "n_bins": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "N Bins"
+          },
+          "n_gates": {
+            "title": "N Gates",
+            "type": "integer"
+          },
+          "n_post_soundings": {
+            "title": "N Post Soundings",
+            "type": "integer"
+          },
+          "n_sampled": {
+            "title": "N Sampled",
+            "type": "integer"
+          },
+          "n_selected": {
+            "title": "N Selected",
+            "type": "integer"
+          },
+          "nr": {
+            "title": "Nr",
+            "type": "integer"
+          },
+          "order": {
+            "const": "C",
+            "default": "C",
+            "title": "Order",
+            "type": "string"
+          },
+          "quantiles": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Quantiles",
+            "type": "array"
+          },
+          "seed": {
+            "title": "Seed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "blocks",
+          "data",
+          "label",
+          "n_selected",
+          "n_sampled",
+          "n_post_soundings",
+          "n_gates",
+          "nr",
+          "seed",
+          "quantiles"
+        ],
+        "title": "RegionPosteriorMeta",
+        "type": "object"
+      },
+      "RegionPosteriorRequest": {
+        "additionalProperties": false,
+        "description": "A region of a POST file: the posterior predicted data of a subsample of its soundings.",
+        "properties": {
+          "data": {
+            "description": "The data type `/D{data}` (the library's 1-based id).",
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Data",
+            "type": "integer"
+          },
+          "indices": {
+            "description": "The selected soundings: 0-based file indices, any order, duplicates ignored. An index the file does not have is the constant `422`.",
+            "items": {
+              "maximum": 2000000000.0,
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "maxItems": 200000,
+            "minItems": 1,
+            "title": "Indices",
+            "type": "array"
+          },
+          "max_soundings": {
+            "default": 200,
+            "description": "At most this many soundings (a seeded random subsample) give the posterior band; `n_curves` plays no part here.",
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Max Soundings",
+            "type": "integer"
+          },
+          "n_curves": {
+            "default": 1000,
+            "description": "At most this many observed curves (a seeded random subsample of the selection).",
+            "maximum": 2000.0,
+            "minimum": 0.0,
+            "title": "N Curves",
+            "type": "integer"
+          },
+          "nr": {
+            "default": 100,
+            "description": "Accepted realizations per sounding (the first of `i_use`, as the sounding route).",
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Nr",
+            "type": "integer"
+          },
+          "path": {
+            "description": "A DATA or POST HDF5 file of the project, relative to its root.",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "prior": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A PRIOR file of the project, relative to its root (DATA files only).",
+            "title": "Prior"
+          }
+        },
+        "required": [
+          "path",
+          "data",
+          "indices"
+        ],
+        "title": "RegionPosteriorRequest",
+        "type": "object"
+      },
+      "RegionRequest": {
+        "additionalProperties": false,
+        "description": "The soundings of a region selected on the map (lasso or box) and the data type to show.",
+        "properties": {
+          "data": {
+            "description": "The data type `/D{data}` (the library's 1-based id).",
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Data",
+            "type": "integer"
+          },
+          "indices": {
+            "description": "The selected soundings: 0-based file indices, any order, duplicates ignored. An index the file does not have is the constant `422`.",
+            "items": {
+              "maximum": 2000000000.0,
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "maxItems": 200000,
+            "minItems": 1,
+            "title": "Indices",
+            "type": "array"
+          },
+          "n_curves": {
+            "default": 1000,
+            "description": "At most this many observed curves (a seeded random subsample of the selection).",
+            "maximum": 2000.0,
+            "minimum": 0.0,
+            "title": "N Curves",
+            "type": "integer"
+          },
+          "path": {
+            "description": "A DATA or POST HDF5 file of the project, relative to its root.",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "prior": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A PRIOR file of the project, relative to its root (DATA files only).",
+            "title": "Prior"
+          }
+        },
+        "required": [
+          "path",
+          "data",
+          "indices"
+        ],
+        "title": "RegionRequest",
         "type": "object"
       },
       "RegionResult": {
@@ -5081,7 +5486,7 @@
             "description": "Float32 `[n, 3 + 2G]`: distance, elevation, sounding_index, G values of d_obs, G of d_std.",
             "headers": {
               "X-Array-Meta": {
-                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior. Never a path.",
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior; region - RegionDataMeta (blocks curves, curve_index, obs_pct, n_valid, std_pct, prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index). Never a path.",
                 "schema": {
                   "type": "string"
                 }
@@ -5284,7 +5689,7 @@
             "description": "Float32 `[4, M]`: x, y, value, line_id.",
             "headers": {
               "X-Array-Meta": {
-                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior. Never a path.",
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior; region - RegionDataMeta (blocks curves, curve_index, obs_pct, n_valid, std_pct, prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index). Never a path.",
                 "schema": {
                   "type": "string"
                 }
@@ -5455,7 +5860,7 @@
             "description": "Float32 `[3 + k, G]`: p5, p50, p95 of the PRIOR's data, then k realizations.",
             "headers": {
               "X-Array-Meta": {
-                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior. Never a path.",
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior; region - RegionDataMeta (blocks curves, curve_index, obs_pct, n_valid, std_pct, prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index). Never a path.",
                 "schema": {
                   "type": "string"
                 }
@@ -5544,6 +5949,248 @@
           }
         },
         "summary": "Data Prior Route",
+        "tags": [
+          "data"
+        ]
+      }
+    },
+    "/api/project/data/region": {
+      "post": {
+        "description": "All the observed data of the soundings selected on the map (lasso or box).\n\n- `curves [k, G]`: `d_obs` of `k = min(n_curves, selected)` soundings drawn at random (seed `seed` in the meta,\n  from the path, the data type and the sorted distinct indices: the same request draws the same curves),\n  sorted by sounding index; `curve_index [k]` their indices. `k` is also capped at 500,000 values.\n- `obs_pct [3, G]`: p5, p50, p95 of `d_obs` over ALL selected soundings (NaN ignored), `n_valid [G]` the\n  finite values per data number.\n- `std_pct [3, G]`: the same of `d_std` (or the square root of the diagonal of `Cd`); left out when the data type\n  has no noise (`noise_source` 'none').\n- `prior_pct [3, G]`: the `/data/prior` percentiles of the PRIOR's `/D{id_prior}` (its first 5,000\n  realizations, `prior_source` 'first_rows'): the `prior` file for a DATA file, the POST's own PRIOR otherwise.\n  Left out without a fitting PRIOR (`none`) and for a merged posterior, whose prior differs per flight-height\n  interval (`merged`).\n\n`log` says to draw y on a log axis (positive over >= 2 decades, the data map's rule).",
+        "operationId": "data_region_route_api_project_data_region_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Float32 blocks (`blocks` in `X-Array-Meta`, `RegionDataMeta`): curves [k, G], curve_index [k], obs_pct [3, G], n_valid [G], std_pct [3, G] (with noise), prior_pct [3, G] (with a fitting PRIOR).",
+            "headers": {
+              "X-Array-Meta": {
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior; region - RegionDataMeta (blocks curves, curve_index, obs_pct, n_valid, std_pct, prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index). Never a path.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file holds no observed data with the needed arrays (or the requested data type, gate, scalar, line, sounding or prior is not in it), or it could not be read."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not an HDF5 file."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed request (constant body; the request is never echoed)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The INTEGRATE library cannot be imported."
+          }
+        },
+        "summary": "Data Region Route",
+        "tags": [
+          "data"
+        ]
+      }
+    },
+    "/api/project/data/region/posterior": {
+      "post": {
+        "description": "The posterior predicted data of a region of a POST file (any other file, or a `prior`, is the constant\n`409`).\n\nAt most `max_soundings` of the selected soundings are drawn at random (the seed of `/data/region`). For each,\nthe median over its first `nr` accepted realizations of the predicted data `PRIOR/D{id_prior}[i_use[i, :nr]]`,\nexactly as `/data/sounding` reads them (a merged posterior through the sounding's flight-height interval);\n`post_pct [3, G]` is the p5, p50, p95 across those medians and `post_index [m]` the soundings that had\npredicted data (`n_post_soundings`; 0 is a `200` with NaN percentiles).",
+        "operationId": "data_region_posterior_route_api_project_data_region_posterior_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegionPosteriorRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Float32 blocks (`blocks` in `X-Array-Meta`, `RegionPosteriorMeta`): post_pct [3, G], post_index [m].",
+            "headers": {
+              "X-Array-Meta": {
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior; region - RegionDataMeta (blocks curves, curve_index, obs_pct, n_valid, std_pct, prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index). Never a path.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file holds no observed data with the needed arrays (or the requested data type, gate, scalar, line, sounding or prior is not in it), or it could not be read."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not an HDF5 file."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed request (constant body; the request is never echoed)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The INTEGRATE library cannot be imported."
+          }
+        },
+        "summary": "Data Region Posterior Route",
         "tags": [
           "data"
         ]
@@ -5653,7 +6300,7 @@
             "description": "Float32 blocks (`blocks` in `X-Array-Meta`): d_obs [G], d_std [G], d_pred [nr, G].",
             "headers": {
               "X-Array-Meta": {
-                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior. Never a path.",
+                "description": "Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior; region - RegionDataMeta (blocks curves, curve_index, obs_pct, n_valid, std_pct, prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index). Never a path.",
                 "schema": {
                   "type": "string"
                 }
