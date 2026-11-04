@@ -1,7 +1,9 @@
 """The colour scale of a continuous model follows the PRIOR, and is sensible for models that are not resistivities.
 
-The library's `plot_feature_2d` takes `h5_get_clim_cmap` for every continuous model, which gives [10, 500] on a log
-scale even for a model such as 'Number of layers'. `post_arrays._model_scale` keeps that default for resistivities only.
+The library's `plot_feature_2d` takes `h5_get_clim_cmap` for every continuous model, which gives jet and [10, 500] on a
+log scale even for a model such as 'Number of layers'. `post_arrays._model_scale` takes the defaults of
+`get_colormap_and_limits('resistivity')` instead (its colours for every model without a `cmap`, its limits for
+resistivities without a `clim`), the same as the profile.
 """
 
 import importlib
@@ -58,9 +60,19 @@ def prior(tmp_path: Path) -> Path:
     )
 
 
-def test_a_resistivity_without_clim_keeps_the_library_default(prior: Path):
+def test_a_resistivity_without_clim_or_cmap_takes_the_resistivity_default(prior: Path):
+    clim, name = resistivity_default()
     c = scale(prior, 1)
-    assert (c.clim, c.log, c.name, c.rule) == ([10.0, 500.0], True, "jet", "library_default")
+    assert (c.clim, c.log, c.name, c.rule) == (clim, True, name, "library_default")
+    assert c.clim == [0.1, 2600.0] and (c.clim_defined, c.cmap_defined) == (False, False)
+    # the web's colour-source line keys on this prefix
+    assert c.source.startswith("h5_get_clim_cmap(PRIOR, '/M1')")
+
+
+def test_a_model_without_cmap_gets_the_resistivity_colours_not_jet(prior: Path):
+    _, name = resistivity_default()
+    for model in (2, 3, 4, 5, 6):
+        assert scale(prior, model).name == name, model
 
 
 def test_number_of_layers_is_linear_and_follows_the_range_of_the_prior(prior: Path):

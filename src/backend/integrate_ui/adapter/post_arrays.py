@@ -7,7 +7,8 @@ What comes from where:
   accessors yet (`docs/parity/upstream-requests.md`). Only the needed slices are read: a column `[:, layer]`
   (strided when decimated), the rows of one line, never a whole `(N, layers)` statistics array. Read-only.
 - colormap, colour limits and log/linear come from the library as its own plots take them for the same data
-  (Median/Mean/LogMean/HarmonicMean: on the map as `plot_feature_2d` does, `_model_scale`; in the section, the
+  (Median/Mean/LogMean/HarmonicMean: on the map as `plot_feature_2d` does, `_model_scale`, but with the defaults of
+  `get_colormap_and_limits('resistivity')` for a PRIOR without `clim` / `cmap`, not jet and [10, 500]; in the section, the
   profile and the sounding (drawn next to the section, so it matches it) as `plot_profile_continuous` does,
   `_profile_scale`: the PRIOR's `clim` and `cmap` attributes, else
   `get_colormap_and_limits('resistivity')`, always log; `get_colormap_and_limits` otherwise; the scalar conventions
@@ -112,7 +113,7 @@ COLUMNS_PROFILE = ["distance", "x", "y", "elevation", "sounding_index", "offset"
 SOURCE_PRIOR = "h5_get_clim_cmap(PRIOR, '/M{k}')"
 SOURCE_DEFAULT = "get_colormap_and_limits('default'), range of the values"
 SOURCE_RESISTIVITY = (
-    "h5_get_clim_cmap(PRIOR, '/M{k}'): the library default for resistivity, [10, 500], jet, log"
+    "h5_get_clim_cmap(PRIOR, '/M{k}') defines no clim: get_colormap_and_limits('resistivity'), log"
 )
 SOURCE_PRIOR_VALUES = "range of the PRIOR's M{k} values ({scale}); the PRIOR defines no clim"
 LOG_MIN_RATIO = 100.0  # log scale only when the limits span 2 or more orders of magnitude (plot_prior_stats docstring)
@@ -987,12 +988,16 @@ def _model_scale(
 ) -> _Colours:
     """Colormap, limits and log/linear for a continuous model's statistic (Median, Mean, LogMean, HarmonicMean).
 
-    The rule, in order (the library's `plot_feature_2d` would use `h5_get_clim_cmap` for EVERY model, which gives
+    The colours are the PRIOR's `cmap` attribute, else those of `get_colormap_and_limits('resistivity')` (the
+    library's own default for continuous models, as `plot_profile_continuous` takes it; `h5_get_clim_cmap` alone would
+    give jet). The limits, in order (`plot_feature_2d` would use `h5_get_clim_cmap` for EVERY model, which gives
     [10, 500] and a log scale even for a model such as 'Number of layers'; that is wrong for those models):
-    1. the PRIOR's `/M{k}` defines `clim` (and `cmap`): use them; log only if the limits span more than 2 decades;
-    2. no `clim` and the model is a resistivity (its name says so): the library default, [10, 500], jet, log;
-    3. any other model: the range of the PRIOR's own values, linear (log only if all positive and more than 2 decades
-       and not integer-valued, as `plot_prior_stats` decides, with its docstring's threshold);
+    1. the PRIOR's `/M{k}` defines `clim`: use it; log only if the limits span more than 2 decades;
+    2. no `clim` and the model is a resistivity (its name says so): the limits of
+       `get_colormap_and_limits('resistivity')`, [0.1, 2600], log;
+    3. any other model: the range of the PRIOR's own values, linear (log only if all
+       positive and more than 2 decades and not integer-valued, as `plot_prior_stats` decides, with its docstring's
+       threshold);
     4. no PRIOR: the range of the values shown.
     """
     clim_defined, cmap_defined = _defined_in_prior(prior, model)
@@ -1004,16 +1009,27 @@ def _model_scale(
         except OSError:
             facts = None
 
+    def prior_colours() -> tuple[Any, str]:
+        """The PRIOR's `cmap` attribute, else the colours of `get_colormap_and_limits('resistivity')`."""
+        if prior is not None and cmap_defined:
+            try:
+                cmap, name = named(plot.h5_get_clim_cmap(str(prior), f"/M{model}")[1])
+            except Exception:
+                logger.warning("the PRIOR colormap could not be read", exc_info=True)
+            else:
+                if name in ("colormap", "from_list"):
+                    name = f"M{model} colormap of the PRIOR"
+                return cmap, name
+        return _resistivity_default(np, plot, named)[0:2]
+
     unusable = ""
     if prior is not None and clim_defined:
         try:
-            clim, cmap = plot.h5_get_clim_cmap(str(prior), f"/M{model}")
+            clim, _ = plot.h5_get_clim_cmap(str(prior), f"/M{model}")
             limits = [float(clim[0]), float(clim[1])]
             if not all(math.isfinite(v) for v in limits) or limits[1] <= limits[0]:
                 raise ValueError("bad clim")
-            cmap, name = named(cmap)
-            if name in ("colormap", "from_list"):
-                name = f"M{model} colormap of the PRIOR"
+            cmap, name = prior_colours()
             log = limits[0] > 0 and limits[1] / limits[0] >= LOG_MIN_RATIO
             return _Colours(
                 cmap,
@@ -1031,15 +1047,12 @@ def _model_scale(
 
     is_resistivity = facts is not None and "resistiv" in facts[0].lower()
     if prior is not None and facts is not None and is_resistivity:
-        cmap, name = named(plot.h5_get_clim_cmap(str(prior), f"/M{model}")[1])
-        low, high = (
-            10.0,
-            500.0,
-        )  # the library default of h5_get_clim_cmap for a model that defines none
+        cmap, name = prior_colours()
+        limits = _resistivity_default(np, plot, named)[2]
         return _Colours(
             cmap,
             name,
-            [low, high],
+            limits,
             True,
             SOURCE_RESISTIVITY.format(k=model) + unusable,
             clim_defined=False,
@@ -1054,7 +1067,7 @@ def _model_scale(
         if high <= low:
             low, high = low - 0.5, high + 0.5
         log = (not integer) and low > 0 and high / low >= LOG_MIN_RATIO
-        cmap, name = named("jet")
+        cmap, name = prior_colours()
         return _Colours(
             cmap,
             name,
@@ -1079,6 +1092,15 @@ def _model_scale(
 
 
 SOURCE_PROFILE = "plot_profile_continuous: clim {clim}, cmap {cmap}, LogNorm"  # the library's profile always uses LogNorm
+
+
+def _resistivity_default(
+    np: Any, plot: Any, named: Callable[[Any], tuple[Any, str]]
+) -> tuple[Any, str, list[float]]:
+    """Colormap, its name and the limits of `get_colormap_and_limits('resistivity')` (GEUS colours, [0.1, 2600])."""
+    cmap, clim = plot.get_colormap_and_limits("resistivity")
+    cmap, name = named(cmap)
+    return cmap, name, [float(v) for v in np.asarray(clim, dtype=np.float64).ravel()[:2]]
 
 
 def _not_a_resistivity(facts: tuple[str, float, float, bool] | None) -> bool:
@@ -1120,9 +1142,7 @@ def _profile_scale(
     if _not_a_resistivity(facts):
         return _model_scale(np, plot, named, prior, model, finite, values, helper)
     clim_defined, cmap_defined = _defined_in_prior(prior, model)
-    default_cmap, default_clim = plot.get_colormap_and_limits("resistivity")
-    limits = [float(v) for v in np.asarray(default_clim, dtype=np.float64).ravel()[:2]]
-    cmap, name = named(default_cmap)
+    cmap, name, limits = _resistivity_default(np, plot, named)
     clim_text, cmap_text = (
         "get_colormap_and_limits('resistivity')",
         "get_colormap_and_limits('resistivity')",

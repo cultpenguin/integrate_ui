@@ -435,8 +435,11 @@ def test_map_of_a_statistic_at_a_layer_uses_the_prior_colours(opened: TestClient
     assert (
         meta["clim"] == [10.0, 1000.0] and meta["log"] is True
     )  # prior `clim`, plot_feature_2d log
-    assert meta["cmap"] == "jet"  # h5_get_clim_cmap's default without a `cmap` attribute
-    assert meta["lut"] == lut_of(importlib.import_module("matplotlib").colormaps["jet"])
+    # without a `cmap` attribute: the colours of get_colormap_and_limits('resistivity'), not jet
+    resistivity, _ = importlib.import_module("integrate.integrate_plot").get_colormap_and_limits(
+        "resistivity"
+    )
+    assert meta["lut"] == lut_of(resistivity)
     assert meta["label"] == "M1 Median, layer 3 (z=7.5 m)"
     assert meta["colour_source"] == "h5_get_clim_cmap(PRIOR, '/M1')"
 
