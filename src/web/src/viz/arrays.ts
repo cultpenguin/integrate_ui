@@ -167,7 +167,17 @@ export interface MapMeta extends ColourMeta {
   readonly nTotal: number;
 }
 
-export interface SectionMeta extends ColourMeta {
+/** How the backend found the PRIOR file of a posterior: its reference in the POST file, or by the file name. */
+export type PriorFoundBy = "reference" | "name";
+
+/** The PRIOR file the colours and depths came from (both null when none was found or an older server did not say). */
+export interface PriorRef {
+  /** Path of the PRIOR file as the backend reports it (shown as text only). */
+  readonly priorFile: string | null;
+  readonly priorFoundBy: PriorFoundBy | null;
+}
+
+export interface SectionMeta extends ColourMeta, PriorRef {
   readonly shape: readonly [number, number];
   readonly line: number;
   readonly nLayers: number;
@@ -179,9 +189,13 @@ export interface SectionMeta extends ColourMeta {
  * The `X-Array-Meta` of `POST explore/profile` (mirrors the backend's `ProfileMeta` in `adapter/post_arrays.py` by hand:
  * it is a header, not part of OpenAPI). The section's colour fields and depths without `line`, plus the polyline.
  */
-export interface ProfileMeta extends ColourMeta {
-  /** `[n, 6 + nLayers]`; `n` may be 0 (no sounding within the buffer). */
+export interface ProfileMeta extends ColourMeta, PriorRef {
+  /** `[n, 7 + nLayers]`; `n` may be 0 (no sounding within the buffer). */
   readonly shape: readonly [number, number];
+  /** Number of per-sounding columns before the layer values (7; 6 for the format without `line_id` and `origin`). */
+  readonly nColumns: number;
+  /** Absolute UTM metres of the body's `x, y` zero (float64): absolute = origin + column. */
+  readonly origin: readonly [number, number];
   readonly nLayers: number;
   readonly z: readonly number[] | null;
   readonly zSource: "prior" | "none";
@@ -310,7 +324,18 @@ export function parseSectionMeta(header: string | null): SectionMeta {
   if (!isInt(m.line, -1e12, 1e12)) fail();
   const { z, zSource } = parseDepths(m, nLayers);
   if (shape[0] * shape[1] * 4 > MAX_BODY_BYTES) fail();
-  return { ...common, shape: [shape[0], shape[1]], line: m.line, nLayers, z, zSource };
+  return { ...common, ...parsePriorRef(m), shape: [shape[0], shape[1]], line: m.line, nLayers, z, zSource };
+}
+
+const MAX_PATH_CHARS = 4096;
+
+/** `prior_file` and `prior_found_by`; absent (an older server) reads as null, anything malformed is an error. */
+function parsePriorRef(m: Json): PriorRef {
+  const file = m.prior_file;
+  const by = m.prior_found_by;
+  if (file !== undefined && file !== null && (typeof file !== "string" || file.length > MAX_PATH_CHARS)) fail();
+  if (by !== undefined && by !== null && by !== "reference" && by !== "name") fail();
+  return { priorFile: typeof file === "string" ? plainText(file) : null, priorFoundBy: by === "reference" || by === "name" ? by : null };
 }
 
 /** Layer depths `z` and their source, shared by the section and the profile headers. */
@@ -326,7 +351,13 @@ function parseDepths(m: Json, nLayers: number): { z: number[] | null; zSource: "
   return { z, zSource: z === null ? "none" : "prior" };
 }
 
-export const PROFILE_COLUMNS = ["distance", "x", "y", "elevation", "sounding_index", "offset"] as const;
+export const PROFILE_COLUMNS = ["distance", "x", "y", "elevation", "sounding_index", "offset", "line_id"] as const;
+/**
+ * The first profile format (no `line_id`, absolute `x, y`, no `origin`): still read while servers and fixtures move to
+ * the current one; remove once every backend sends `PROFILE_COLUMNS`.
+ */
+const LEGACY_PROFILE_COLUMNS = PROFILE_COLUMNS.slice(0, 6);
+const MAX_COORDINATE = 1e9;
 /** The route's limits (2..200 vertices; the buffer at most 1e7 m). */
 export const MAX_PROFILE_VERTICES = 200;
 const MAX_PROFILE_BUFFER = 1e7;
@@ -337,15 +368,38 @@ export function parseProfileMeta(header: string | null): ProfileMeta {
   const shape = m.shape as unknown[];
   const nLayers = m.n_layers;
   // n = 0 is the empty state (no sounding within the buffer), not an error
-  if (!isInt(shape[0], 0, MAX_SECTION_SOUNDINGS) || !isInt(nLayers, 1, MAX_SECTION_LAYERS) || shape[1] !== PROFILE_COLUMNS.length + nLayers) fail();
-  if (!sameColumns(m.columns, PROFILE_COLUMNS)) fail();
+  const columns = m.columns;
+  const current = Array.isArray(columns) && columns.length === PROFILE_COLUMNS.length && sameColumns(columns, PROFILE_COLUMNS);
+  const legacy = Array.isArray(columns) && columns.length === LEGACY_PROFILE_COLUMNS.length && sameColumns(columns, LEGACY_PROFILE_COLUMNS);
+  if (!current && !legacy) fail();
+  const nColumns = current ? PROFILE_COLUMNS.length : LEGACY_PROFILE_COLUMNS.length;
+  if (!isInt(shape[0], 0, MAX_SECTION_SOUNDINGS) || !isInt(nLayers, 1, MAX_SECTION_LAYERS) || shape[1] !== nColumns + nLayers) fail();
+  let origin: [number, number] = [0, 0];
+  if (current || m.origin !== undefined) {
+    const o = m.origin;
+    if (!Array.isArray(o) || o.length !== 2) fail();
+    for (const v of o) if (typeof v !== "number" || !Number.isFinite(v) || Math.abs(v) > MAX_COORDINATE) fail();
+    origin = [o[0] as number, o[1] as number];
+  }
   const { z, zSource } = parseDepths(m, nLayers);
   const { buffer, polyline_length: length, n_vertices: vertices } = m;
   if (typeof buffer !== "number" || !Number.isFinite(buffer) || !(buffer > 0) || buffer > MAX_PROFILE_BUFFER) fail();
   if (typeof length !== "number" || !Number.isFinite(length) || length < 0) fail();
   if (!isInt(vertices, 2, MAX_PROFILE_VERTICES)) fail();
   if (shape[0] * shape[1] * 4 > MAX_BODY_BYTES) fail();
-  return { ...common, shape: [shape[0], shape[1]], nLayers, z, zSource, buffer, polylineLength: length, nVertices: vertices };
+  return {
+    ...common,
+    ...parsePriorRef(m),
+    shape: [shape[0], shape[1]],
+    nColumns,
+    origin,
+    nLayers,
+    z,
+    zSource,
+    buffer,
+    polylineLength: length,
+    nVertices: vertices,
+  };
 }
 
 export const SOUNDING_BLOCKS = ["d_obs", "d_std", "d_pred", "models", "post_median", "post_std", "z", "post_logmean", "post_logstd", "post_mode", "post_entropy", "post_p", "d_prior"] as const;
@@ -670,15 +724,24 @@ export interface ProfileArray {
   readonly nLayers: number;
   /** Chainage (m) of each sounding's projection onto the polyline. */
   readonly distance: Float32Array;
-  /** Absolute UTM metres. */
+  /** Easting and northing RELATIVE to `origin` (m, float32 keeps centimetres): absolute = origin + value (`absX`, `absY`). */
   readonly x: Float32Array;
   readonly y: Float32Array;
+  /** Absolute UTM metres of the zero of `x, y` (float64, `meta.origin`). */
+  readonly origin: readonly [number, number];
   /** m; NaN where the file has none. */
   readonly elevation: Float32Array;
   /** File index of each sounding (the selection's `focus`). */
   readonly soundingIndex: Float32Array;
   /** Distance (m) from the sounding to the polyline (its closest segment). */
   readonly offset: Float32Array;
+  /** LINE of each sounding; NaN when the file has no LINE (or the server sent the format without it). */
+  readonly lineId: Float32Array;
+  /** Absolute easting / northing (m) of row `i`. */
+  absX(i: number): number;
+  absY(i: number): number;
+  /** LINE id of row `i`, or null when unknown. */
+  lineOf(i: number): number | null;
   layerValue(i: number, layer: number): number;
 }
 
@@ -701,17 +764,30 @@ export function decodeProfile(meta: ProfileMeta, buffer: ArrayBuffer): ProfileAr
     const v = soundingIndex[i] as number;
     if (!Number.isInteger(v) || v < 0) throw new ArrayError("body");
   }
+  const x = column(1);
+  const y = column(2);
+  const lineId = meta.nColumns > 6 ? column(6) : new Float32Array(n).fill(Number.NaN);
+  const [ox, oy] = meta.origin;
+  const first = meta.nColumns;
   return {
     meta,
     n,
     nLayers: meta.nLayers,
     distance: column(0),
-    x: column(1),
-    y: column(2),
+    x,
+    y,
+    origin: meta.origin,
     elevation: column(3),
     soundingIndex,
     offset: column(5),
-    layerValue: (i, layer) => (all[i * width + PROFILE_COLUMNS.length + layer] as number),
+    lineId,
+    absX: (i) => ox + (x[i] as number),
+    absY: (i) => oy + (y[i] as number),
+    lineOf: (i) => {
+      const v = lineId[i];
+      return v !== undefined && Number.isFinite(v) ? v : null;
+    },
+    layerValue: (i, layer) => (all[i * width + first + layer] as number),
   };
 }
 

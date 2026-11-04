@@ -89,7 +89,13 @@ export interface MapViewProps {
    * The soundings of the drawn profile (the profile route's `x`, `y`: absolute UTM metres; a `ProfileArray` fits), outlined
    * on top of the points while `selection.profile` is set.
    */
-  profilePoints?: { readonly n: number; readonly x: ArrayLike<number>; readonly y: ArrayLike<number> } | null;
+  profilePoints?: {
+    readonly n: number;
+    readonly x: ArrayLike<number>;
+    readonly y: ArrayLike<number>;
+    /** Absolute UTM metres of the zero of `x, y` (the profile route's `origin`); absent: `x, y` are absolute. */
+    readonly origin?: readonly [number, number];
+  } | null;
   /** Test seam: replaces the WebGL2 / Canvas2D choice. */
   createRenderer?: (host: HTMLElement, hooks: RendererHooks) => PointsRenderer | null;
 }
@@ -344,7 +350,12 @@ export function MapView({
     lineRef.current = line;
   }, [line]);
 
-  const schedule = useCallback(() => {
+  // The points are redrawn only when something but the overlay changed (view, colours, size, data): the rubber band of
+  // a profile being drawn moves with every pointer move and needs the overlay alone.
+  const pointsDirtyRef = useRef(true);
+  /** One frame: `overlayOnly` leaves the points as drawn (any other request in the same frame redraws them). */
+  const schedule = useCallback((overlayOnly = false) => {
+    if (!overlayOnly) pointsDirtyRef.current = true;
     if (rafRef.current !== null) return;
     const run = (): void => {
       rafRef.current = null;
@@ -435,7 +446,10 @@ export function MapView({
       const { w, h, dpr } = sizeRef.current;
       if (renderer === null || w <= 0 || h <= 0) return;
       const view = viewRef.current;
-      renderer.draw(view);
+      if (pointsDirtyRef.current) {
+        renderer.draw(view);
+        pointsDirtyRef.current = false;
+      }
       const canvas = overlayRef.current;
       const ctx = canvas?.getContext("2d");
       if (canvas === null || canvas === undefined || ctx === null || ctx === undefined) return;
@@ -500,13 +514,16 @@ export function MapView({
         drawProfile(prof.polyline, prof.buffer, null);
         // the soundings in the corridor (the route's), outlined on top of the points
         const pp = profilePointsRef.current;
+        const [pox, poy] = pp?.origin ?? [0, 0];
         if (pp !== null && pp !== undefined && pp.n > 0) {
           const rr = POINT_CSS_PX / 2 + 1;
           ctx.strokeStyle = tokens.text;
           ctx.lineWidth = 1;
           ctx.beginPath();
           for (let i = 0; i < pp.n; i++) {
-            const [px, py] = toPx(pp.x[i] as number, pp.y[i] as number);
+            // (origin - map origin) first: both are large, their difference is small and exact in float64
+            const px = w / 2 + (pox - ox0 + (pp.x[i] as number) - view.cx) * view.scale;
+            const py = h / 2 - (poy - oy0 + (pp.y[i] as number) - view.cy) * view.scale;
             if (!(px >= -rr && px <= w + rr && py >= -rr && py <= h + rr)) continue;
             ctx.moveTo(px + rr, py);
             ctx.arc(px, py, rr, 0, 2 * Math.PI);
@@ -670,7 +687,7 @@ export function MapView({
     const stage = stageRef.current;
     const wrapper = wrapperRef.current;
     if (stage === null || wrapper === null) return;
-    const renderer = createRenderer(stage, { onRestore: schedule });
+    const renderer = createRenderer(stage, { onRestore: () => schedule() });
     rendererRef.current = renderer;
     if (renderer === null) setNotice("The map cannot be drawn: this browser offers neither WebGL2 nor a 2D canvas.");
     else if (renderer.kind === "webgl2") setNotice(null);
@@ -777,7 +794,7 @@ export function MapView({
         const at = local(e);
         const [ox, oy] = preparedRef.current.origin;
         draft.pointer = [toWorldX(at[0]) + ox, toWorldY(at[1]) + oy];
-        schedule();
+        schedule(true); // the rubber band is overlay-only (a drag that pans asks for the points below)
       }
       if (prev === undefined) return;
       const cur = local(e);

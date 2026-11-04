@@ -24,6 +24,8 @@ export type {
   MapArray,
   MapMeta,
   MapSelector,
+  PriorFoundBy,
+  PriorRef,
   ProfileArray,
   ProfileMeta,
   ProfileRequest,

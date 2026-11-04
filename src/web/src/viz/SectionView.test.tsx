@@ -261,6 +261,38 @@ describe("SectionView of a drawn profile", () => {
     expect(getSelection()).toEqual({ line: null, focus: 30 });
   });
 
+  it("stores the profile's own line_id first, then lineOf, and never replaces a known line with null", () => {
+    const withLines = makeProfile({ ...PROFILE_SPEC, lineId: [5, Number.NaN, Number.NaN] });
+    const lineOf = vi.fn((i: number) => (i === 9 ? 3 : null));
+    render(<SectionView section={withLines} lineOf={lineOf} />);
+    const app = screen.getByRole("application");
+    fireEvent.keyDown(app, { key: "Home" });
+    expect(getSelection()).toEqual({ line: 5, focus: 7 }); // line_id of the array; lineOf not needed
+    expect(lineOf).not.toHaveBeenCalledWith(7);
+    fireEvent.keyDown(app, { key: "ArrowRight" });
+    expect(getSelection()).toEqual({ line: 3, focus: 9 }); // no line_id: lineOf
+    fireEvent.keyDown(app, { key: "ArrowRight" });
+    expect(getSelection()).toEqual({ line: 3, focus: 30 }); // neither knows: the current line stays
+  });
+
+  it("labels the X axis in real easting (the body is relative to the origin)", async () => {
+    render(<SectionView section={PROFILE} xAxis="x" />);
+    await act(async () => undefined);
+    expect(labels()).toContain("Easting X (m)");
+    expect(labels()).toContain("601000");
+    expect(labels()).not.toContain("1000");
+  });
+
+  it("does not focus anything on a click in a gap column", () => {
+    const { container } = render(<SectionView section={PROFILE} />);
+    const g = geometryOf(PROFILE, "distance", 100);
+    expect(g.gap[1]).toBe(1);
+    fireEvent.click(stage(container), { clientX: columnX(g, 1), clientY: SECTION_MARGIN.top + 30 });
+    expect(getSelection().focus).toBeNull();
+    fireEvent.click(stage(container), { clientX: columnX(g, 0), clientY: SECTION_MARGIN.top + 30 });
+    expect(getSelection().focus).toBe(7);
+  });
+
   it("blanks the gap columns of the active axis, and blanks none when the threshold is off", async () => {
     const { rerender } = render(<SectionView section={PROFILE} xAxis="y" />);
     await act(async () => undefined);

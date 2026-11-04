@@ -262,16 +262,41 @@ describe("MapView Profile tool", () => {
     expect(getSelection().focus).toBe(5);
   });
 
-  it("draws the rubber band from the last vertex to the pointer, dashed", async () => {
-    const { container } = render(<MapView map={MAP} createRenderer={renderer} />);
+  it("draws the rubber band from the last vertex to the pointer, dashed, redrawing the overlay only", async () => {
+    let points: PointsRenderer | null = null;
+    const factory = (): PointsRenderer => (points = renderer());
+    const { container } = render(<MapView map={MAP} createRenderer={factory} />);
     await flush();
     key("d");
     click(stageOf(container), at(1, 1));
-    const [x, y] = at(4, 4);
-    fireEvent.pointerMove(stageOf(container), { clientX: x, clientY: y, pointerId: 1 });
     await flush();
+    const draws = (): number => ((points as PointsRenderer | null)?.draw as ReturnType<typeof vi.fn>).mock.calls.length;
+    const before = draws();
+    const overlay = (): number => (stub.ctx2d.clearRect as ReturnType<typeof vi.fn>).mock.calls.length;
+    const overlayBefore = overlay();
+    for (const [c, r] of [[2, 2], [3, 3], [4, 4]] as const) {
+      const [x, y] = at(c, r);
+      fireEvent.pointerMove(stageOf(container), { clientX: x, clientY: y, pointerId: 1 });
+      await flush();
+    }
+    expect(draws()).toBe(before); // the points are not redrawn for the rubber band
+    expect(overlay()).toBeGreaterThan(overlayBefore);
     const dashes = (stub.ctx2d.setLineDash as ReturnType<typeof vi.fn>).mock.calls.map((c) => JSON.stringify(c[0]));
     expect(dashes).toContain("[6,4]");
     expect(dashes).toContain("[4,3]");
+    key("ArrowLeft"); // a pan does redraw them
+    await flush();
+    expect(draws()).toBeGreaterThan(before);
+  });
+
+  it("places the outlined soundings of a profile relative to its origin", async () => {
+    render(<MapView map={MAP} createRenderer={renderer} profilePoints={{ n: 1, x: [300], y: [0], origin: [5000, 7000] }} />);
+    await flush();
+    const arc = stub.ctx2d.arc as ReturnType<typeof vi.fn>;
+    arc.mockClear();
+    act(() => setProfile([[5000, 7000], [5900, 7000]], 100));
+    await flush();
+    const [sx, sy] = at(3, 0); // absolute (5300, 7000)
+    expect(arc.mock.calls.some(([x, y]) => Math.abs((x as number) - sx) < 1e-6 && Math.abs((y as number) - sy) < 1e-6)).toBe(true);
   });
 });
