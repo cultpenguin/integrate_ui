@@ -4,6 +4,7 @@ import { vi } from "vitest";
 import classFixture from "./fixtures/classColours.json";
 import type { ClassInfo, MapArray, ProfileArray, SectionArray, SoundingData } from "./arrays";
 import { decodeMap, decodeSection, decodeSounding, parseMapMeta, parseProfile, parseSectionMeta, parseSoundingMeta } from "./arrays";
+import { parseRegionData, parseRegionPosterior, type RegionData, type RegionPosterior } from "./regionData";
 
 export function rampLut(): string[] {
   const h = (n: number): string => n.toString(16).padStart(2, "0");
@@ -314,6 +315,122 @@ export function soundingParts(spec: SoundingSpec): { meta: Record<string, unknow
 export function makeSounding(spec: SoundingSpec): SoundingData {
   const { meta, body } = soundingParts(spec);
   return decodeSounding(parseSoundingMeta(JSON.stringify(meta)), body);
+}
+
+/** Blocks contiguous in the given order, as the backend's `_pack` writes them. */
+function packBlocks(parts: readonly (readonly [string, number[], number[]])[]): { blocks: { name: string; offset: number; shape: number[] }[]; body: ArrayBuffer } {
+  const blocks: { name: string; offset: number; shape: number[] }[] = [];
+  const flat: number[] = [];
+  for (const [name, values, shape] of parts) {
+    blocks.push({ name, offset: flat.length, shape });
+    flat.push(...values);
+  }
+  return { blocks, body: floatBytes(flat) };
+}
+
+export interface RegionDataSpec {
+  /** `[curve][gate]` */
+  curves: number[][];
+  curveIndex: number[];
+  /** `[p5, p50, p95][gate]` */
+  obs: number[][];
+  nValid: number[];
+  std?: number[][] | null;
+  prior?: number[][] | null;
+  nSelected?: number;
+  log?: boolean;
+  unit?: string | null;
+  data?: number;
+  meta?: Record<string, unknown>;
+}
+
+/** `X-Array-Meta` and body of `POST data/region` in the backend's format. */
+export function regionDataParts(spec: RegionDataSpec): { meta: Record<string, unknown>; body: ArrayBuffer } {
+  const g = spec.obs[0]?.length ?? 0;
+  const k = spec.curves.length;
+  const parts: [string, number[], number[]][] = [
+    ["curves", spec.curves.flat(), [k, g]],
+    ["curve_index", spec.curveIndex, [k]],
+    ["obs_pct", spec.obs.flat(), [3, g]],
+    ["n_valid", spec.nValid, [g]],
+  ];
+  if (spec.std) parts.push(["std_pct", spec.std.flat(), [3, g]]);
+  if (spec.prior) parts.push(["prior_pct", spec.prior.flat(), [3, g]]);
+  const { blocks, body } = packBlocks(parts);
+  const nSelected = spec.nSelected ?? Math.max(1, k);
+  const meta = {
+    dtype: "float32",
+    endianness: "little",
+    order: "C",
+    byteAlignment: 4,
+    blocks,
+    data: spec.data ?? 1,
+    label: `${nSelected} soundings, D1 dB/dt (V/A/m4)`,
+    unit: spec.unit === undefined ? "V/A/m4" : spec.unit,
+    n_selected: nSelected,
+    n_curves: k,
+    n_gates: g,
+    gates: null,
+    log: spec.log ?? true,
+    seed: 123456789,
+    quantiles: [5.0, 50.0, 95.0],
+    noise_source: spec.std ? "d_std" : "none",
+    prior_source: spec.prior ? "first_rows" : "none",
+    n_prior_quantile_rows: spec.prior ? 5000 : 0,
+    id_prior: 1,
+    ...spec.meta,
+  };
+  return { meta, body };
+}
+
+export function makeRegionData(spec: RegionDataSpec): RegionData {
+  const { meta, body } = regionDataParts(spec);
+  return parseRegionData(body, JSON.stringify(meta));
+}
+
+export interface RegionPosteriorSpec {
+  /** `[p5, p50, p95][gate]` */
+  post: number[][];
+  postIndex: number[];
+  nSelected?: number;
+  nSampled?: number;
+  data?: number;
+  meta?: Record<string, unknown>;
+}
+
+/** `X-Array-Meta` and body of `POST data/region/posterior` in the backend's format. */
+export function regionPosteriorParts(spec: RegionPosteriorSpec): { meta: Record<string, unknown>; body: ArrayBuffer } {
+  const g = spec.post[0]?.length ?? 0;
+  const m = spec.postIndex.length;
+  const { blocks, body } = packBlocks([
+    ["post_pct", spec.post.flat(), [3, g]],
+    ["post_index", spec.postIndex, [m]],
+  ]);
+  const nSelected = spec.nSelected ?? Math.max(1, m);
+  const meta = {
+    dtype: "float32",
+    endianness: "little",
+    order: "C",
+    byteAlignment: 4,
+    blocks,
+    data: spec.data ?? 1,
+    label: `${nSelected} soundings, D1 dB/dt (V/A/m4)`,
+    n_selected: nSelected,
+    n_sampled: spec.nSampled ?? Math.min(nSelected, 200),
+    n_post_soundings: m,
+    n_gates: g,
+    nr: 100,
+    seed: 123456789,
+    quantiles: [5.0, 50.0, 95.0],
+    n_bins: null,
+    ...spec.meta,
+  };
+  return { meta, body };
+}
+
+export function makeRegionPosterior(spec: RegionPosteriorSpec): RegionPosterior {
+  const { meta, body } = regionPosteriorParts(spec);
+  return parseRegionPosterior(body, JSON.stringify(meta));
 }
 
 /** A fetch `Response` with a raw body and `X-Array-Meta`. */

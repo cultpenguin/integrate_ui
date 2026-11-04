@@ -364,3 +364,44 @@
   margin: 0;
   pointer-events: none;
 }
+
+/* Region data panel (docs/design/data-browser.md, "Region data panel") */
+.viz-region-data__frame {
+  position: relative;
+  overflow: visible;
+}
+
+.viz-region-data__stage {
+  position: relative;
+  cursor: crosshair;
+}
+
+.viz-region-data__stage--on-curve {
+  cursor: pointer;
+}
+
+.viz-region-data__layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.viz-region-data--stale .viz-region-data__stage {
+  opacity: 0.4;
+}
+
+.viz-region-data__tooltip {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  gap: var(--space-1);
+  max-width: 28em;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font-size: var(--size-text-sm);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}

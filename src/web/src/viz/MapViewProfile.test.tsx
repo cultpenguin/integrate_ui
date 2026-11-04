@@ -1,7 +1,7 @@
 // The map's Profile tool (docs/design/explore-profile.md §2): pointer and keyboard paths, the purpose line, drawing.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAP_TOOL_PURPOSE, MapView, PROFILE_TOO_FEW, prepareMap } from "./MapView";
+import { DATA_BROWSER_TOOL_PURPOSE, MAP_TOOL_PURPOSE, MapView, PROFILE_TOO_FEW, prepareMap } from "./MapView";
 import { clear, getSelection, setFocus, setProfile, setRegion } from "./selection";
 import { fitView, panBy, toScreen } from "./viewMath";
 import { makeMap, stubCanvas, stubSize, type CanvasStub } from "./testUtils";
@@ -86,6 +86,20 @@ const near = (got: readonly (readonly [number, number])[] | undefined, want: [nu
 };
 
 describe("MapView toolbar and purpose line", () => {
+  it("takes per-view purpose lines (the data browser's); a tool left out keeps the default", async () => {
+    render(<MapView map={MAP} createRenderer={renderer} toolPurpose={DATA_BROWSER_TOOL_PURPOSE} />);
+    await flush();
+    expect(purpose()).toBe("Pan: drag to move, wheel to zoom. Click a dot to see its data.");
+    key("L");
+    expect(purpose()).toBe("Lasso: select soundings to plot all their data. Drag a free shape; the data appear below the map.");
+    key("B");
+    expect(purpose()).toBe("Box: select soundings to plot all their data. Drag a rectangle; the data appear below the map.");
+    expect(screen.getByRole("button", { name: "Box" }).getAttribute("title")).toBe(DATA_BROWSER_TOOL_PURPOSE.box);
+    expect(screen.getByRole("button", { name: "Profile" }).getAttribute("title")).toBe(MAP_TOOL_PURPOSE.profile);
+    key("D");
+    expect(purpose()).toBe(MAP_TOOL_PURPOSE.profile);
+  });
+
   it("has Pan, Lasso, Box, Profile, Clear region and Clear profile, with one purpose line per tool", async () => {
     render(<MapView map={MAP} createRenderer={renderer} />);
     await flush();

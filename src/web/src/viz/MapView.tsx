@@ -55,6 +55,15 @@ export const MAP_TOOL_PURPOSE: Readonly<Record<MapTool, string>> = {
   profile:
     "Profile: click to add points, double-click or Enter to finish, Backspace removes the last point, Escape cancels. The section shows every sounding within the buffer of the line.",
 };
+/**
+ * The purpose lines of the data browser (docs/design/data-browser.md, "Map tool hints in the data browser"): the lasso and
+ * box plot all data of the region below the map. Pass as `toolPurpose`.
+ */
+export const DATA_BROWSER_TOOL_PURPOSE: Readonly<Partial<Record<MapTool, string>>> = {
+  pan: "Pan: drag to move, wheel to zoom. Click a dot to see its data.",
+  lasso: "Lasso: select soundings to plot all their data. Drag a free shape; the data appear below the map.",
+  box: "Box: select soundings to plot all their data. Drag a rectangle; the data appear below the map.",
+};
 /** Added to the purpose line when Enter or a double-click finds fewer than two points. */
 export const PROFILE_TOO_FEW = "Add at least two points.";
 /** Fill opacity of the profile corridor. */
@@ -96,6 +105,11 @@ export interface MapViewProps {
     /** Absolute UTM metres of the zero of `x, y` (the profile route's `origin`); absent: `x, y` are absolute. */
     readonly origin?: readonly [number, number];
   } | null;
+  /**
+   * Per-view purpose lines of the tools (the line under the toolbar and the buttons' titles); a tool left out keeps
+   * `MAP_TOOL_PURPOSE`. The data browser passes `DATA_BROWSER_TOOL_PURPOSE`.
+   */
+  toolPurpose?: Readonly<Partial<Record<MapTool, string>>>;
   /** Test seam: replaces the WebGL2 / Canvas2D choice. */
   createRenderer?: (host: HTMLElement, hooks: RendererHooks) => PointsRenderer | null;
 }
@@ -283,8 +297,10 @@ export function MapView({
   arrowKeys = "pan",
   followFocus = false,
   profilePoints = null,
+  toolPurpose,
   createRenderer = createPointsRenderer,
 }: MapViewProps) {
+  const purposeOf = (t: MapTool): string => toolPurpose?.[t] ?? MAP_TOOL_PURPOSE[t];
   const selection = useSelection();
   const theme = useThemeVersion();
   const summaryId = useId();
@@ -1082,7 +1098,7 @@ export function MapView({
     (draftCount > 0 ? ` Drawing a profile: ${draftCount} ${draftCount === 1 ? "point" : "points"}.` : "");
 
   const toolButton = (t: MapTool, label: string, key: string) => (
-    <button type="button" className="viz-tool" aria-pressed={tool === t} aria-keyshortcuts={key} title={MAP_TOOL_PURPOSE[t]} onClick={() => selectTool(t)}>
+    <button type="button" className="viz-tool" aria-pressed={tool === t} aria-keyshortcuts={key} title={purposeOf(t)} onClick={() => selectTool(t)}>
       {label}
     </button>
   );
@@ -1107,7 +1123,7 @@ export function MapView({
         </button>
       </div>
       <p className="viz-hint" aria-live="polite" data-testid="map-tool-purpose">
-        {MAP_TOOL_PURPOSE[tool]}
+        {purposeOf(tool)}
         {tooFew ? ` ${PROFILE_TOO_FEW}` : ""}
       </p>
       <div
