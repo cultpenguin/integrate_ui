@@ -36,6 +36,8 @@ function data(meta: Partial<RegionDataMeta> = {}, extra: Partial<RegionData> = {
       n_gates: 2,
       n_prior_quantile_rows: 0,
       n_selected: 10,
+      n_stats: meta.n_selected ?? 10,
+      stats_subsampled: false,
       noise_source: "d_std",
       prior_source: "none",
       quantiles: [5, 50, 95],
