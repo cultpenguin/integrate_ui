@@ -1,7 +1,9 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clear, setFocus, setProfile } from "../viz";
+import { clear, clearProfile, getSelection, setFocus, setProfile } from "../viz";
 import ExplorePanel from "./ExplorePanel";
+import { priorText } from "./ExploreSection";
+import { NO_LIBRARY_CALL } from "./profileCaption";
 import { deferred, errorResponse, json, stubBackend, type Handler, type Recorded } from "./testBackend";
 import { PROFILE_INVALID, useExplore } from "./useExplore";
 
@@ -111,7 +113,7 @@ const summary = {
       index: 1,
       name: "resistivity",
       n_layers: 2,
-      stats: ["Median", "Mean"],
+      stats: ["Median", "Mean", "Std"],
       is_discrete: false,
       class_ids: [],
       class_names: [],
@@ -352,6 +354,10 @@ describe("Explore section: drawn profile and flight line", () => {
     act(() => setFocus(2, 200));
     fireEvent.click(screen.getByRole("button", { name: "Show line 200" }));
     await screen.findByText("Flight line 200");
+    // Show line drops only the profile: the focus (and its line) stay.
+    expect(getSelection().profile).toBeUndefined();
+    expect(getSelection().focus).toBe(2);
+    expect(getSelection().line).toBe(200);
     await waitFor(() => expect(sectionCalls(calls).at(-1)?.query.get("line")).toBe("200"));
     expect(screen.queryByRole("button", { name: "Clear profile" })).toBeNull();
 
@@ -359,6 +365,85 @@ describe("Explore section: drawn profile and flight line", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear profile" }));
     await screen.findByText("Flight line 200");
     expect(screen.queryByRole("textbox", { name: "Buffer [m]" })).toBeNull();
+  });
+
+  it("a statistic with no library profile panel gets a sentence, not a call", async () => {
+    backend();
+    await openWithLine();
+    await drawProfile();
+    fireEvent.change(screen.getByRole("combobox", { name: "Statistic" }), { target: { value: "Std" } });
+    await screen.findByRole("img", { name: "section: Std profile 100" });
+    expect(screen.getByText(NO_LIBRARY_CALL)).toBeTruthy();
+    expect(screen.queryByLabelText("Library call")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy as Python" })).toBeNull();
+  });
+
+  it("on the distance axis the copied ii is in the section's (chainage) order", async () => {
+    backend();
+    await openWithLine();
+    await drawProfile();
+    expect(screen.getByLabelText("Library call").textContent).toContain("ii = np.array([0, 1, 2])  # the same soundings in chainage order");
+    fireEvent.click(screen.getByRole("radio", { name: "Easting (X)" }));
+    expect(screen.getByLabelText("Library call").textContent).not.toContain("np.array");
+  });
+
+  it("clearing a profile over an unchanged line choice shows the kept line section without a request", async () => {
+    const { calls } = backend();
+    await openWithLine();
+    const before = sectionCalls(calls).length;
+    await drawProfile();
+    act(() => clearProfile());
+    await screen.findByRole("img", { name: "section: Median line" });
+    expect(sectionCalls(calls).length).toBe(before);
+  });
+
+  it("a profile drawn during a line request does not leave the line section loading", async () => {
+    const pending = deferred<Response>();
+    let n = 0;
+    const { calls } = backend({
+      "GET /api/project/explore/section": (c) => {
+        n += 1;
+        return n === 1 ? pending.promise : sectionResponse("Median line", Number(c.query.get("line")));
+      },
+    });
+    const { result } = renderHook(() => useExplore("post.h5"));
+    await waitFor(() => expect(result.current.section.status).toBe("loading"));
+    act(() => setProfile(POLYLINE, 100));
+    await waitFor(() => expect(result.current.profileSection.status).toBe("ok"));
+    expect(result.current.section.status).toBe("idle");
+    pending.resolve(sectionResponse("Median line", 100)); // the aborted answer is never applied
+    act(() => clearProfile());
+    await waitFor(() => expect(result.current.section.status).toBe("ok"));
+    expect(sectionCalls(calls)).toHaveLength(2);
+  });
+
+  it("the map outlines the corridor only for the profile version on screen", async () => {
+    const next = deferred<Response>();
+    backend({
+      "POST /api/project/explore/profile": (c) => {
+        const b = profileBody(c);
+        return b.buffer === 100 ? profileResponse(`Median profile ${b.buffer}`, 3, b.buffer) : next.promise;
+      },
+    });
+    await openWithLine();
+    await drawProfile();
+    const corridor = () => screen.getByRole("img", { name: "map: Median M1" }).getAttribute("data-corridor");
+    expect(corridor()).toBe("3");
+    act(() => setProfile(POLYLINE, 250));
+    await waitFor(() => expect(corridor()).toBe("none")); // the old profile's soundings are not outlined for the new one
+    expect(screen.getByRole("img", { name: "section: Median profile 100" })).toBeTruthy(); // the section stays meanwhile
+    next.resolve(profileResponse("Median profile 250", 2, 250));
+    await screen.findByRole("img", { name: "section: Median profile 250" });
+    expect(corridor()).toBe("2");
+  });
+
+  it("names the PRIOR under the colour bar and warns when it was found by file name", () => {
+    expect(priorText({ priorFile: "PRIOR.h5", priorFoundBy: "reference" })).toBe("PRIOR PRIOR.h5");
+    expect(priorText({ priorFile: "sub/PRIOR_b.h5", priorFoundBy: "name" })).toBe(
+      "PRIOR sub/PRIOR_b.h5 found by file name; the POST refers to another path",
+    );
+    expect(priorText({ priorFile: null, priorFoundBy: null })).toBeNull();
+    expect(priorText({})).toBeNull(); // a server that does not send it yet
   });
 
   it("Copy as Python copies the full snippet; without a clipboard it is shown to copy by hand", async () => {

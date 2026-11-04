@@ -64,6 +64,11 @@ export interface ExploreApi {
   section: Loaded<SectionArray>;
   /** The section along the drawn profile (fetched only while the selection holds a profile). */
   profileSection: Loaded<ProfileArray>;
+  /**
+   * The corridor soundings to outline on the map: `profileSection.data` only while it belongs to the selection's current
+   * profile version (a redrawn or re-buffered profile shows no stale outline while it loads), else null.
+   */
+  profilePoints: ProfileArray | null;
   /** The drawn profile of the selection, or null: when set, the section shows `profileSection`, else `section`. */
   profile: Profile | null;
   /** The data and models of the focus sounding; the previous one stays while the next loads. */
@@ -148,14 +153,20 @@ export function useExplore(path: string | null): ExploreApi {
   mapStatusRef.current = map.status;
   const [section, setSection] = useState<Loaded<SectionArray>>(IDLE);
   const [profileSection, setProfileSection] = useState<Loaded<ProfileArray>>(IDLE);
+  // The `version` of the selection's profile that `profileSection.data` was fetched for (null: none).
+  const [profileSectionVersion, setProfileSectionVersion] = useState<number | null>(null);
+  // JSON of (file, line, model, stat, class) of the line section held in `section.data` (null: none).
+  const sectionKey = useRef<string | null>(null);
   const [sounding, setSounding] = useState<Loaded<SoundingData>>(IDLE);
 
   useEffect(() => {
     setColourState(null);
     setCommittedLayer(null);
     setMap(IDLE);
+    sectionKey.current = null;
     setSection(IDLE);
     setProfileSection(IDLE);
+    setProfileSectionVersion(null);
     setSounding(IDLE);
     if (path === null) {
       setSummary(IDLE);
@@ -219,20 +230,34 @@ export function useExplore(path: string | null): ExploreApi {
 
   useEffect(() => {
     // While a profile is drawn the section ignores `line` (a click on a dot still moves it): nothing to fetch, and the
-    // last line section stays for when the profile is cleared.
-    if (profileActive) return;
+    // last line section stays for when the profile is cleared. A line request cut off by the profile is not left
+    // "loading": the section goes back to what it holds.
+    if (profileActive) {
+      setSection((s) => (s.status === "loading" ? { status: s.data === null ? "idle" : "ok", data: s.data, error: null } : s));
+      return;
+    }
     if (path === null || summaryData === null || !hasModels || line === null || model === undefined) {
+      sectionKey.current = null;
       setSection(IDLE);
       return;
     }
+    // The line section on screen is kept by (file, line, model, statistic, class): clearing a profile over an
+    // unchanged choice shows it again without a request.
+    const key = JSON.stringify([path, line, model, stat ?? "Median", classId ?? null]);
+    if (key === sectionKey.current) return;
     const controller = new AbortController();
     setSection((s) => ({ status: "loading", data: s.data, error: null }));
     fetchSection(path, line, model, stat ?? "Median", controller.signal, classId).then(
       (data) => {
-        if (!controller.signal.aborted) setSection({ status: "ok", data, error: null });
+        if (controller.signal.aborted) return;
+        sectionKey.current = key;
+        setSection({ status: "ok", data, error: null });
       },
       (error: unknown) => {
-        if (!isAbort(error) && !controller.signal.aborted) setSection({ status: "error", data: null, error: exploreText(error) });
+        if (!isAbort(error) && !controller.signal.aborted) {
+          sectionKey.current = null;
+          setSection({ status: "error", data: null, error: exploreText(error) });
+        }
       },
     );
     return () => controller.abort();
@@ -241,6 +266,7 @@ export function useExplore(path: string | null): ExploreApi {
   useEffect(() => {
     if (path === null || summaryData === null || !hasModels || profile === null || model === undefined) {
       setProfileSection(IDLE);
+      setProfileSectionVersion(null);
       return;
     }
     const controller = new AbortController();
@@ -248,10 +274,15 @@ export function useExplore(path: string | null): ExploreApi {
     setProfileSection((s) => ({ status: "loading", data: s.data, error: null }));
     fetchProfile(profileRequest(path, profile, model, stat ?? "Median", classId), controller.signal).then(
       (data) => {
-        if (!controller.signal.aborted) setProfileSection({ status: "ok", data, error: null });
+        if (controller.signal.aborted) return;
+        setProfileSection({ status: "ok", data, error: null });
+        setProfileSectionVersion(profile.version);
       },
       (error: unknown) => {
-        if (!isAbort(error) && !controller.signal.aborted) setProfileSection({ status: "error", data: null, error: profileText(error) });
+        if (!isAbort(error) && !controller.signal.aborted) {
+          setProfileSection({ status: "error", data: null, error: profileText(error) });
+          setProfileSectionVersion(null);
+        }
       },
     );
     return () => controller.abort();
@@ -314,6 +345,7 @@ export function useExplore(path: string | null): ExploreApi {
     map,
     section,
     profileSection,
+    profilePoints: profile !== null && profileSectionVersion === profile.version ? profileSection.data : null,
     profile,
     sounding,
     line,

@@ -105,7 +105,7 @@ export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
               )}
               {map.data !== null && (
                 <>
-                  <MapView map={map.data} profilePoints={explore.profile === null ? null : explore.profileSection.data} />
+                  <MapView map={map.data} profilePoints={explore.profilePoints} />
                   <Colorbar meta={map.data.meta} />
                   <FocusLine explore={explore} />
                 </>
