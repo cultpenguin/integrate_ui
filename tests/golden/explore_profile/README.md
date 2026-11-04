@@ -8,7 +8,7 @@ polyline against elevation (Tier 2). This folder compares it with the library's 
 | File | What it is |
 |---|---|
 | `make_profile_reference.py` | Generator. It writes a synthetic DATA / PRIOR / POST trio to a temporary folder. It runs the library selection and the library figure, and reads the figure back from its QuadMesh: corners, masked array, norm, colormap. It also runs the backend adapter `explore_profile` (the route's body and `X-Array-Meta`). |
-| `profile_reference.json` | Output, about 68 KB, deterministic. |
+| `profile_reference.json` | Output, about 69 KB, deterministic. |
 | `test_profile_reference.py` | Pytest, backend side. It compares the adapter with the library: selection, offsets, values, clim, log, lut and class colours. It also checks that a fresh run still matches the committed JSON and that the library still has the §10 quirks. |
 | `profile.golden.test.ts` | Vitest, browser side. It sends the wire rows through `sectionGeometry` / `cellCorners` and `colourIndex` / `categoricalIndex` and compares the result with the figure. |
 | `../vitest.config.mjs` | The vitest config for `tests/golden/**/*.golden.test.ts`. The web app's own suite only collects `src/web`. |
@@ -64,29 +64,44 @@ panels=['value'], key='HarmonicMean')` and `im=2, xaxis='x', panels=['mode']`.
    If upstream fixes one of these, that test fails. Then tighten the vitest comparison instead of rewriting the
    reference blindly.
 
-### Known disagreements beyond §10 (reported, not fixed here)
+### PRIORs without colour attributes (resolved)
 
-`test_colour_scale_without_prior_colours_is_the_figures` is a strict xfail for two PRIOR variants:
+Two PRIOR variants used to disagree with the library beyond §10. Both were strict xfails until c366e33. Since
+then, the adapter's section and profile colour rule (`_profile_scale` in `adapter/post_arrays.py`) follows
+`plot_profile_continuous`, and both are ordinary tests:
 
-- `no_colour_attrs`: `plot_profile_continuous` uses `get_colormap_and_limits('resistivity')`, which gives the GEUS
-  colours and clim [0.1, 2600]. The adapter uses the `h5_get_clim_cmap` default, which gives jet and clim [10, 500].
-  This is the variant that `prior_model_layered` produces.
-- `clim_under_two_decades`: the library always uses LogNorm with the GEUS colours. The adapter draws a linear
-  scale (it uses log only from 2 decades up) with jet.
+- `no_colour_attrs` is the variant that `prior_model_layered` produces. The library uses
+  `get_colormap_and_limits('resistivity')`: the GEUS colours, clim [0.1, 2600], LogNorm. The adapter used to draw
+  jet with [10, 500].
+- `clim_under_two_decades`: the library uses the PRIOR's clim [5, 300] with LogNorm and the GEUS colours. The
+  adapter used to draw a linear scale (log only from 2 decades up) with jet.
 
-An XPASS means the view now matches the library. Then remove the mark.
+`test_colour_scale_without_prior_colours_is_the_figures` compares clim, log and lut with the figure.
+`test_the_colour_variants_reach_the_library_defaults` guards that comparison. Each variant must still reach the
+library path it is named after, and the three scales must differ. Neither variant's lut may be jet. Run against
+the adapter before c366e33, these tests and the fresh-run check fail.
+
+**Labelled deviation, not covered by this fixture.** A model that is clearly not a resistivity keeps the map's
+rule (`_model_scale`). Such a model has a name without "resistiv" and integer or non-positive PRIOR values, for
+example Number of layers or Waterlevel. It gets the range of the PRIOR's values on a linear scale, or the PRIOR's
+clim with log only from two decades up. The library would draw it with the resistivity defaults and LogNorm.
+Without a PRIOR, the range of the shown values decides (the library cannot draw the profile then). A clim that
+LogNorm cannot use falls back to the library default limits. M1 here is named Resistivity, so none of these paths
+runs here. The rule is tested in `tests/backend/test_colour_scale_rule.py` (core-dev). Mode and Entropy are
+unchanged.
 
 ### Tolerances
 
-- **Wire path (vitest).** z is compared to 1e-3 m. x and y are compared to 1e-3 m when the wire has `meta.origin`
-  (the origin-relative layout). They are compared to 0.5 m when the wire carries absolute float32 coordinates:
-  half a float32 ulp of a UTM northing is 0.25 m. The test reads columns by name from `meta.columns` and adds
-  `meta.origin` when present, so it works with both layouts.
+- **Wire path (vitest).** The wire has 7 columns (`..., offset, line_id`) and x / y relative to `meta.origin`
+  (the first vertex in whole metres). The test reads columns by name from `meta.columns` and adds `meta.origin`.
+  z, x and y are compared to 1e-3 m. A wire without `meta.origin` (absolute float32) would get 0.5 m for x and y:
+  half a float32 ulp of a UTM northing is 0.25 m.
 - **Float64 path (vitest).** The geometry is built from the library's own X, Y and ELEVATION and compared to
   1e-6 m.
+- **Positions (pytest).** The decoded x, y and elevation equal the file's X, Y and ELEVATION to 1e-3 m.
 - **Fresh run (pytest).** The library side is compared to 1e-6 relative, with coordinates to 2e-6 m (the JSON
-  rounds them to 1e-6 m). The adapter wire is decoded by column name and compared with x and y to 0.5 m, the
-  other columns to 1e-3 m, and values to 1e-6 relative. A change of the wire layout alone does not fail it.
+  rounds them to 1e-6 m). The adapter wire is decoded by column name and compared to 1e-3 m (0.5 m for x and y
+  if one side has no origin), with values to 1e-6 relative. A change of the column layout alone does not fail it.
 
 ## Run and regenerate
 

@@ -20,10 +20,14 @@ import pytest
 REL = 1e-6
 COORDINATE_KEYS = {"corner_x", "corner_z", "x", "y", "elevation", "offset"}
 COORDINATE_ABS = 2e-6  # the JSON rounds coordinates to 1e-6 m
-# Decoded wire columns of two runs. x / y are absolute float32 before the origin-relative wire format and
-# origin + relative float32 after it: up to half a float32 ulp of a UTM northing (0.25 m) apart.
-WIRE_XY_ABS = 0.5
+# Decoded wire columns of two runs. x / y are origin + relative float32 (`meta.origin`, since the 7-column wire);
+# a wire without an origin (absolute float32) gets 0.5 m, half a float32 ulp of a UTM northing being 0.25 m.
 WIRE_ABS = 1e-3
+WIRE_XY_ABS_NO_ORIGIN = 0.5
+
+
+def _xy_tol(*decoded: dict[str, Any]) -> float:
+    return WIRE_ABS if all(d["meta"].get("origin") for d in decoded) else WIRE_XY_ABS_NO_ORIGIN
 
 
 @pytest.fixture(scope="module")
@@ -91,7 +95,8 @@ def test_reference_matches_a_fresh_run(committed, fresh):
         if not np.array_equal(old["sounding_index"], new["sounding_index"]):
             out.append(f"adapter.{model}: sounding_index differs")
             continue
-        for name, atol in (("x", WIRE_XY_ABS), ("y", WIRE_XY_ABS), ("distance", WIRE_ABS)):
+        xy = _xy_tol(old, new)
+        for name, atol in (("x", xy), ("y", xy), ("distance", WIRE_ABS)):
             if not _same_floats(old[name], new[name], atol):
                 out.append(f"adapter.{model}.{name} differs by more than {atol} m")
         for name in ("elevation", "offset"):
@@ -129,6 +134,11 @@ def test_selection_is_the_library_selection(build, model):
     library_offset = dict(zip(build.ii.tolist(), build.distance.tolist(), strict=True))
     expected = np.array([library_offset[i] for i in index.tolist()])
     assert _same_floats(profile["offset"], expected, WIRE_ABS)
+    # positions: the file's X / Y (with `meta.origin` added) to 1e-3 m, ELEVATION to 1e-3 m
+    tol = _xy_tol(profile)
+    assert _same_floats(profile["x"], build.x[index], tol)
+    assert _same_floats(profile["y"], build.y[index], tol)
+    assert _same_floats(profile["elevation"], build.elevation[index], WIRE_ABS)
     # The fixture: soundings past both ends and a parallel line outside the buffer exist and are left out.
     assert 0 < index.size < build.x.size - 20
     assert np.all(np.diff(profile["distance"]) >= 0)  # rows sorted along the polyline
@@ -186,26 +196,50 @@ def test_class_colours_are_the_figures(build):
         assert library == browser == colour_of[class_id] == to_hex(mpr.CLASS_RGB[class_id - 1])
 
 
-# Formerly known disagreements beyond docs/design/explore-profile.md §10, fixed in the adapter (`_profile_scale`
-# follows plot_profile_continuous); kept as the record of what each variant checks.
-COLOUR_MISMATCH = {
+# PRIORs without (some of) the colour attributes. Both were disagreements beyond docs/design/explore-profile.md §10
+# until the adapter's `_profile_scale` followed plot_profile_continuous (c366e33). Variant -> what the library draws.
+COLOUR_VARIANTS = {
     "no_colour_attrs": (
-        "PRIOR /M1 without clim/cmap (as prior_model_layered writes it): plot_profile_continuous uses "
-        "get_colormap_and_limits('resistivity') = GEUS colours, clim [0.1, 2600]; the adapter uses the "
-        "h5_get_clim_cmap default jet, clim [10, 500]"
+        "PRIOR /M1 without clim/cmap (as prior_model_layered writes it): get_colormap_and_limits('resistivity'), "
+        "GEUS colours, clim [0.1, 2600], LogNorm (the adapter drew jet, [10, 500] before c366e33)"
     ),
     "clim_under_two_decades": (
-        "PRIOR /M1 clim [5, 300] (1.8 decades), no cmap: plot_profile_continuous always draws LogNorm with the GEUS "
-        "colours; the adapter draws linear (log only from 2 decades) with jet"
+        "PRIOR /M1 clim [5, 300] (1.8 decades), no cmap: that clim, GEUS colours, LogNorm (the adapter drew it "
+        "linear with jet before c366e33)"
     ),
 }
 
 
-@pytest.mark.parametrize("variant", list(COLOUR_MISMATCH))
+@pytest.mark.parametrize("variant", list(COLOUR_VARIANTS))
 def test_colour_scale_without_prior_colours_is_the_figures(build, variant):
+    """The adapter's clim, log and lut equal the figure's for a PRIOR without (some of) the colour attributes."""
     fig = build.figures[variant]["M1_x"]
     meta = build.profiles[variant][1]["meta"]
     assert (meta["clim"], meta["log"], meta["lut"]) == ([fig.vmin, fig.vmax], fig.log, fig.lut)
+
+
+def test_the_colour_variants_reach_the_library_defaults(build):
+    """Guard for the test above: each variant must still reach the library path it is named after, so a fixture
+    change cannot make that comparison trivial (or all three variants the same scale)."""
+    import integrate.integrate_plot as plot
+    from matplotlib import colormaps
+
+    default_cmap, default_clim = plot.get_colormap_and_limits("resistivity")
+    default_lut = mpr._hex(default_cmap(np.linspace(0.0, 1.0, 256)))
+    jet_lut = mpr._hex(colormaps["jet"](np.linspace(0.0, 1.0, 256)))
+    scales = {}
+    for variant in mpr.VARIANTS:
+        fig = build.figures[variant]["M1_x"]
+        assert fig.log, variant  # plot_profile_continuous always draws a LogNorm
+        scales[variant] = ([fig.vmin, fig.vmax], fig.lut)
+    assert scales["no_colour_attrs"] == ([float(v) for v in default_clim], default_lut)
+    assert scales["clim_under_two_decades"] == (mpr.CLIM_SHORT, default_lut)
+    assert scales["prior_attrs"][0] == mpr.CLIM  # its cmap attribute holds the same GEUS colours
+    assert (
+        mpr.CLIM_SHORT[1] / mpr.CLIM_SHORT[0] < 100
+    )  # under two decades: the map's rule would draw it linear
+    assert len({str(s[0]) for s in scales.values()}) == 3
+    assert all(build.profiles[v][1]["meta"]["lut"] != jet_lut for v in COLOUR_VARIANTS)
 
 
 # -- 3. the library bugs the view does not copy (§10) --------------------------------------------------------
