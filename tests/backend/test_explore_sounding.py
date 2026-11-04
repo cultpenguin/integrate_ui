@@ -803,7 +803,8 @@ def test_real_samsoe_prior_sample_is_quick_and_equals_direct_reads(examples_clie
     assert listing() == before
 
 
-# ---- the colour scale follows the PRIOR (`h5_get_clim_cmap(PRIOR, '/M<k>')`) ----
+# ---- the colour scale follows the PRIOR: the map as plot_feature_2d (`h5_get_clim_cmap(PRIOR, '/M<k>')`), the
+# section and the sounding beside it as plot_profile_continuous ----
 
 PALETTE = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])  # (3, n_colours)
 
@@ -844,18 +845,21 @@ def test_a_prior_without_clim_and_cmap_is_flagged_as_the_library_default(opened:
         assert [meta[k] for k in FLAGS] == [False, False, False], name
         assert meta["colour_rule"] == "library_default", name
         assert meta["log"] is True and len(meta["lut"]) == 256, name
-    for name in ("sounding", "map"):  # plot_feature_2d: h5_get_clim_cmap's default
-        meta = views[name]
-        assert meta["clim"] == [10.0, 500.0] and meta["cmap"] == "jet", name
-        assert meta["colour_source"].startswith("h5_get_clim_cmap(PRIOR, '/M1')"), name
-    # the section follows plot_profile_continuous: the resistivity map and its limits, LogNorm
+    meta = views["map"]  # plot_feature_2d: h5_get_clim_cmap's default
+    assert meta["clim"] == [10.0, 500.0] and meta["cmap"] == "jet"
+    assert meta["colour_source"].startswith("h5_get_clim_cmap(PRIOR, '/M1')")
+    # the section and the sounding beside it follow plot_profile_continuous: the resistivity map and its
+    # limits, LogNorm
     clim, lut = resistivity_lut()
-    section = views["section"]
-    assert section["clim"] == clim == [0.1, 2600.0] and section["lut"] == lut
-    assert section["colour_source"] == (
-        "plot_profile_continuous: clim get_colormap_and_limits('resistivity'), "
-        "cmap get_colormap_and_limits('resistivity'), LogNorm"
-    )
+    for name in ("section", "sounding"):
+        meta = views[name]
+        assert meta["clim"] == clim == [0.1, 2600.0] and meta["lut"] == lut, name
+        assert meta["colour_source"] == (
+            "plot_profile_continuous: clim get_colormap_and_limits('resistivity'), "
+            "cmap get_colormap_and_limits('resistivity'), LogNorm"
+        ), name
+    colour_keys = ("clim", "log", "cmap", "lut", "colour_source", "colour_rule", *FLAGS)
+    assert [views["sounding"][k] for k in colour_keys] == [views["section"][k] for k in colour_keys]
 
 
 @pytest.mark.parametrize(
@@ -872,22 +876,22 @@ def test_the_scale_defined_in_the_prior_is_followed_by_all_three_routes(
         assert (meta["clim_defined"], meta["cmap_defined"]) == (clim, cmap), name
         assert meta["log"] is True, name
         assert meta["colour_rule"] == ("prior_attrs" if clim else "library_default"), name
-    for name in ("sounding", "map"):  # plot_feature_2d: h5_get_clim_cmap
+    meta = views["map"]  # plot_feature_2d: h5_get_clim_cmap
+    assert meta["clim"] == ([0.1, 2600.0] if clim else [10.0, 500.0])
+    assert meta["colour_source"].startswith("h5_get_clim_cmap(PRIOR, '/M1')")
+    # plot_profile_continuous (the section, and the sounding beside it): each attribute of the PRIOR, else the
+    # resistivity default for that part
+    for name in ("section", "sounding"):
         meta = views[name]
-        assert meta["clim"] == ([0.1, 2600.0] if clim else [10.0, 500.0]), name
-        assert meta["colour_source"].startswith("h5_get_clim_cmap(PRIOR, '/M1')"), name
-    assert views["sounding"]["lut"] == views["map"]["lut"]
-    # plot_profile_continuous: each attribute of the PRIOR, else the resistivity default for that part
-    section = views["section"]
-    assert section["clim"] == ([0.1, 2600.0] if clim else default_clim)
-    assert section["colour_source"].startswith("plot_profile_continuous: ")
-    if cmap:
-        assert section["lut"] == views["map"]["lut"]
-        assert (
-            views["sounding"]["lut"][0] == "#ff0000" and views["sounding"]["lut"][-1] == "#0000ff"
-        )
-    else:
-        assert section["lut"] == default_lut
+        assert meta["clim"] == ([0.1, 2600.0] if clim else default_clim), name
+        assert meta["colour_source"].startswith("plot_profile_continuous: "), name
+        if cmap:
+            assert meta["lut"] == views["map"]["lut"], name
+            assert meta["lut"][0] == "#ff0000" and meta["lut"][-1] == "#0000ff", name
+        else:
+            assert meta["lut"] == default_lut, name
+    colour_keys = ("clim", "log", "cmap", "lut", "colour_source", "colour_rule", *FLAGS)
+    assert [views["sounding"][k] for k in colour_keys] == [views["section"][k] for k in colour_keys]
 
 
 def test_without_a_prior_the_fallback_is_said_and_nothing_is_defined(
@@ -910,9 +914,15 @@ def test_without_a_prior_the_fallback_is_said_and_nothing_is_defined(
 def test_an_unusable_clim_in_the_prior_is_not_reported_as_defined(opened: TestClient, folder: Path):
     with h5py.File(folder / "prior.h5", "a") as f:
         f["M1"].attrs["clim"] = np.array([5.0, 5.0])
-    meta = sounding(opened, index=3)[0]
-    assert [meta[k] for k in FLAGS] == [False] * 3
-    assert meta["colour_source"].endswith("the PRIOR's colours are not usable")
+    views = colour_view(opened)
+    for name, meta in views.items():
+        assert [meta[k] for k in FLAGS] == [False] * 3, name
+    assert views["map"]["colour_source"].endswith("the PRIOR's colours are not usable")
+    # plot_profile_continuous (the section and the sounding): a clim LogNorm cannot use gives the default limits
+    clim, lut = resistivity_lut()
+    for name in ("section", "sounding"):
+        assert (views[name]["clim"], views[name]["lut"]) == (clim, lut), name
+        assert views[name]["colour_source"].startswith("plot_profile_continuous: "), name
 
 
 @needs_example
@@ -922,6 +932,14 @@ def test_real_example_prior_defines_no_colours_so_the_library_default_shows(
     rel = EXAMPLE_POST.relative_to(EXAMPLES).as_posix()
     meta = sounding(examples_client, rel, index=100)[0]
     assert [meta[k] for k in FLAGS] == [False] * 3
-    assert meta["clim"] == [10.0, 500.0] and meta["cmap"] == "jet" and meta["log"] is True
+    # the sounding follows the section (plot_profile_continuous: the resistivity default, LogNorm)
+    clim, lut = resistivity_lut()
+    assert (meta["clim"], meta["lut"], meta["log"]) == (clim, lut, True)
+    # the map keeps plot_feature_2d's rule: h5_get_clim_cmap's default
     m = map_array(map_fetch(examples_client, "map", rel, model=1, stat="Median", layer=3))[0]
-    assert (m["clim"], m["lut"], m["colour_defined_in_prior"]) == (meta["clim"], meta["lut"], False)
+    assert (m["clim"], m["cmap"], m["log"], m["colour_defined_in_prior"]) == (
+        [10.0, 500.0],
+        "jet",
+        True,
+        False,
+    )

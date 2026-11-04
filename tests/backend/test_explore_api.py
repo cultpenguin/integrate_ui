@@ -270,19 +270,9 @@ def section_colours(client: TestClient, path: str) -> tuple[bool, str, str | Non
         ("../../priors/p.h5", "priors/p.h5", "reference"),  # relative to the POST file's folder
         ("{root}/priors/p.h5", "priors/p.h5", "reference"),  # absolute, inside the project
         ("..\\..\\priors\\p.h5", "priors/p.h5", "reference"),  # a relative Windows path
-        # fallbacks: relative to the folder the script ran in (the project root), or the same name
-        ("priors/p.h5", "priors/p.h5", "name"),
-        ("runs/a/prior", "runs/a/prior.h5", "name"),
-        (
-            "rootonly.h5",
-            "rootonly.h5",
-            "name",
-        ),  # not next to the POST file: the same name at the root
-        ("/elsewhere/old/machine/prior.h5", "runs/a/prior.h5", "name"),  # a moved project
-        ("C:\\Users\\me\\run\\prior.h5", "runs/a/prior.h5", "name"),  # a Windows path: the same
     ],
 )
-def test_the_prior_reference_resolves_in_every_form_the_library_writes(
+def test_the_prior_reference_resolves_in_the_forms_it_means(
     tmp_path: Path,
     make_app: MakeApp,
     make_client: MakeClient,
@@ -306,9 +296,37 @@ def test_the_prior_reference_resolves_in_every_form_the_library_writes(
 @pytest.mark.parametrize(
     "reference",
     [
+        # what is not relative to the POST file's folder nor an absolute path inside the project is never guessed
+        # by its name, even when a file of that name exists somewhere in the project
+        "priors/p.h5",  # relative to the project root, not to the POST file's folder
+        "runs/a/prior",
+        "rootonly.h5",  # only at the project root
+        "/elsewhere/old/machine/prior.h5",  # a moved project: the same file name is next to the POST file
+        "C:\\Users\\me\\run\\prior.h5",  # a Windows path from another machine: the same
+    ],
+)
+def test_a_prior_is_never_guessed_by_its_name(
+    tmp_path: Path, make_app: MakeApp, make_client: MakeClient, reference: str
+):
+    root = tmp_path / "proj"
+    (root / "runs" / "a").mkdir(parents=True)
+    (root / "priors").mkdir()
+    make_explore_prior(root / "runs" / "a" / "prior.h5")
+    make_explore_prior(root / "priors" / "p.h5")
+    make_explore_prior(root / "rootonly.h5")
+    post = "runs/a/post.h5"
+    make_posterior(root / post, f5_prior=reference)
+    client = make_client(make_app())
+    assert client.post("/api/project/open", json={"path": str(root)}).status_code == 200
+    assert section_colours(client, post) == (False, "data_range", None, None)
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
         "../outside_prior.h5",  # leaves the project
         "../../outside_prior.h5",
-        "{outside}",  # absolute, outside the project, and no file of that name next to the POST file
+        "{outside}",  # absolute, outside the project
         "linked.h5",  # a symlink inside the project
         "a/../../outside_prior.h5",
     ],

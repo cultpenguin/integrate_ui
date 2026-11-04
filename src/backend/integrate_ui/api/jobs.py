@@ -21,8 +21,8 @@
   job. The `.vtu` is never built in the server process.
 - Same rules as the explore routes: project-relative paths through `ProjectService.resolve_file`, constant error
   bodies, no path or library text in any response or header, `Cache-Control: no-store`. The PRIOR named by the POST
-  file is found next to it as written or with `.h5` (explore's resolver: a regular, non-symlink file inside the
-  project); a worker gets it as a symlink at the name the attribute has.
+  file is found relative to its folder, never by name, as written or with `.h5` (explore's resolver: a regular,
+  non-symlink file inside the project); a worker gets it as a symlink at the name the attribute has.
 - Jobs run local code on files the user chose and the API has no authentication: with `--allow-network` on a
   non-loopback host the app is built with `enable_jobs=False` and every job route answers the constant `404`.
 

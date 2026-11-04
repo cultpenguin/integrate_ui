@@ -6,8 +6,8 @@ browser", `docs/superpowers/plans/2026-11-03-data-browser.md`).
   `X-Array-Meta` (ADR-0007). `map` has the explore map's meta (`MapMeta`), `sounding` the explore sounding's
   (`SoundingMeta`, without model blocks), `line` a `LineMeta`, `prior` a `PriorDataMeta`.
 - `path` is a DATA or a POST file of the project. A POST file names its DATA and PRIOR (`f5_data`, `f5_prior`, looked
-  up next to it as the explore routes do). For a DATA file `prior` may name a PRIOR file of the project; for a POST
-  file `prior` is refused (the constant `409`).
+  up as the explore routes do: relative to its folder, never by name). For a DATA file `prior` may name a PRIOR
+  file of the project; for a POST file `prior` is refused (the constant `409`).
 - Same rules as the explore routes: constant errors, no path or library text in a response, `Cache-Control:
   no-store`, sync routes (threadpool). This module never imports `integrate`.
 """

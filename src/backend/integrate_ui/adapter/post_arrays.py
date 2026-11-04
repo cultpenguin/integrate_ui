@@ -7,8 +7,9 @@ What comes from where:
   accessors yet (`docs/parity/upstream-requests.md`). Only the needed slices are read: a column `[:, layer]`
   (strided when decimated), the rows of one line, never a whole `(N, layers)` statistics array. Read-only.
 - colormap, colour limits and log/linear come from the library as its own plots take them for the same data
-  (Median/Mean/LogMean/HarmonicMean: on the map as `plot_feature_2d` does, `_model_scale`; in the section and the
-  profile as `plot_profile_continuous` does, `_profile_scale`: the PRIOR's `clim` and `cmap` attributes, else
+  (Median/Mean/LogMean/HarmonicMean: on the map as `plot_feature_2d` does, `_model_scale`; in the section, the
+  profile and the sounding (drawn next to the section, so it matches it) as `plot_profile_continuous` does,
+  `_profile_scale`: the PRIOR's `clim` and `cmap` attributes, else
   `get_colormap_and_limits('resistivity')`, always log; `get_colormap_and_limits` otherwise; the scalar conventions
   of `plot_T_EV`). The 256-colour `lut` is that matplotlib colormap sampled at 256 points; `colour_source` names
   what was used. Labelled deviations from `plot_profile_continuous`: a model that is clearly not a resistivity
@@ -43,8 +44,8 @@ elevation, sounding_index, offset, line_id`, then the `L` layer values, sorted b
 otherwise keep only about 0.5 m at a northing of 6e6 m), `line_id` NaN without a LINE dataset.
 
 The metas of the map, the section and the profile name the PRIOR they used (`prior_file`, project-relative) and
-how it was found (`prior_found_by`: `reference` when it is what `f5_prior` means, `name` when a fallback of the
-project's resolver found a file of that name).
+how it was found (`prior_found_by`: `reference`, what `f5_prior` means; the project's resolver never guesses a file
+by its name, so `name` no longer occurs: the type keeps it for compatibility, the value is `reference` or null).
 """
 
 import contextlib
@@ -193,8 +194,9 @@ class ArrayMeta(BaseModel):
     kind: Literal["continuous", "categorical"] = "continuous"
     classes: list[ClassInfo] | None = None
     # the PRIOR used for the colours, depths and classes (explore map, section, profile; null elsewhere): its
-    # project-relative path, and whether the POST file's `f5_prior` names it (`reference`) or a fallback found a
-    # file of that name (`name`: at the project root, or next to the POST file for an absolute reference)
+    # project-relative path, and how it was found: `reference` (what the POST file's `f5_prior` means: relative
+    # to the POST file's folder, or an absolute path inside the project). A file is never guessed by its name, so
+    # the value is only ever `reference` or null; `name` stays in the type for compatibility and is not produced.
     prior_file: str | None = None
     prior_found_by: Literal["reference", "name"] | None = None
 
@@ -1172,8 +1174,8 @@ def _colours(
     """Colormap, limits and scale the library's own plots use for this kind of data (see the module docstring).
 
     `scheme` picks the library plot a continuous model's value statistic follows: `feature` (the map,
-    `plot_feature_2d`: `_model_scale`) or `profile` (the section and the profile, `plot_profile_continuous`:
-    `_profile_scale`)."""
+    `plot_feature_2d`: `_model_scale`) or `profile` (the section, the profile and the sounding,
+    `plot_profile_continuous`: `_profile_scale`)."""
     matplotlib = importlib.import_module("matplotlib")
     matplotlib.use("Agg")  # the server never opens a window
 
@@ -1986,6 +1988,7 @@ def explore_sounding(
             colours, classes = _categorical(table), table.classes()
         else:
             shown = [a.ravel() for a in (models, median) if a is not None]
+            # the section's rule (plot_profile_continuous), so the sounding beside it matches it
             colours = _colours(
                 np,
                 scalar=None,
@@ -1993,6 +1996,7 @@ def explore_sounding(
                 model=model,
                 values=np.concatenate(shown) if shown else np.zeros(0, dtype=np.float32),
                 prior=prior,
+                scheme="profile",
             )
             classes = None
         colour_fields = _meta_fields(np, colours, "")
