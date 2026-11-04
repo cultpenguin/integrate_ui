@@ -174,7 +174,8 @@ import integrate as ig
 
 f_data_h5, f_prior_h5, f_post_h5 = "DATA.h5", "PRIOR.h5", "POST.h5"
 ii = np.r_[1200:1650, 2310:2394]  # the region: 534 soundings (file indices)
-ig.plot_data(f_data_h5, i_plot=ii, Dkey="D1", plType="plot", hardcopy=False)  # raw data of the region
+# raw data of the region
+ig.plot_data(f_data_h5, i_plot=ii, Dkey="D1", plType="plot", hardcopy=False)
 D = ig.load_data(f_data_h5, id_arr=[1], ii=ii)
 d_obs, d_std = D["d_obs"][0], D["d_std"][0]
 pct = [5, 50, 95]
@@ -182,7 +183,8 @@ obs_pct = np.nanpercentile(d_obs, pct, axis=0)  # envelope and p50, by data numb
 std_pct = np.nanpercentile(d_std, pct, axis=0)
 noise_band = obs_pct[1] + np.outer([-2, 2], std_pct[1])  # error bars at the p50
 with h5py.File(f_prior_h5, "r") as f:
-    prior_pct = np.nanpercentile(f["/D1"][:5000], pct, axis=0)  # first 5,000 realizations of /D{id_prior}
+    # first 5,000 realizations of /D{id_prior}
+    prior_pct = np.nanpercentile(f["/D1"][:5000], pct, axis=0)
 jj = np.array([1203, 1219, 2350])  # post_index: the soundings drawn (seed 123456789)
 with h5py.File(f_post_h5, "r") as fp, h5py.File(f_prior_h5, "r") as fr:
     med = []
