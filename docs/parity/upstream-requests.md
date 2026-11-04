@@ -138,12 +138,12 @@ both functions; 7.6 is the discrete colour scale.
   column is as wide as the median positive spacing `w`:
 
   ```python
-  a = x_axis_values                      # sorted, as now
-  if xaxis in ('x', 'y'):
+  a = x_axis_values  # sorted, as now
+  if xaxis in ("x", "y"):
       d = np.diff(a)
       w = np.median(d[d > 0]) if np.any(d > 0) else 1.0
       edges = np.append(a, a[-1] + w)
-  else:                                  # 'index', 'id': unchanged, unit cells centred on the sounding
+  else:  # 'index', 'id': unchanged, unit cells centred on the sounding
       edges = np.append(a - 0.5, a[-1] + 0.5)
   DDc = np.tile(edges, (IID.shape[0] + 1, 1))
   ```
@@ -182,6 +182,7 @@ Uses only the library, h5py, numpy and matplotlib (Agg); writes three small file
 ```python
 import contextlib, io, os, tempfile
 import h5py, matplotlib, numpy as np
+
 matplotlib.use("Agg")
 import integrate as ig
 import matplotlib.pyplot as plt
@@ -189,41 +190,55 @@ from matplotlib.collections import QuadMesh
 
 d = tempfile.mkdtemp()
 fd, fp, fpo = (os.path.join(d, n) for n in ("DATA.h5", "PRIOR.h5", "POST.h5"))
-X = np.array([0.0, 10, 20, 120, 130, 140]); n = len(X)          # a 100 m hole after the 3rd sounding
+# 6 soundings, a 100 m hole after the 3rd one
+X = np.array([0.0, 10, 20, 120, 130, 140])
+n = len(X)
 with h5py.File(fd, "w") as f:
-    f["UTMX"] = X; f["UTMY"] = np.zeros(n); f["LINE"] = np.ones(n); f["ELEVATION"] = np.full(n, 50.0)
-z = np.array([0.0, 10, 30])                                       # layer tops (depth)
+    f["UTMX"] = X
+    f["UTMY"] = np.zeros(n)
+    f["LINE"] = np.ones(n)
+    f["ELEVATION"] = np.full(n, 50.0)
+z = np.array([0.0, 10, 30])  # layer tops (depth)
 with h5py.File(fp, "w") as f:
     m = f.create_dataset("M1", data=np.ones((5, 3)))
-    m.attrs["z"] = z; m.attrs["is_discrete"] = 0; m.attrs["name"] = "Resistivity"
+    m.attrs["z"] = z
+    m.attrs["is_discrete"] = 0
+    m.attrs["name"] = "Resistivity"
     m = f.create_dataset("M2", data=np.ones((5, 3)))
-    m.attrs["z"] = z; m.attrs["is_discrete"] = 1; m.attrs["class_id"] = np.array([1, 2, 3])
+    m.attrs["z"] = z
+    m.attrs["is_discrete"] = 1
+    m.attrs["class_id"] = np.array([1, 2, 3])
     m.attrs["class_name"] = np.array([b"a", b"b", b"c"])
-    m.attrs["cmap"] = np.array([[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]]).T   # red, green, blue; no clim
+    # red, green, blue; no clim
+    m.attrs["cmap"] = np.array([[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]]).T
 with h5py.File(fpo, "w") as f:
-    f.attrs["f5_prior"] = fp; f.attrs["f5_data"] = fd
+    f.attrs["f5_prior"] = fp
+    f.attrs["f5_data"] = fd
     for k in ("Mean", "Median", "HarmonicMean"):
         f[f"M1/{k}"] = np.tile([10.0, 100.0, 1000.0], (n, 1))
     f["M1/Std"] = np.full((n, 3), 0.1)
-    f["M2/Mode"] = np.tile([1.0, 2.0, 3.0], (n, 1)); f["M2/Entropy"] = np.zeros((n, 3))
-    f["M2/P"] = np.zeros((n, 3, 3)); f["T"] = np.ones(n)
+    f["M2/Mode"] = np.tile([1.0, 2.0, 3.0], (n, 1))
+    f["M2/Entropy"] = np.zeros((n, 3))
+    f["M2/P"] = np.zeros((n, 3, 3))
+    f["T"] = np.ones(n)
 
 mesh = lambda: [c for c in plt.gcf().axes[0].collections if isinstance(c, QuadMesh)][0]
 with contextlib.redirect_stdout(io.StringIO()):
     ig.plot_profile(fpo, ii=np.arange(n), im=1, xaxis="x", gap_threshold=50, panels=["value"])
-c = mesh().get_coordinates(); DDc, ZZc = c[..., 0], c[..., 1]
-print(DDc[0])     # [ -0.5   9.5  19.5 119.5 129.5 139.5 140.5]   7.4
-print(DDc[-1])    # [  0.5  10.5  20.5 120.5 130.5 140.5 141.5]   7.3
-print(ZZc[:, 0])  # [50. 40. 20. 21.]                              7.1
-print(ZZc[:, -1]) # [0. 0. 0. 1.]                                  7.2
+c = mesh().get_coordinates()
+DDc, ZZc = c[..., 0], c[..., 1]
+print(DDc[0])  # 7.4: [ -0.5   9.5  19.5 119.5 129.5 139.5 140.5]
+print(DDc[-1])  # 7.3: [  0.5  10.5  20.5 120.5 130.5 140.5 141.5]
+print(ZZc[:, 0])  # 7.1: [50. 40. 20. 21.]
+print(ZZc[:, -1])  # 7.2: [0. 0. 0. 1.]
 mask = np.ma.getmaskarray(mesh().get_array()).reshape(3, n).all(axis=0)
-print(np.flatnonzero(mask))  # [2 3]; column 3 is sounding 3        7.5
+print(np.flatnonzero(mask))  # 7.5: [2 3]; column 3 is sounding 3
 plt.close("all")
 with contextlib.redirect_stdout(io.StringIO()):
     ig.plot_profile(fpo, ii=np.arange(n), im=2, xaxis="x", panels=["mode"])
 qm = mesh()
-print(qm.norm.vmin, qm.norm.vmax)                             # 9.5 500.5          7.6
-print(qm.to_rgba(np.array([1.0, 2.0, 3.0]))[:, :3].tolist())  # red, red, red      7.6
+print(qm.norm.vmin, qm.norm.vmax)  # 7.6: 9.5 500.5
+print(qm.to_rgba(np.array([1.0, 2.0, 3.0]))[:, :3].tolist())  # 7.6: red, red, red
 ```
 
 What integrate-ui does today: the Explore profile draws 7.1 to 7.5 the fixed way (`docs/design/explore-profile.md`
@@ -245,7 +260,9 @@ asserted there yet (the fixture's `/M2` has a `clim`, so 7.6 does not occur in i
 - Request A, chainage: an opt-in fourth return value, so the 3-tuple stays the default.
 
   ```python
-  idx, dist, seg, chainage = find_points_along_line_segments(X, Y, Xl, Yl, tolerance=100, return_chainage=True)
+  idx, dist, seg, chainage = find_points_along_line_segments(
+      X, Y, Xl, Yl, tolerance=100, return_chainage=True
+  )
   # chainage[k] = sum of the lengths of the segments before seg[k] + t[k] * length(seg[k]), t clamped to [0, 1]
   ```
 
