@@ -45,7 +45,7 @@ describe("parseProfile", () => {
     expect(p.layerValue(0, 1)).toBe(2);
     expect(Number.isNaN(p.layerValue(1, 1))).toBe(true);
     expect(p.layerValue(2, 0)).toBe(5);
-    expect(p.meta).toMatchObject({ nLayers: 2, z: [0, 4], zSource: "prior", buffer: 100, polylineLength: 812.25, nVertices: 3, shape: [3, 9], nColumns: 7 });
+    expect(p.meta).toMatchObject({ nLayers: 2, z: [0, 4], zSource: "prior", buffer: 100, polylineLength: 812.25, nVertices: 3, shape: [3, 9] });
     expect(p.meta).toMatchObject({ priorFile: "prior/PRIOR.h5", priorFoundBy: "reference" });
     expect(isProfileArray(p)).toBe(true);
     expect(sectionColumnOf(p, 250)).toBe(2);
@@ -100,14 +100,17 @@ describe("parseProfile", () => {
     }
   });
 
-  it("still reads the first format (6 columns, absolute x / y, no LINE)", () => {
-    const p = parseProfile(profileBody({ ...SPEC, legacy: true }), header({ ...SPEC, legacy: true }));
-    expect(p.meta.nColumns).toBe(6);
-    expect(p.origin).toEqual([0, 0]);
-    expect(p.absX(1)).toBe(600010);
-    expect(p.lineOf(0)).toBeNull();
-    expect(p.layerValue(2, 1)).toBe(6);
-    expect(p.meta).toMatchObject({ priorFile: null, priorFoundBy: null });
+  it("rejects the first 6-column format (no line_id, no origin) like any other bad header", () => {
+    const columns = ["distance", "x", "y", "elevation", "sounding_index", "offset"];
+    const sixBody = floatBytes(Array.from({ length: 3 * 8 }, (_, i) => i % 8));
+    for (const patch of [
+      { columns, shape: [3, 8], origin: undefined, prior_file: undefined, prior_found_by: undefined },
+      { columns, shape: [3, 8] }, // with an origin: still 6 columns
+      { columns, shape: [3, 9] },
+    ]) {
+      expect(() => parseProfile(sixBody, header(SPEC, patch))).toThrow(ArrayError);
+      expect(() => parseProfileMeta(header(SPEC, patch))).toThrow("invalid array header"); // the header itself, not the body
+    }
   });
 
   it("reads the PRIOR reference of a flight-line section, null when an older server does not send it", () => {

@@ -192,8 +192,6 @@ export interface SectionMeta extends ColourMeta, PriorRef {
 export interface ProfileMeta extends ColourMeta, PriorRef {
   /** `[n, 7 + nLayers]`; `n` may be 0 (no sounding within the buffer). */
   readonly shape: readonly [number, number];
-  /** Number of per-sounding columns before the layer values (7; 6 for the format without `line_id` and `origin`). */
-  readonly nColumns: number;
   /** Absolute UTM metres of the body's `x, y` zero (float64): absolute = origin + column. */
   readonly origin: readonly [number, number];
   readonly nLayers: number;
@@ -352,11 +350,6 @@ function parseDepths(m: Json, nLayers: number): { z: number[] | null; zSource: "
 }
 
 export const PROFILE_COLUMNS = ["distance", "x", "y", "elevation", "sounding_index", "offset", "line_id"] as const;
-/**
- * The first profile format (no `line_id`, absolute `x, y`, no `origin`): still read while servers and fixtures move to
- * the current one; remove once every backend sends `PROFILE_COLUMNS`.
- */
-const LEGACY_PROFILE_COLUMNS = PROFILE_COLUMNS.slice(0, 6);
 const MAX_COORDINATE = 1e9;
 /** The route's limits (2..200 vertices; the buffer at most 1e7 m). */
 export const MAX_PROFILE_VERTICES = 200;
@@ -369,18 +362,12 @@ export function parseProfileMeta(header: string | null): ProfileMeta {
   const nLayers = m.n_layers;
   // n = 0 is the empty state (no sounding within the buffer), not an error
   const columns = m.columns;
-  const current = Array.isArray(columns) && columns.length === PROFILE_COLUMNS.length && sameColumns(columns, PROFILE_COLUMNS);
-  const legacy = Array.isArray(columns) && columns.length === LEGACY_PROFILE_COLUMNS.length && sameColumns(columns, LEGACY_PROFILE_COLUMNS);
-  if (!current && !legacy) fail();
-  const nColumns = current ? PROFILE_COLUMNS.length : LEGACY_PROFILE_COLUMNS.length;
-  if (!isInt(shape[0], 0, MAX_SECTION_SOUNDINGS) || !isInt(nLayers, 1, MAX_SECTION_LAYERS) || shape[1] !== nColumns + nLayers) fail();
-  let origin: [number, number] = [0, 0];
-  if (current || m.origin !== undefined) {
-    const o = m.origin;
-    if (!Array.isArray(o) || o.length !== 2) fail();
-    for (const v of o) if (typeof v !== "number" || !Number.isFinite(v) || Math.abs(v) > MAX_COORDINATE) fail();
-    origin = [o[0] as number, o[1] as number];
-  }
+  if (!Array.isArray(columns) || columns.length !== PROFILE_COLUMNS.length || !sameColumns(columns, PROFILE_COLUMNS)) fail();
+  if (!isInt(shape[0], 0, MAX_SECTION_SOUNDINGS) || !isInt(nLayers, 1, MAX_SECTION_LAYERS) || shape[1] !== PROFILE_COLUMNS.length + nLayers) fail();
+  const o = m.origin;
+  if (!Array.isArray(o) || o.length !== 2) fail();
+  for (const v of o) if (typeof v !== "number" || !Number.isFinite(v) || Math.abs(v) > MAX_COORDINATE) fail();
+  const origin: [number, number] = [o[0] as number, o[1] as number];
   const { z, zSource } = parseDepths(m, nLayers);
   const { buffer, polyline_length: length, n_vertices: vertices } = m;
   if (typeof buffer !== "number" || !Number.isFinite(buffer) || !(buffer > 0) || buffer > MAX_PROFILE_BUFFER) fail();
@@ -391,7 +378,6 @@ export function parseProfileMeta(header: string | null): ProfileMeta {
     ...common,
     ...parsePriorRef(m),
     shape: [shape[0], shape[1]],
-    nColumns,
     origin,
     nLayers,
     z,
@@ -735,7 +721,7 @@ export interface ProfileArray {
   readonly soundingIndex: Float32Array;
   /** Distance (m) from the sounding to the polyline (its closest segment). */
   readonly offset: Float32Array;
-  /** LINE of each sounding; NaN when the file has no LINE (or the server sent the format without it). */
+  /** LINE of each sounding; NaN when the file has no LINE. */
   readonly lineId: Float32Array;
   /** Absolute easting / northing (m) of row `i`. */
   absX(i: number): number;
@@ -766,9 +752,9 @@ export function decodeProfile(meta: ProfileMeta, buffer: ArrayBuffer): ProfileAr
   }
   const x = column(1);
   const y = column(2);
-  const lineId = meta.nColumns > 6 ? column(6) : new Float32Array(n).fill(Number.NaN);
+  const lineId = column(6);
   const [ox, oy] = meta.origin;
-  const first = meta.nColumns;
+  const first = PROFILE_COLUMNS.length;
   return {
     meta,
     n,
