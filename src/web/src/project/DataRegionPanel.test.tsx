@@ -24,20 +24,14 @@ vi.mock("../viz", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../viz")>();
   return {
     ...actual,
-    MapView: ({ map, toolPurpose }: { map: { n: number }; toolPurpose?: Record<string, string> }) => (
-      <div role="application" tabIndex={0} aria-label="map">{`map ${map.n}; ${toolPurpose?.lasso ?? "no purpose"}`}</div>
+    MapView: ({ map, toolPurpose, tools }: { map: { n: number }; toolPurpose?: Record<string, string>; tools?: readonly string[] }) => (
+      <div role="application" tabIndex={0} aria-label="map">{`map ${map.n}; tools ${tools?.join(",") ?? "all"}; ${toolPurpose?.lasso ?? "no purpose"}`}</div>
     ),
     Colorbar: () => <div>colourbar</div>,
     DataPlot: () => <div>data plot</div>,
     RegionDataPlot: (p: PlotProps) => <div role="img" aria-label="region plot">{plot(p)}</div>,
   };
 });
-// TEMPORARY: drop with the shim (RegionDataPlot then comes from ../viz, mocked above).
-vi.mock("./regionShim", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./regionShim")>();
-  return { ...actual, RegionDataPlot: (p: PlotProps) => <div role="img" aria-label="region plot">{plot(p)}</div> };
-});
-
 const N = 4;
 const G = 2;
 const LUT = Array.from({ length: 256 }, () => `#${"0".repeat(6)}`); // written so the colour guard does not see a literal
@@ -228,6 +222,7 @@ describe("region data panel", () => {
     const { calls } = open();
     render(<DataBrowser path="d.h5" />);
     expect(await screen.findByText(/Lasso: select soundings to plot all their data/)).toBeTruthy(); // the browser's purpose line
+    expect(screen.getByText(/tools pan,lasso,box;/)).toBeTruthy(); // no Profile tool in the data browser
     lasso([0, 1]);
     lasso([1, 2, 3]);
     expect(regionCalls(calls)).toHaveLength(0); // not before 150 ms

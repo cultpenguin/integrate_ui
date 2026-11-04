@@ -11,7 +11,7 @@ import {
   strideHint,
   tableRows,
 } from "./regionPanel";
-import type { RegionData, RegionDataMeta } from "./regionShim";
+import type { RegionData, RegionDataMeta } from "../viz";
 
 const pct = (a: number[]) => ({ p5: Float32Array.of(a[0] as number, a[1] as number), p50: Float32Array.of(a[2] as number, a[3] as number), p95: Float32Array.of(a[4] as number, a[5] as number) });
 

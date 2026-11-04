@@ -4,9 +4,17 @@
 // PRIOR aborts what is in flight; the last answer stays (marked stale) until the new one arrives, and an answer of an
 // older request is never kept.
 import { useEffect, useMemo, useState } from "react";
-import { isAbort, type MapArray, type Region } from "../viz";
+import {
+  fetchRegionData,
+  fetchRegionPosterior,
+  isAbort,
+  regionIndices,
+  type MapArray,
+  type Region,
+  type RegionData,
+  type RegionPosterior,
+} from "../viz";
 import { REGION_CURVES, REGION_POSTERIOR_NR, REGION_POSTERIOR_SOUNDINGS } from "./regionPanel";
-import { fetchRegionData, fetchRegionPosterior, regionIndices, type RegionData, type RegionPosterior } from "./regionShim";
 import { exploreText } from "./useExplore";
 
 /** Wait for the region to settle (a box redrawn quickly must not queue requests). */

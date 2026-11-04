@@ -2,7 +2,7 @@
 // title, layer toggles (with the reason a layer cannot be drawn), caption, Copy as Python and the table rows.
 // Pure functions; the only place that reads the fields of `RegionData` / `RegionPosterior` outside the plot.
 import { pyString } from "./profileCaption";
-import type { RegionData, RegionLayers, RegionPosterior } from "./regionShim";
+import type { RegionData, RegionLayers, RegionPosterior } from "../viz";
 
 export type RegionLayer = keyof RegionLayers;
 
