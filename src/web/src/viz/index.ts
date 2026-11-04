@@ -42,7 +42,7 @@ export type { ClassLegendProps } from "./ClassLegend";
 export { Colorbar } from "./Colorbar";
 export { classOf, describeValue } from "./lut";
 export type { ColourbarProps } from "./Colorbar";
-export { MAP_TOOL_PURPOSE, MapView, PROFILE_TOO_FEW } from "./MapView";
+export { DATA_BROWSER_TOOL_PURPOSE, MAP_TOOL_PURPOSE, MapView, PROFILE_TOO_FEW } from "./MapView";
 export type { MapTool, MapViewProps } from "./MapView";
 export { RegionPanel } from "./RegionPanel";
 export type { RegionPanelProps } from "./RegionPanel";
@@ -106,3 +106,29 @@ export type { DataPlotProps } from "./DataPlot";
 export { pointOfSounding } from "./MapView";
 export { buildStepIndex, isStepKey, stepFor } from "./stepFocus";
 export type { StepIndex, StepKey } from "./stepFocus";
+// ---- the region data panel (docs/design/data-browser.md, "Region data panel") ----
+export {
+  DATA_REGION_POSTERIOR_URL,
+  DATA_REGION_URL,
+  fetchRegionData,
+  fetchRegionPosterior,
+  mapLineOf,
+  parseRegionData,
+  parseRegionPosterior,
+  regionIndices,
+} from "./regionData";
+export type {
+  Percentiles,
+  RegionData,
+  RegionDataMeta,
+  RegionPosterior,
+  RegionPosteriorMeta,
+  RegionPosteriorRequest,
+  RegionPosteriorRequestBody,
+  RegionRequest,
+  RegionRequestBody,
+} from "./regionData";
+export { DEFAULT_REGION_LAYERS, formatCount, regionSummary, visibleLayerNames } from "./regionDataLayout";
+export type { RegionLayers } from "./regionDataLayout";
+export { RegionDataPlot } from "./RegionDataPlot";
+export type { RegionDataPlotProps } from "./RegionDataPlot";
