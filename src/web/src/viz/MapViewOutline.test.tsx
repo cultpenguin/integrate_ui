@@ -196,6 +196,7 @@ describe("a decision region on the map", () => {
     const alpha = (i: number): number => (r.colours.at(-1) as Uint8Array)[4 * i + 3] as number;
     expect([alpha(22), alpha(33), alpha(0), alpha(99)]).toEqual([255, 255, REGION_DIM_ALPHA, REGION_DIM_ALPHA]);
     expect(screen.getByText(/Region: 4 of 100 points selected by coherent area from the decision/)).toBeTruthy();
-    expect(document.querySelector("[aria-live='polite']")?.textContent).toMatch(/selected by coherent area from the decision/);
+    const live = Array.from(document.querySelectorAll("[aria-live='polite']"), (e) => e.textContent ?? "");
+    expect(live.some((t) => /selected by coherent area from the decision/.test(t))).toBe(true);
   });
 });

@@ -2,8 +2,8 @@
 // backend's format, and stubs for canvas contexts and WebGL2 (jsdom has neither).
 import { vi } from "vitest";
 import classFixture from "./fixtures/classColours.json";
-import type { ClassInfo, MapArray, SectionArray, SoundingData } from "./arrays";
-import { decodeMap, decodeSection, decodeSounding, parseMapMeta, parseSectionMeta, parseSoundingMeta } from "./arrays";
+import type { ClassInfo, MapArray, ProfileArray, SectionArray, SoundingData } from "./arrays";
+import { decodeMap, decodeSection, decodeSounding, parseMapMeta, parseProfile, parseSectionMeta, parseSoundingMeta } from "./arrays";
 
 export function rampLut(): string[] {
   const h = (n: number): string => n.toString(16).padStart(2, "0");
@@ -143,6 +143,75 @@ export function makeSection(spec: SectionSpec): SectionArray {
   return decodeSection(parseSectionMeta(JSON.stringify(sectionMetaJson(spec))), sectionBody(spec));
 }
 
+export interface ProfileSpec extends CategoricalSpec, ColourSourceSpec {
+  distance: number[];
+  x?: number[];
+  y?: number[];
+  elevation?: number[];
+  soundingIndex: number[];
+  offset?: number[];
+  /** `[sounding][layer]` */
+  values: number[][];
+  /** Layers when there is no sounding (n = 0). */
+  nLayers?: number;
+  z?: number[] | null;
+  clim?: [number, number];
+  log?: boolean;
+  buffer?: number;
+  polylineLength?: number;
+  nVertices?: number;
+  label?: string;
+}
+
+/** `X-Array-Meta` of `POST explore/profile` as the backend's `ProfileMeta` sends it. */
+export function profileMetaJson(spec: ProfileSpec): Record<string, unknown> {
+  const n = spec.distance.length;
+  const layers = spec.values[0]?.length ?? spec.nLayers ?? 1;
+  return {
+    dtype: "float32",
+    endianness: "little",
+    order: "C",
+    byteAlignment: 4,
+    shape: [n, 6 + layers],
+    columns: ["distance", "x", "y", "elevation", "sounding_index", "offset"],
+    clim: spec.clim ?? [1, 100],
+    log: spec.log ?? false,
+    cmap: "ramp",
+    lut: spec.classes ? (spec.lut ?? CLASS_LUT) : rampLut(),
+    kind: spec.classes ? "categorical" : "continuous",
+    classes: spec.classes ?? null,
+    label: spec.label ?? "M1 Median, profile of 3 vertices, buffer 100 m",
+    colour_source: spec.colourSource ?? "test",
+    ...colourFlags(spec),
+    n_layers: layers,
+    z: spec.z === undefined ? null : spec.z,
+    z_source: spec.z ? "prior" : "none",
+    buffer: spec.buffer ?? 100,
+    polyline_length: spec.polylineLength ?? 1000,
+    n_vertices: spec.nVertices ?? 3,
+  };
+}
+
+export function profileBody(spec: ProfileSpec): ArrayBuffer {
+  const rows: number[] = [];
+  spec.distance.forEach((d, i) => {
+    rows.push(
+      d,
+      spec.x?.[i] ?? 600000 + d,
+      spec.y?.[i] ?? 6100000,
+      spec.elevation?.[i] ?? Number.NaN,
+      spec.soundingIndex[i] as number,
+      spec.offset?.[i] ?? 0,
+      ...(spec.values[i] as number[]),
+    );
+  });
+  return floatBytes(rows);
+}
+
+export function makeProfile(spec: ProfileSpec): ProfileArray {
+  return parseProfile(profileBody(spec), JSON.stringify(profileMetaJson(spec)));
+}
+
 export interface SoundingSpec {
   dObs?: number[] | null;
   dStd?: number[] | null;
@@ -272,6 +341,7 @@ export function fakeContext2d(): FakeCtx {
     "rect",
     "closePath",
     "setLineDash",
+    "drawImage",
   ]) {
     base[name] = vi.fn(noop);
   }

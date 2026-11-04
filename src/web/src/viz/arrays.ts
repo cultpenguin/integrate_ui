@@ -25,6 +25,9 @@ export const SECTION_URL = "/api/project/explore/section";
 export const SUMMARY_URL = "/api/project/explore/summary";
 export const JOBS_URL = "/api/jobs";
 export const SOUNDING_URL = "/api/project/explore/sounding";
+/** `POST`: a profile along a drawn polyline (docs/design/explore-profile.md §8). */
+export const PROFILE_URL = "/api/project/explore/profile";
+export type ProfileRequest = components["schemas"]["ProfileRequest"];
 
 export const MAX_MAP_POINTS = 2_000_000;
 export const MAX_SECTION_SOUNDINGS = 20_000;
@@ -172,6 +175,23 @@ export interface SectionMeta extends ColourMeta {
   readonly zSource: "prior" | "none";
 }
 
+/**
+ * The `X-Array-Meta` of `POST explore/profile` (mirrors the backend's `ProfileMeta` in `adapter/post_arrays.py` by hand:
+ * it is a header, not part of OpenAPI). The section's colour fields and depths without `line`, plus the polyline.
+ */
+export interface ProfileMeta extends ColourMeta {
+  /** `[n, 6 + nLayers]`; `n` may be 0 (no sounding within the buffer). */
+  readonly shape: readonly [number, number];
+  readonly nLayers: number;
+  readonly z: readonly number[] | null;
+  readonly zSource: "prior" | "none";
+  /** Half-width of the corridor (m) the soundings were chosen with. */
+  readonly buffer: number;
+  /** Length of the polyline (m). */
+  readonly polylineLength: number;
+  readonly nVertices: number;
+}
+
 type Json = Record<string, unknown>;
 
 function fail(): never {
@@ -288,6 +308,13 @@ export function parseSectionMeta(header: string | null): SectionMeta {
   if (!isInt(shape[0], 1, MAX_SECTION_SOUNDINGS) || !isInt(nLayers, 1, MAX_SECTION_LAYERS) || shape[1] !== 3 + nLayers) fail();
   if (!sameColumns(m.columns, ["distance", "elevation", "sounding_index"])) fail();
   if (!isInt(m.line, -1e12, 1e12)) fail();
+  const { z, zSource } = parseDepths(m, nLayers);
+  if (shape[0] * shape[1] * 4 > MAX_BODY_BYTES) fail();
+  return { ...common, shape: [shape[0], shape[1]], line: m.line, nLayers, z, zSource };
+}
+
+/** Layer depths `z` and their source, shared by the section and the profile headers. */
+function parseDepths(m: Json, nLayers: number): { z: number[] | null; zSource: "prior" | "none" } {
   let z: number[] | null = null;
   if (m.z !== null && m.z !== undefined) {
     if (!Array.isArray(m.z) || m.z.length !== nLayers) fail();
@@ -296,10 +323,30 @@ export function parseSectionMeta(header: string | null): SectionMeta {
   }
   if (m.z_source !== undefined && m.z_source !== "prior" && m.z_source !== "none") fail();
   if (z !== null && m.z_source === "none") fail();
-  if (shape[0] * shape[1] * 4 > MAX_BODY_BYTES) fail();
-  return { ...common, shape: [shape[0], shape[1]], line: m.line, nLayers, z, zSource: z === null ? "none" : "prior" };
+  return { z, zSource: z === null ? "none" : "prior" };
 }
 
+export const PROFILE_COLUMNS = ["distance", "x", "y", "elevation", "sounding_index", "offset"] as const;
+/** The route's limits (2..200 vertices; the buffer at most 1e7 m). */
+export const MAX_PROFILE_VERTICES = 200;
+const MAX_PROFILE_BUFFER = 1e7;
+
+export function parseProfileMeta(header: string | null): ProfileMeta {
+  const m = parseJson(header);
+  const common = parseCommon(m, [0, 0]);
+  const shape = m.shape as unknown[];
+  const nLayers = m.n_layers;
+  // n = 0 is the empty state (no sounding within the buffer), not an error
+  if (!isInt(shape[0], 0, MAX_SECTION_SOUNDINGS) || !isInt(nLayers, 1, MAX_SECTION_LAYERS) || shape[1] !== PROFILE_COLUMNS.length + nLayers) fail();
+  if (!sameColumns(m.columns, PROFILE_COLUMNS)) fail();
+  const { z, zSource } = parseDepths(m, nLayers);
+  const { buffer, polyline_length: length, n_vertices: vertices } = m;
+  if (typeof buffer !== "number" || !Number.isFinite(buffer) || !(buffer > 0) || buffer > MAX_PROFILE_BUFFER) fail();
+  if (typeof length !== "number" || !Number.isFinite(length) || length < 0) fail();
+  if (!isInt(vertices, 2, MAX_PROFILE_VERTICES)) fail();
+  if (shape[0] * shape[1] * 4 > MAX_BODY_BYTES) fail();
+  return { ...common, shape: [shape[0], shape[1]], nLayers, z, zSource, buffer, polylineLength: length, nVertices: vertices };
+}
 
 export const SOUNDING_BLOCKS = ["d_obs", "d_std", "d_pred", "models", "post_median", "post_std", "z", "post_logmean", "post_logstd", "post_mode", "post_entropy", "post_p", "d_prior"] as const;
 export type SoundingBlockName = (typeof SOUNDING_BLOCKS)[number];
@@ -612,6 +659,92 @@ export function decodeSection(meta: SectionMeta, buffer: ArrayBuffer): SectionAr
   };
 }
 
+/**
+ * The soundings within the buffer of a drawn polyline, in the route's order (by `distance`, ties by sounding index).
+ * Same per-sounding fields as `SectionArray` plus the position and the offset; `meta` has no `line`.
+ */
+export interface ProfileArray {
+  readonly meta: ProfileMeta;
+  /** Number of soundings n (0: none within the buffer). */
+  readonly n: number;
+  readonly nLayers: number;
+  /** Chainage (m) of each sounding's projection onto the polyline. */
+  readonly distance: Float32Array;
+  /** Absolute UTM metres. */
+  readonly x: Float32Array;
+  readonly y: Float32Array;
+  /** m; NaN where the file has none. */
+  readonly elevation: Float32Array;
+  /** File index of each sounding (the selection's `focus`). */
+  readonly soundingIndex: Float32Array;
+  /** Distance (m) from the sounding to the polyline (its closest segment). */
+  readonly offset: Float32Array;
+  layerValue(i: number, layer: number): number;
+}
+
+/** What the section view draws: a flight line or a drawn profile. */
+export type SectionSource = SectionArray | ProfileArray;
+
+export const isProfileArray = (s: SectionSource): s is ProfileArray => "offset" in s;
+
+export function decodeProfile(meta: ProfileMeta, buffer: ArrayBuffer): ProfileArray {
+  if (buffer.byteLength !== bodyBytes(meta.shape)) throw new ArrayError("body");
+  const all = floats(buffer);
+  const [n, width] = meta.shape;
+  const column = (c: number): Float32Array => {
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++) out[i] = all[i * width + c] as number;
+    return out;
+  };
+  const soundingIndex = column(4);
+  for (let i = 0; i < n; i++) {
+    const v = soundingIndex[i] as number;
+    if (!Number.isInteger(v) || v < 0) throw new ArrayError("body");
+  }
+  return {
+    meta,
+    n,
+    nLayers: meta.nLayers,
+    distance: column(0),
+    x: column(1),
+    y: column(2),
+    elevation: column(3),
+    soundingIndex,
+    offset: column(5),
+    layerValue: (i, layer) => (all[i * width + PROFILE_COLUMNS.length + layer] as number),
+  };
+}
+
+/**
+ * Body and `X-Array-Meta` of `POST explore/profile`: float32 LE `[n, 6 + L]` (`distance, x, y, elevation,
+ * sounding_index, offset`, then the L layer values). `n = 0` parses (the empty state). Anything malformed is an
+ * `ArrayError` ("meta" for the header, "body" for the bytes).
+ */
+export function parseProfile(body: ArrayBuffer, metaHeader: string): ProfileArray {
+  return decodeProfile(parseProfileMeta(metaHeader), body);
+}
+
+/** POSTs the polyline and reads the profile (the body is never read past the size the header announces). */
+export async function fetchProfile(request: ProfileRequest, signal?: AbortSignal): Promise<ProfileArray> {
+  let response: Response;
+  try {
+    response = await globalThis.fetch(PROFILE_URL, {
+      method: "POST",
+      signal,
+      cache: "no-store",
+      headers: { Accept: "application/octet-stream", "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    });
+  } catch (e) {
+    throw wrapFetchError(e);
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new ArrayError("status", response.status);
+  }
+  const meta = parseProfileMeta(response.headers.get("X-Array-Meta"));
+  return decodeProfile(meta, await readExactly(response, bodyBytes(meta.shape)));
+}
 
 export interface SoundingData {
   readonly meta: SoundingMeta;
@@ -891,8 +1024,8 @@ export async function fetchSummary(path: string, signal?: AbortSignal): Promise<
   }
 }
 
-/** Column of the section whose sounding is the file index `fileIndex`, or -1. */
-export function sectionColumnOf(section: SectionArray, fileIndex: number | null): number {
+/** Column of the section (in the array's own row order) whose sounding is the file index `fileIndex`, or -1. */
+export function sectionColumnOf(section: SectionSource, fileIndex: number | null): number {
   if (fileIndex === null) return -1;
   for (let i = 0; i < section.n; i++) if (section.soundingIndex[i] === fileIndex) return i;
   return -1;
