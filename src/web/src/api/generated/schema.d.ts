@@ -680,6 +680,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/project/explore/region": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Explore Region Route
+         * @description The posterior with depth of the soundings selected on the map: aggregation over the region's soundings of
+         *     the per-sounding arrays `integrate_posterior_stats` stored in the POST file (no new statistic per sounding).
+         *
+         *     Continuous model (`kind` 'continuous'):
+         *     - `value_pct [3, L]`: `np.nanpercentile(rows, [5, 50, 95], axis=0)` of `/M{model}/{stat}` over the `n_stats`
+         *       soundings, `n_valid [L]` their finite values per layer;
+         *     - `curves [k, L]`: the rows of `k <= 200` of those soundings drawn at random (seed `seed`), sorted by index,
+         *       `curve_index [k]` their file indices;
+         *     - `unc_pct [3, L]`: the same percentiles of `/M{model}/LogStd` (std of log10, decades), else `/M{model}/Std`
+         *       (`unc_source`); absent, and `unc_source` null, when the file has neither.
+         *
+         *     Discrete model (`kind` 'categorical', `classes` in the order of `P`'s class axis):
+         *     - `p_mean [C, L]`: `np.nanmean(rows, axis=0)` of `/M{model}/P` (the share of the region's accepted
+         *       realizations in each class), `region_mode [L]` the class id of its arg-max per layer (the first on ties),
+         *       `n_valid [L]` the soundings with a probability per layer;
+         *     - `unc_pct [3, L]`: the percentiles of `/M{model}/Entropy` (absent without it).
+         *
+         *     With `compare` (default) the same blocks prefixed `out_` (`out_mode` for the mode, no curves) summarise the
+         *     file's soundings NOT in the region (`n_outside`); left out when there are none.
+         *
+         *     `n_stats` is every selected sounding while `selected x width <= 20,000,000` values (`width` = L, or C x L for
+         *     `P`); above, a seeded random subsample (`stats_subsampled`); the outside likewise (`n_outside_stats`,
+         *     `outside_subsampled`). Only those rows are read, in sorted chunks. A model without statistics (or without `P`)
+         *     is the constant `409` `no posterior statistics for this model: run integrate_posterior_stats`; a file that is not
+         *     a posterior the constant `409`. At most two region requests (this one and the data browser's) are read at a
+         *     time; a third waits.
+         */
+        post: operations["explore_region_route_api_project_explore_region_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/project/explore/section": {
         parameters: {
             query?: never;
@@ -901,6 +946,18 @@ export interface components {
             offset: number;
             /** Shape */
             shape: number[];
+        };
+        /**
+         * ClassInfo
+         * @description One class of a discrete model: its id as stored in `Mode`, its name and the colour the library draws it with.
+         */
+        ClassInfo: {
+            /** Colour */
+            colour: string;
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
         };
         /** CloseResponse */
         CloseResponse: {
@@ -1125,6 +1182,158 @@ export interface components {
             name: string | null;
             /** Stats */
             stats: string[];
+        };
+        /**
+         * ExploreRegionMeta
+         * @description `X-Array-Meta` of `POST /api/project/explore/region`: the blocks (see `blocks`) and how to draw them.
+         *
+         *     `stat` is the statistic summarised (`P` for a discrete model), `stat_fallback` true when it is not the one asked
+         *     (or the default `HarmonicMean`). `unc_source` names the per-sounding uncertainty behind `unc_pct` (`LogStd`:
+         *     std of log10 of the realizations, in decades, `log_base` '10'; `Std` in the model's unit; `Entropy` 0..1); null
+         *     when the file has none (the block is then absent). `clim`, `log`, `cmap`, `lut`, `colour_source` are the
+         *     section's (continuous) or the classes' (discrete, `classes` in the order of the class axis of `P`). `n_stats`
+         *     and `n_outside_stats` are the soundings behind the statistics (a seeded subsample when `stats_subsampled` /
+         *     `outside_subsampled`); the outside blocks are present only when `compare` is true and `n_outside > 0`.
+         */
+        ExploreRegionMeta: {
+            /** Blocks */
+            blocks: components["schemas"]["ArrayBlock"][];
+            /**
+             * Bytealignment
+             * @default 4
+             */
+            byteAlignment: number;
+            /** Classes */
+            classes: components["schemas"]["ClassInfo"][] | null;
+            /** Clim */
+            clim: number[];
+            /** Clim Defined */
+            clim_defined: boolean;
+            /** Cmap */
+            cmap: string;
+            /** Cmap Defined */
+            cmap_defined: boolean;
+            /** Colour Defined In Prior */
+            colour_defined_in_prior: boolean;
+            /** Colour Rule */
+            colour_rule: string;
+            /** Colour Source */
+            colour_source: string;
+            /** Compare */
+            compare: boolean;
+            /**
+             * Dtype
+             * @default float32
+             * @constant
+             */
+            dtype: "float32";
+            /**
+             * Endianness
+             * @default little
+             * @constant
+             */
+            endianness: "little";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "continuous" | "categorical";
+            /** Label */
+            label: string;
+            /** Log */
+            log: boolean;
+            /** Log Base */
+            log_base: "10" | null;
+            /** Lut */
+            lut: string[];
+            /** Model */
+            model: number;
+            /** Model Name */
+            model_name: string | null;
+            /** N Curves */
+            n_curves: number;
+            /** N Layers */
+            n_layers: number;
+            /** N Outside */
+            n_outside: number;
+            /** N Outside Stats */
+            n_outside_stats: number;
+            /** N Selected */
+            n_selected: number;
+            /** N Stats */
+            n_stats: number;
+            /**
+             * Order
+             * @default C
+             * @constant
+             */
+            order: "C";
+            /** Outside Subsampled */
+            outside_subsampled: boolean;
+            /** Prior File */
+            prior_file: string | null;
+            /** Prior Found By */
+            prior_found_by: ("reference" | "name") | null;
+            /** Quantiles */
+            quantiles: number[];
+            /** Seed */
+            seed: number;
+            /**
+             * Stat
+             * @enum {string}
+             */
+            stat: "HarmonicMean" | "Median" | "Mean" | "LogMean" | "P";
+            /** Stat Fallback */
+            stat_fallback: boolean;
+            /** Stats Subsampled */
+            stats_subsampled: boolean;
+            /** Unc Source */
+            unc_source: ("LogStd" | "Std" | "Entropy") | null;
+            /** Z */
+            z: number[] | null;
+            /**
+             * Z Source
+             * @enum {string}
+             */
+            z_source: "prior" | "none";
+        };
+        /**
+         * ExploreRegionRequest
+         * @description The soundings of a region selected on the Explore map (lasso, box, value range or Decision's coherent
+         *     area) and the model whose posterior is summarised with depth.
+         */
+        ExploreRegionRequest: {
+            /**
+             * Compare
+             * @description Also summarise the file's other soundings (the outside blocks `out_*`).
+             * @default true
+             */
+            compare: boolean;
+            /**
+             * Model
+             * @description The model `/M{model}` (the library's 1-based index).
+             */
+            model: number;
+            /**
+             * Path
+             * @description A POST (posterior) HDF5 file of the project, relative to its root.
+             */
+            path: string;
+            /**
+             * Seed
+             * @description Seed of every subsample (statistics, curves, outside); absent = derived from the path, the model and the sorted distinct soundings (the same request draws the same soundings). Returned in the meta.
+             */
+            seed?: number | null;
+            /**
+             * Soundings
+             * @description The selected soundings: 0-based file indices (map point index x map stride), any order, duplicates ignored. Empty, an index the file does not have, or a file of more than 2**24 soundings (indices travel as float32) is the constant `422`.
+             */
+            soundings: number[];
+            /**
+             * Stat
+             * @description The per-sounding statistic of a continuous model whose spread across the region is shown; absent = `HarmonicMean`. A statistic the file lacks falls back to `Median`, `Mean`, `LogMean` (the first present; `stat` and `stat_fallback` in the meta say which). Ignored for a discrete model (its `P`).
+             */
+            stat?: ("HarmonicMean" | "Median" | "Mean" | "LogMean") | null;
         };
         /** ExploreSummary */
         ExploreSummary: {
@@ -5042,6 +5251,104 @@ export interface operations {
                 };
             };
             /** @description The file is not a posterior with the needed arrays (or the requested scalar, model, statistic, layer or line is not in it), or it could not be read. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file is not an HDF5 file. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request (constant body; the request is never echoed). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The INTEGRATE library cannot be imported. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    explore_region_route_api_project_explore_region_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExploreRegionRequest"];
+            };
+        };
+        responses: {
+            /** @description Float32 blocks (`blocks` in `X-Array-Meta`, `ExploreRegionMeta`). Continuous: value_pct [3, L], n_valid [L], curves [k, L], curve_index [k], unc_pct [3, L] (with LogStd or Std), out_value_pct [3, L], out_n_valid [L], out_unc_pct [3, L] (with the outside). Discrete: p_mean [C, L], region_mode [L], n_valid [L], unc_pct [3, L] (with Entropy), out_p_mean [C, L], out_mode [L], out_n_valid [L], out_unc_pct [3, L]. */
+            200: {
+                headers: {
+                    /** @description Compact JSON `ExploreRegionMeta` (see components.schemas): dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), blocks [{name, offset in float32 elements, shape}], the statistic used (stat, stat_fallback), kind, label, n_layers, z, z_source, the colours (clim, log, cmap, lut, colour_source; classes of a discrete model), unc_source, log_base, quantiles, the counts (n_selected, n_stats, stats_subsampled, n_curves, n_outside, n_outside_stats, outside_subsampled), seed, prior_file, prior_found_by. Never a path other than the project-relative prior_file. */
+                    "X-Array-Meta"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file is not a posterior with the needed arrays, or could not be read (constant body); a model without statistics is the constant `no posterior statistics for this model: run integrate_posterior_stats`. */
             409: {
                 headers: {
                     [name: string]: unknown;
