@@ -1,7 +1,7 @@
 // Typed access to the region data routes `POST /api/project/data/region` and `/region/posterior` (docs/design/
 // data-browser.md, "One data plot: focus and region"): observed data of the soundings selected with the map's lasso or
-// box, their p5/p50/p95 per data number and the posterior's predicted data (up to `n_post_curves` realizations; the
-// percentiles of the retired region panel only with `percentiles`). The metas are the generated OpenAPI types; nothing from
+// box, their p5/p50/p95 per data number and the posterior's predicted data (up to `n_post_curves` realizations). Blocks
+// the plot does not draw (`noise_band`, `prior_pct`, `post_pct`, `post_index`) are validated but not decoded. The metas are the generated OpenAPI types; nothing from
 // the server is trusted: every field, block shape, offset and the body length are checked. No statistics here.
 import type { components } from "../api/generated/schema";
 import type { MapArray } from "./arrays";
@@ -63,7 +63,7 @@ export function regionIndices(region: Pick<Region, "mask">, stride: number): Int
 
 /**
  * The LINE of a file sounding read from the map (`null` when the sounding is not a map point or the file has no LINE).
- * Every curve of the region panel is a map point (the region's indices come from the map), so the lookup is exact.
+ * Every curve of the region plot is a map point (the region's indices come from the map), so the lookup is exact.
  */
 export function mapLineOf(map: MapArray): (index: number) => number | null {
   const stride = map.meta.stride;
@@ -106,13 +106,6 @@ export interface RegionData {
   readonly statsSubsampled?: boolean;
   /** The same percentiles of `d_std`; null when the data type has no noise. */
   readonly std: Percentiles | null;
-  /**
-   * The noise bars, computed by the route (`noise_band [2, G]`): lower and upper = observed p50 ∓ 2·median d_std.
-   * null or absent when the route sends none (no noise, or an older server): then the noise layer is unavailable.
-   */
-  readonly noiseBand?: { readonly lo: Float32Array; readonly hi: Float32Array } | null;
-  /** The PRIOR's data percentiles; null without a fitting PRIOR (`prior_source` `none` or `merged`). */
-  readonly prior: Percentiles | null;
   /** The curve of row `j` (a view `[G]`). */
   curve(j: number): Float32Array;
 }
@@ -125,22 +118,13 @@ export function statsOf(data: RegionData): { nStats: number; subsampled: boolean
 /**
  * The posterior answer. `parseRegionPosterior` always sets the curve fields (`hasPercentiles`, `nPostCurves`,
  * `postCurves`, `postCurveIndex`) and the meta's curve fields; absent (a hand-built value) means percentiles on and no
- * curves. Read the curves through `postCurvesOf`.
+ * curves. Read the curves through `postCurvesOf`. The percentile blocks are validated, not decoded (nothing draws them).
  */
 export interface RegionPosterior {
   readonly meta: RegionPosteriorMeta;
   readonly nGates: number;
-  /**
-   * The request asked for the percentiles (`percentiles`, default true). Without them `post` is all NaN, `postIndex`
-   * empty and `nPost` 0: nothing to draw, not "no predicted data" (read `nPostCurves` then).
-   */
+  /** The request asked for the percentiles (`percentiles`, default true); the realizations are `nPostCurves`. */
   readonly hasPercentiles?: boolean;
-  /** p5, p50, p95 across the soundings' median predicted data (all NaN when `nPost` is 0). */
-  readonly post: Percentiles;
-  /** The soundings that had predicted data `[m]`. */
-  readonly postIndex: Int32Array;
-  /** m = `meta.n_post_soundings`; 0 means "no predicted data", not an error. */
-  readonly nPost: number;
   /** Rows of `postCurves` (`meta.n_post_curves`): posterior predicted realizations; 0 when none were asked or found. */
   readonly nPostCurves?: number;
   /** The predicted data of each realization, flat `[nPostCurves * G]`, rows by sounding then `i_use` column. */
@@ -387,9 +371,6 @@ export function parseRegionData(body: ArrayBuffer, header: string | null): Regio
   const nValid = view(all, blocks.get("n_valid"));
   for (const v of nValid) if (!Number.isInteger(v) || v < 0 || v > meta.n_stats) throw new ArrayError("body");
   const stdBlock = blocks.get("std_pct");
-  const bandBlock = blocks.get("noise_band");
-  const band = bandBlock === undefined ? null : view(all, bandBlock);
-  const priorBlock = blocks.get("prior_pct");
   return {
     meta,
     nGates: g,
@@ -401,8 +382,6 @@ export function parseRegionData(body: ArrayBuffer, header: string | null): Regio
     nStats: meta.n_stats,
     statsSubsampled: meta.stats_subsampled,
     std: stdBlock === undefined ? null : percentiles(view(all, stdBlock), g),
-    noiseBand: band === null ? null : { lo: band.subarray(0, g), hi: band.subarray(g, 2 * g) },
-    prior: priorBlock === undefined ? null : percentiles(view(all, priorBlock), g),
     curve: (j) => {
       if (!Number.isInteger(j) || j < 0 || j >= k) throw new RangeError("no such curve");
       return curves.subarray(j * g, (j + 1) * g);
@@ -425,6 +404,7 @@ export function parseRegionPosterior(body: ArrayBuffer, header: string | null): 
   const pct = meta.percentiles;
   const curves = blocks.has("post_curves") ? view(all, blocks.get("post_curves")) : new Float32Array(0);
   const curveIndex = blocks.has("post_curve_index") ? indicesOf(view(all, blocks.get("post_curve_index"))) : new Int32Array(0);
+  if (pct) indicesOf(view(all, blocks.get("post_index"))); // validated (whole sounding indices), not kept
   let runs = 0;
   let shortest = Infinity;
   let longest = 0;
@@ -445,9 +425,6 @@ export function parseRegionPosterior(body: ArrayBuffer, header: string | null): 
     meta,
     nGates: g,
     hasPercentiles: pct,
-    post: pct ? percentiles(view(all, blocks.get("post_pct")), g) : percentiles(new Float32Array(3 * g).fill(Number.NaN), g),
-    postIndex: pct ? indicesOf(view(all, blocks.get("post_index"))) : new Int32Array(0),
-    nPost: meta.n_post_soundings,
     nPostCurves: n,
     postCurves: curves,
     postCurveIndex: curveIndex,

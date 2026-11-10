@@ -31,7 +31,7 @@ const COUNT = new Intl.NumberFormat("en-US");
 export const formatCount = (n: number): string => COUNT.format(n);
 
 /** Hover picks the nearest curve within this screen distance (CSS px). */
-export const REGION_PICK_PX = 6;
+const REGION_PICK_PX = 6;
 
 /** Bins of the single-value histograms (the library uses 50 over each sample's own range; one shared range here). */
 export const HISTOGRAM_BINS = 30;
@@ -54,7 +54,7 @@ export function densityHistogram(values: ArrayLike<number> | null, lo: number, h
 }
 
 /** `values` with NaN at the data numbers no sounding has a value for (gaps, never bridged). */
-export function gated(values: ArrayLike<number>, nValid: ArrayLike<number>): Float64Array {
+function gated(values: ArrayLike<number>, nValid: ArrayLike<number>): Float64Array {
   const out = new Float64Array(values.length);
   for (let i = 0; i < values.length; i++) out[i] = (nValid[i] as number) > 0 ? (values[i] as number) : Number.NaN;
   return out;
@@ -64,7 +64,7 @@ export function gated(values: ArrayLike<number>, nValid: ArrayLike<number>): Flo
  * Closed rings between `lo` and `hi` per run of data numbers where both can be placed (hi > 0 on a log axis; a lower
  * edge <= 0 is pinned to the axis edge).
  */
-export function bandBetween(lo: ArrayLike<number>, hi: ArrayLike<number>, xPx: ArrayLike<number>, y: Scale): number[][] {
+function bandBetween(lo: ArrayLike<number>, hi: ArrayLike<number>, xPx: ArrayLike<number>, y: Scale): number[][] {
   const rings: number[][] = [];
   let run: number[] = [];
   const flush = (): void => {
@@ -103,7 +103,7 @@ function segmentDistance2(px: number, py: number, ax: number, ay: number, bx: nu
 }
 
 /** Row of the curve nearest to `(px, py)` within `radius` px (distance to its segments, or to a lone point), else -1. */
-export function nearestCurve(pixels: Float32Array, nCurves: number, g: number, px: number, py: number, radius = REGION_PICK_PX): number {
+function nearestCurve(pixels: Float32Array, nCurves: number, g: number, px: number, py: number, radius = REGION_PICK_PX): number {
   let best = -1;
   let bestD = radius * radius;
   for (let r = 0; r < nCurves; r++) {
