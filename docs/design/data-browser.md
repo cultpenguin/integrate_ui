@@ -27,9 +27,10 @@ map); **right** the one data plot (§One data plot). Nothing is drawn below the 
 The library's `plot_data_prior_post` panel, drawn by the sounding view's `drawDataPanel`, back to front: prior sample (200 random
 realizations of `/D{id_prior}`, dim, PRIOR colour), posterior predicted data (`PRIOR/D{id_prior}[i_use[i, :200]]`, grey),
 `d_obs` ± 2·`d_std` band (dashed edges), `d_obs`. y log, x "data number" (0-based, as the library). A data type with ONE value
-(flight altitude) is drawn as the library does: density histograms of prior and posterior, the observed value as a vertical
-line with dashed ±2σ lines. "Show prior data" hides the prior sample. 200 (was 100) since 2026-11-10: §Nshowmax. With a lasso
-or box region the same plot shows the region (§One data plot).
+(flight altitude) is drawn as density histograms of prior and posterior with the observed value as a vertical line, as the
+library's `plot_data_prior_post` does; the dashed ±2σ lines are our addition (the library's histogram view has none).
+"Show prior data" hides the prior sample. 200 (was 100) since 2026-11-10: §Nshowmax. With a lasso or box region the same
+plot shows the region (§One data plot).
 
 ## Selection and keys (one selection model, AGENT.md rule 6)
 

@@ -164,9 +164,16 @@ gallery/90_other/integrate_esbjerg.py:50, N = 50,000 there.`).
   ```python
   import numpy as np
   import integrate
+
   np.random.seed(2718281828)
-  integrate.prior_model_layered(lay_dist='chi2', NLAY_deg=4, RHO_min=1, RHO_max=3000, N=100000,
-                                f_prior_h5='PRIOR_layered_N100000.h5')
+  integrate.prior_model_layered(
+      lay_dist="chi2",
+      NLAY_deg=4,
+      RHO_min=1,
+      RHO_max=3000,
+      N=100000,
+      f_prior_h5="PRIOR_layered_N100000.h5",
+  )
   ```
 
   The output name is the project-relative final name (run it in the project folder), never the staging path.
