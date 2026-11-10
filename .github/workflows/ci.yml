@@ -16,7 +16,7 @@
 # layout that check_ownership relies on (the green run was a push event).
 #
 # The upstream library is installed from git at the SHA in docs/parity/UPSTREAM.md, never from PyPI:
-# 1.0.1 is unreleased there; PyPI's latest is 1.0.0. The pin lives in that file only;
+# 1.0.2 is unreleased there; PyPI's latest is 1.0.0. The pin lives in that file only;
 # the workflow reads it and validates it before use. pyproject.toml has a path source
 # (../integrate_module) that exists only on the owner's machine and takes precedence over a plain git
 # requirement, so CI rewrites it in the ephemeral checkout with `uv add`; nothing is committed.
@@ -79,7 +79,7 @@ jobs:
         run: |
           uv add --no-sync "integrate_module @ git+${UPSTREAM_REMOTE}@${UPSTREAM_SHA}"
           uv sync
-      - name: Assert the installed library is 1.0.1 at the pinned commit
+      - name: Assert the installed library is 1.0.2 at the pinned commit
         run: |
           uv run python - <<'PY'
           import json
@@ -90,8 +90,8 @@ jobs:
           dist = distribution("integrate-module")
           direct_url = json.loads(dist.read_text("direct_url.json") or "{}")
           commit = direct_url.get("vcs_info", {}).get("commit_id")
-          if dist.version != "1.0.1":
-              raise SystemExit(f"integrate-module {dist.version} is installed, expected 1.0.1")
+          if dist.version != "1.0.2":
+              raise SystemExit(f"integrate-module {dist.version} is installed, expected 1.0.2")
           if commit != pinned:
               raise SystemExit(f"integrate-module was installed from {commit}, expected the pin {pinned}")
           print(f"integrate-module {dist.version} at {commit}")
