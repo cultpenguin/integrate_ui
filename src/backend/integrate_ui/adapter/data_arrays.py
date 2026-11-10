@@ -32,12 +32,12 @@ import os
 import re
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from integrate_ui.adapter.h5 import _clean_text
 from integrate_ui.adapter.post_arrays import (
@@ -218,8 +218,38 @@ class RegionDataMeta(BaseModel):
     id_prior: int
 
 
+def optional_in_contract(*names: str) -> Callable[[dict[str, Any]], None]:
+    """A `json_schema_extra` that makes the fields `names` optional, without a default, in the generated contract
+    (the TS type is `name?`): openapi-typescript makes every field with a default required, which would break web
+    code written before the field existed. The server always sends (a meta) or defaults (a request) them. Remove a
+    name once the web code that builds or sends the model sets it."""
+
+    def extra(schema: dict[str, Any]) -> None:
+        schema["required"] = [name for name in schema.get("required", []) if name not in names]
+        if not schema["required"]:
+            del schema["required"]
+        for name in names:
+            schema["properties"][name].pop("default", None)
+
+    return extra
+
+
+# added 2026-11-10 (docs/design/data-browser.md, "One data plot: focus and region"); optional in the contract until
+# `viz/regionData.ts` parses them
+_POSTERIOR_CURVE_FIELDS = (
+    "n_post_curves",
+    "n_post_curve_soundings",
+    "per_sounding_min",
+    "per_sounding_max",
+    "percentiles",
+)
+
+
 class RegionPosteriorMeta(BaseModel):
-    """`X-Array-Meta` of the region posterior route: the blocks `post_pct [3, G]`, `post_index [m]`."""
+    """`X-Array-Meta` of the region posterior route: the blocks `post_pct [3, G]`, `post_index [m]` (with
+    `percentiles`), then `post_curves [n, G]`, `post_curve_index [n]` (when the request asked for curves)."""
+
+    model_config = ConfigDict(json_schema_extra=optional_in_contract(*_POSTERIOR_CURVE_FIELDS))
 
     dtype: Literal["float32"] = "float32"
     endianness: Literal["little"] = "little"
@@ -236,6 +266,14 @@ class RegionPosteriorMeta(BaseModel):
     seed: int
     quantiles: list[float]
     n_bins: int | None = None  # a merged posterior: its number of flight-height intervals
+    # the posterior curves: rows of `post_curves`, the soundings they come from, the fewest and most rows of one of
+    # those soundings (all 0 without curves); `percentiles` false: no `post_pct`/`post_index`, `n_sampled` and
+    # `n_post_soundings` 0
+    n_post_curves: int = 0
+    n_post_curve_soundings: int = 0
+    per_sounding_min: int = 0
+    per_sounding_max: int = 0
+    percentiles: bool = True
 
 
 @dataclass(frozen=True)
@@ -770,7 +808,8 @@ def data_line(
 # The predicted data of a sounding are `PRIOR/D{id_prior}[i_use[index, :nr]]` (stored order, duplicates kept, as
 # `plot_data_prior_post` draws them). Which rows of which PRIOR: `_accepted_rows`; whether the PRIOR's array fits
 # and how many rows are kept: `_prior_data` and `_kept`. The sounding route reads them with `_predicted`, the region
-# route with ONE read of all its soundings' rows per PRIOR file (`_region_medians`): same rows, same values.
+# posterior route with ONE read of all its soundings' rows per PRIOR file (`_region_rows`, under both its medians
+# and its curves): same rows, same values.
 
 
 def _accepted_rows(
@@ -1080,6 +1119,16 @@ def region_subsample(np: Any, seed: int, unique: Any, count: int) -> Any:
     return unique[np.sort(picks)]
 
 
+def region_draw(np: Any, seed: int, unique: Any, n_data: int, count: int) -> tuple[Any, Any]:
+    """`(stats_rows, chosen)`: the region's soundings behind the statistics (all of `unique`, or a seeded
+    subsample of `REGION_STATS_ELEMENTS // n_data` of them) and `count` of those drawn at random (at most
+    `MAX_SOUNDING_ELEMENTS // n_data`), both sorted. The ONE draw of `data_region`'s `curve_index` and
+    `data_region_posterior`'s `post_curve_index` soundings: with the same `count` they are the same soundings."""
+    stats_rows = region_subsample(np, seed, unique, max(1, REGION_STATS_ELEMENTS // n_data))
+    count = min(count, int(stats_rows.size), MAX_SOUNDING_ELEMENTS // n_data)
+    return stats_rows, region_subsample(np, seed, stats_rows, count)
+
+
 def _pack(np: Any, blocks: list[tuple[str, Any]]) -> tuple[list[ArrayBlock], bytes]:
     described, offset = [], 0
     for name, array in blocks:
@@ -1126,9 +1175,7 @@ def data_region(
         assert src.info is not None and src.data is not None
         unique = _region(np, indices, src.info.n)
         seed = region_seed(sample_key, data_id, unique)
-        stats_rows = region_subsample(np, seed, unique, max(1, REGION_STATS_ELEMENTS // t.n_data))
-        count = min(n_curves, int(stats_rows.size), MAX_SOUNDING_ELEMENTS // t.n_data)
-        chosen = region_subsample(np, seed, stats_rows, count)
+        stats_rows, chosen = region_draw(np, seed, unique, t.n_data, n_curves)
         with h5py.File(str(src.data), "r") as f:
             d_obs, d_std = _obs_rows(h5py, np, f, t, stats_rows)
         curves = d_obs[np.searchsorted(stats_rows, chosen)]
@@ -1182,47 +1229,102 @@ def data_region(
     return _run(path, work)
 
 
-def _region_medians(
-    h5py: Any, np: Any, src: _Sources, t: _DataType, find: FindPrior, chosen: Any, nr: int
-) -> tuple[dict[int, Any], int | None]:
-    """`({sounding: median over its d_pred [G] float64}, n_bins)` for the soundings `chosen`: the rows of
-    `_accepted_rows` and `_kept`, as `_predicted` reads them for one sounding, but the union of the rows of a batch
-    of soundings is read once per PRIOR file (a PRIOR's data are gzip chunks: reading them per sounding decompresses
-    the same chunks again and again), slab by slab (`_read_rows32`: chunk-aligned contiguous slices of bounded size,
-    so no single read holds h5py's global lock for long). A batch holds at most `READ_SLICE_ELEMENTS` values of
-    rows. Soundings without predicted data are absent."""
+def _region_rows(
+    h5py: Any,
+    np: Any,
+    src: _Sources,
+    t: _DataType,
+    find: FindPrior,
+    wanted: list[tuple[int, int]],
+) -> tuple[Iterator[tuple[int, Any]], int | None]:
+    """`(rows, n_bins)` for the `(sounding, nr)` pairs `wanted`: `rows` yields `(sounding, d_pred [k, G] float32)`,
+    the rows of `_accepted_rows` and `_kept` exactly as `_predicted` reads them for one sounding
+    (`PRIOR/D{id_prior}[i_use[sounding, :nr]]`, stored order, duplicates kept; a merged posterior through the
+    sounding's flight-height interval), but the union of the rows of a batch of soundings is read once per PRIOR file
+    (a PRIOR's data are gzip chunks: reading them per sounding decompresses the same chunks again and again), slab by
+    slab (`_read_rows32`: chunk-aligned contiguous slices of bounded size, so no single read holds h5py's global lock
+    for long). A batch holds at most `READ_SLICE_ELEMENTS` values of rows. Soundings without predicted data are not
+    yielded; the others come grouped by PRIOR file, in the order of `wanted` within one file. `n_bins` is known
+    before the first row is read."""
     plan: dict[Path, list[tuple[int, Any]]] = {}
     shared: RowSource | None = None
     n_bins = None
-    for index in chosen:
-        first, rows = _accepted_rows(h5py, np, src, find, int(index), nr, shared)
+    for index, nr in wanted:
+        first, rows = _accepted_rows(h5py, np, src, find, index, nr, shared)
         if rows.n_bins is None and rows.post is not None:
             shared = rows  # an ordinary posterior: the same files for every sounding
         n_bins = rows.n_bins
         if first is not None and rows.prior is not None:
-            plan.setdefault(rows.prior, []).append((int(index), first))
-    medians: dict[int, Any] = {}
-    budget = max(1, READ_SLICE_ELEMENTS // t.n_data)  # rows of one read
-    for prior_file, items in plan.items():
-        with h5py.File(str(prior_file), "r") as fp:
-            ds = _prior_data(h5py, fp, t)
-            if ds is None:
-                continue
-            kept = [(i, k) for i, first in items if (k := _kept(ds, t, first)) is not None]
-            start = 0
-            while start < len(kept):
-                stop, size = start, 0
-                while stop < len(kept) and (stop == start or size + kept[stop][1].size <= budget):
-                    size += int(kept[stop][1].size)
-                    stop += 1
-                batch = kept[start:stop]
-                union = np.unique(np.concatenate([k for _, k in batch]))
-                values = _read_rows32(np, ds, union, t.n_data)
-                for i, k in batch:
-                    d_pred = values[np.searchsorted(union, k)]  # = `_rows(np, ds, k)`
-                    medians[i] = _column_median(np, d_pred)
-                start = stop
-    return medians, n_bins
+            plan.setdefault(rows.prior, []).append((index, first))
+
+    def read() -> Iterator[tuple[int, Any]]:
+        budget = max(1, READ_SLICE_ELEMENTS // t.n_data)  # rows of one read
+        for prior_file, items in plan.items():
+            with h5py.File(str(prior_file), "r") as fp:
+                ds = _prior_data(h5py, fp, t)
+                if ds is None:
+                    continue
+                kept = [(i, k) for i, first in items if (k := _kept(ds, t, first)) is not None]
+                start = 0
+                while start < len(kept):
+                    stop, size = start, 0
+                    while stop < len(kept) and (
+                        stop == start or size + kept[stop][1].size <= budget
+                    ):
+                        size += int(kept[stop][1].size)
+                        stop += 1
+                    batch = kept[start:stop]
+                    union = np.unique(np.concatenate([k for _, k in batch]))
+                    values = _read_rows32(np, ds, union, t.n_data)
+                    for i, k in batch:
+                        yield i, values[np.searchsorted(union, k)]  # = `_rows(np, ds, k)`
+                    start = stop
+
+    return read(), n_bins
+
+
+def _region_medians(
+    h5py: Any, np: Any, src: _Sources, t: _DataType, find: FindPrior, chosen: Any, nr: int
+) -> tuple[dict[int, Any], int | None]:
+    """`({sounding: median over its d_pred [G] float64}, n_bins)` for the soundings `chosen`, each over its first
+    `nr` accepted realizations (`_region_rows`). Soundings without predicted data are absent."""
+    rows, n_bins = _region_rows(h5py, np, src, t, find, [(int(i), nr) for i in chosen])
+    return {i: _column_median(np, d_pred) for i, d_pred in rows}, n_bins
+
+
+@dataclass(frozen=True)
+class _RegionCurves:
+    curves: Any  # [n, G] float32
+    index: Any  # [n] the sounding of each row
+    counts: list[int]  # rows per sounding with rows
+    n_bins: int | None
+
+
+def _region_curves(
+    h5py: Any, np: Any, src: _Sources, t: _DataType, find: FindPrior, chosen: Any, count: int
+) -> _RegionCurves:
+    """At most `count` posterior predicted realizations from the soundings `chosen` (sorted): `q, r =
+    divmod(count, m)` for `m = chosen.size`; the k-th sounding takes its first `q + 1` (k < r) or `q` accepted
+    realizations (`_region_rows`: fewer when `i_use` has fewer columns). Soundings without predicted data give no
+    rows and are not refilled. Rows ordered by sounding, then by `i_use` column."""
+    m = int(chosen.size)
+    got: dict[int, Any] = {}
+    n_bins = None
+    if m > 0 and count > 0:
+        q, r = divmod(count, m)
+        wanted = [(int(i), q + 1 if k < r else q) for k, i in enumerate(chosen)]
+        rows, n_bins = _region_rows(h5py, np, src, t, find, [w for w in wanted if w[1] > 0])
+        got = dict(rows)
+    used = sorted(got)
+    if not used:
+        return _RegionCurves(np.empty((0, t.n_data), np.float32), np.empty(0), [], n_bins)
+    counts = [int(got[i].shape[0]) for i in used]
+    return _RegionCurves(
+        np.concatenate([got[i] for i in used]),
+        np.repeat(np.asarray(used, dtype=np.float64), counts),
+        counts,
+        n_bins,
+    )
 
 
 def data_region_posterior(
@@ -1234,18 +1336,32 @@ def data_region_posterior(
     indices: Any,
     max_soundings: int = DEFAULT_REGION_POSTERIOR,
     nr: int = 100,
+    n_post_curves: int = 0,
+    percentiles: bool = True,
     sample_key: str,
 ) -> ArrayResult:
     """The posterior predicted data of a region of a POST file, as float32 blocks `post_pct [3, G]` and
-    `post_index [m]`.
+    `post_index [m]` (with `percentiles`), then `post_curves [n, G]` and `post_curve_index [n]` (with
+    `n_post_curves > 0`).
 
-    At most `max_soundings` of the selected soundings are drawn (`region_subsample`, the seed of `data_region`).
-    For each, the median over its first `nr` accepted realizations of the predicted data, read exactly as the
-    sounding route reads them (`_predicted`: `PRIOR/D{id_prior}[i_use[i, :nr]]`, a merged posterior through the
-    sounding's flight-height interval); `post_pct` is the p5, p50, p95 across those medians. Soundings without
-    predicted data (an interval file missing, a PRIOR that does not fit) are left out of `post_index`; none at all
-    is a `200` with `m = 0` and NaN percentiles. A DATA file, or a `prior` with a POST file, is `NotDataFile`
-    (the constant `409`)."""
+    Percentiles: at most `max_soundings` of the selected soundings are drawn (`region_subsample`, the seed of
+    `data_region`). For each, the median over its first `nr` accepted realizations of the predicted data, read
+    exactly as the sounding route reads them (`_predicted`: `PRIOR/D{id_prior}[i_use[i, :nr]]`, a merged posterior
+    through the sounding's flight-height interval); `post_pct` is the p5, p50, p95 across those medians. Soundings
+    without predicted data (an interval file missing, a PRIOR that does not fit) are left out of `post_index`; none
+    at all is a `200` with `m = 0` and NaN percentiles. `percentiles=False` skips them (`n_sampled`,
+    `n_post_soundings` 0).
+
+    Curves: `n = min(n_post_curves, MAX_SOUNDING_ELEMENTS // G)` rows over the soundings `region_draw` draws for
+    `data_region`'s `curve_index` with the same count (so with `n_curves == n_post_curves` the posterior's soundings
+    are the observed curves' soundings), split `divmod(n, m)` by `_region_curves`: each sounding's first accepted
+    realizations, read as `_predicted` reads them. One sounding gives exactly the sounding route's `d_pred` with
+    `nr = n_post_curves`.
+
+    Neither percentiles nor curves is a `ValueError` (the route answers the constant `422` before). A DATA file, or a
+    `prior` with a POST file, is `NotDataFile` (the constant `409`)."""
+    if not percentiles and n_post_curves <= 0:
+        raise ValueError("nothing requested")
 
     def work(h5py: Any, np: Any) -> ArrayResult:
         src = _sources(h5py, np, path, find, prior)
@@ -1255,29 +1371,44 @@ def data_region_posterior(
         assert src.info is not None
         unique = _region(np, indices, src.info.n)
         seed = region_seed(sample_key, data_id, unique)
-        chosen = region_subsample(np, seed, unique, max_soundings)
-        medians, n_bins = _region_medians(h5py, np, src, t, find, chosen, nr)
-        used = sorted(medians)
-        stacked = np.asarray([medians[i] for i in used], dtype=np.float64).reshape(-1, t.n_data)
-        described, body = _pack(
-            np,
-            [
-                ("post_pct", _column_stats(np, stacked, overwrite=True)[0]),
-                ("post_index", np.asarray(used, dtype=np.float32)),
-            ],
-        )
+        blocks: list[tuple[str, Any]] = []
+        n_bins = None
+        n_sampled = n_post = 0
+        if percentiles:
+            chosen = region_subsample(np, seed, unique, max_soundings)
+            medians, n_bins = _region_medians(h5py, np, src, t, find, chosen, nr)
+            used = sorted(medians)
+            stacked = np.asarray([medians[i] for i in used], dtype=np.float64).reshape(-1, t.n_data)
+            blocks.append(("post_pct", _column_stats(np, stacked, overwrite=True)[0]))
+            blocks.append(("post_index", np.asarray(used, dtype=np.float32)))
+            n_sampled, n_post = int(chosen.size), len(used)
+        counts: list[int] = []
+        if n_post_curves > 0:
+            count = min(n_post_curves, MAX_SOUNDING_ELEMENTS // t.n_data)
+            _, drawn = region_draw(np, seed, unique, t.n_data, count)
+            curves = _region_curves(h5py, np, src, t, find, drawn, count)
+            n_bins = curves.n_bins if n_bins is None else n_bins
+            counts = curves.counts
+            blocks.append(("post_curves", curves.curves))
+            blocks.append(("post_curve_index", curves.index.astype(np.float32)))
+        described, body = _pack(np, blocks)
         meta = RegionPosteriorMeta(
             blocks=described,
             data=data_id,
             label=f"{unique.size} soundings, D{t.id} {_what(t)}",
             n_selected=int(unique.size),
-            n_sampled=int(chosen.size),
-            n_post_soundings=len(used),
+            n_sampled=n_sampled,
+            n_post_soundings=n_post,
             n_gates=t.n_data,
             nr=nr,
             seed=seed,
             quantiles=list(QUANTILES),
             n_bins=n_bins,
+            n_post_curves=sum(counts),
+            n_post_curve_soundings=len(counts),
+            per_sounding_min=min(counts, default=0),
+            per_sounding_max=max(counts, default=0),
+            percentiles=percentiles,
         )
         return ArrayResult(body, meta)  # type: ignore[arg-type]
 
@@ -1304,5 +1435,7 @@ __all__ = [
     "data_region",
     "data_region_posterior",
     "data_sounding",
+    "optional_in_contract",
+    "region_draw",
     "summarize_data",
 ]
