@@ -23,7 +23,7 @@ Everything below the line "Historical notes" is older and kept for the record; w
 
 - **Upstream:** `integrate_module` `a88db4c` (branch `ui`) adds `post_to_voronoi_columns`, `voronoi_columns_to_grid`,
   `post_to_voronoi_grid`, `plot_voronoi_3d`, `plot_voronoi_slices`. Of soundings at identical X, Y only the first gets a column
-  (`n_duplicate`; the DAUGAARD file `DAUGAARD_POST_XLS_BH_N1000005_iN2.h5` has 77). Pin bumped to `4d9c00b` (library 1.0.1).
+  (`n_duplicate`; the DAUGAARD file `DAUGAARD_POST_XLS_BH_N1000005_iN2.h5` has 77). Pin bumped to `4d9c00b` (library 1.0.1); since 2026-11-10 the pin is `df8eda6` (library 1.0.2, `docs/parity/UPSTREAM.md`).
 - **Backend:** job kind `voronoi3d` (estimate with `suggested_stride`), `GET /api/jobs/{id}/voronoi3d` (binary columns,
   ADR-0007), result field `n_duplicate`. The `.vtu` export is its own job kind `voronoi3d_vtu` (worker process, estimate, cancel;
   cap 25 M wedges, lower on small machines; about 450 B/wedge peak memory, 20 B/wedge on disk, 1.1 us/wedge), download
