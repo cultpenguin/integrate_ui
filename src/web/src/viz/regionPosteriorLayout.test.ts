@@ -20,20 +20,24 @@ import {
   posteriorTable,
   uncertaintyTitle,
 } from "./regionPosteriorLayout";
-import { EXPLORE_CONTINUOUS, EXPLORE_DISCRETE, fakeContext2d, makeExploreRegion } from "./testUtils";
+import { EXPLORE_CONTINUOUS, EXPLORE_DISCRETE, fakeContext2d, hexColour, makeExploreRegion } from "./testUtils";
 import type { VizTokens } from "./tokens";
 
 const W = 600;
 const H = 360;
+// Real colours for the contrast checks, built with `hexColour` (no colour literals in web code, AGENT.md rule 7).
+const TEXT = hexColour(0x111111);
+const MUTED = hexColour(0x666666);
+const WHITE = hexColour(0xffffff);
 // Token stand-ins (names) for the series; real colours for the contrast checks.
 const T: VizTokens = {
-  text: "#111111",
-  textMuted: "#666666",
+  text: TEXT,
+  textMuted: MUTED,
   border: "border",
   surface: "surface",
   surfaceRaised: "raised",
   accent: "accent",
-  accentText: "#ffffff",
+  accentText: WHITE,
   post: "post",
   series: "data",
   prior: "prior",
@@ -126,29 +130,29 @@ describe("drawing a continuous region", () => {
     const series = r.strokes.filter((s) => s.points.length === 8); // the stepped series (4 layers, 2 vertices each)
     const find = (xs: number[], style: string, width: number) => series.find((s) => s.style === style && s.width === width && runXs(s).every((x, i) => Math.abs(x - (xs[i] as number)) < 1e-9));
     // 1, 2: outside p5/p95 1 px dashed (4 3), p50 2 px dashed (6 3), muted
-    expect(find(at(D.outside.value.p5), "#666666", 1)?.dash).toEqual([4, 3]);
-    expect(find(at(D.outside.value.p95), "#666666", 1)?.dash).toEqual([4, 3]);
-    expect(find(at(D.outside.value.p50), "#666666", 2)?.dash).toEqual([6, 3]);
+    expect(find(at(D.outside.value.p5), MUTED, 1)?.dash).toEqual([4, 3]);
+    expect(find(at(D.outside.value.p95), MUTED, 1)?.dash).toEqual([4, 3]);
+    expect(find(at(D.outside.value.p50), MUTED, 2)?.dash).toEqual([6, 3]);
     // 3: the curves, 1 px muted at clamp(10 / k, 0.05, 0.4)
-    const curve0 = find(at(D.curve(0)), "#666666", 1);
+    const curve0 = find(at(D.curve(0)), MUTED, 1);
     expect(curve0?.alpha).toBe(0.4);
     // a NaN layer ends the curve's run
-    expect(r.strokes.some((s) => s.style === "#666666" && s.points.length === 6)).toBe(true);
+    expect(r.strokes.some((s) => s.style === MUTED && s.points.length === 6)).toBe(true);
     // 4: the region band edges 1 px text, filled with kind-post at 0.25
-    expect(find(at(D.value.p5), "#111111", 1)?.dash).toEqual([]);
-    expect(find(at(D.value.p95), "#111111", 1)).toBeDefined();
+    expect(find(at(D.value.p5), TEXT, 1)?.dash).toEqual([]);
+    expect(find(at(D.value.p95), TEXT, 1)).toBeDefined();
     expect(r.fills).toContainEqual({ style: "post", alpha: 0.25 });
     // 5: the region p50 2 px text, solid, after the band
-    const p50 = find(at(D.value.p50), "#111111", 2);
+    const p50 = find(at(D.value.p50), TEXT, 2);
     expect(p50?.dash).toEqual([]);
     expect(r.strokes.indexOf(p50 as Stroke)).toBeGreaterThan(r.strokes.indexOf(curve0 as Stroke));
     // the layers' depth pixels are the edges
     expect((p50 as Stroke).points.map(([, y]) => y)).toEqual([0, 1, 1, 2, 2, 3, 3, 4].map((i) => l.edgePx[i]));
     // uncertainty: region p50 2 px text, band muted 0.2, outside p50 2 px dashed muted (on the uncertainty scale)
     const ux = (values: ArrayLike<number>): number[] => Array.from(values, (v) => (l.uncX as NonNullable<typeof l.uncX>).px(v));
-    expect(find(ux(D.unc?.p50 ?? []), "#111111", 2)).toBeDefined();
-    expect(find(ux(D.outside.unc?.p50 ?? []), "#666666", 2)?.dash).toEqual([6, 3]);
-    expect(r.fills).toContainEqual({ style: "#666666", alpha: 0.2 });
+    expect(find(ux(D.unc?.p50 ?? []), TEXT, 2)).toBeDefined();
+    expect(find(ux(D.outside.unc?.p50 ?? []), MUTED, 2)?.dash).toEqual([6, 3]);
+    expect(r.fills).toContainEqual({ style: MUTED, alpha: 0.2 });
     expect(r.texts).toContain("M1 HarmonicMean");
     expect(r.texts).toContain("Depth (m)");
   });
@@ -162,7 +166,7 @@ describe("drawing a continuous region", () => {
     const r1 = recordingCtx();
     drawRegionPosterior(r1.ctx, W, H, one, DEFAULT_POSTERIOR_LAYERS, null, T);
     expect(r1.fills.some((f) => f.style === "post")).toBe(false);
-    expect(r1.strokes.some((s) => s.style === "#666666" && s.width === 2 && s.alpha === 1 && s.dash.length === 0)).toBe(true);
+    expect(r1.strokes.some((s) => s.style === MUTED && s.width === 2 && s.alpha === 1 && s.dash.length === 0)).toBe(true);
     expect(posteriorCurveAlpha(1)).toBe(1);
     expect(posteriorCurveAlpha(200)).toBe(0.05);
     expect(posteriorCurveAlpha(50)).toBeCloseTo(0.2);
@@ -188,9 +192,9 @@ describe("drawing a continuous region", () => {
     if (l === null) throw new Error("no layout");
     drawPosteriorOverlay(r.ctx, D, l, [1], 2, T);
     expect(r.strokes.map((s) => [s.style, s.width])).toEqual([
-      ["#111111", 4],
+      [TEXT, 4],
       ["accent", 2],
-      ["#111111", 1],
+      [TEXT, 1],
     ]);
   });
 });
@@ -219,9 +223,9 @@ describe("drawing a discrete region", () => {
   });
 
   it("writes class names in the text colour that reaches 4.5:1 on the segment", () => {
-    expect(contrastRatio("#000000", "#ffffff")).toBeCloseTo(21, 0);
-    expect(nameColour("#ffff00", T)).toBe("#111111"); // dark text on yellow
-    expect(nameColour("#000080", T)).toBe("#ffffff"); // white on navy
+    expect(contrastRatio(hexColour(0x000000), WHITE)).toBeCloseTo(21, 0);
+    expect(nameColour(hexColour(0xffff00), T)).toBe(TEXT); // dark text on yellow
+    expect(nameColour(hexColour(0x000080), T)).toBe(WHITE); // white on navy
   });
 });
 
