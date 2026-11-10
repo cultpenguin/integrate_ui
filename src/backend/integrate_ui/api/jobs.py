@@ -25,6 +25,11 @@
   non-symlink file inside the project); a worker gets it as a symlink at the name the attribute has.
 - Jobs run local code on files the user chose and the API has no authentication: with `--allow-network` on a
   non-loopback host the app is built with `enable_jobs=False` and every job route answers the constant `404`.
+- Module jobs (ADR-0014, `jobs/module_jobs.py`): `module_preview` runs a module's library call at the preview size
+  into a private temp file (`GET /api/jobs/{id}/preview-figure` renders the library's figure of it, nothing is written
+  into the project); `module` writes ONE new file into the project root (staged under `.integrate-ui-staging/`,
+  never overwriting, with the provenance attribute). A `module` start answers the constant `403` with `--read-only`
+  or when the project folder is not writable. Their estimate is `JobEstimate.module`.
 
 This module never imports `integrate`.
 """
@@ -47,20 +52,34 @@ from integrate_ui.adapter.query_job import (
     region_mask,
 )
 from integrate_ui.adapter.query_worker import VORONOI_BODY, VORONOI_VTU
+from integrate_ui.adapter.render import FigureRenderer
 from integrate_ui.api.explore import ARRAY_HEADER, _array, _binary, _prior_finder
 from integrate_ui.api.project import (
     _INVALID_REQUEST,
     _PATH_ERRORS,
     _RESPONSES,
+    FIGURE_CALL_HEADER,
+    ModelQuery,
     Service,
     _error,
     _mapped,
+    get_renderer,
+)
+from integrate_ui.jobs.errors import (
+    InvalidJobRequest,
+    NoJobResult,
+    NoSuchJob,
+    NotEnoughDisk,
+    NotEnoughMemory,
 )
 from integrate_ui.jobs.models import (
     JobEstimate,
     JobId,
     JobRequest,
     JobStatus,
+    ModuleEstimate,
+    ModuleJobRequest,
+    ModulePreviewJobRequest,
     QueryJobRequest,
     RegionJobRequest,
     RegionPolygon,
@@ -69,7 +88,14 @@ from integrate_ui.jobs.models import (
     Voronoi3dVtuJobRequest,
     VtuEstimate,
 )
+from integrate_ui.jobs.module_jobs import ModuleJobs
 from integrate_ui.jobs.registry import JobRegistry
+from integrate_ui.modules import cost
+from integrate_ui.modules.calls import ModuleCall, prepare
+from integrate_ui.modules.prior_generic import PREVIEW_N
+from integrate_ui.project.service import NoProjectOpen, ProjectService
+
+WRITES_DISABLED = "saving is disabled on this server"
 
 
 def _require_enabled(request: Request) -> None:
@@ -83,6 +109,14 @@ def get_registry(request: Request) -> JobRegistry:
 
 
 Registry = Annotated[JobRegistry, Depends(get_registry)]
+
+
+def get_module_jobs(request: Request) -> ModuleJobs:
+    modules: ModuleJobs = request.app.state.module_jobs
+    return modules
+
+
+Modules = Annotated[ModuleJobs, Depends(get_module_jobs)]
 JobPath = Annotated[JobId, Path(description="The job id.")]
 
 _START_ERRORS = {
@@ -97,7 +131,14 @@ _START_ERRORS = {
         "statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, "
         "with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells "
         "are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished "
-        "voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`).",
+        "voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). "
+        "`module` (start only): `not enough free disk space`, `not enough memory for this run`, `no free file "
+        "name`, or `.integrate-ui-staging` is not a real directory (`the staging folder cannot be used`).",
+    ),
+    **_error(
+        403,
+        "`module` start: `saving is disabled on this server` (--read-only), or the project folder is not "
+        "writable (`permission denied`).",
     ),
     **_error(415, "The file is not an HDF5 file."),
     **_error(429, "Too many jobs: every kept job is queued or running."),
@@ -133,8 +174,48 @@ def _plan(body: JobRequest, service: Service, registry: JobRegistry) -> QueryPla
     return plan_volume(file, _prior_finder(service, relative), body.metric, inputs.needs_scaffold)
 
 
+ModuleRequest = ModuleJobRequest | ModulePreviewJobRequest
+
+
+def _module_call(body: ModuleRequest) -> ModuleCall:
+    """The checked call of a module request (`InvalidJobRequest` -> constant 422 when the values fail the spec)."""
+    overrides = {"N": PREVIEW_N} if isinstance(body, ModulePreviewJobRequest) else None
+    output = body.output if isinstance(body, ModuleJobRequest) else None
+    prepared = prepare(body.module, body.params, output, overrides)
+    if prepared.call is None:
+        raise InvalidJobRequest("the values do not pass the spec")
+    return prepared.call
+
+
+def _module_estimate(
+    body: ModuleRequest, service: ProjectService, modules: ModuleJobs
+) -> tuple[ModuleCall, ModuleEstimate]:
+    """The checked call and its cost; a `module` request needs an open project (`NoProjectOpen`)."""
+    call = _module_call(body)
+    try:
+        root = service.root().path
+    except NoProjectOpen:
+        if isinstance(body, ModuleJobRequest):
+            raise
+        root = None
+    preview = None
+    if isinstance(body, ModuleJobRequest) and body.preview is not None:
+        try:
+            job, size = modules.preview_cost(body.preview)
+        except (NoSuchJob, NoJobResult):
+            job, size = None, 0
+        if job is not None and job.call.module_id == call.module_id:
+            ours = {k: v for k, v in call.kwargs if k != "N"}
+            theirs = {k: v for k, v in job.call.kwargs if k != "N"}
+            if ours == theirs:
+                preview = cost.PreviewCost(job.call.n, size)
+    return call, cost.estimate(call.module_id, call.n, call.library_kwargs(), root, preview)
+
+
 @router.post("/estimate", response_model=JobEstimate, responses=_START_ERRORS)
-def estimate_job(body: JobRequest, service: Service, registry: Registry) -> JobEstimate:
+def estimate_job(
+    body: JobRequest, service: Service, registry: Registry, modules: Modules
+) -> JobEstimate:
     """The cost of a job: soundings, realizations, bytes the library loads, a seconds range.
 
     From array shapes only (nothing is computed). The seconds come from a calibration on the library's examples
@@ -146,7 +227,27 @@ def estimate_job(body: JobRequest, service: Service, registry: Registry) -> JobE
     (`over_cap` true), so that the client can show the suggested stride. A `voronoi3d_vtu` job reads nothing; its
     `vtu` field has the wedges, the approximate file size and peak memory, and the cap (`over_cap` true above it;
     the start then refuses).
+
+    A `module` or `module_preview` job has its cost in `module` (the posterior fields are 0): seconds, file size
+    and memory from the per-realization costs of the parity inventory (the file size from a done preview of the
+    same values when `preview` names one), the free disk and memory, `refused` and `confirm` (above 10 s or 1 GB).
+    A `module` estimate needs an open project (its disk). Values that fail the spec are the constant `422`; the
+    field errors come from `POST /api/modules/{id}/validate`.
     """
+    if isinstance(body, ModuleJobRequest | ModulePreviewJobRequest):
+        with _mapped():
+            _, module = _module_estimate(body, service, modules)
+        return JobEstimate(
+            n_soundings=0,
+            n_post=0,
+            n_layers=0,
+            prior_bytes=0,
+            post_bytes=0,
+            seconds_min=module.seconds_min,
+            seconds_max=module.seconds_max,
+            max_bytes=0,
+            module=module,
+        )
     with _mapped():
         plan = _plan(body, service, registry)
     size, vtu = plan.voronoi, plan.vtu
@@ -184,7 +285,9 @@ def estimate_job(body: JobRequest, service: Service, registry: Registry) -> JobE
 
 
 @router.post("", response_model=JobStatus, responses=_START_ERRORS)
-def start_job(body: JobRequest, service: Service, registry: Registry) -> JobStatus:
+def start_job(
+    body: JobRequest, service: Service, registry: Registry, modules: Modules, request: Request
+) -> JobStatus:
     """Start a job in a worker process.
 
     - `kind: query`: the probability query `query` on the POST file `path` (project-relative).
@@ -204,9 +307,31 @@ def start_job(body: JobRequest, service: Service, registry: Registry) -> JobStat
       saved as `.vtu` by a worker (the file stays with the job). Download: `GET /api/jobs/{id}/vtu`. Refused
       (`409`) above the wedge cap (see the estimate, `Voronoi3dResult.max_vtu_wedges`).
 
-    At most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted). Nothing is
-    written into the project. Poll `GET /api/jobs/{id}`.
+    - `kind: module_preview`: the module's library call (`module`, `params` as in its spec, the seed `params.seed`
+      or a random one) with `N` = 1000 into a private temp file; `preview_result` lists the models, the figure is
+      `GET /api/jobs/{id}/preview-figure`. A kept done preview of the same values and seed is answered again.
+    - `kind: module`: the run (ADR-0014): the library writes into `.integrate-ui-staging/<job id>/`, then the file
+      gets its name in the project root (`output`, default `PRIOR_<generator>_N<N>.h5`; `_2`, `_3`, ... when taken,
+      never an overwrite) with the root attribute `integrate_ui_provenance`. `module.python` in the status is the
+      Copy-as-Python text, identical to the provenance's `call`. Cancel, failure or a closed project leave nothing.
+      `403` with `--read-only` or an unwritable folder; `409` when the estimate refuses (disk, memory).
+
+    At most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted); module jobs
+    have their own 2 and 8. Only a `module` job writes into the project. Poll `GET /api/jobs/{id}`.
     """
+    if isinstance(body, ModulePreviewJobRequest):
+        with _mapped():
+            return modules.submit_preview(body, _module_call(body))
+    if isinstance(body, ModuleJobRequest):
+        if not request.app.state.writes_enabled:
+            raise HTTPException(status_code=403, detail=WRITES_DISABLED)
+        with _mapped():
+            call, estimate = _module_estimate(body, service, modules)
+            if estimate.refused == "disk":
+                raise NotEnoughDisk("not enough free disk space")
+            if estimate.refused == "memory":
+                raise NotEnoughMemory("not enough memory")
+            return modules.submit_run(body, call, service.root().path)
     with _mapped():
         plan = _plan(body, service, registry)
         if isinstance(body, QueryJobRequest):
@@ -224,23 +349,32 @@ def start_job(body: JobRequest, service: Service, registry: Registry) -> JobStat
 
 
 @router.get("/{job_id}", response_model=JobStatus, responses=_error(422, "Malformed job id."))
-def job_status(job_id: JobPath, registry: Registry, response: Response) -> JobStatus:
+def job_status(
+    job_id: JobPath, registry: Registry, modules: Modules, response: Response
+) -> JobStatus:
     """State, progress `{done, total, fraction}`, error (constant text; `error_detail` for an exception the library
     raised) and, when done, the result of the kind."""
     response.headers["Cache-Control"] = "no-store"
     with _mapped():
+        if modules.has(job_id):
+            return modules.status(job_id)
         return registry.status(job_id)
 
 
 @router.delete("/{job_id}", response_model=JobStatus, responses=_error(422, "Malformed job id."))
-def cancel_job(job_id: JobPath, registry: Registry, response: Response) -> JobStatus:
+def cancel_job(
+    job_id: JobPath, registry: Registry, modules: Modules, response: Response
+) -> JobStatus:
     """Cancel a queued or running job (its process group is killed; it stays listed as `cancelled`).
 
     A finished job is removed (its temporary files too) and its last status returned. The request must carry
-    `Content-Type: application/json` like every mutating `/api` request.
+    `Content-Type: application/json` like every mutating `/api` request. Cancelling a `module` job removes its
+    staging folder (nothing reaches the project); removing a finished one never touches the file it wrote.
     """
     response.headers["Cache-Control"] = "no-store"
     with _mapped():
+        if modules.has(job_id):
+            return modules.cancel(job_id)
         return registry.cancel(job_id)
 
 
@@ -416,4 +550,50 @@ def job_vtu(job_id: JobPath, registry: Registry) -> Response:
         media_type="application/octet-stream",
         filename=_vtu_name(job.relative, job.source.stat),
         headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get(
+    "/{job_id}/preview-figure",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "The library's figure of the preview file as a PNG.",
+            "content": {"image/png": {"schema": {"type": "string", "format": "binary"}}},
+            "headers": {
+                FIGURE_CALL_HEADER: {
+                    "description": "Constant text: the library call that made the figure (never a path).",
+                    "schema": {"type": "string"},
+                }
+            },
+        },
+        **_PATH_ERRORS,
+        **_error(
+            409, "The job is not a done module_preview job, or the figure could not be rendered."
+        ),
+        **_error(422, "Malformed job id or model."),
+        **_error(504, "The figure took longer than 60 seconds."),
+    },
+)
+async def job_preview_figure(
+    job_id: JobPath,
+    modules: Modules,
+    renderer: Annotated[FigureRenderer, Depends(get_renderer)],
+    model: ModelQuery = None,
+) -> Response:
+    """The library's own `plot_prior_stats` of a done preview (the figure of the PRIOR file view, Tier 1).
+
+    `model` is the library's `im` (`/M{model}`, see `preview_result.models`); without it the library's default.
+    Rendered by the figure worker (cached); the preview file lives in the job's private temp folder, never in the
+    project.
+    """
+    with _mapped():
+        _, file = modules.preview(job_id)
+        figure = await renderer.figure(
+            file, file.parent, f"module-preview/{job_id}", "PRIOR", model
+        )
+    return Response(
+        content=figure.png,
+        media_type="image/png",
+        headers={FIGURE_CALL_HEADER: figure.call, "Cache-Control": "no-store"},
     )

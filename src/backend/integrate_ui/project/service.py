@@ -59,7 +59,7 @@ class ProjectSummary(BaseModel):
     can_save: bool = Field(
         default=True,
         description="Saving decision results into the project works: writes are on (not `--read-only`, jobs on) "
-        "and the folder is writable. The UI hides the save buttons otherwise.",
+        "and the folder is writable. The UI hides the save buttons and module Run buttons otherwise.",
     )
 
 

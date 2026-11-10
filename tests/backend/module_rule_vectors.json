@@ -1,0 +1,854 @@
+{
+  "description": "Shared test vectors of the ModuleSpec checks (ADR-0006 amendment): the Python evaluator (integrate_ui.modules.spec.check_params) and the web evaluator must both give `sent` (the values sent to the library, schema order; app fields included) and `errors` (compared as a multiset of field and message) for `values` with the spec `module` (GET /api/modules/{module}).",
+  "vectors": [
+    {
+      "name": "layered defaults: hidden and null fields are not sent",
+      "module": "prior_model_layered",
+      "values": {},
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001,
+        "N": 100000
+      },
+      "errors": []
+    },
+    {
+      "name": "le rule fails: message on field b with field a's value",
+      "module": "prior_model_layered",
+      "values": {
+        "NLAY_min": 7
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 7,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "NLAY_max",
+          "message": "NLAY_max must be at least NLAY_min (7)."
+        }
+      ]
+    },
+    {
+      "name": "le rule holds at equality",
+      "module": "prior_model_layered",
+      "values": {
+        "NLAY_min": 4,
+        "NLAY_max": 4
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 4,
+        "NLAY_max": 4,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001,
+        "N": 100000
+      },
+      "errors": []
+    },
+    {
+      "name": "rule skipped while its fields are hidden (chi2)",
+      "module": "prior_model_layered",
+      "values": {
+        "lay_dist": "chi2",
+        "NLAY_min": 7
+      },
+      "sent": {
+        "lay_dist": "chi2",
+        "NLAY_deg": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001,
+        "N": 100000
+      },
+      "errors": []
+    },
+    {
+      "name": "lt rule fails at equality",
+      "module": "prior_model_layered",
+      "values": {
+        "RHO_min": 100,
+        "RHO_max": 100
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 100,
+        "RHO_max": 100,
+        "RHO_threshold": 0.001,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "RHO_max",
+          "message": "RHO_max must be greater than RHO_min (100)."
+        }
+      ]
+    },
+    {
+      "name": "lt rule message formats a fraction",
+      "module": "prior_model_layered",
+      "values": {
+        "RHO_min": 1000.5,
+        "RHO_max": 1000
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 1000.5,
+        "RHO_max": 1000,
+        "RHO_threshold": 0.001,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "RHO_max",
+          "message": "RHO_max must be greater than RHO_min (1,000.5)."
+        }
+      ]
+    },
+    {
+      "name": "exclusive minimum; the rule on a refused field is skipped",
+      "module": "prior_model_layered",
+      "values": {
+        "RHO_min": 0
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "RHO_min",
+          "message": "Must be greater than 0."
+        }
+      ]
+    },
+    {
+      "name": "maximum with thousands separators",
+      "module": "prior_model_layered",
+      "values": {
+        "N": 2000001
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001
+      },
+      "errors": [
+        {
+          "field": "N",
+          "message": "Must be at most 2,000,000."
+        }
+      ]
+    },
+    {
+      "name": "minimum",
+      "module": "prior_model_layered",
+      "values": {
+        "N": 0
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001
+      },
+      "errors": [
+        {
+          "field": "N",
+          "message": "Must be at least 1."
+        }
+      ]
+    },
+    {
+      "name": "integer: a fraction is refused",
+      "module": "prior_model_layered",
+      "values": {
+        "N": 2.5
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001
+      },
+      "errors": [
+        {
+          "field": "N",
+          "message": "Enter a whole number."
+        }
+      ]
+    },
+    {
+      "name": "integer: a whole float is accepted and sent as an integer",
+      "module": "prior_model_layered",
+      "values": {
+        "N": 3.0
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001,
+        "N": 3
+      },
+      "errors": []
+    },
+    {
+      "name": "integer: a boolean is not a number",
+      "module": "prior_model_layered",
+      "values": {
+        "N": true
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001
+      },
+      "errors": [
+        {
+          "field": "N",
+          "message": "Enter a whole number."
+        }
+      ]
+    },
+    {
+      "name": "integer: a string is not a number",
+      "module": "prior_model_layered",
+      "values": {
+        "N": "5"
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001
+      },
+      "errors": [
+        {
+          "field": "N",
+          "message": "Enter a whole number."
+        }
+      ]
+    },
+    {
+      "name": "number: a string is not a number",
+      "module": "prior_model_layered",
+      "values": {
+        "z_max": "90"
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "z_max",
+          "message": "Enter a number."
+        }
+      ]
+    },
+    {
+      "name": "null on a field that is not nullable",
+      "module": "prior_model_layered",
+      "values": {
+        "z_max": null
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "z_max",
+          "message": "Required."
+        }
+      ]
+    },
+    {
+      "name": "enum: the crashing spelling is not offered",
+      "module": "prior_model_layered",
+      "values": {
+        "RHO_dist": "log-normal"
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "RHO_dist",
+          "message": "Choose one of the listed values."
+        }
+      ]
+    },
+    {
+      "name": "unknown key",
+      "module": "prior_model_layered",
+      "values": {
+        "foo": 1
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "foo",
+          "message": "Unknown parameter."
+        }
+      ]
+    },
+    {
+      "name": "visible field is checked",
+      "module": "prior_model_layered",
+      "values": {
+        "RHO_dist": "normal",
+        "RHO_mean": -1
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "normal",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_std": 80,
+        "RHO_threshold": 0.001,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "RHO_mean",
+          "message": "Must be greater than 0."
+        }
+      ]
+    },
+    {
+      "name": "hidden field is neither checked nor sent",
+      "module": "prior_model_layered",
+      "values": {
+        "RHO_mean": -1
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001,
+        "N": 100000
+      },
+      "errors": []
+    },
+    {
+      "name": "nullable visibility: compression null hides compression_opts",
+      "module": "prior_model_layered",
+      "values": {
+        "compression_opts": 12
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001,
+        "N": 100000
+      },
+      "errors": []
+    },
+    {
+      "name": "compression gzip shows compression_opts",
+      "module": "prior_model_layered",
+      "values": {
+        "compression": "gzip",
+        "compression_opts": 12
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001,
+        "N": 100000,
+        "compression": "gzip"
+      },
+      "errors": [
+        {
+          "field": "compression_opts",
+          "message": "Must be at most 9."
+        }
+      ]
+    },
+    {
+      "name": "seed below range",
+      "module": "prior_model_layered",
+      "values": {
+        "seed": -1
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "seed",
+          "message": "Must be at least 0."
+        }
+      ]
+    },
+    {
+      "name": "seed above range",
+      "module": "prior_model_layered",
+      "values": {
+        "seed": 4294967296
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "seed",
+          "message": "Must be at most 4,294,967,295."
+        }
+      ]
+    },
+    {
+      "name": "app fields are sent when set",
+      "module": "prior_model_layered",
+      "values": {
+        "seed": 7,
+        "output": "my_prior"
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001,
+        "N": 100000,
+        "output": "my_prior",
+        "seed": 7
+      },
+      "errors": []
+    },
+    {
+      "name": "dz exclusive minimum skips the dz rule",
+      "module": "prior_model_layered",
+      "values": {
+        "dz": 0
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "dz",
+          "message": "Must be greater than 0."
+        }
+      ]
+    },
+    {
+      "name": "dz rule",
+      "module": "prior_model_layered",
+      "values": {
+        "dz": 100
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 100,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_threshold": 0.001,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "z_max",
+          "message": "z_max must be greater than dz (100)."
+        }
+      ]
+    },
+    {
+      "name": "smooth defaults",
+      "module": "prior_model_smooth",
+      "values": {},
+      "sent": {
+        "nlayers": 30,
+        "p": 2,
+        "z1": 0,
+        "z_max": 100,
+        "dz": 1,
+        "RHO_dist": "lognormal",
+        "RHO_min": 1,
+        "RHO_max": 300,
+        "RHO_threshold": 0.001,
+        "corr_length": 15.0,
+        "sigma_logrho": 0.25,
+        "RHO_ref": 100.0,
+        "N": 100000
+      },
+      "errors": []
+    },
+    {
+      "name": "smooth z1 rule",
+      "module": "prior_model_smooth",
+      "values": {
+        "z1": 100
+      },
+      "sent": {
+        "nlayers": 30,
+        "p": 2,
+        "z1": 100,
+        "z_max": 100,
+        "dz": 1,
+        "RHO_dist": "lognormal",
+        "RHO_min": 1,
+        "RHO_max": 300,
+        "RHO_threshold": 0.001,
+        "corr_length": 15.0,
+        "sigma_logrho": 0.25,
+        "RHO_ref": 100.0,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "z_max",
+          "message": "z_max must be greater than z1 (100)."
+        }
+      ]
+    },
+    {
+      "name": "smooth regularization is not a field",
+      "module": "prior_model_smooth",
+      "values": {
+        "regularization": "MGS"
+      },
+      "sent": {
+        "nlayers": 30,
+        "p": 2,
+        "z1": 0,
+        "z_max": 100,
+        "dz": 1,
+        "RHO_dist": "lognormal",
+        "RHO_min": 1,
+        "RHO_max": 300,
+        "RHO_threshold": 0.001,
+        "corr_length": 15.0,
+        "sigma_logrho": 0.25,
+        "RHO_ref": 100.0,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "regularization",
+          "message": "Unknown parameter."
+        }
+      ]
+    },
+    {
+      "name": "smooth copula hides sigma_logrho and RHO_ref",
+      "module": "prior_model_smooth",
+      "values": {
+        "RHO_dist": "uniform",
+        "sigma_logrho": -1
+      },
+      "sent": {
+        "nlayers": 30,
+        "p": 2,
+        "z1": 0,
+        "z_max": 100,
+        "dz": 1,
+        "RHO_dist": "uniform",
+        "RHO_min": 1,
+        "RHO_max": 300,
+        "RHO_threshold": 0.001,
+        "corr_length": 15.0,
+        "N": 100000
+      },
+      "errors": []
+    },
+    {
+      "name": "smooth nlayers minimum",
+      "module": "prior_model_smooth",
+      "values": {
+        "nlayers": 0
+      },
+      "sent": {
+        "p": 2,
+        "z1": 0,
+        "z_max": 100,
+        "dz": 1,
+        "RHO_dist": "lognormal",
+        "RHO_min": 1,
+        "RHO_max": 300,
+        "RHO_threshold": 0.001,
+        "corr_length": 15.0,
+        "sigma_logrho": 0.25,
+        "RHO_ref": 100.0,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "nlayers",
+          "message": "Must be at least 1."
+        }
+      ]
+    },
+    {
+      "name": "blocky has no RHO_dist",
+      "module": "prior_model_blocky",
+      "values": {
+        "RHO_dist": "uniform"
+      },
+      "sent": {
+        "nlayers": 30,
+        "p": 2,
+        "z1": 0,
+        "z_max": 100,
+        "dz": 1,
+        "RHO_min": 1,
+        "RHO_max": 300,
+        "RHO_threshold": 0.001,
+        "blocky_scale": 0.25,
+        "RHO_ref": 100.0,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "RHO_dist",
+          "message": "Unknown parameter."
+        }
+      ]
+    },
+    {
+      "name": "blocky defaults",
+      "module": "prior_model_blocky",
+      "values": {},
+      "sent": {
+        "nlayers": 30,
+        "p": 2,
+        "z1": 0,
+        "z_max": 100,
+        "dz": 1,
+        "RHO_min": 1,
+        "RHO_max": 300,
+        "RHO_threshold": 0.001,
+        "blocky_scale": 0.25,
+        "RHO_ref": 100.0,
+        "N": 100000
+      },
+      "errors": []
+    },
+    {
+      "name": "sharp log-normal shows RHO_mean and RHO_std",
+      "module": "prior_model_sharp",
+      "values": {
+        "RHO_dist": "log-normal",
+        "RHO_std": 0
+      },
+      "sent": {
+        "z1": 0,
+        "z_max": 100,
+        "dz": 1,
+        "RHO_dist": "log-normal",
+        "RHO_min": 1,
+        "RHO_max": 300,
+        "RHO_mean": 180,
+        "RHO_std": 0,
+        "RHO_threshold": 0.001,
+        "n_jumps_mean": 3.0,
+        "N": 100000
+      },
+      "errors": []
+    },
+    {
+      "name": "sharp defaults",
+      "module": "prior_model_sharp",
+      "values": {},
+      "sent": {
+        "z1": 0,
+        "z_max": 100,
+        "dz": 1,
+        "RHO_dist": "log-uniform",
+        "RHO_min": 1,
+        "RHO_max": 300,
+        "RHO_threshold": 0.001,
+        "n_jumps_mean": 3.0,
+        "N": 100000
+      },
+      "errors": []
+    }
+  ]
+}

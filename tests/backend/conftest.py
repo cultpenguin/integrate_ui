@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from integrate_ui.adapter import query_job, render
 from integrate_ui.adapter.library import library_info
 from integrate_ui.api.app import create_app
+from integrate_ui.jobs import module_jobs
 
 
 @pytest.fixture(scope="session")
@@ -81,6 +82,7 @@ def _cheap_worker_start(monkeypatch: pytest.MonkeyPatch, font_cache_seed: Path) 
     monkeypatch.setattr(render, "_environment", warmed(render._environment))
     monkeypatch.setattr(query_job, "worker_argv", limited(query_job.worker_argv))
     monkeypatch.setattr(render, "worker_argv", limited(render.worker_argv))
+    monkeypatch.setattr(module_jobs, "worker_argv", limited(module_jobs.worker_argv))
 
 
 @pytest.fixture(scope="session")

@@ -44,7 +44,16 @@ from integrate_ui.adapter.query_job import QueryTooLarge, Voronoi3dTooLarge, Vtu
 from integrate_ui.adapter.render import FigureFailed, FigureRenderer, FigureTimeout, NoFigure
 from integrate_ui.adapter.results_io import BadArrays
 from integrate_ui.api.schemas import CloseResponse, ErrorDetail, OpenProjectRequest
-from integrate_ui.jobs.errors import InvalidJobRequest, NoJobResult, NoSuchJob, TooManyJobs
+from integrate_ui.jobs.errors import (
+    InvalidJobRequest,
+    NoJobResult,
+    NoSuchJob,
+    NotEnoughDisk,
+    NotEnoughMemory,
+    TooManyJobs,
+)
+from integrate_ui.modules import UnknownModule
+from integrate_ui.project.module_outputs import NoFreeName, UnsafeStagingFolder
 from integrate_ui.project.paths import InvalidProjectPath
 from integrate_ui.project.results import ResultTooLarge, TooManyRecords, UnsafeResultsFolder
 from integrate_ui.project.scan import H5FileList, scan_h5_files
@@ -58,6 +67,11 @@ NO_POSTERIOR_STATS_DETAIL = "no posterior statistics for this model: run integra
 
 _ERRORS: tuple[tuple[type[BaseException], int, str], ...] = (
     (UnsafeResultsFolder, 409, "the results folder cannot be used"),  # before InvalidProjectPath
+    (UnsafeStagingFolder, 409, "the staging folder cannot be used"),
+    (NoFreeName, 409, "no free file name"),
+    (NotEnoughDisk, 409, "not enough free disk space"),
+    (NotEnoughMemory, 409, "not enough memory for this run"),
+    (UnknownModule, 404, "not found"),
     (ResultTooLarge, 413, "the result is too large"),
     (TooManyRecords, 409, "too many saved decisions"),
     (BadArrays, 409, "the saved arrays are damaged"),  # before NotPosterior

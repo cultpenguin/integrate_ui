@@ -4,12 +4,14 @@
 fields are refused, ranges are bounded, `classes` xor a value comparison. `QueryMetric` is the same without the
 comparison fields (the percentile `metric` of `query`). The question echoed in a job status holds the constraints
 only: never a path or a file name. Job requests are one discriminated union on `kind` (`query`, `region`, `volume`,
-`voronoi3d`, `voronoi3d_vtu`; `volume` is `region_volumes`, `voronoi3d` the posterior statistic on 3D Voronoi
-columns, `voronoi3d_vtu` the library's `.vtu` grid of a finished `voronoi3d` job).
+`voronoi3d`, `voronoi3d_vtu`, `module`, `module_preview`; `volume` is `region_volumes`, `voronoi3d` the posterior
+statistic on 3D Voronoi columns, `voronoi3d_vtu` the library's `.vtu` grid of a finished `voronoi3d` job, `module` a
+module run that writes a new file into the project (ADR-0014), `module_preview` the same call at the preview size into
+a private temp file).
 """
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
@@ -26,7 +28,9 @@ ClassId = Annotated[StrictInt, Field(ge=0, le=MAX_CLASS_ID)]
 Depth = Annotated[float, Field(ge=0.0, le=MAX_DEPTH, allow_inf_nan=False)]
 
 JobState = Literal["queued", "running", "done", "failed", "cancelled"]
-JobKind = Literal["query", "region", "volume", "voronoi3d", "voronoi3d_vtu"]
+JobKind = Literal[
+    "query", "region", "volume", "voronoi3d", "voronoi3d_vtu", "module", "module_preview"
+]
 JobErrorCode = Literal[
     "library_error", "timed_out", "out_of_memory", "cancelled", "seed_not_usable"
 ]
@@ -288,12 +292,59 @@ class Voronoi3dVtuJobRequest(BaseModel):
     parent: JobId = Field(description="A finished voronoi3d job: its columns are exported.")
 
 
+ModuleId = Annotated[
+    str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$", description="A module id (`GET /api/modules`).")
+]
+ModuleParams = Annotated[
+    dict[str, Any],
+    Field(
+        max_length=64,
+        description="The form's values by field name (`params_schema`); fields left out take the spec "
+        "default. Unknown keys are refused.",
+    ),
+]
+
+
+class ModulePreviewJobRequest(BaseModel):
+    """Run the module's library call at the preview size (`x-preview.params`, N = 1000) into a private temp file
+    (never the project), then serve the library figure of it (`GET /api/jobs/{id}/preview-figure`). The same
+    module, values and seed as a kept, done preview give that job back (a cache)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    kind: Literal["module_preview"]
+    module: ModuleId
+    params: ModuleParams = {}
+
+
+class ModuleJobRequest(BaseModel):
+    """Run a module and add its file to the project root (ADR-0014): staged, never overwriting (`_2`, `_3`, ...
+    when the name is taken), with the provenance attribute `integrate_ui_provenance`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    kind: Literal["module"]
+    module: ModuleId
+    params: ModuleParams = {}
+    output: Annotated[str, Field(max_length=255)] | None = Field(
+        default=None,
+        description="The new file's name (`.h5` added when missing); default `PRIOR_<generator>_N<N>.h5`.",
+    )
+    preview: JobId | None = Field(
+        default=None,
+        description="Estimate only: a done `module_preview` job of the same module and values (N, seed and output "
+        "aside); its file size per realization is extrapolated (`ModuleEstimate.basis` `preview`).",
+    )
+
+
 JobRequest = Annotated[
     QueryJobRequest
     | RegionJobRequest
     | VolumeJobRequest
     | Voronoi3dJobRequest
-    | Voronoi3dVtuJobRequest,
+    | Voronoi3dVtuJobRequest
+    | ModuleJobRequest
+    | ModulePreviewJobRequest,
     Field(discriminator="kind"),
 ]
 
@@ -337,6 +388,33 @@ class VtuEstimate(BaseModel):
     over_cap: bool = Field(description="n_wedges > max_wedges.")
 
 
+class ModuleEstimate(BaseModel):
+    """The cost of a module run (`kind: module`; also answered for `module_preview`): a range, not a promise."""
+
+    n: int = Field(description="Realizations (`N`).")
+    seconds_min: float
+    seconds_max: float
+    file_bytes: int = Field(description="About the size of the new file.")
+    memory_bytes: int = Field(description="About the peak memory of the worker.")
+    free_disk_bytes: int | None = Field(
+        default=None, description="Free space of the project's file system (None: no project open)."
+    )
+    available_memory_bytes: int | None = Field(
+        default=None, description="Memory available on this computer (None: not known here)."
+    )
+    refused: Literal["disk", "memory"] | None = Field(
+        default=None,
+        description="`disk`: the file needs more than the free space; `memory`: the run more than the available "
+        "memory. Starting it answers the constant 409 then.",
+    )
+    confirm: bool = Field(description="Above 10 s or 1 GB the UI asks before it runs.")
+    basis: Literal["model", "preview"] = Field(
+        description="`model`: the per-realization costs measured for the parity inventory (time and memory always "
+        "come from them); `preview`: the file size is extrapolated from the `preview` job named in the request."
+    )
+    preview_n: int | None = Field(default=None, description="Realizations of that preview.")
+
+
 class JobEstimate(BaseModel):
     """What a job costs, from array shapes only (nothing is read): the UI confirms above 10 s (AGENT.md rule 9)."""
 
@@ -356,6 +434,11 @@ class JobEstimate(BaseModel):
     vtu: VtuEstimate | None = Field(
         default=None, description="`voronoi3d_vtu` jobs: wedges, file and memory bytes, the cap."
     )
+    module: ModuleEstimate | None = Field(
+        default=None,
+        description="`module` and `module_preview` jobs (their posterior fields above are 0): time, file size, "
+        "memory, free disk and memory, refusal and the confirm flag.",
+    )
 
 
 class JobProgress(BaseModel):
@@ -366,6 +449,72 @@ class JobProgress(BaseModel):
         default=False,
         description="A job without steps (region, voronoi3d, voronoi3d_vtu): total 1, done 0 until it ends.",
     )
+    unit: Literal["realizations", "percent"] | None = Field(
+        default=None,
+        description="Module jobs: the unit of the library's last progress report (`total` is N or 100; the scale "
+        "can change during a run).",
+    )
+    phase: Literal["generating", "saving", "completed"] | None = Field(
+        default=None, description="Module jobs: the phase of the library's last progress report."
+    )
+
+
+class PriorModelFact(BaseModel):
+    """One model `/M{index}` of a written PRIOR file: names and shapes only."""
+
+    key: str = Field(description="`M1`, `M2`, ...")
+    index: int = Field(description="The library's `im` (1-based).")
+    name: str | None = Field(description="The dataset's `name` attribute (`Resistivity`, ...).")
+    values: int = Field(description="Values per realization (`shape[1]`).")
+    x_min: float | None = Field(description="Smallest value of the `x` attribute (depth for /M1).")
+    x_max: float | None = Field(description="Largest value of the `x` attribute.")
+    width_varies: bool = Field(
+        description="The width depends on the largest draw (sparse model of `lay_dist='chi2'` or sharp)."
+    )
+
+
+class ModuleJobInfo(BaseModel):
+    """What a module job runs (the values at the start; no path)."""
+
+    module: str
+    params: dict[str, Any] = Field(description="The library arguments sent (output name aside).")
+    seed: int = Field(description="Applied with `np.random.seed(seed)` right before the call.")
+    n: int = Field(description="Realizations of this job (the preview's N for a preview).")
+    requested_output: str | None = Field(
+        default=None, description="Runs: the file name asked for (with `.h5`)."
+    )
+    output: str | None = Field(
+        default=None,
+        description="Runs: the file name written in the project root once done (`_2`, ... when the asked name "
+        "was taken by then).",
+    )
+    call_line: str = Field(
+        description="The library call (`f_prior_h5=<temp>` for a preview, else the output name)."
+    )
+    python: str | None = Field(
+        default=None,
+        description="Runs: the Copy as Python text, identical to the `call` of the file's provenance.",
+    )
+
+
+class ModulePreviewResult(BaseModel):
+    """A done preview: its models (the figure: `GET /api/jobs/{id}/preview-figure?model=<index>`) and costs."""
+
+    n: int
+    models: list[PriorModelFact]
+    file_bytes: int
+    library_seconds: float = Field(description="Time of the library call alone.")
+    peak_memory_bytes: int | None = Field(description="Peak memory of the worker (None: unknown).")
+
+
+class ModuleRunResult(BaseModel):
+    """A done run: the new file in the project root."""
+
+    path: str = Field(description="Project-relative name of the new file.")
+    file_bytes: int
+    seconds: float = Field(description="Wall time of the job.")
+    renamed: bool = Field(description="The asked name was taken: `path` has `_2`, `_3`, ...")
+    models: list[PriorModelFact]
 
 
 class QueryResult(BaseModel):
@@ -487,6 +636,11 @@ class JobStatus(BaseModel):
     volume_result: VolumeResult | None = None
     voronoi3d_result: Voronoi3dResult | None = None
     vtu_result: VtuResult | None = None
+    module: ModuleJobInfo | None = Field(
+        default=None, description="`module` and `module_preview` jobs: what runs."
+    )
+    module_result: ModuleRunResult | None = None
+    preview_result: ModulePreviewResult | None = None
 
 
 class MaskMeta(BaseModel):
