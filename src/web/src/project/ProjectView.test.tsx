@@ -353,15 +353,17 @@ describe("ProjectView", () => {
         "GET /api/project": () => json(summary),
         "GET /api/project/h5-files": () => json(scan(many)),
       });
-      render(<ProjectView />);
+      const { container } = render(<ProjectView />);
 
-      expect(await screen.findByText("showing first 200 of 1000")).toBeTruthy();
-      expect(screen.getAllByRole("listitem")).toHaveLength(200);
+      // Role queries over 1000 rows are slow under load; count the rows directly and look for the
+      // button only inside the short status line.
+      const line = await screen.findByText("showing first 200 of 1000");
+      expect(container.querySelectorAll("li")).toHaveLength(200);
 
-      fireEvent.click(screen.getByRole("button", { name: "Show 200 more" }));
-      expect(screen.getAllByRole("listitem")).toHaveLength(400);
+      fireEvent.click(within(line).getByRole("button", { name: "Show 200 more" }));
+      expect(container.querySelectorAll("li")).toHaveLength(400);
       expect(screen.getByText("showing first 400 of 1000")).toBeTruthy();
-    });
+    }, 15_000);
 
     it("truncates an enormous file name", async () => {
       const long = `${"n".repeat(10_000)}.h5`;

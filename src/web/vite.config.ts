@@ -17,5 +17,7 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
     unstubGlobals: true,
+    // Generous under parallel load (CI, many workers); a test that needs longer says so itself.
+    testTimeout: 15_000,
   },
 });

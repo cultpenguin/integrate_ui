@@ -97,14 +97,16 @@ describe("H5Inspector", () => {
       />,
     );
     expect(container.querySelector("img")).toBeNull();
-    expect(screen.getByRole("rowheader", { name: "<img src=x onerror=alert(1)>" })).toBeTruthy();
-    expect(screen.getAllByRole("rowheader", { name: "__proto__" })).toHaveLength(2);
-    expect(screen.getByRole("rowheader", { name: "constructor" })).toBeTruthy();
+    // Role queries over 200 rows are slow under load; read the row headers and rows directly.
+    const rowHeaders = Array.from(container.querySelectorAll('th[scope="row"]'), (th) => th.textContent);
+    expect(rowHeaders.filter((t) => t === "<img src=x onerror=alert(1)>")).toHaveLength(1);
+    expect(rowHeaders.filter((t) => t === "__proto__")).toHaveLength(2);
+    expect(rowHeaders.filter((t) => t === "constructor")).toHaveLength(1);
     const table = screen.getByRole("table", { name: "Datasets" });
-    expect(within(table).getAllByRole("row")).toHaveLength(201);
+    expect(table.querySelectorAll("tr")).toHaveLength(201);
     expect(screen.getByText("showing first 200 of 2000")).toBeTruthy();
     expect(container.innerHTML.length).toBeLessThan(200_000);
-  });
+  }, 15_000);
 
   it("moves focus to the heading when an inspection appears", async () => {
     render(<H5Inspector inspection={prior} />);

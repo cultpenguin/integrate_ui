@@ -771,9 +771,9 @@ describe("ExplorePanel", () => {
       expect(screen.getByTestId("map-tool").textContent).toBe("controlled pan 0");
 
       fireEvent.click(screen.getByRole("button", { name: "Draw with Lasso (L)" }));
-      expect(screen.getByTestId("map-tool").textContent).toBe("controlled lasso 1");
+      await waitFor(() => expect(screen.getByTestId("map-tool").textContent).toBe("controlled lasso 1"));
       fireEvent.click(screen.getByRole("button", { name: "Draw a box (B)" }));
-      expect(screen.getByTestId("map-tool").textContent).toBe("controlled box 2");
+      await waitFor(() => expect(screen.getByTestId("map-tool").textContent).toBe("controlled box 2"));
     });
 
     it("keeps the region when the layer or the statistic changes, and drops it with the file and the project", async () => {
