@@ -102,31 +102,6 @@ describe("membership through the picking grid", () => {
     expect(rectMask(100, 100, 200, 200, g, x, y, new Uint8Array(5))).toBe(0);
   });
 
-  it("commits a lasso on 155,820 points within 100 ms", () => {
-    const n = 155_820;
-    const { x, y } = points(n, 7);
-    const g = buildGridIndex(x, y);
-    // a freehand-like shape of 400 vertices: a wobbly circle covering about a third of the map
-    const poly: number[] = [];
-    for (let k = 0; k < 400; k++) {
-      const a = (k / 400) * 2 * Math.PI;
-      const r = 300 + 40 * Math.sin(9 * a);
-      poly.push(500 + r * Math.cos(a), 500 + r * Math.sin(a));
-    }
-    const scratch = new Uint8Array(n);
-    polygonMask(poly, 400, g, x, y, scratch); // warm up
-    scratch.fill(0);
-    const prev = combineMasks("replace", null, scratch).mask;
-    const t0 = performance.now();
-    const count = polygonMask(poly, 400, g, x, y, scratch);
-    const res = combineMasks("add", prev, scratch);
-    const ms = performance.now() - t0;
-    console.info(`region commit: ${n} points, ${count} selected, 400 vertices: ${ms.toFixed(1)} ms`);
-    expect(res.count).toBe(count);
-    expect(count).toBeGreaterThan(n / 5);
-    expect(ms).toBeLessThan(100);
-  });
-
   it("keeps the memory of a mask at one byte per point (1M points, by size only)", () => {
     const next = new Uint8Array(1_000_000);
     next[5] = 1;

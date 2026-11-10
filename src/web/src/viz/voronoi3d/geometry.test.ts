@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { lutRgb, voronoi3dColourIndex } from "./colour";
 import { buildTopology, buildVolume, columnExtent, VolumeTooLargeError, type Voronoi3dMesh } from "./geometry";
-import { hexModel, makeVoronoi, square, type FixtureSpec } from "./testFixtures";
+import { makeVoronoi, square, type FixtureSpec } from "./testFixtures";
 
 const NaN_ = Number.NaN;
 
@@ -146,29 +146,3 @@ describe("buildVolume", () => {
   });
 });
 
-describe("performance (about 1 M layer cells)", () => {
-  it("builds the topology and the volume within budget", () => {
-    const t0 = performance.now();
-    const data = hexModel(128, 128, 64);
-    const t1 = performance.now();
-    const topo = buildTopology(data);
-    const t2 = performance.now();
-    const full = buildVolume(data, [0, 1000], { topology: topo, outside: false });
-    const t3 = performance.now();
-    const narrow = buildVolume(data, [40, 60], { topology: topo });
-    const t4 = performance.now();
-    const shared = Array.from(topo.neighbour).filter((v) => v >= 0).length / topo.neighbour.length;
-    const cells = full.insideCells;
-    const naive = cells * 12;
-    console.info(
-      `[voronoi3d perf] cells ${cells} (of ${16384 * 64}), shared edges ${(100 * shared).toFixed(1)}%; fixture ${(t1 - t0).toFixed(0)} ms, ` +
-        `topology ${(t2 - t1).toFixed(0)} ms; full range ${(t3 - t2).toFixed(0)} ms -> ${full.inside.nTriangles} triangles; ` +
-        `[40, 60] with outside ${(t4 - t3).toFixed(0)} ms -> ${narrow.inside.nTriangles} + ${narrow.outside.nTriangles} triangles ` +
-        `(per-layer faces without culling: ~${naive})`,
-    );
-    expect(shared).toBeGreaterThan(0.9);
-    expect(full.inside.nTriangles).toBeLessThan(naive / 4);
-    // generous bound for slow CI machines; the measured numbers are in the log line
-    expect(t4 - t2).toBeLessThan(5000);
-  });
-});

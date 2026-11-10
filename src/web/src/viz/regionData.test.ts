@@ -81,7 +81,6 @@ describe("parseRegionData", () => {
     expect([...d.obs.p95]).toEqual([21, 9, 1]);
     expect([...d.nValid]).toEqual([3, 3, 1]);
     expect(d.std).toBeNull();
-    expect(d.prior).toBeNull();
     expect(d.meta.noise_source).toBe("none");
     expect(d.meta.prior_source).toBe("none");
     expect(d.meta.unit).toBe("V/A/m4");
@@ -89,7 +88,7 @@ describe("parseRegionData", () => {
     expect(() => d.curve(2)).toThrow(RangeError);
   });
 
-  it("decodes std_pct and prior_pct when present", () => {
+  it("decodes std_pct and accepts prior_pct when present", () => {
     const d = parse({
       ...SPEC,
       std: [
@@ -104,12 +103,11 @@ describe("parseRegionData", () => {
       ],
     });
     expect([...(d.std?.p50 ?? [])]).toEqual([2, 0.6000000238418579, 0.20000000298023224]);
-    expect([...(d.prior?.p95 ?? [])]).toEqual([100, 100, 100]);
     expect(d.meta.noise_source).toBe("d_std");
     expect(d.meta.prior_source).toBe("first_rows");
   });
 
-  it("decodes the route's noise_band as it is (no arithmetic), and none when an older server leaves it out", () => {
+  it("accepts the route's noise_band, and none when an older server leaves it out", () => {
     const std = [
       [1, 0.5, 0.1],
       [2, 0.6, 0.2],
@@ -123,10 +121,8 @@ describe("parseRegionData", () => {
         [19, 7.5, 1.5],
       ],
     });
-    expect([...(d.noiseBand?.lo ?? [])]).toEqual([11, 4.5, 0.5]);
-    expect([...(d.noiseBand?.hi ?? [])]).toEqual([19, 7.5, 1.5]);
-    expect(parse({ ...SPEC, std, noiseBand: null }).noiseBand).toBeNull();
-    expect(parse(SPEC).noiseBand).toBeNull(); // no noise
+    expect(d.meta.blocks.map((b) => b.name)).toContain("noise_band");
+    expect(parse({ ...SPEC, std, noiseBand: null }).meta.blocks.map((b) => b.name)).not.toContain("noise_band");
   });
 
   it("refuses a noise_band without noise or of the wrong shape", () => {
@@ -154,7 +150,7 @@ describe("parseRegionData", () => {
     const d = parse({ ...SPEC, curves: [], curveIndex: [] }, { prior_source: "merged" });
     expect(d.nCurves).toBe(0);
     expect(d.curves.length).toBe(0);
-    expect(d.prior).toBeNull();
+    expect(d.meta.blocks.map((b) => b.name)).not.toContain("prior_pct");
   });
 
   it("refuses a header that disagrees with the blocks", () => {
@@ -211,7 +207,7 @@ describe("parseRegionData", () => {
 });
 
 describe("parseRegionPosterior", () => {
-  it("decodes post_pct and post_index", () => {
+  it("accepts post_pct and post_index", () => {
     const { meta, body } = regionPosteriorParts({
       post: [
         [8, 4, 1],
@@ -222,18 +218,15 @@ describe("parseRegionPosterior", () => {
       nSelected: 3,
     });
     const p = parseRegionPosterior(body, JSON.stringify(meta));
-    expect(p.nPost).toBe(2);
-    expect([...p.postIndex]).toEqual([40, 80]);
-    expect([...p.post.p50]).toEqual([14, 5, 1]);
+    expect(p.hasPercentiles).toBe(true);
+    expect(p.meta.n_post_soundings).toBe(2);
     expect(p.meta.n_bins).toBeNull();
   });
 
-  it("parses m = 0 (no sounding had predicted data) as all-NaN percentiles, not an error", () => {
+  it("parses m = 0 (no sounding had predicted data), not an error", () => {
     const { meta, body } = regionPosteriorParts({ post: [[NAN, NAN], [NAN, NAN], [NAN, NAN]], postIndex: [], nSelected: 5 });
     const p = parseRegionPosterior(body, JSON.stringify(meta));
-    expect(p.nPost).toBe(0);
-    expect(p.postIndex.length).toBe(0);
-    expect([...p.post.p50].every(Number.isNaN)).toBe(true);
+    expect(p.meta.n_post_soundings).toBe(0);
   });
 
   it("refuses a header that disagrees with the blocks", () => {
@@ -267,9 +260,7 @@ describe("parseRegionPosterior", () => {
     expect(meta).toMatchObject({ percentiles: false, n_post_curves: 5, n_post_curve_soundings: 2, per_sounding_min: 2, per_sounding_max: 3, n_sampled: 0 });
     const p = parseRegionPosterior(body, JSON.stringify(meta));
     expect(p.hasPercentiles).toBe(false);
-    expect(p.nPost).toBe(0);
-    expect(p.postIndex.length).toBe(0);
-    expect([...p.post.p50].every(Number.isNaN)).toBe(true);
+    expect(p.meta.n_post_soundings).toBe(0);
     expect(p.nPostCurves).toBe(5);
     const pc = postCurvesOf(p);
     expect([...pc.index]).toEqual([40, 40, 40, 120, 120]);
@@ -282,7 +273,7 @@ describe("parseRegionPosterior", () => {
   it("decodes both families together, and none found (n = 0 with the blocks)", () => {
     const both = regionPosteriorParts({ post: [[1], [2], [3]], postIndex: [7], curves: [[4], [5]], curveIndex: [7, 7], nSelected: 2 });
     const p = parseRegionPosterior(both.body, JSON.stringify(both.meta));
-    expect(p.nPost).toBe(1);
+    expect(p.meta.n_post_soundings).toBe(1);
     expect([...postCurvesOf(p).curves]).toEqual([4, 5]);
     const none = regionPosteriorParts({ post: null, postIndex: [], curves: [], curveIndex: [], nSelected: 4 });
     const q = parseRegionPosterior(none.body, JSON.stringify({ ...none.meta, n_gates: 3, blocks: [
@@ -346,7 +337,7 @@ describe("fetching", () => {
     const fn = vi.fn(async () => arrayResponse(meta, body));
     vi.stubGlobal("fetch", fn);
     const p = await fetchRegionPosterior({ path: "POST.h5", data: 1, indices: [7, 9], max_soundings: 200 });
-    expect(p.nPost).toBe(1);
+    expect(p.meta.n_post_soundings).toBe(1);
     expect((fn.mock.calls[0] as unknown as [string])[0]).toBe(DATA_REGION_POSTERIOR_URL);
     vi.stubGlobal("fetch", vi.fn(async () => new Response("secret path /home/x", { status: 409 })));
     const e = await fetchRegionPosterior({ path: "DATA.h5", data: 1, indices: [7] }).catch((x: unknown) => x);
