@@ -1,13 +1,15 @@
-"""The region data routes against the library (docs/design/data-browser.md, "Region data panel" / "Golden test";
-AGENT.md rule 2).
+"""The region data routes against the library (docs/design/data-browser.md, the 2026-11-04 region statistics, kept
+by "One data plot: focus and region" §Backend and §Tests; AGENT.md rule 2).
 
-Backend side (here): `POST /api/project/data/region` and `.../region/posterior`, called through the app on a
-project the library wrote and inverted (`make_region_reference.py`), equal the library's own reads:
-`ig.load_data` rows and `np.nanpercentile` for `obs_pct`, `std_pct`, `n_valid` and `curves`; the PRIOR's first 5000
-realizations (`ig.load_prior_data`) for `prior_pct`; the black lines of `ig.plot_data_prior_post` (through the
-interval posterior for a merged posterior) for `post_pct`. Browser side: `region.golden.test.ts` (vitest) parses
-the committed wire bytes and compares them with the same library numbers. The committed `region_reference.json`
-must equal a fresh run. Regenerate with `uv run python tests/golden/data_region/make_region_reference.py` after
+Backend side (here): `POST /api/project/data/region` and `.../region/posterior` with their DEFAULT request
+(`percentiles` on, no `n_post_curves`), called through the app on a project the library wrote and inverted
+(`make_region_reference.py`), equal the library's own reads: `ig.load_data` rows and `np.nanpercentile` for
+`obs_pct`, `std_pct`, `n_valid` and `curves`; the PRIOR's first 5000 realizations (`ig.load_prior_data`) for
+`prior_pct`; the black lines of `ig.plot_data_prior_post` (through the interval posterior for a merged posterior)
+for `post_pct`. The browser's own requests of the one data plot (`n_curves` / `n_post_curves` 200, `percentiles`
+false, `/data/sounding?nr=200`, `/data/prior?nr=200`) are checked in `test_data_plot_reference.py`. Browser side:
+`region.golden.test.ts` (vitest) parses the committed wire bytes, draws them with the `DataPlot` drawing and
+compares the result with the library numbers. The committed `region_reference.json` must equal a fresh run. Regenerate with `uv run python tests/golden/data_region/make_region_reference.py` after
 review (README.md).
 
 The wire is float32: the route's values are compared with the library's float64 numbers to `RTOL` (a float32 cast
@@ -32,20 +34,8 @@ REL = 1e-9  # a fresh run of the library side against the committed numbers (JSO
 # blocks the fresh-run check requires on both sides (the optional ones are compared when both have them)
 REQUIRED = {"curves", "curve_index", "obs_pct", "n_valid", "post_pct", "post_index"}
 
-
-@pytest.fixture(scope="module")
-def committed() -> dict[str, Any]:
-    return json.loads(mrr.REFERENCE.read_text(encoding="utf-8"))
-
-
-@pytest.fixture(scope="module")
-def build() -> mrr.Build:
-    return mrr.build()
-
-
-@pytest.fixture(scope="module")
-def fresh(build: mrr.Build) -> dict[str, Any]:
-    return json.loads(mrr.dumps(build.reference))
+# `committed`, `build` and `fresh` are session fixtures in conftest.py (one build, shared with
+# test_data_plot_reference.py)
 
 
 def _same(actual: Any, expected: Any, rtol: float = RTOL) -> bool:
@@ -147,7 +137,7 @@ def test_reference_matches_a_fresh_run(committed, fresh):
 
 def test_reference_is_small_and_valid_json():
     raw = mrr.REFERENCE.read_bytes()
-    assert len(raw) < 200_000  # AGENT.md rule 12 asks < 1 MB; this one is about 90 KB
+    assert len(raw) < 200_000  # AGENT.md rule 12 asks < 1 MB; this one is about 170 KB
     json.loads(raw, parse_constant=lambda c: pytest.fail(f"non-standard JSON constant {c}"))
 
 

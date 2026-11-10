@@ -119,6 +119,9 @@ jobs:
       - name: Browser halves of the golden tests (tests/golden, against the committed library references)
         # src/web's own suite collects only src/web; these tests live with their references under tests/golden.
         run: npm --prefix src/web exec -- vitest run --config tests/golden/vitest.config.mjs
+      - name: Browser performance budgets (tests/perf, one file at a time, after the parallel unit suite)
+        # wall-clock budgets (AGENT.md section 6) flake under the parallel unit suite's load, so they run alone here
+        run: npm --prefix src/web exec -- vitest run --config tests/perf/vitest.config.mjs --silent=false
       - run: npm --prefix src/web run build
 
   guards:
