@@ -164,7 +164,12 @@ that says "works", "shown", "none" or a count; results are in `spikes/s3-forms/r
 
 ## Status
 
-Proposed, 2026-10-19. Not Accepted because axes that would justify the choice were not measured:
+**Accepted 2026-11-10 by the owner: the custom renderer.** rjsf stays the fallback named in the Decision. The open
+points 1 to 3 below become requirements of the product renderer (keyboard path and focus order, render time of a
+large form, real file and h5 key widgets); the ModuleSpec envelope must keep rules in one place (ROADMAP Phase 1 item
+"ModuleSpec fields"). First user: the generic prior form (ROADMAP Phase 4).
+
+History: Proposed, 2026-10-19. Not Accepted because axes that would justify the choice were not measured:
 
 1. Keyboard path and focus order were not tried (only automated axe in jsdom and DOM-order counts: 15, 21 and 21
    focusable elements for custom, 15, 21 and 21 for rjsf on the prior / rejection / plot forms); colour contrast
@@ -177,6 +182,6 @@ Proposed, 2026-10-19. Not Accepted because axes that would justify the choice we
 5. `package-lock.json` was produced by the earlier partial run; `npm ci` from a clean checkout was not re-run in
    this session.
 
-Owner decision needed: take the custom renderer (recommended by the numbers above) or the rjsf fallback.
+Owner decision (2026-11-10): the custom renderer.
 
 Exact re-run: the three commands in `spikes/s3-forms/README.md`.

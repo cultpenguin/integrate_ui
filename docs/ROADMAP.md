@@ -3,7 +3,7 @@
 Owner: orchestrator (AGENT.md section 4). Source of the phases: [`PLAN.md`](PLAN.md) section 10. Current state and
 pending owner decisions: [`STATUS.md`](STATUS.md). Last updated 2026-10-21 (ADR-0008 and ADR-0009 accepted; CSP gate cleared, local).
 
-Read this before relying on an ADR: **ADR-0004, ADR-0005, ADR-0006 and ADR-0007 are all Proposed, not decided.** (ADR-0008, the AGENT.md and ownership sync, was accepted on 2026-10-20 and applied.)
+Read this before relying on an ADR: **ADR-0004, ADR-0005 and ADR-0007 are Proposed, not decided; ADR-0006 was accepted on 2026-11-10 (custom form renderer).** (ADR-0008, the AGENT.md and ownership sync, was accepted on 2026-10-20 and applied.)
 Each one names the owner decision or check that settles it (table below). Phase 1 and later items that depend on
 them say so and may have to change if the owner decides differently.
 
@@ -14,7 +14,7 @@ them say so and may have to change if the owner decides differently.
 | [ADR-0003](decisions/ADR-0003-agent-definitions.md) | Agent definitions | Accepted | n/a (the R27 divergence from the ownership file was resolved by ADR-0008) |
 | [ADR-0004](decisions/ADR-0004-desktop-shell.md) | Desktop shell: pywebview | **Proposed** | Owner runs the 1-minute human check on Linux (folder dialog by click, title-bar X leaves no orphan); Windows and macOS NOT VERIFIED; Tauri not evaluated |
 | [ADR-0005](decisions/ADR-0005-rendering-stack.md) | Tier-2 rendering: custom WebGL2 | **Proposed** | (1) owner confirms the ownership trade-off of a custom WebGL layer, (2) same harness run in WebKitGTK/WKWebView, (3) a CI performance budget for 4 logical CPUs |
-| [ADR-0006](decisions/ADR-0006-forms.md) | Forms: custom renderer over an `x-*` vocabulary | **Proposed** | Owner picks the custom renderer or rjsf; keyboard path not tried |
+| [ADR-0006](decisions/ADR-0006-forms.md) | Forms: custom renderer over an `x-*` vocabulary | Accepted 2026-11-10 | n/a (owner chose the custom renderer; keyboard path, large-form timing and real file widgets are product requirements) |
 | [ADR-0007](decisions/ADR-0007-array-transfer.md) | Arrays: raw typed-array bytes + `X-Array-Meta` | **Proposed** | Owner picks raw or Arrow IPC; network time, peak heap, FastAPI binary route not evaluated |
 | [ADR-0008](decisions/ADR-0008-agent-md-sync-at-phase-0-exit.md) | AGENT.md sections 3, 4, 8 synced with the ownership file and the real commands | Accepted 2026-10-20 | n/a (applied; the drift test in `tests/tools/test_agents.py` guards the table against the ownership file) |
 
@@ -68,7 +68,7 @@ Outcome: adapter, project/lineage, jobs, API + OpenAPI, ModuleSpec -> schema, h5
   - [ ] Minor, from the reviews of the serve and wheel tasks: the sdist and vendored files, and `web_dist` inside the package directory vs the git ignore rules.
   - Depends on: [ADR-0004](decisions/ADR-0004-desktop-shell.md) (Proposed) for the shell's use of `--port 0`.
 - [ ] **Array endpoints** per [ADR-0007](decisions/ADR-0007-array-transfer.md) (Proposed; owner picks raw or Arrow first): raw typed arrays plus an `X-Array-Meta` header, content-hash `ETag`, `Range`; `ArrayMeta` pydantic model shared with the header and reconciled with the OpenAPI schema (the spike's header and OpenAPI schema disagree on `hash`, `byteAlignment`, `offsetRows`); `cols=` slicing for soundings still to be designed; explicit `responses` entry per binary route. With a single `fetchArray` client wrapper in `src/web/src/api/` (web-dev) that owns `parseAs: "arrayBuffer"` and validates `X-Array-Meta`.
-- [ ] **ModuleSpec fields** per [ADR-0006](decisions/ADR-0006-forms.md) (Proposed; owner picks custom renderer or rjsf first): the `x-*` vocabulary; `x-rules` cross-field rules as data, with two evaluators (Python `check_rules`, JavaScript `rules.js`) that need one shared file of test vectors; one stated rule for the `source` / `x-source` format including the module-path form for functions in sub-modules (`integrate.integrate_plot.plot_profile(im)`); decide where rules live (`ModuleSpec.rules` or `params_schema["x-rules"]`, not both).
+- [ ] **ModuleSpec fields** per [ADR-0006](decisions/ADR-0006-forms.md) (Accepted 2026-11-10, custom renderer): the `x-*` vocabulary; `x-rules` cross-field rules as data, with two evaluators (Python `check_rules`, JavaScript `rules.js`) that need one shared file of test vectors; one stated rule for the `source` / `x-source` format including the module-path form for functions in sub-modules (`integrate.integrate_plot.plot_profile(im)`); decide where rules live (`ModuleSpec.rules` or `params_schema["x-rules"]`, not both).
 - [ ] Upstream pin and weekly parity scan wired to real issues (parity-scout). No ADR dependency
 - [ ] Parity ledger rows for gallery examples and CLI entry points (the ledger covers symbols only today). No ADR dependency
 
@@ -76,7 +76,7 @@ Outcome: adapter, project/lineage, jobs, API + OpenAPI, ModuleSpec -> schema, h5
 
 - [ ] parity-scout: the scanner misses `kwargs` read in delegate functions (`plot_profile`: 8 in the signature, 0 mined by the snapshot, about 26 by a regular-expression grep of the delegates); fix the scanner and re-snapshot. No ADR dependency (`tests/tools/test_parity_scan.py` is parity-scout's since [ADR-0008](decisions/ADR-0008-agent-md-sync-at-phase-0-exit.md)).
 - [ ] parity-scout: **draft an upstream issue** (we never edit upstream) about the library's git-install defect: `git submodule update --init` fails because `scripts/ga-aem` is a gitlink with no `.gitmodules` entry and `experimental` has an ssh URL (CI works around it with `GIT_CONFIG_*`, see ADR-0002). No ADR dependency.
-- [ ] parity-scout: **draft an upstream issue** for the option registry (PLAN section 9, item 1), using the ADR-0006 discoverability numbers (kwargs-only options: `prior_model_layered` 3 of 17, `integrate_rejection` 7 of 24, `plot_profile` about 26 of 34 by grep). Cites [ADR-0006](decisions/ADR-0006-forms.md) (Proposed) as evidence only.
+- [ ] parity-scout: **draft an upstream issue** for the option registry (PLAN section 9, item 1), using the ADR-0006 discoverability numbers (kwargs-only options: `prior_model_layered` 3 of 17, `integrate_rejection` 7 of 24, `plot_profile` about 26 of 34 by grep). Cites [ADR-0006](decisions/ADR-0006-forms.md) (Accepted 2026-11-10) as evidence.
 - [ ] qa and core-dev, CI hardening (from the Task 8 review and the final whole-branch review). No ADR dependency:
   - `tools/check_ownership.py` should load `.github/agent-ownership.yml` from the base branch, not the PR checkout (a PR can edit its own role patterns today; ADR-0003 update, M3): `git show origin/$BASE_REF:.github/agent-ownership.yml`. Decide separately whether a non-`agent/*` branch may change protected paths (it exits 0 unchecked today).
   - **`parity-weekly.yml`: split into TWO jobs** (M2, replaces the earlier "split the step" text). Today `uv sync` builds the freshly cloned, unpinned upstream checkout (a path source, so its build code runs and can write `GITHUB_ENV`/`GITHUB_PATH`) in the same job that holds `issues: write`. Job `scan` has `contents: read` only, clones upstream, runs `uv sync` and `parity_scan.py diff`, and uploads the diff and the upstream head SHA as an artifact. Job `issues` (`needs: scan`, `issues: write`) downloads the artifact, opens or updates the issue with `gh`, and never checks out or runs upstream code.
@@ -97,7 +97,7 @@ Outcome: tokens, shell, dock, palette, component gallery, workspace layouts.
 - [ ] Interaction spec `docs/design/interaction.md` including the selection store (`soundings`, `line`, `region`, `focus`); ADR-0005 proposes the typed-array form and needs ux-architect to confirm
 - [ ] App shell, dock layout, command palette, saved layouts, component gallery with visual regression
 - [ ] Status announcements for assistive technology (`role="status"`) in the shell (from the Task 4 review)
-- [ ] Form renderer in `src/web` per [ADR-0006](decisions/ADR-0006-forms.md) (Proposed), including the keyboard path that the spike did not try
+- [ ] Form renderer in `src/web` per [ADR-0006](decisions/ADR-0006-forms.md) (Accepted 2026-11-10, custom renderer), including the keyboard path that the spike did not try
 - [ ] Mock-ups still missing: plot workbench, module form + run panel, visual identity (OPEN-D)
 
 ## Phase 3: Vertical slice (all)
@@ -130,6 +130,8 @@ Outcome: Project/Files + Explore (map + section + sounding linked) + one Tier-1 
 - [ ] Native pyvistaqt viewer `integrate-ui view3d` (ADR-0012, after ADR-0011 is accepted)
 
 ## Phase 4: Pipeline modules (all)
+
+Owner order (2026-11-10): generic prior first, then the rejection sampler, EM forward, geoprior1d, boreholes, Pipeline home.
 
 - [ ] `data`, `prior` (+ geoprior1d), `forward`, `inversion` modules from their `ModuleSpec`s
 - [ ] Job tray, lineage actions, staleness badges, "Copy as Python" per action
