@@ -277,7 +277,7 @@ export function ExploreSection({ explore, map, hasLines }: Props) {
           )}
           {caption !== null &&
             (caption.kind === "call" ? (
-              <CallCaption id={ids.caption} caption={caption} />
+              <CallCaption key={caption.full} id={ids.caption} caption={caption} />
             ) : (
               <p className="hint explore-caption">{caption.text}</p>
             ))}
@@ -292,10 +292,6 @@ export function ExploreSection({ explore, map, hasLines }: Props) {
 function CallCaption({ id, caption }: { id: string; caption: Extract<Caption, { kind: "call" }> }) {
   const [status, setStatus] = useState("");
   const [fallback, setFallback] = useState<string | null>(null);
-  useEffect(() => {
-    setStatus("");
-    setFallback(null);
-  }, [caption.full]);
   const copy = async () => {
     try {
       if (navigator.clipboard === undefined) throw new Error("no clipboard");

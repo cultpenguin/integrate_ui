@@ -139,7 +139,7 @@ export default function DataRegionPanel({ region: r, path, dataId, isPost, prior
               {`Posterior predicted data: ${r.posteriorError}`}
             </p>
           )}
-          <RegionCaption id={ids.caption} caption={call?.caption ?? ""} python={call?.python ?? ""} loadingText={r.posteriorLoading ? posteriorLoadingText(m) : null} />
+          <RegionCaption key={call?.python ?? ""} id={ids.caption} caption={call?.caption ?? ""} python={call?.python ?? ""} loadingText={r.posteriorLoading ? posteriorLoadingText(m) : null} />
           <RegionTable r={r} isPost={isPost} />
         </>
       )}
@@ -249,10 +249,6 @@ function Legend({
 function RegionCaption({ id, caption, python, loadingText }: { id: string; caption: string; python: string; loadingText: string | null }) {
   const [status, setStatus] = useState("");
   const [fallback, setFallback] = useState<string | null>(null);
-  useEffect(() => {
-    setStatus("");
-    setFallback(null);
-  }, [python]);
   const copy = async () => {
     try {
       if (navigator.clipboard === undefined) throw new Error("no clipboard");
