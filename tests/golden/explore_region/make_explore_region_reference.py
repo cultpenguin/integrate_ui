@@ -78,6 +78,9 @@ SKIPPED_EVERY, SKIPPED_AT = (
 )  # sounding j with j % 17 == 3 is left out of ip_range: NaN statistics
 DOI_EVERY, DOI_AT, DOI_FROM = 13, 6, 9  # j % 13 == 6: M1 statistics NaN from layer 9 (31 m) down
 SEED = 20261110
+# The rejection backend, explicit: the library otherwise reads `REJECTION_BACKEND` from the environment (the jax
+# backend gives other draws, and importing jax draws from numpy's global random state; tests/golden/conftest.py)
+BACKEND = "numpy"
 QUANT = [5.0, 50.0, 95.0]
 REGION_CURVES = 200  # design §4: k <= 200
 STATS_ELEMENTS = 20_000_000  # design §4: the cap on n_selected x width
@@ -246,7 +249,7 @@ def write_project(root: Path) -> None:
         ig.save_prior_data("PRIOR.h5", forward(np.log10(rho)), id=1, showInfo=-1)
         np.random.seed(SEED)
         ig.integrate_rejection(
-            "PRIOR.h5", "DATA.h5", f_post_h5="POST.h5", id_use=[1], nr=NR, parallel=False,
+            "PRIOR.h5", "DATA.h5", f_post_h5="POST.h5", id_use=[1], nr=NR, parallel=False, backend=BACKEND,
             updatePostStat=False, showInfo=-1, console_progress=False,
         )  # fmt: skip
         np.random.seed(SEED + 1)
@@ -741,6 +744,7 @@ def build() -> Build:
             "library_git_sha": _library_sha(ig.__file__),
             "matplotlib_version": matplotlib.__version__,
             "generator": COMMAND,
+            "rejection_backend": BACKEND,
             "upstream_calls": [
                 "ig.save_data_gaussian(d_obs, D_std=d_std, id=1, ...)",
                 "ig.save_prior_model('PRIOR.h5', M1, im=1, x=z, clim=clim, cmap=geus.T)",

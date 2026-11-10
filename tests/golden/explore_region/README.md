@@ -95,3 +95,9 @@ uv run python tests/golden/explore_region/make_explore_region_reference.py      
 
 Regenerate after a deliberate change to the route's wire format, so that the browser test reads what the backend
 now sends.
+
+The inversion passes `backend="numpy"` (meta `rejection_backend`): the library otherwise takes its backend from
+`REJECTION_BACKEND`, and the jax backend gives other draws (importing jax even draws from numpy's global random
+state). pytest builds the project in a fresh interpreter (`../golden_isolation.py`), so the answer does not depend
+on what other golden builds ran in the same worker. Regenerated 2026-11-10 for this: the earlier reference had been
+written with `REJECTION_BACKEND=jax` set, and a run without it (CI) did not match.
