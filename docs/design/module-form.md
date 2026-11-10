@@ -1,8 +1,9 @@
 # Module form (the pattern of every Phase-4 module)
 
-Status: design contract, 2026-11-10 (ux-architect). First user: the generic prior (`prior-generic.md`). Renderer: the custom
-React renderer of [ADR-0006](../decisions/ADR-0006-forms.md) (Accepted 2026-11-10) reading a `ModuleSpec` JSON Schema and its
-`x-*` vocabulary. Sources: PLAN §4.2–4.4 and §5.3 "Module forms"; AGENT.md rules 2, 4, 5, 8, 9, 10, 11. Tokens only: every
+Status: design contract, 2026-11-10 (ux-architect); owner decisions of 2026-11-10 folded in
+([ADR-0014](../decisions/ADR-0014-module-outputs-into-the-project.md), "Amendment 2026-11-10" of ADR-0006). First user: the
+generic prior (`prior-generic.md`). Renderer: the custom React renderer of [ADR-0006](../decisions/ADR-0006-forms.md)
+(Accepted 2026-11-10) reading a `ModuleSpec` JSON Schema, its `x-*` vocabulary and `ModuleSpec.rules`. Sources: PLAN §4.2–4.4 and §5.3 "Module forms"; AGENT.md rules 2, 4, 5, 8, 9, 10, 11. Tokens only: every
 colour, size and font below is a CSS variable generated from `docs/design/tokens.json`; no new token is needed.
 
 ## 1. Layout: form | preview | run bar
@@ -23,6 +24,9 @@ colour, size and font below is a CSS variable generated from `docs/design/tokens
 └──────────────────────────────────────────┴─────────────────────────────────────────────────┘
 ```
 
+- **Module choice.** One `ModuleSpec` per library function (ADR-0006 amendment). A module with several functions (the
+  generic prior's generators) shows a select; changing it switches the spec and carries over the values of fields with
+  the same name and type that are valid in the new spec; the others take the new spec's defaults.
 - **Width.** Form column `minmax(320px, 480px)`, preview takes the rest. Below 900 px one column: form, run bar (sticky at the
   bottom of the viewport), preview (a `<details>` "Preview", open by default). Gaps `--space-4`; groups `--space-3` inside.
 - **Surfaces.** Page on `--color-bg`; form, preview and run bar on `--color-surface` with a `--color-border` 1 px edge and
@@ -51,31 +55,38 @@ One field = `<label>` (or `<legend>` for groups of controls), control, hint line
 | `type: boolean` | one checkbox, label = title |
 | `x-nullable` | the control plus a checkbox `Library default` before it. Checked: the control is disabled, shows the text `library default` and the parameter is **not sent** (the library's own default applies). Unchecking enables the control with the last value or `default`. For an `enum`, instead of a checkbox, the first option `Library default` |
 | `x-advanced` | moved into ONE closed `<details>` at the end of the form: summary `Advanced (n)`, n = visible advanced fields; `· k changed` when k differ from the default; `· 1 needs attention` when one is invalid, and then it opens by itself |
-| `x-visible-if: {field, in}` | the field is removed from the DOM while hidden and **not sent**; its value is kept for when it returns. Focus never moves when fields appear or vanish. The controlling field's hint ends with `chi2 shows NLAY_deg.` (generated from the rule) |
+| `x-visible-if: {field, in}` | ONE condition per field (one spec per function keeps it so). The field is removed from the DOM while hidden and **not sent**; its value is kept for when it returns. Rules that use it are not evaluated while it is hidden (§3). Focus never moves when fields appear or vanish. The controlling field's hint ends with `chi2 shows NLAY_deg.` (generated from the visibility) |
 | `x-widget: file` + `x-file {role, direction: in}` | `<select>` of the project's files of that role (from the project scan), project-relative paths, the newest first; option `none` only when the field is nullable. Empty list: disabled select and the hint `No {ROLE} file in this project.` |
-| `x-widget: file` + `x-file {role, direction: out}` | text input for a file NAME (no folder in slice 1; written in the project root). `.h5` added when missing. Checked against the scan as the user types (300 ms): see §3 "Name taken" |
+| `x-widget: file` + `x-file {role, direction: out}` | text input for a file NAME (no folder; the file is written in the project root, ADR-0014). `.h5` added when missing. Checked against the scan as the user types (300 ms): see §3 "Name taken". The field is `x-app` (the request carries it as `output`); the backend puts it into the call as the library's output argument (`f_prior_h5=`) |
 | `x-widget: h5key` + `x-h5 {file_field, pattern}` | `<select>` of the keys of the file in `file_field` matching `pattern` (`/M{i}` → `/M1 Resistivity`, with the dataset's `name` attribute). Disabled with the hint `Choose the file first.` while that file is empty |
 | `x-via-kwargs` | hint suffix `(via **kwargs)` in `--color-text-muted`; no other effect |
 | `x-source` | not per field. The run bar's call line (§5) shows every argument that is sent as `integrate.{fn}({arg}=…)` |
 
-**Proposed vocabulary additions** (ADR-0006 extension point 4: amend the ADR first, then the spec builder, then the renderer):
+**Vocabulary additions** (accepted: ADR-0006 "Amendment 2026-11-10"):
 `x-group: "<title>"` (consecutive fields with the same group render in one `<fieldset>` with that legend; the Advanced
 details keeps the same group legends inside), `x-presets` on the root (§4), `x-preview` on the root (the parameter overrides
-and the figure of the preview, §6) and `x-app: true` for a field that is not a library argument (rendered like the others, but
-the hint says `Set by integrate-ui, not a library argument.` and the call line shows it as a comment).
+and the figure of the preview, §6) and `x-app: true` for a field that is the app's own and not a library argument (`seed`,
+the output name). An `x-app` field renders like the others; its hint starts `Set by integrate-ui, not a library argument.`
+The seed appears in the call text as the line `np.random.seed(<seed>)` before the call, the output name as the explicit
+output argument. `x-source` uses the module-path form whenever the function is not a top-level `integrate` export.
 
 ## 3. Validation and messages
 
 - **When.** A field is checked on change once it has been left (blur) or once Run was pressed; never while the user types
-  the first value. `x-rules` are checked whenever either field changes. The same checks run in the browser (instant) and on
-  the server (authoritative, on preview, estimate and run); the two evaluators share one file of test vectors (ADR-0006).
+  the first value. Cross-field rules live only in `ModuleSpec.rules` (kinds `le`, `lt`; `params_schema` carries no
+  `x-rules`) and are checked whenever either field changes. **A rule is not evaluated while either of its fields is hidden
+  by `x-visible-if` or left on "Library default"** (those values are not sent, ADR-0006 amendment). The same checks run
+  in the browser (instant) and on the server (authoritative, on preview, estimate and run); the two evaluators share one
+  file of test vectors (ADR-0006). Ranges that depend on another field are not expressed; such a choice is left out of
+  the spec (ADR-0006 amendment).
 - **Texts** (constant, by kind; `{n}` formatted with thousands separators):
   `Enter a number.` · `Enter a whole number.` · `Must be at least {min}.` · `Must be greater than {min}.` · `Must be at most
-  {max}.` · `Must be less than {max}.` · `Required.` · `Choose at least one.` · rule `x-rules[].message` attached to field b
+  {max}.` · `Must be less than {max}.` · `Required.` · `Choose at least one.` · rule `rules[].message` attached to field b
   (`NLAY_max must be at least NLAY_min (3).`). A server error the browser did not predict is shown on its field when the
   server names one, else in the error summary as `The server refused these values.`
 - **Name taken** (output file): `A file named {name} already exists in this project.` plus a link-button `Use {name_2}` (the
-  next free `_2`, `_3` … name, from the backend). Never an overwrite option. Name rules: letters, digits, `-`, `_`, `.`; no
+  next free `_2`, `_3` … name, from the backend). Never an overwrite option. If the name is taken by the time the file is
+  placed, the server appends `_2`, `_3`, … itself (ADR-0014) and the done text names the file it wrote. Name rules: letters, digits, `-`, `_`, `.`; no
   folder; `Use a plain file name (letters, digits, - _ .).`
 - **Run with errors.** Run stays enabled (a disabled button cannot say why). Pressing it shows the **error summary** at the
   top of the form (`role=alert`, heading `{k} fields need attention`, one link per field that focuses it, opening Advanced
@@ -103,9 +114,9 @@ confirm → starting → active → done | failed). Texts follow `view-3d.md` §
 | estimating | `role=status`: `Estimating the cost...` (300 ms after the last valid change; Run waits for it) |
 | ready | `About {s_min}–{s_max}, file about {MB} MB, memory about {GB} GB.` and the basis (`extrapolated from the {n}-realization preview`) |
 | confirm | when `seconds_max > AUTO_SECONDS` (10 s) or the file > 1 GB: group `aria-label="Cost estimate"`, the same sentence, `Run anyway` (primary) and `Do not run` (focus returns to Run) |
-| refused (Run replaced by the text) | `Not enough free disk space ({need} needed, {free} free).` · `Needs about {GB} GB of memory; this computer has {avail} GB available.` · `This project is open read-only; nothing can be written.` (when `can_save` is false) |
+| refused (Run replaced by the text) | `Not enough free disk space ({need} needed, {free} free).` · `Needs about {GB} GB of memory; this computer has {avail} GB available.` · `This project is open read-only; nothing can be written.` (when `can_save` is false or jobs are off; Run is hidden, ADR-0014) · `This project folder is not writable; nothing can be written.` (403). Limits of a module's parameters (prior: `N` at most 2,000,000) are field errors (§3), not refusals |
 | running | `Running: {module}: {done} of {total} {unit}` (the library's `progress_callback`), `<progress>` (indeterminate until the first report), elapsed time, `Cancel`. One run per module page at a time |
-| done | `role=status`: `Wrote {name} ({MB} MB, {s}).` + `Open {name}` (button); the file list rescans and marks the new file |
+| done | `role=status`: `Wrote {name} ({MB} MB, {s}).` + `Open {name}` (button); the file list rescans and marks the new file. `Copy as Python` stays and copies this run's text |
 | failed | the constant headline by `error_code` and, for `library_error`, the library message with `Copy message` (ADR-0013) |
 | cancelled | `hint`: `Cancelled. Nothing was written.` |
 
@@ -114,21 +125,25 @@ confirm → starting → active → done | failed). Texts follow `view-3d.md` §
 - **A running module job is not tied to the page**: it survives navigating to files and tabs inside the project (its state
   lives at project level, not in the page); `Close project` with a running job asks `A run is in progress. Cancel it and
   close?`. Nothing of a cancelled or failed run lands in the project.
-- **Result registered in the project with provenance** (rule 8): the file is written only through the module write path
-  (`prior-generic.md` §5; needs an ADR amending ADR-0010) and carries an `integrate_ui_provenance` record: schema version,
-  app version, library version and git SHA, the exact call (= the Copy as Python text), all parameters sent and the library
-  defaults that applied, seed, started/finished (UTC), duration. The inspector shows it under the file's attributes.
+- **Result registered in the project with provenance** (rule 8; decided 2026-11-10, ADR-0014): the file is written only
+  through the module write path (project root, never overwriting, staged under `.integrate-ui-staging/<job id>/`;
+  `prior-generic.md` §5) and carries the root attribute `integrate_ui_provenance` inside the h5: a JSON string with
+  `schema` (`integrate-ui-provenance/1`), the module id, the exact library call as text (= the Copy as Python text), all
+  parameters sent, the seed, the `integrate` version and git SHA, the app version, and the UTC start and end time.
+  Nothing else in the library-written file changes; no sidecar file. The inspector shows it under the file's attributes.
 - **Call line** (`--font-mono`, `--size-text-sm`, wraps, selectable): `integrate.prior_model_layered(lay_dist='chi2',
-  NLAY_deg=4, RHO_max=3000, N=100000, f_prior_h5='PRIOR_CHI2_N100000.h5')`: only the arguments that are sent, in schema
+  NLAY_deg=4, RHO_max=3000, N=100000, f_prior_h5='PRIOR_layered_N100000.h5')`: only the arguments that are sent, in schema
   order. Built by the backend (one source for the line, the clipboard and the provenance), never by the browser.
 
-### Copy as Python: proposal for the owner
+### Copy as Python: decided 2026-11-10 (ADR-0014)
 
-The owner removed "Copy as Python" from the Decision, 3D and region views (2026-10-22); AGENT.md rule 10 still asks every
-**action** to exist as API call, CLI command, palette command and Copy as Python. Proposal: keep it for module actions only
-(they are the steps a user scripts and reruns); views stay without it. The button copies the backend's text, e.g.
-`import integrate as ig` + the call line (+ the seed line, `prior-generic.md` §4). Shown only after the owner agrees;
-until then the call line alone stays (AGENT.md §9: every figure labels the exact library call). **Flagged: owner question 1.**
+Module run bars carry a `Copy as Python` button next to Run (`.button`, not primary). It copies the backend's text, the
+same text that is stored in the provenance: the imports (`import numpy as np`, `import integrate`), `np.random.seed(<seed>)`,
+and the library call with every argument sent and the explicit output name (example: `prior-generic.md` §5). The text is
+for the values at the click (or, once a run started, the run's snapshot). After copying: `role=status`
+`Copied the Python for this run.`; when the clipboard is refused, the text appears selected in a read-only box below
+the call line with `Press Ctrl+C to copy.` Views (Explore, Data, Decision, 3D, region panels) keep no such button (owner
+decisions 2026-10-22 and 2026-11-10). This is how AGENT.md rule 10 is met for actions.
 
 ## 6. Preview
 
@@ -165,4 +180,4 @@ until then the call line alone stays (AGENT.md §9: every figure labels the exac
 ## 8. Every action scriptable (rule 10)
 
 Run = `POST /api/jobs` (API) · `integrate-ui run <module> --params params.json` (CLI, core-dev, later) · palette command
-`New {module}...` (when the palette exists, Phase 2 item) · Copy as Python (§5, owner question 1).
+`New {module}...` (when the palette exists, Phase 2 item) · Copy as Python (§5, decided 2026-11-10, ADR-0014).
