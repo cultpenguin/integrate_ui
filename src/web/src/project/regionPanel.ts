@@ -2,7 +2,7 @@
 // title, layer toggles (with the reason a layer cannot be drawn), caption, Copy as Python and the table rows.
 // Pure functions; the only place that reads the fields of `RegionData` / `RegionPosterior` outside the plot.
 import { pyString } from "./profileCaption";
-import { statsOf, type RegionData, type RegionLayers, type RegionPosterior } from "../viz";
+import { statsOf, type MapTool, type RegionData, type RegionLayers, type RegionPosterior } from "../viz";
 
 export type RegionLayer = keyof RegionLayers;
 
@@ -17,6 +17,31 @@ export const ordinal = (n: number): string => {
 
 export const REGION_EMPTY = "The region holds no soundings of this map.";
 export const REGION_LOADING = "Loading the data of the region…";
+
+// ---- finding the region data (docs/design/data-browser.md "Finding the region data (2026-11-10)") ----
+
+/** Under the map while there is no region: the lasso and box exist and what they do. */
+export const REGION_DRAW_HINT = "Draw a lasso (L) or a box (B) on the map to plot all data of the soundings inside.";
+/** Where the panel opens, while there is no region or the region holds no soundings. */
+export const REGION_PLACEHOLDER = `Region data appear here. ${REGION_DRAW_HINT}`;
+
+const soundingsWord = (n: number): string => `${count(n)} ${n === 1 ? "sounding" : "soundings"}`;
+
+/** The jump button's visible words; the arrow `↓` follows in an aria-hidden span. */
+export const regionJumpText = (n: number): string => `Region: ${soundingsWord(n)} — data below`;
+export const REGION_JUMP_ARROW = "↓";
+/** The jump button's accessible name (the arrow is not read). */
+export const regionJumpLabel = (n: number): string => `Region of ${soundingsWord(n)}: go to its data plot`;
+
+/**
+ * The map tool purpose lines of the data browser (docs/design/data-browser.md "Map tool hints in the data browser",
+ * changed 2026-11-10: name the key and say the plot scrolls into view). Passed to `MapView` as `toolPurpose`.
+ */
+export const DATA_BROWSER_MAP_PURPOSE: Readonly<Partial<Record<MapTool, string>>> = {
+  pan: "Pan: drag to move, wheel to zoom. Click a dot to see its data.",
+  lasso: "Lasso (L): select soundings to plot all their data. Drag a free shape; the plot opens below the map and scrolls into view.",
+  box: "Box (B): select soundings to plot all their data. Drag a rectangle; the plot opens below the map and scrolls into view.",
+};
 export const REGION_POSTERIOR_SOUNDINGS = 200;
 export const REGION_CURVES = 1000;
 export const REGION_POSTERIOR_NR = 100;

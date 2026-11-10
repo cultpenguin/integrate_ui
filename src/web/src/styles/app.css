@@ -1123,6 +1123,32 @@ a.button {
 .region-data > * {
   margin: 0;
 }
+/* Finding the region data (docs/design/data-browser.md, 2026-11-10): scroll target, placeholder, jump button. */
+.region-data {
+  scroll-margin-top: var(--space-4);
+}
+.region-data__title:focus {
+  outline: none;
+}
+.region-data__title:focus-visible {
+  outline: var(--space-1) solid var(--color-text);
+  outline-offset: 0;
+}
+.region-placeholder {
+  margin: var(--space-4) 0 0;
+  padding: var(--space-3);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-md);
+}
+.region-jump {
+  margin: 0;
+}
+.region-jump__button {
+  font-size: var(--size-text-sm);
+}
+.region-jump__button:hover {
+  text-decoration-thickness: 2px;
+}
 .region-legend {
   display: flex;
   flex-wrap: wrap;

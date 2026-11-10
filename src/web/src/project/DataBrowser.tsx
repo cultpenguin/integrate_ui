@@ -1,20 +1,31 @@
-import { useEffect, useId, useMemo } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef } from "react";
 import {
   Colorbar,
-  DATA_BROWSER_TOOL_PURPOSE,
   DATA_BROWSER_TOOLS,
   DataPlot,
   describeValue,
+  getSelection,
   MapView,
   mapLineOf,
   pointOfSounding,
   setLine,
   useSelection,
+  type Region,
+  type RegionDrawnEvent,
 } from "../viz";
 import { LoadingBadge } from "../ui/loading";
 import DataRegionPanel from "./DataRegionPanel";
 import { safeText } from "./format";
-import { REGION_EMPTY } from "./regionPanel";
+import {
+  DATA_BROWSER_MAP_PURPOSE,
+  REGION_DRAW_HINT,
+  REGION_EMPTY,
+  REGION_JUMP_ARROW,
+  REGION_PLACEHOLDER,
+  regionJumpLabel,
+  regionJumpText,
+} from "./regionPanel";
+import { jumpToPanel, revealPanel } from "./regionScroll";
 import { useRegionData } from "./useRegionData";
 import { NO_DATA_TEXT, initialGate, useDataBrowser, type DataBrowserApi } from "./useDataBrowser";
 
@@ -58,6 +69,28 @@ export default function DataBrowser({
   useEffect(() => {
     if (settled) onSettled?.(available);
   }, [settled, available, onSettled]);
+  const frameRef = useRef<HTMLElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  // The region a plain (replace) lasso or box drawn on this map produced: its panel frame is scrolled into view once it
+  // renders (docs/design/data-browser.md "Scroll on draw"). The map calls back before React re-renders; the store
+  // already holds the new region. Edits (Shift, Alt), clears and regions from other views leave it null.
+  const pendingScroll = useRef<Region | null>(null);
+  const onRegionDrawn = useCallback((e: RegionDrawnEvent) => {
+    pendingScroll.current = e.mode === "replace" && e.count > 0 ? (getSelection().region ?? null) : null;
+  }, []);
+  const regionCount = r.indices?.length ?? null;
+  useEffect(() => {
+    const want = pendingScroll.current;
+    if (want === null) return;
+    if (getSelection().region !== want) {
+      pendingScroll.current = null; // superseded before it was drawn
+      return;
+    }
+    if (region !== want) return; // this render does not show it yet
+    pendingScroll.current = null;
+    if (frameRef.current !== null) revealPanel(frameRef.current);
+  });
+  const showRegion = data !== null && data.has_geometry && b.map.data !== null && b.dataId !== null;
 
   return (
     <section className="data-browser" aria-label="Browse the observed data">
@@ -145,10 +178,34 @@ export default function DataBrowser({
             )}
             {b.map.data !== null && (
               <>
-                <MapView map={b.map.data} arrowKeys="none" followFocus height={460} tools={DATA_BROWSER_TOOLS} toolPurpose={DATA_BROWSER_TOOL_PURPOSE} />
+                <MapView
+                  map={b.map.data}
+                  arrowKeys="none"
+                  followFocus
+                  height={460}
+                  tools={DATA_BROWSER_TOOLS}
+                  toolPurpose={DATA_BROWSER_MAP_PURPOSE}
+                  onRegionDrawn={onRegionDrawn}
+                />
                 <Colorbar meta={b.map.data.meta} />
                 <FocusLine b={b} />
-                {r.indices !== null && r.indices.length === 0 && <p className="hint">{REGION_EMPTY}</p>}
+                {showRegion && regionCount === null && <p className="hint">{REGION_DRAW_HINT}</p>}
+                {regionCount === 0 && <p className="hint">{REGION_EMPTY}</p>}
+                {showRegion && regionCount !== null && regionCount > 0 && (
+                  <p className="region-jump">
+                    <button
+                      type="button"
+                      className="link-button region-jump__button"
+                      aria-label={regionJumpLabel(regionCount)}
+                      onClick={() => {
+                        if (frameRef.current !== null) jumpToPanel(frameRef.current, titleRef.current);
+                      }}
+                    >
+                      {`${regionJumpText(regionCount)} `}
+                      <span aria-hidden="true">{REGION_JUMP_ARROW}</span>
+                    </button>
+                  </p>
+                )}
               </>
             )}
           </div>
@@ -170,11 +227,14 @@ export default function DataBrowser({
           </div>
         </div>
       )}
-      {data !== null && data.has_geometry && b.map.data !== null && b.dataId !== null && (
+      {showRegion && b.map.data !== null && b.dataId !== null && (regionCount === null || regionCount === 0) && (
+        <p className="hint region-placeholder">{REGION_PLACEHOLDER}</p>
+      )}
+      {showRegion && b.map.data !== null && b.dataId !== null && (
         <DataRegionPanel region={r} path={path} dataId={b.dataId} isPost={isPost} priorChosen={!isPost && prior !== null}
           prior={isPost ? null : prior}
           noiseModel={type?.noise_model ?? null}
-          stride={b.map.data.meta.stride} lineOf={lineOf} />
+          stride={b.map.data.meta.stride} lineOf={lineOf} frameRef={frameRef} titleRef={titleRef} />
       )}
     </section>
   );
