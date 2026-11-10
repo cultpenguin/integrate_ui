@@ -93,6 +93,17 @@ const VERTEX_PX = 6;
 /** Minimum screen distance between two vertices of a freehand lasso (CSS px). */
 export const LASSO_MIN_DIST_PX = 3;
 
+/**
+ * A lasso or box drawn on this map was committed (docs/design/data-browser.md, "Finding the region data"): the combine
+ * mode of the gesture (no modifier "replace", Shift "add", Alt "subtract"), the tool, and the resulting region count
+ * (0: no region left). Not sent for Escape, Delete, double-click, the Clear button or a region set by another view.
+ */
+export interface RegionDrawnEvent {
+  readonly mode: CombineMode;
+  readonly tool: "lasso" | "box";
+  readonly count: number;
+}
+
 export interface MapViewProps {
   map: MapArray;
   /** The tool that is active at the start (default "pan"). The buttons and the keys P, L and B change it. */
@@ -106,6 +117,11 @@ export interface MapViewProps {
   marker?: { x: number; y: number } | null;
   /** Called when the region of the shared selection changes (null: no valid region for this map). */
   onRegionChange?: (region: Region | null) => void;
+  /**
+   * Called after a lasso or box drawn on this map is committed: the combine mode and the resulting region count (0:
+   * cleared). Only for draw gestures; `onRegionChange` reports every change.
+   */
+  onRegionDrawn?: (e: RegionDrawnEvent) => void;
   /** CSS height of the stage in pixels (the width follows the container). Default 420. */
   height?: number;
   /**
@@ -317,6 +333,7 @@ export function MapView({
   map,
   initialTool = "pan",
   onRegionChange,
+  onRegionDrawn,
   outline = null,
   marker = null,
   height = 420,
@@ -350,6 +367,7 @@ export function MapView({
   const gestureRef = useRef<RegionGesture | null>(null);
   const scratchRef = useRef<Uint8Array | null>(null);
   const onRegionChangeRef = useRef(onRegionChange);
+  const onRegionDrawnRef = useRef(onRegionDrawn);
   const lineRef = useRef<LineSegments | null>(null);
   const outlineRef = useRef(outline);
   const markerRef = useRef(marker);
@@ -380,6 +398,7 @@ export function MapView({
     selRef.current = selection;
     toolRef.current = tool;
     onRegionChangeRef.current = onRegionChange;
+    onRegionDrawnRef.current = onRegionDrawn;
     outlineRef.current = outline;
     markerRef.current = marker;
     profilePointsRef.current = profilePoints;
@@ -787,14 +806,20 @@ export function MapView({
       const marked =
         g.tool === "lasso" ? polygonMask(g.poly, g.n, p.grid, p.wx, p.wy, scratch) : rectMask(g.x0, g.y0, g.x1, g.y1, p.grid, p.wx, p.wy, scratch);
       const mode: CombineMode = alt ? "subtract" : shift ? "add" : "replace";
-      if (marked === 0) {
-        if (mode === "replace") clearRegion(); // nothing inside (or a degenerate shape): the new region is empty
-        return;
-      }
       const prev = selRef.current.region;
-      const { mask, count } = combineMasks(mode, prev !== undefined && prev.mask.length === m.n ? prev.mask : null, scratch);
-      if (count === 0) clearRegion();
-      else setRegion(mask, count, g.tool === "lasso" ? "lasso" : "rect");
+      const prevMask = prev !== undefined && prev.mask.length === m.n ? prev.mask : null;
+      let count: number;
+      if (marked === 0) {
+        // nothing inside (or a degenerate shape): replace empties the region, add and subtract leave it as it was
+        if (mode === "replace") clearRegion();
+        count = mode === "replace" || prevMask === null ? 0 : (prev as Region).count;
+      } else {
+        const next = combineMasks(mode, prevMask, scratch);
+        count = next.count;
+        if (count === 0) clearRegion();
+        else setRegion(next.mask, count, g.tool === "lasso" ? "lasso" : "rect");
+      }
+      onRegionDrawnRef.current?.({ mode, tool: g.tool, count });
     };
     const onDown = (e: PointerEvent): void => {
       if (e.pointerType === "mouse" && e.button !== 0) return;

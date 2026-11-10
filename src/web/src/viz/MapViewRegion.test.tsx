@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { REGION_DIM_ALPHA } from "./lut";
-import { MapView, prepareMap } from "./MapView";
+import { DATA_BROWSER_TOOLS, MapView, prepareMap, type RegionDrawnEvent } from "./MapView";
 import { clear, clearRegion, getSelection, setFocus, setRegion } from "./selection";
 import { fitView, toScreen, type View } from "./viewMath";
 import { makeMap, stubCanvas, stubSize, type CanvasStub } from "./testUtils";
@@ -272,5 +272,102 @@ describe("MapView region tools", () => {
     await flush();
     expect(getSelection().region).toBeUndefined();
     act(() => clearRegion());
+  });
+});
+
+describe("MapView onRegionDrawn (docs/design/data-browser.md, Finding the region data)", () => {
+  const box = (c0: number, c1: number, r0: number, r1: number): [number, number][] => {
+    const a = lasso(c0, c1, r0, r1);
+    return [a[0] as [number, number], a[3] as [number, number]];
+  };
+  const setup = async (tool: "lasso" | "box"): Promise<{ seen: RegionDrawnEvent[]; stage: HTMLElement }> => {
+    const seen: RegionDrawnEvent[] = [];
+    const { container } = render(
+      <MapView map={MAP} initialTool={tool} createRenderer={makeRenderer().factory} onRegionDrawn={(e) => seen.push(e)} />,
+    );
+    await flush();
+    return { seen, stage: stageOf(container) };
+  };
+
+  it("reports replace, Shift add and Alt subtract with the tool and the resulting count", async () => {
+    const { seen, stage } = await setup("box");
+    drag(stage, box(0, 1, 0, 1));
+    drag(stage, box(5, 6, 5, 5), { shiftKey: true });
+    drag(stage, box(1, 1, 0, 1), { altKey: true });
+    drag(stage, box(8, 9, 8, 9));
+    expect(seen).toEqual([
+      { mode: "replace", tool: "box", count: 4 },
+      { mode: "add", tool: "box", count: 6 },
+      { mode: "subtract", tool: "box", count: 4 },
+      { mode: "replace", tool: "box", count: 4 },
+    ]);
+    drag(stage, box(0, 9, 8, 9), { altKey: true }); // subtract everything: no region left
+    expect(seen.at(-1)).toEqual({ mode: "subtract", tool: "box", count: 0 });
+    expect(getSelection().region).toBeUndefined();
+  });
+
+  it("reports a lasso, and an empty draw: replace gives 0, add and subtract leave the count as it was", async () => {
+    const { seen, stage } = await setup("lasso");
+    drag(stage, lasso(2, 3, 4, 5));
+    expect(seen).toEqual([{ mode: "replace", tool: "lasso", count: 4 }]);
+    const [x, y] = at(5, 5);
+    const flat: [number, number][] = [
+      [x, y],
+      [x + 30, y],
+      [x + 60, y],
+      [x + 90, y],
+    ]; // zero area: marks nothing
+    drag(stage, flat, { shiftKey: true });
+    expect(seen.at(-1)).toEqual({ mode: "add", tool: "lasso", count: 4 });
+    drag(stage, flat, { altKey: true });
+    expect(seen.at(-1)).toEqual({ mode: "subtract", tool: "lasso", count: 4 });
+    drag(stage, flat);
+    expect(seen.at(-1)).toEqual({ mode: "replace", tool: "lasso", count: 0 });
+    expect(getSelection().region).toBeUndefined();
+    expect(seen).toHaveLength(4);
+  });
+
+  it("is not called on Escape, Delete, double-click, Clear region, a cancelled drag, a click, or a region set elsewhere", async () => {
+    const { seen, stage } = await setup("lasso");
+    const app = screen.getByRole("application");
+    const elsewhere = (): void => act(() => setRegion(new Uint8Array(100).fill(1), 100, "lasso")); // another view's region
+    elsewhere();
+    fireEvent.keyDown(app, { key: "Escape" });
+    elsewhere();
+    fireEvent.keyDown(app, { key: "Delete" });
+    elsewhere();
+    fireEvent.doubleClick(stage);
+    elsewhere();
+    fireEvent.click(screen.getByRole("button", { name: "Clear region" }));
+    const path = lasso(2, 3, 4, 5); // a drag cancelled by Escape
+    fireEvent.pointerDown(stage, { clientX: path[0]![0], clientY: path[0]![1], pointerId: 1, button: 0 });
+    for (const [px, py] of path.slice(1)) fireEvent.pointerMove(stage, { clientX: px, clientY: py, pointerId: 1 });
+    fireEvent.keyDown(app, { key: "Escape" });
+    fireEvent.pointerUp(stage, { clientX: 10, clientY: 10, pointerId: 1, button: 0 });
+    const [x, y] = at(3, 2);
+    drag(stage, [[x + 1, y + 1]]); // a click picks a sounding
+    await flush();
+    expect(getSelection().region).toBeUndefined();
+    expect(seen).toEqual([]);
+  });
+
+  it("the data browser's map (DATA_BROWSER_TOOLS, arrowKeys none) takes L and B and reports the draw", async () => {
+    const seen: RegionDrawnEvent[] = [];
+    const { container } = render(
+      <MapView map={MAP} tools={DATA_BROWSER_TOOLS} arrowKeys="none" createRenderer={makeRenderer().factory} onRegionDrawn={(e) => seen.push(e)} />,
+    );
+    await flush();
+    const pressed = (name: string): string | null => screen.getByRole("button", { name }).getAttribute("aria-pressed");
+    const app = screen.getByRole("application");
+    fireEvent.keyDown(app, { key: "L" });
+    expect(pressed("Lasso")).toBe("true");
+    drag(stageOf(container), lasso(0, 1, 0, 0));
+    fireEvent.keyDown(app, { key: "b" });
+    expect(pressed("Box")).toBe("true");
+    drag(stageOf(container), box(4, 4, 4, 5));
+    expect(seen).toEqual([
+      { mode: "replace", tool: "lasso", count: 2 },
+      { mode: "replace", tool: "box", count: 2 },
+    ]);
   });
 });
