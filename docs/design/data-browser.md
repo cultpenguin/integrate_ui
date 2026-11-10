@@ -79,6 +79,71 @@ browser draws these arrays as given and computes no statistic (rule 2). The soun
   (map | focus plot). The focused-sounding plot stays where it is and unchanged: the region adds a view, it never replaces
   the focus. `Clear region` (or Escape on the map) removes the panel.
 - A region with 0 soundings: no panel; under the map `The region holds no soundings of this map.`
+- How the user finds the panel (empty state, scroll on draw, the jump line under the map): §Finding the region data
+  (2026-11-10) below. The layout above does not change.
+
+### Finding the region data (2026-11-10)
+
+Owner feedback 2026-11-10: "What is the use of the lasso and box selection tool? I see no use of them." The tools work (a
+region opens this panel) but nothing says so: with no region the panel is absent, and when a region is drawn the panel
+opens below the map | focus-plot columns, usually below the fold, so the drawing seems to do nothing. This amendment fixes
+discoverability only; one slice for `web-dev` (`DataBrowser.tsx`, `DataRegionPanel.tsx`, `regionPanel.ts` strings) plus the
+three purpose lines of §Map tool hints (`viz-dev` prop values, or `web-dev` where the override is passed).
+
+**Placement stays.** The panel keeps the full width below the two columns: up to 1,000 curves over G data numbers need the
+width, and the right column is the focus plot, which the region must never replace (§Where). Discoverability comes from the
+three states below, all shown only when the map is loaded (the panel's own condition: geometry, map data and a data type).
+
+| Region state | Directly under the map (left column, after the focus readout) | Panel slot (full width below the columns) |
+|---|---|---|
+| none (`region` null) | hint line: `Draw a lasso (L) or a box (B) on the map to plot all data of the soundings inside.` | placeholder: `Region data appear here. Draw a lasso (L) or a box (B) on the map to plot all data of the soundings inside.` |
+| 0 soundings | `The region holds no soundings of this map.` (unchanged) | placeholder (as above) |
+| ≥ 1 sounding | jump button: `Region: {n} soundings — data below ↓` (one: `Region: 1 sounding — data below ↓`) | the panel |
+
+- `{n}` = the region's sounding count the panel's loading title uses (`indices.length`), thousands separators. It updates
+  with every edit (Shift-add, Alt-remove); it is not `aria-live` (the panel title already announces, §A11y).
+- **Hint line and placeholder** use the existing `hint` style (`--color-text-muted`, `--size-text-sm`). The placeholder is
+  one line in a frame: 1 px dashed `--color-border`, `--radius-md`, padding `--space-3`, margin-top `--space-4`, no
+  heading, no fixed height (it must not reserve the 320 px of the plot). The keys named are the map toolbar's
+  (`Lasso (L)`, `Box (B)`, `explore-profile.md`); if the data browser's map does not take those keys, the slice wires them
+  (same `MapView` toolbar) rather than drop them from the text.
+- **Jump button**: a `<button type="button">` styled as a text link: `--color-text`, underline, no background or border,
+  `--size-text-sm`; hover thickens the underline; the global focus ring on `:focus-visible`. Not `--color-accent` (accent
+  text is 2.2:1 on the dark surface). The arrow `↓` is in an `aria-hidden` span; `aria-label="Region of {n} soundings: go
+  to its data plot"`. Activation (click, Enter, Space): scroll the panel into view (`block: "start"`, motion rule below)
+  and move keyboard focus to the panel title (`h3` with `tabindex="-1"`, the skip-link pattern), because the user asked
+  to go there.
+
+**Scroll on draw (rule).** The panel frame is scrolled into view when, and only when, a region is **created or replaced
+by a draw gesture on this browser's map**: a lasso or box completed with no modifier (replace mode), from none, from 0
+soundings or from an earlier region. No scroll on: Shift-add or Alt-remove edits (the user is refining on the map and
+needs it in view); `Clear region` / Escape; a region set elsewhere (Explore, Decision) or already present when the Data tab
+or file opens; a data type or PRIOR change. The trigger is the map's draw-complete event with its mode, not the shared
+store's `version` (which also changes for the cases above). Details:
+- Scroll when the frame first renders after that event (the loading frame, §Loading), not after the data arrive, so the
+  user sees the spinner at once. A replace whose result has 0 soundings does not scroll (no panel; the line under the
+  map says why).
+- `element.scrollIntoView({ block: "nearest", behavior })`: the smallest scroll that shows the panel, so the map stays in
+  view on tall screens. `behavior` is `"smooth"` unless `prefers-reduced-motion: reduce` matches, then `"auto"` (instant).
+  The panel has `scroll-margin-top: var(--space-4)`.
+- Keyboard focus is not moved: it stays on the map (the user may go on drawing or stepping with the arrows). No scroll if
+  the panel's top is already within the viewport.
+
+### Finding the region data: a11y and qa
+
+- A11y: the hint line, the placeholder and the jump button are plain text in DOM order (map → focus readout → hint or
+  jump button → focus plot → panel), so a screen reader meets them in reading order. The jump button is reachable by Tab
+  and is the keyboard path to the panel; it moves focus, the automatic scroll does not. Drawing a lasso or box still needs
+  a pointer (keyboard region drawing is out of scope, as in Explore); the hint names the keys that choose the tool.
+  Contrast: muted hint text and `--color-text` on `surface` meet AA for 12 px text in both themes (text-muted light
+  `#475569` 7.2:1 on `surface`, 6.9:1 on `bg`; dark `#94a3b8` 6.9:1 on `surface`, 7.3:1 on `bg`); the dashed placeholder border is decorative (the text carries it).
+- qa (`tests/e2e/`, `tests/a11y/`, `tests/visual/`): (1) no region: hint line and placeholder with the exact texts above;
+  (2) draw a box with the page scrolled to the top: the panel frame's top is inside the viewport within 1 s and
+  `document.activeElement` is still the map; (3) then Shift-add and Alt-remove: `scrollY` unchanged, the jump button's
+  count changes; (4) scroll to the top, activate the jump button by keyboard: panel title focused and in view; (5) with
+  `reducedMotion: "reduce"` emulated, step 2 scrolls with no smooth animation; (6) a region drawn in Explore, then the
+  Data tab opened: no scroll, the jump button shown; (7) Escape: back to the hint and placeholder; (8) axe zero serious
+  violations in the none and ≥ 1 states; visual screenshots of both states, light and dark.
 - Title (h3): `Data of {n_selected} soundings in the region (D{id})` and, after a semicolon, `{n_curves} curves drawn` when
   `n_curves < n_selected`, else `all drawn`. Example: `Data of 1,234 soundings in the region (D1); 1,000 curves drawn`.
   Numbers with thousands separators. With `stats_subsampled`, the title adds `; statistics of {n_stats}` and the caption
@@ -142,8 +207,12 @@ The toggles persist for the session (per browser tab), not per region.
 | Tool | Purpose line in the data browser |
 |---|---|
 | Pan | `Pan: drag to move, wheel to zoom. Click a dot to see its data.` |
-| Lasso | `Lasso: select soundings to plot all their data. Drag a free shape; the data appear below the map.` |
-| Box | `Box: select soundings to plot all their data. Drag a rectangle; the data appear below the map.` |
+| Lasso | `Lasso (L): select soundings to plot all their data. Drag a free shape; the plot opens below the map and scrolls into view.` |
+| Box | `Box (B): select soundings to plot all their data. Drag a rectangle; the plot opens below the map and scrolls into view.` |
+
+Changed 2026-11-10 (owner feedback, §Finding the region data): the lines name the key and say the plot scrolls into view
+(was `the data appear below the map`, easy to miss). These purpose lines tell what a tool does once chosen; the hint line
+under the map (same section) tells, before any tool is chosen, that the tools exist.
 
 ### A11y
 
