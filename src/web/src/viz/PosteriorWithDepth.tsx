@@ -9,7 +9,7 @@ import { ClassLegend } from "./ClassLegend";
 import { DEFAULT_REGION_STAT, REGION_STATS, type ExploreRegion, type RegionStat } from "./exploreRegion";
 import type { MapToolControl } from "./mapTool";
 import { mapLineOf } from "./regionData";
-import { formatCount } from "./regionDataLayout";
+import { formatCount } from "./dataRegionLayout";
 import { DEFAULT_POSTERIOR_LAYERS, layerEdges, modelName, posteriorTable, type PosteriorLayers } from "./regionPosteriorLayout";
 import { RegionPosteriorPlot } from "./RegionPosteriorPlot";
 import { useSelection } from "./selection";

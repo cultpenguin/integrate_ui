@@ -3,7 +3,7 @@
 // here (AGENT.md rule 2); the min/max in the description only name the drawn range. Colours are tokens, except the
 // class colours, which are the library's data colours from the PRIOR.
 import type { ExploreRegion, ExploreRegionCategorical, ExploreRegionContinuous } from "./exploreRegion";
-import { formatCount } from "./regionDataLayout";
+import { formatCount } from "./dataRegionLayout";
 import type { Percentiles } from "./regionData";
 import { appendPath, fillRings, type Frame } from "./SoundingView";
 import { axisTicks, makeScale, padRange, stackedRects, stepBandRings, stepVertices, type Scale } from "./soundingLayout";

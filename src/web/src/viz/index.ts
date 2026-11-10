@@ -102,12 +102,14 @@ export {
   fetchPriorData,
 } from "./dataArrays";
 export type { DataMapSelector, DataSource, DataSummary, DataType, LineData, PriorData } from "./dataArrays";
+// The one data plot: single mode and region mode (docs/design/data-browser.md, "One data plot: focus and region").
 export { DataPlot } from "./DataPlot";
-export type { DataPlotProps } from "./DataPlot";
+export type { DataPlotProps, DataPlotRegion } from "./DataPlot";
+export { formatCount } from "./dataRegionLayout";
 export { pointOfSounding } from "./MapView";
 export { buildStepIndex, isStepKey, stepFor } from "./stepFocus";
 export type { StepIndex, StepKey } from "./stepFocus";
-// ---- the region data panel (docs/design/data-browser.md, "Region data panel") ----
+// ---- the region routes of the data browser (docs/design/data-browser.md) ----
 export {
   DATA_REGION_POSTERIOR_URL,
   DATA_REGION_URL,
@@ -116,11 +118,13 @@ export {
   mapLineOf,
   parseRegionData,
   parseRegionPosterior,
+  postCurvesOf,
   regionIndices,
   statsOf,
 } from "./regionData";
 export type {
   Percentiles,
+  PostCurves,
   RegionData,
   RegionDataMeta,
   RegionPosterior,
@@ -130,7 +134,9 @@ export type {
   RegionRequest,
   RegionRequestBody,
 } from "./regionData";
-export { DEFAULT_REGION_LAYERS, formatCount, regionFocusNote, regionSummary, statsNote, visibleLayerNames } from "./regionDataLayout";
+// OBSOLETE (2026-11-10): the region data panel; kept only while project/DataRegionPanel.tsx and regionPanel.ts import
+// it. Delete these exports with RegionDataPlot.tsx, regionDataLayout.ts and their tests in the same change.
+export { DEFAULT_REGION_LAYERS, regionFocusNote, regionSummary, statsNote, visibleLayerNames } from "./regionDataLayout";
 export type { RegionLayers } from "./regionDataLayout";
 export { RegionDataPlot } from "./RegionDataPlot";
 export type { RegionDataPlotProps } from "./RegionDataPlot";

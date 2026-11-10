@@ -406,24 +406,46 @@ export function makeRegionData(spec: RegionDataSpec): RegionData {
 }
 
 export interface RegionPosteriorSpec {
-  /** `[p5, p50, p95][gate]` */
-  post: number[][];
+  /** `[p5, p50, p95][gate]`; null: `percentiles: false` (no `post_pct`, `post_index`). */
+  post: number[][] | null;
   postIndex: number[];
+  /** Posterior predicted realizations `[row][gate]` and the sounding of each row (blocks `post_curves`, `post_curve_index`). */
+  curves?: number[][];
+  curveIndex?: number[];
   nSelected?: number;
   nSampled?: number;
   data?: number;
   meta?: Record<string, unknown>;
 }
 
+/** Soundings, fewest and most rows of one sounding of an ascending curve index (as the backend's meta says them). */
+function curveRuns(index: readonly number[]): { soundings: number; min: number; max: number } {
+  const counts = new Map<number, number>();
+  for (const i of index) counts.set(i, (counts.get(i) ?? 0) + 1);
+  const c = [...counts.values()];
+  return { soundings: c.length, min: c.length === 0 ? 0 : Math.min(...c), max: c.length === 0 ? 0 : Math.max(...c) };
+}
+
 /** `X-Array-Meta` and body of `POST data/region/posterior` in the backend's format. */
 export function regionPosteriorParts(spec: RegionPosteriorSpec): { meta: Record<string, unknown>; body: ArrayBuffer } {
-  const g = spec.post[0]?.length ?? 0;
+  const g = spec.post?.[0]?.length ?? spec.curves?.[0]?.length ?? 0;
   const m = spec.postIndex.length;
-  const { blocks, body } = packBlocks([
-    ["post_pct", spec.post.flat(), [3, g]],
-    ["post_index", spec.postIndex, [m]],
-  ]);
-  const nSelected = spec.nSelected ?? Math.max(1, m);
+  const pct = spec.post !== null;
+  const parts: [string, number[], number[]][] = pct
+    ? [
+        ["post_pct", (spec.post as number[][]).flat(), [3, g]],
+        ["post_index", spec.postIndex, [m]],
+      ]
+    : [];
+  const curves = spec.curves;
+  const curveIndex = spec.curveIndex ?? [];
+  if (curves !== undefined) {
+    parts.push(["post_curves", curves.flat(), [curves.length, g]]);
+    parts.push(["post_curve_index", curveIndex, [curves.length]]);
+  }
+  const { blocks, body } = packBlocks(parts);
+  const runs = curveRuns(curveIndex);
+  const nSelected = spec.nSelected ?? Math.max(1, m, runs.soundings);
   const meta = {
     dtype: "float32",
     endianness: "little",
@@ -433,13 +455,18 @@ export function regionPosteriorParts(spec: RegionPosteriorSpec): { meta: Record<
     data: spec.data ?? 1,
     label: `${nSelected} soundings, D1 dB/dt (V/A/m4)`,
     n_selected: nSelected,
-    n_sampled: spec.nSampled ?? Math.min(nSelected, 200),
+    n_sampled: pct ? (spec.nSampled ?? Math.min(nSelected, 200)) : 0,
     n_post_soundings: m,
     n_gates: g,
     nr: 100,
     seed: 123456789,
     quantiles: [5.0, 50.0, 95.0],
     n_bins: null,
+    n_post_curves: curves?.length ?? 0,
+    n_post_curve_soundings: runs.soundings,
+    per_sounding_min: runs.min,
+    per_sounding_max: runs.max,
+    percentiles: pct,
     ...spec.meta,
   };
   return { meta, body };
