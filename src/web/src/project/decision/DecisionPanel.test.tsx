@@ -7,15 +7,35 @@ import DecisionPanel from "./DecisionPanel";
 import { estimate, jobStatus, maskResponse, pMapResponse, queryResult, recordFor, regionResult, volumeResult } from "./fakeJobs";
 import { pollConfig, type JobStatus } from "./useJobSlot";
 import { useRecords } from "./useDecision";
+import { DECISION_MAP_PURPOSE } from "./mapPurpose";
+
+/** The tool props the map stand-in last received. */
+type MapToolProps = { toolPurpose?: Readonly<Record<string, string>>; tools?: readonly string[] };
+const mapProps: { current: MapToolProps | null } = { current: null };
 
 // Canvas and WebGL are not available in jsdom: the viz views are labelled stand-ins; the fetchers and the store are real.
 vi.mock("../../viz", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../viz")>();
   return {
     ...actual,
-    MapView: ({ map, outline, marker }: { map: { n: number; meta: { label: string } }; outline?: { rings: number[][][] } | null; marker?: { x: number; y: number } | null }) => (
-      <div role="img" aria-label="map of probability">{`map ${map.n} ${map.meta.label} outline ${outline ? outline.rings.length : "none"} marker ${marker ? `${marker.x},${marker.y}` : "none"}`}</div>
-    ),
+    MapView: ({
+      map,
+      outline,
+      marker,
+      toolPurpose,
+      tools,
+    }: {
+      map: { n: number; meta: { label: string } };
+      outline?: { rings: number[][][] } | null;
+      marker?: { x: number; y: number } | null;
+      toolPurpose?: Readonly<Record<string, string>>;
+      tools?: readonly string[];
+    }) => {
+      mapProps.current = { toolPurpose, tools };
+      return (
+        <div role="img" aria-label="map of probability">{`map ${map.n} ${map.meta.label} outline ${outline ? outline.rings.length : "none"} marker ${marker ? `${marker.x},${marker.y}` : "none"}`}</div>
+      );
+    },
     Colorbar: ({ meta }: { meta: { label: string } }) => <div>{`colourbar ${meta.label}`}</div>,
     RegionPanel: ({ map }: { map: { n: number } }) => <div role="region" aria-label="Region statistics">{`region panel ${map.n}`}</div>,
   };
@@ -232,6 +252,24 @@ describe("DecisionPanel", () => {
       fireEvent.click(screen.getByRole("button", { name: "Run anyway" }));
       await done();
       expect(calls.filter((c) => c.method === "POST" && c.path === "/api/jobs")).toHaveLength(1);
+    });
+
+    it("gives the map the Decision tool lines, not the Explore region summary ones", async () => {
+      mapProps.current = null;
+      jobsBackend();
+      render(<Host />);
+      run();
+      await done();
+      const got = mapProps.current as MapToolProps | null; // read after the render, not narrowed by the reset above
+      expect(got?.tools).toBeUndefined(); // all four tools, as before
+      expect(got?.toolPurpose).toBe(DECISION_MAP_PURPOSE);
+      expect(DECISION_MAP_PURPOSE.lasso).toBe(
+        'Lasso: drag a free shape to select a region. The region is counted in the Region panel, ticked on top of the section and offered in Decision as "My lasso or box region".',
+      );
+      expect(DECISION_MAP_PURPOSE.box).toBe(
+        "Box: drag a rectangle to select a region (the same region as the lasso: Region panel, section ticks, Decision).",
+      );
+      expect(Object.values(DECISION_MAP_PURPOSE).some((t) => /posterior/i.test(t))).toBe(false);
     });
 
     it("can decline a long run", async () => {
