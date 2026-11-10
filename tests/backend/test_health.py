@@ -16,7 +16,7 @@ def test_health_ok(make_app: Callable[..., FastAPI], make_client: Callable[..., 
     assert body["status"] == "ok"
     assert body["app_version"] == __version__
     assert body["library"]["status"] == "ok"
-    assert body["library"]["version"] == "1.0.1"
+    assert body["library"]["version"] == "1.0.2"
 
 
 @pytest.mark.usefixtures("library_import_fails")

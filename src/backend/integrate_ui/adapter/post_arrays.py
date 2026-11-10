@@ -1017,7 +1017,7 @@ def _model_scale(
             except Exception:
                 logger.warning("the PRIOR colormap could not be read", exc_info=True)
             else:
-                if name in ("colormap", "from_list"):
+                if name in GENERIC_CMAP_NAMES:
                     name = f"M{model} colormap of the PRIOR"
                 return cmap, name
         return _resistivity_default(np, plot, named)[0:2]
@@ -1094,12 +1094,19 @@ def _model_scale(
 SOURCE_PROFILE = "plot_profile_continuous: clim {clim}, cmap {cmap}, LogNorm"  # the library's profile always uses LogNorm
 
 
+# Names matplotlib gives a colormap built without one (`ListedColormap` is "unnamed" in matplotlib >= 3.8,
+# "from_list" before; `named` falls back to "colormap"); they say nothing, so the adapter names the source instead.
+GENERIC_CMAP_NAMES = ("colormap", "from_list", "unnamed")
+
+
 def _resistivity_default(
     np: Any, plot: Any, named: Callable[[Any], tuple[Any, str]]
 ) -> tuple[Any, str, list[float]]:
     """Colormap, its name and the limits of `get_colormap_and_limits('resistivity')` (GEUS colours, [0.1, 2600])."""
     cmap, clim = plot.get_colormap_and_limits("resistivity")
     cmap, name = named(cmap)
+    if name in GENERIC_CMAP_NAMES:  # a ListedColormap without a name: say where it came from
+        name = "resistivity (get_colormap_and_limits)"
     return cmap, name, [float(v) for v in np.asarray(clim, dtype=np.float64).ravel()[:2]]
 
 
@@ -1166,7 +1173,7 @@ def _profile_scale(
                     clim_defined = False
             if cmap_defined:
                 cmap, name = named(prior_cmap)
-                if name in ("colormap", "from_list"):
+                if name in GENERIC_CMAP_NAMES:
                     name = f"M{model} colormap of the PRIOR"
                 cmap_text = f"the PRIOR's /M{model} cmap"
     return _Colours(
