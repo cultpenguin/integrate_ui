@@ -1,7 +1,7 @@
 // The region data panel of the data browser (docs/design/data-browser.md "Region data panel"): every observed curve
 // of the map's lasso or box region with its envelope, noise, prior band and, for a POST file, the posterior predicted
 // band. Title with counts, the legend as layer toggles, the plot, the caption with Copy as Python, and the table.
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState, type Ref } from "react";
 import {
   cell,
   count,
@@ -80,9 +80,13 @@ export interface DataRegionPanelProps {
   readonly stride: number;
   /** LINE of a file sounding (the map's), for the plot's tooltip and the focus of a clicked curve. */
   readonly lineOf?: ((index: number) => number | null) | null;
+  /** The panel frame, scrolled into view after a draw or by the jump button under the map. */
+  readonly frameRef?: Ref<HTMLElement>;
+  /** The panel title (`tabindex=-1`): the jump button moves keyboard focus here. */
+  readonly titleRef?: Ref<HTMLHeadingElement>;
 }
 
-export default function DataRegionPanel({ region: r, path, dataId, isPost, priorChosen, prior = null, noiseModel = null, stride, lineOf = null }: DataRegionPanelProps) {
+export default function DataRegionPanel({ region: r, path, dataId, isPost, priorChosen, prior = null, noiseModel = null, stride, lineOf = null, frameRef, titleRef }: DataRegionPanelProps) {
   const [layers, setLayers] = useState<RegionLayers>(readLayers);
   const height = usePlotHeight();
   const ids = { title: useId(), caption: useId() };
@@ -110,8 +114,8 @@ export default function DataRegionPanel({ region: r, path, dataId, isPost, prior
   const m = data === null ? 0 : posteriorSoundings(data.meta.n_selected, r.posterior);
 
   return (
-    <section className="region-data" aria-labelledby={ids.title}>
-      <h3 id={ids.title} className="inspection-subheading" aria-live="polite">
+    <section ref={frameRef} className="region-data" aria-labelledby={ids.title}>
+      <h3 ref={titleRef} id={ids.title} className="inspection-subheading region-data__title" tabIndex={-1} aria-live="polite">
         {title}
       </h3>
       {stride > 1 && <p className="hint">{strideHint(stride)}</p>}

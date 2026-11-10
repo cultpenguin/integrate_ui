@@ -224,7 +224,7 @@ describe("region data panel", () => {
   it("waits for the region to settle, then asks once for the last region (a DATA file: no posterior request)", async () => {
     const { calls } = open();
     render(<DataBrowser path="d.h5" />);
-    expect(await screen.findByText(/Lasso: select soundings to plot all their data/)).toBeTruthy(); // the browser's purpose line
+    expect(await screen.findByText(/Lasso \(L\): select soundings to plot all their data/)).toBeTruthy(); // the browser's purpose line
     expect(screen.getByText(/tools pan,lasso,box;/)).toBeTruthy(); // no Profile tool in the data browser
     lasso([0, 1]);
     lasso([1, 2, 3]);

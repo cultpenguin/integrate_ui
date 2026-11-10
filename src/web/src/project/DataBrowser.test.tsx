@@ -1,18 +1,28 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { clear, getSelection } from "../viz";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clear, clearRegion, getSelection, setRegion, type RegionDrawnEvent } from "../viz";
 import { arrayResponse } from "../viz/testUtils";
 import DataBrowser from "./DataBrowser";
+import { DATA_BROWSER_MAP_PURPOSE, REGION_DRAW_HINT, REGION_EMPTY, REGION_PLACEHOLDER } from "./regionPanel";
 import { deferred, json, stubBackend, type Handler } from "./testBackend";
 
 // Canvas and WebGL are not available in jsdom: the map and the plot are labelled stand-ins; fetchers and store are real.
+// The stand-in map keeps its props so a test can play a draw gesture (store first, then `onRegionDrawn`, as MapView).
+interface MapStandInProps {
+  map: { meta: { label: string }; n: number };
+  arrowKeys?: string;
+  onRegionDrawn?: (e: RegionDrawnEvent) => void;
+  toolPurpose?: Record<string, string>;
+}
+const { mapProps } = vi.hoisted(() => ({ mapProps: { current: null as MapStandInProps | null } }));
 vi.mock("../viz", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../viz")>();
   return {
     ...actual,
-    MapView: ({ map, arrowKeys }: { map: { meta: { label: string }; n: number }; arrowKeys?: string }) => (
-      <div role="application" tabIndex={0} aria-label="map">{`map ${map.n} ${map.meta.label} keys ${arrowKeys}`}</div>
-    ),
+    MapView: (props: MapStandInProps) => {
+      mapProps.current = props;
+      return <div role="application" tabIndex={0} aria-label="map">{`map ${props.map.n} ${props.map.meta.label} keys ${props.arrowKeys}`}</div>;
+    },
     Colorbar: ({ meta }: { meta: { label: string } }) => <div>{`colourbar ${meta.label}`}</div>,
     DataPlot: ({ data, loading }: { data: { meta: { index: number }; dObs: Float32Array | null; nr: number; nrPrior: number } | null; loading?: boolean }) => (
       <div role="group" aria-label="data plot">
@@ -227,5 +237,157 @@ describe("data browser", () => {
     expect(await screen.findByText(/holds no observed data/)).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     await waitFor(() => expect(settled).toHaveBeenCalledWith(false));
+  });
+
+  // docs/design/data-browser.md "Finding the region data (2026-11-10)"
+  describe("finding the region data", () => {
+    const mask = (...on: number[]) => {
+      const m = new Uint8Array(N);
+      for (const i of on) m[i] = 1;
+      return m;
+    };
+    // the store first, then the callback: what MapView does at the end of a lasso or box
+    const draw = (mode: RegionDrawnEvent["mode"], on: number[]) =>
+      act(() => {
+        if (on.length === 0) clearRegion();
+        else setRegion(mask(...on), on.length, "rect");
+        mapProps.current?.onRegionDrawn?.({ mode, tool: "box", count: on.length });
+      });
+    let scroll: ReturnType<typeof vi.fn>;
+    let top: number;
+    let reduced: boolean;
+
+    beforeEach(() => {
+      scroll = vi.fn();
+      top = 2000; // below the fold unless a test says otherwise
+      reduced = false;
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+        () => ({ top, bottom: top + 100, left: 0, right: 100, width: 100, height: 100, x: 0, y: top, toJSON: () => ({}) }) as DOMRect,
+      );
+      Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, writable: true, value: scroll });
+      vi.stubGlobal("matchMedia", (q: string) => ({
+        matches: q.includes("prefers-reduced-motion") ? reduced : false,
+        media: q,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }));
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    });
+
+    // the region's data never arrive: the panel frame stays in its loading state
+    const openWithRegionRoute = () => open({ "POST /api/project/data/region": () => new Promise<Response>(() => undefined) });
+    const panelTitle = () => screen.getByRole("heading", { name: /in the region/ });
+    const frame = () => panelTitle().closest("section") as HTMLElement;
+
+    it("with no region says under the map and where the panel opens how to get the region data", async () => {
+      openWithRegionRoute();
+      render(<DataBrowser path="d.h5" />);
+      await screen.findByText(/data of #0/);
+      expect(REGION_DRAW_HINT).toBe("Draw a lasso (L) or a box (B) on the map to plot all data of the soundings inside.");
+      expect(REGION_PLACEHOLDER).toBe("Region data appear here. Draw a lasso (L) or a box (B) on the map to plot all data of the soundings inside.");
+      expect(screen.getByText(REGION_DRAW_HINT).className).toBe("hint");
+      expect(screen.getByText(REGION_PLACEHOLDER).className).toBe("hint region-placeholder");
+      expect(screen.queryByRole("button", { name: /Region of/ })).toBeNull();
+      // the map takes the data browser's own purpose lines (the key, and "scrolls into view")
+      expect(mapProps.current?.toolPurpose).toBe(DATA_BROWSER_MAP_PURPOSE);
+      expect(DATA_BROWSER_MAP_PURPOSE.lasso).toBe(
+        "Lasso (L): select soundings to plot all their data. Drag a free shape; the plot opens below the map and scrolls into view.",
+      );
+      expect(DATA_BROWSER_MAP_PURPOSE.box).toBe(
+        "Box (B): select soundings to plot all their data. Drag a rectangle; the plot opens below the map and scrolls into view.",
+      );
+    });
+
+    it("keeps the placeholder and says why for a region without soundings", async () => {
+      openWithRegionRoute();
+      render(<DataBrowser path="d.h5" />);
+      await screen.findByText(/data of #0/);
+      act(() => setRegion(new Uint8Array(N), 0, "rect"));
+      expect(screen.getByText(REGION_EMPTY)).toBeTruthy();
+      expect(screen.getByText(REGION_PLACEHOLDER)).toBeTruthy();
+      expect(screen.queryByText(REGION_DRAW_HINT)).toBeNull();
+      expect(screen.queryByRole("button", { name: /Region of/ })).toBeNull();
+    });
+
+    it("offers a jump button with the region's count that scrolls to the panel and focuses its title", async () => {
+      openWithRegionRoute();
+      render(<DataBrowser path="d.h5" />);
+      await screen.findByText(/data of #0/);
+      act(() => setRegion(mask(0, 2), 2, "lasso")); // a region from elsewhere: no automatic scroll
+      const jump = screen.getByRole("button", { name: "Region of 2 soundings: go to its data plot" });
+      expect(jump.textContent).toBe("Region: 2 soundings — data below ↓");
+      expect(jump.querySelector('[aria-hidden="true"]')?.textContent).toBe("↓");
+      expect(jump.getAttribute("type")).toBe("button");
+      expect(screen.queryByText(REGION_PLACEHOLDER)).toBeNull();
+      expect(screen.queryByText(REGION_DRAW_HINT)).toBeNull();
+      expect(scroll).not.toHaveBeenCalled();
+      fireEvent.click(jump);
+      expect(scroll).toHaveBeenCalledTimes(1);
+      expect(scroll.mock.contexts[0]).toBe(frame());
+      expect(scroll).toHaveBeenCalledWith({ block: "start", behavior: "smooth" });
+      expect(document.activeElement).toBe(panelTitle());
+      expect(panelTitle().getAttribute("tabindex")).toBe("-1");
+      act(() => setRegion(mask(3), 1, "lasso"));
+      const one = screen.getByRole("button", { name: "Region of 1 sounding: go to its data plot" });
+      expect(one.textContent).toBe("Region: 1 sounding — data below ↓");
+    });
+
+    it("scrolls the panel into view after a plain draw on this map, keeping keyboard focus on the map", async () => {
+      openWithRegionRoute();
+      render(<DataBrowser path="d.h5" />);
+      await screen.findByText(/data of #0/);
+      const map = screen.getByLabelText("map");
+      map.focus();
+      draw("replace", [0, 1]);
+      expect(scroll).toHaveBeenCalledTimes(1);
+      expect(scroll.mock.contexts[0]).toBe(frame());
+      expect(scroll).toHaveBeenCalledWith({ block: "nearest", behavior: "smooth" });
+      expect(document.activeElement).toBe(map);
+      draw("replace", [2, 3]); // a new plain draw replaces the region: scroll again
+      expect(scroll).toHaveBeenCalledTimes(2);
+      expect(document.activeElement).toBe(map);
+    });
+
+    it("does not scroll on Shift-add, Alt-remove, an empty replace, a clear or a region from elsewhere", async () => {
+      openWithRegionRoute();
+      render(<DataBrowser path="d.h5" />);
+      await screen.findByText(/data of #0/);
+      act(() => setRegion(mask(0), 1, "rect")); // from Explore or Decision
+      draw("add", [0, 1]);
+      expect(screen.getByRole("button", { name: "Region of 2 soundings: go to its data plot" })).toBeTruthy();
+      draw("subtract", [1]);
+      expect(screen.getByRole("button", { name: "Region of 1 sounding: go to its data plot" })).toBeTruthy();
+      act(() => clearRegion()); // Clear region or Escape: no draw event
+      expect(screen.getByText(REGION_DRAW_HINT)).toBeTruthy();
+      expect(screen.getByText(REGION_PLACEHOLDER)).toBeTruthy();
+      draw("replace", []); // nothing inside: no panel, no scroll
+      act(() => setRegion(mask(2), 1, "rect"));
+      expect(screen.getByRole("heading", { name: /in the region/ })).toBeTruthy();
+      expect(scroll).not.toHaveBeenCalled();
+    });
+
+    it("does not scroll when the panel's top is already in view", async () => {
+      openWithRegionRoute();
+      render(<DataBrowser path="d.h5" />);
+      await screen.findByText(/data of #0/);
+      top = 300;
+      draw("replace", [0]);
+      expect(frame()).toBeTruthy();
+      expect(scroll).not.toHaveBeenCalled();
+    });
+
+    it("scrolls without animation when the user prefers reduced motion", async () => {
+      openWithRegionRoute();
+      reduced = true;
+      render(<DataBrowser path="d.h5" />);
+      await screen.findByText(/data of #0/);
+      draw("replace", [1, 2]);
+      expect(scroll).toHaveBeenCalledWith({ block: "nearest", behavior: "auto" });
+      fireEvent.click(screen.getByRole("button", { name: "Region of 2 soundings: go to its data plot" }));
+      expect(scroll).toHaveBeenLastCalledWith({ block: "start", behavior: "auto" });
+    });
   });
 });
