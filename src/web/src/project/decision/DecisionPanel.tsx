@@ -7,6 +7,7 @@ import QuestionFormView from "./QuestionFormView";
 import { formatArea, formatVolume } from "./question";
 import { useDecision, type DecisionApi, type RecordsApi } from "./useDecision";
 import JobStatusView from "./JobStatusView";
+import { DECISION_MAP_PURPOSE } from "./mapPurpose";
 
 /** Moves focus to `ref` when `when` turns true (after a step finishes), so keyboard and screen reader users follow the flow. */
 function useFocusWhen(ref: RefObject<HTMLElement | null>, when: boolean): void {
@@ -44,7 +45,7 @@ function ProbabilityStep({ d, headingRef }: { d: DecisionApi; headingRef: RefObj
       {d.pMap !== null && (
         <>
           <p className="hint">Click a sounding on the map to focus it: it can be the seed of the coherent area. Lasso and Box work here as well.</p>
-          <MapView map={d.pMap} outline={geometry === null ? null : { rings: geometry.rings }} marker={geometry?.marker ?? null} />
+          <MapView map={d.pMap} toolPurpose={DECISION_MAP_PURPOSE} outline={geometry === null ? null : { rings: geometry.rings }} marker={geometry?.marker ?? null} />
           <Colorbar meta={d.pMap.meta} />
           {result !== null && result !== undefined && (
             <p className="decision-summary">
