@@ -91,7 +91,7 @@ Below the row:
 [ caption: library call                                            ]
 [ duplicate locations line (only when n_duplicate > 0)             ]
 [ focus line · hover readout                                       ]
-[ downloads: Download .vtu · Copy view state · Copy as Python      ]
+[ downloads: Download .vtu · Copy view state                       ]
 [ .vtu line: estimate / confirm / progress+Cancel / Save / error   ]
 [ <details> Values of the focused column (table)                   ]
 ```
@@ -171,7 +171,7 @@ Below the row:
 
 - **Focus order:** tablist, build form fields, Build / Run anyway / Cancel, `Copy message` of a failed build (§5.1), canvas
   wrapper, rail (Show volume, low, high, Full range, opacity, exaggeration, then each slice toggle and position, the four
-  presets, Reset camera), downloads (Download .vtu, Copy view state, Copy as Python), then the .vtu line (Run anyway / Do
+  presets, Reset camera), downloads (Download .vtu, Copy view state), then the .vtu line (Run anyway / Do
   not run, Cancel, Save, or Copy message), the column table. Focus is never moved by a state change, except: after `Do not
   run` or `Cancel` of the export, focus returns to `Download .vtu`.
 - **Canvas wrapper:** `tabIndex=0`, `role="group"`, `aria-roledescription="3D view"`, `aria-label="3D model of {label}"`,
@@ -207,7 +207,7 @@ Below the row:
 | stale | any build field differs from the built parameters: banner (`app-status`) `The settings changed since this model was built: press Build again to apply them.` The old model stays visible. |
 | built, with duplicates | as built, plus the duplicate locations line under the caption (§2); never shown when `n_duplicate` is 0 |
 | error | `role=alert` constant text (below) as the headline, then the library message of §5.1 when the job carries `error_detail`; the last good model stays |
-| WebGL unavailable / context lost | `3D needs WebGL, which this browser does not provide (or it is switched off). You can still build the model and download it as .vtu or copy the Python.` Context lost: `The 3D view lost its graphics context.` + `Redraw` button (rebuilds from the kept arrays) |
+| WebGL unavailable / context lost | `3D needs WebGL, which this browser does not provide (or it is switched off). You can still build the model and download it as .vtu.` Context lost: `The 3D view lost its graphics context.` + `Redraw` button (rebuilds from the kept arrays) |
 
 After a rebuild with the same `im` and `key`, the threshold is clamped to the new extent; with another statistic it resets to
 the full extent. Slice positions are clamped and the camera is kept. The first build fits the camera.
@@ -271,25 +271,8 @@ jobs, which share that view. `web-dev` implements it once, in `JobStatusView`.
   (for example `POST_Median_voronoi3d.vtu`); the `Save` link text uses that name. Its states are in "The .vtu export" below.
 - `Copy view state` copies the JSON of §7 (pretty, 2 spaces). The status `Copied.` appears in a polite live region. If the
   clipboard fails, show the text in a read-only, selected `<textarea>`.
-- `Copy as Python` copies a script that reproduces the view. **Owner gate:** STATUS (2026-10-22) records that the owner
-  removed "Copy as Python". The orchestrator confirms with the owner before this button is implemented; everything else
-  stands alone. Template (only the parts that are on; slices only when at least one is on, because `plot_voronoi_slices`
-  with all `None` draws centre slices):
-
-```python
-import numpy as np
-import integrate as ig
-
-f_post_h5 = "POST.h5"  # relative to the project folder
-grid = ig.post_to_voronoi_grid(
-    f_post_h5, ii=np.arange(12000)[::4], im=1, key="Median", r_max=150, iz_step=1, z_max=None
-)
-# grid.save("POST_Median_voronoi3d.vtu")  # open in ParaView
-ig.plot_voronoi_3d(grid, threshold=[20.0, 80.0], opacity_out=0.05, z_scale=10)  # when show_volume
-ig.plot_voronoi_slices(grid, x=543210.0, y=None, z=-42.5, z_scale=10)  # when a slice is on
-```
-
-  The browser draws the volume and the slices in one scene; the library uses two windows. The script says so in a comment.
+- No `Copy as Python` on the 3D tab: the owner removed it on 2026-10-22, and ADR-0014 limits Copy as Python to
+  module run bars. The 3D view is reproduced from `Copy view state` and the caption's library call.
 
 ### The .vtu export
 
@@ -356,8 +339,8 @@ the ADR-0010 pattern later.
   only; faces shared by two prisms of one column in the same group are culled). Slice drag: < 16 ms of geometry per frame.
   Picking: < 50 ms. Measure with software WebGL as well (no GPU in CI).
 - Tests: the golden geometry and slices (§0, `qa`); unit tests for extrusion, the inside/outside split (inclusive bounds),
-  the slice cuts and log slider mapping (`viz-dev`); form validation, stale detection, state texts, the view state JSON and
-  the Python text (`web-dev`); axe on the built and empty states, and the keyboard path for build → focus → slice (`qa`).
+  the slice cuts and log slider mapping (`viz-dev`); form validation, stale detection, state texts, the view state JSON
+  (`web-dev`); axe on the built and empty states, and the keyboard path for build → focus → slice (`qa`).
 - Added for the library message, duplicates and the .vtu export: `JobStatusView` shows `error_detail` in the `<pre>` below
   the alert, only when present, unchanged and as text (a `<b>` in the detail stays literal), with `Copy message` and the
   clipboard fallback (`web-dev`, also in the Decision tab's slots); the duplicate locations line with n = 0, 1 and 77, and its
