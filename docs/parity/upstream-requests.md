@@ -337,8 +337,9 @@ Every item below was checked by reading that code.
 - Request A, a region figure: either `plot_post_stats(..., i_plot=array)` or a new function, for example
 
   ```python
-  plot_post_stats_region(f_post_h5, ii, im=1, key='HarmonicMean', pct=(5, 50, 95),
-                         compare=True, hardcopy=False)
+  plot_post_stats_region(
+      f_post_h5, ii, im=1, key="HarmonicMean", pct=(5, 50, 95), compare=True, hardcopy=False
+  )
   # continuous: with depth, np.nanpercentile(post['/M{im}/{key}'][ii], pct, axis=0) (band + p50 line),
   #   a second panel with the same percentiles of /M{im}/LogStd (decades), and with compare=True the
   #   same curves for the complement of ii (dashed);
