@@ -127,7 +127,30 @@ def resistivity_default() -> tuple[list[float], str]:
     cmap, clim = importlib.import_module("integrate.integrate_plot").get_colormap_and_limits(
         "resistivity"
     )
-    return [float(v) for v in np.ravel(clim)], cmap.name
+    assert (
+        cmap.name in post_arrays.GENERIC_CMAP_NAMES
+    )  # a ListedColormap: the adapter names its source
+    return [float(v) for v in np.ravel(clim)], RESISTIVITY_NAME
+
+
+RESISTIVITY_NAME = "resistivity (get_colormap_and_limits)"
+
+
+def test_colormap_names_say_where_the_colours_came_from(tmp_path: Path):
+    # matplotlib names a ListedColormap 'unnamed'; neither the library default nor a PRIOR's stored cmap may show that
+    rng = np.random.default_rng(4)
+    colours = np.array([[0.1, 0.2, 0.3], [0.4, 0.5, 0.6], [0.7, 0.8, 0.9]])
+    p = prior_with(
+        tmp_path / "p.h5",
+        {
+            1: ("Resistivity", 10 ** rng.uniform(0, 3, (N, 5)), {}),
+            2: ("Resistivity", 10 ** rng.uniform(0, 3, (N, 5)), {"cmap": colours.T}),
+        },
+    )
+    for colours_of in (scale, profile_scale):
+        assert colours_of(p, 1).name == RESISTIVITY_NAME
+        assert colours_of(p, 2).name == "M2 colormap of the PRIOR"
+        assert colours_of(p, 2).cmap_defined is True
 
 
 def test_profile_without_prior_colours_uses_the_resistivity_default_on_a_log_scale(prior: Path):

@@ -307,7 +307,7 @@ def test_ci_asserts_the_installed_library_is_the_pinned_commit(ci: Workflow):
     assert "importlib.metadata" in check
     assert "vcs_info" in check
     assert "commit_id" in check
-    assert '"1.0.1"' in check
+    assert '"1.0.2"' in check
     assert "UPSTREAM_SHA" in check
 
 
@@ -337,8 +337,8 @@ def vcs_url(commit: str) -> str:
     return json.dumps({"url": REMOTE, "vcs_info": {"vcs": "git", "commit_id": commit}})
 
 
-def test_installed_library_check_accepts_1_0_1_at_the_pinned_commit(tmp_path: Path):
-    result = run_installed_library_check(tmp_path, "1.0.1", vcs_url(SHA))
+def test_installed_library_check_accepts_1_0_2_at_the_pinned_commit(tmp_path: Path):
+    result = run_installed_library_check(tmp_path, "1.0.2", vcs_url(SHA))
 
     assert result.returncode == 0, result.stderr
     assert SHA in result.stdout
@@ -347,13 +347,21 @@ def test_installed_library_check_accepts_1_0_1_at_the_pinned_commit(tmp_path: Pa
 @pytest.mark.parametrize(
     ("version", "direct_url"),
     [
-        ("1.0.1", vcs_url("f" * 40)),
+        ("1.0.2", vcs_url("f" * 40)),
         ("0.99.9.1", vcs_url(SHA)),
         ("1.0.0", vcs_url(SHA)),
-        ("1.0.1", None),
-        ("1.0.1", json.dumps({"url": "file:///x", "dir_info": {"editable": True}})),
+        ("1.0.1", vcs_url(SHA)),
+        ("1.0.2", None),
+        ("1.0.2", json.dumps({"url": "file:///x", "dir_info": {"editable": True}})),
     ],
-    ids=["other-commit", "pypi-0.99.9.1", "other-version", "no-direct-url", "editable-path"],
+    ids=[
+        "other-commit",
+        "pypi-0.99.9.1",
+        "other-version",
+        "previous-pin",
+        "no-direct-url",
+        "editable-path",
+    ],
 )
 def test_installed_library_check_rejects_anything_but_the_pinned_git_install(
     tmp_path: Path, version: str, direct_url: str | None
