@@ -1,20 +1,22 @@
-// The data of the map's lasso or box region in the data browser (docs/design/data-browser.md "Region data panel"):
-// 150 ms after the region settles, the observed curves and envelope (`/data/region`); for a POST file, once those
-// arrived, the posterior predicted band (`/data/region/posterior`, its own loading state). A new region, data type or
-// PRIOR aborts what is in flight; the last answer stays (marked stale) until the new one arrives, and an answer of an
-// older request is never kept.
+// The data of the map's lasso or box region for the data browser's one data plot (docs/design/data-browser.md
+// "One data plot: focus and region", §Loading): 150 ms after the region settles, the observed curves and percentiles
+// (`/data/region`, `n_curves: NSHOWMAX`) and, for a POST file, the posterior predicted realizations
+// (`/data/region/posterior`, `n_post_curves: NSHOWMAX, percentiles: false`) are asked IN PARALLEL, each with its own
+// loading state. A new region, data type or PRIOR aborts what is in flight; the last answers stay (marked stale) until
+// the new ones arrive, and an answer of an older request is never kept.
 import { useEffect, useMemo, useState } from "react";
 import {
   fetchRegionData,
   fetchRegionPosterior,
   isAbort,
   regionIndices,
+  type DataPlotRegion,
   type MapArray,
   type Region,
   type RegionData,
   type RegionPosterior,
 } from "../viz";
-import { REGION_CURVES, REGION_POSTERIOR_NR, REGION_POSTERIOR_SOUNDINGS } from "./regionPanel";
+import { NSHOWMAX } from "./useDataBrowser";
 import { exploreText } from "./useExplore";
 
 /** Wait for the region to settle (a box redrawn quickly must not queue requests). */
@@ -30,10 +32,16 @@ export interface RegionDataInput {
   readonly isPost: boolean;
   /** False when there is no observed data to read (a POST whose DATA file is missing). */
   readonly enabled: boolean;
+  /** The focused sounding (file index): only `focusInRegion` depends on it, never a request. */
+  readonly focus?: number | null;
+  /** LINE of a file sounding (`mapLineOf(map)`): the plot's tooltip and the focus of a clicked curve. */
+  readonly lineOf?: ((index: number) => number | null) | null;
+  /** A merged POST (`f5_post_bin`): the plot draws no prior layer in region mode. */
+  readonly merged?: boolean;
 }
 
 export interface RegionDataApi {
-  /** The region's file indices; null without a region of this map (no panel). */
+  /** The region's file indices; null without a region of this map. */
   readonly indices: Int32Array | null;
   /** The last observed answer (of the current request, or the previous one while `stale`). */
   readonly data: RegionData | null;
@@ -41,12 +49,17 @@ export interface RegionDataApi {
   /** `data` belongs to an older region, data type or PRIOR: a new answer is on the way. */
   readonly stale: boolean;
   readonly error: string | null;
+  /** The last posterior answer (POST files only; of the current request, or the previous one while `posteriorStale`). */
   readonly posterior: RegionPosterior | null;
+  readonly posteriorStale: boolean;
   readonly posteriorLoading: boolean;
   readonly posteriorError: string | null;
+  /** What the data plot draws: null (single mode) without a region holding at least one sounding. */
+  readonly plot: DataPlotRegion | null;
 }
 
 interface State {
+  /** The request the loading flags and errors belong to. */
   readonly key: string | null;
   readonly data: RegionData | null;
   readonly dataKey: string | null;
@@ -70,7 +83,13 @@ const EMPTY: State = {
   posteriorError: null,
 };
 
-export function useRegionData({ path, prior, dataId, map, region, isPost, enabled }: RegionDataInput): RegionDataApi {
+/** Whether the file sounding `focus` is one of the region's map points (`mask` over every `stride`th sounding). */
+export function focusInRegion(region: Pick<Region, "mask"> | undefined, stride: number, focus: number | null | undefined): boolean {
+  if (region === undefined || focus === null || focus === undefined || stride < 1 || focus < 0 || focus % stride !== 0) return false;
+  return region.mask[focus / stride] === 1;
+}
+
+export function useRegionData({ path, prior, dataId, map, region, isPost, enabled, focus = null, lineOf = null, merged = false }: RegionDataInput): RegionDataApi {
   const stride = map?.meta.stride ?? 0;
   const n = map?.n ?? -1;
   // A mask of another map (a different length) is no region here.
@@ -88,36 +107,29 @@ export function useRegionData({ path, prior, dataId, map, region, isPost, enable
     }
     const controller = new AbortController();
     const signal = controller.signal;
-    // Keep what is drawn (it turns stale); drop an error of the previous request.
-    setState((s) => ({ ...s, key, loading: true, error: null, posteriorLoading: false, posteriorError: null }));
+    // Keep what is drawn (it turns stale); drop the errors of the previous request.
+    setState((s) => ({ ...s, key, loading: true, error: null, posteriorLoading: isPost, posteriorError: null }));
     const timer = setTimeout(() => {
       const ii = indices;
-      fetchRegionData({ path, data: dataId, indices: ii, n_curves: REGION_CURVES, ...(prior === null ? {} : { prior }) }, signal).then(
+      // Both requests at once: the posterior no longer waits for the observed answer.
+      fetchRegionData({ path, data: dataId, indices: ii, n_curves: NSHOWMAX, ...(prior === null ? {} : { prior }) }, signal).then(
         (data) => {
-          if (signal.aborted) return;
-          setState((s) =>
-            s.key !== key
-              ? s
-              : { ...s, data, dataKey: key, loading: false, error: null, posterior: null, posteriorKey: null, posteriorLoading: isPost, posteriorError: null },
-          );
-          if (!isPost) return;
-          fetchRegionPosterior(
-            { path, data: dataId, indices: ii, n_curves: REGION_CURVES, max_soundings: REGION_POSTERIOR_SOUNDINGS, nr: REGION_POSTERIOR_NR },
-            signal,
-          ).then(
-            (posterior) => {
-              if (!signal.aborted) setState((s) => (s.key !== key ? s : { ...s, posterior, posteriorKey: key, posteriorLoading: false }));
-            },
-            (error: unknown) => {
-              if (!isAbort(error) && !signal.aborted) {
-                setState((s) => (s.key !== key ? s : { ...s, posteriorLoading: false, posteriorError: exploreText(error) }));
-              }
-            },
-          );
+          if (!signal.aborted) setState((s) => (s.key !== key ? s : { ...s, data, dataKey: key, loading: false, error: null }));
         },
         (error: unknown) => {
           if (!isAbort(error) && !signal.aborted) {
-            setState((s) => (s.key !== key ? s : { ...s, data: null, dataKey: null, posterior: null, posteriorKey: null, loading: false, error: exploreText(error) }));
+            setState((s) => (s.key !== key ? s : { ...s, data: null, dataKey: null, loading: false, error: exploreText(error) }));
+          }
+        },
+      );
+      if (!isPost) return;
+      fetchRegionPosterior({ path, data: dataId, indices: ii, n_post_curves: NSHOWMAX, percentiles: false }, signal).then(
+        (posterior) => {
+          if (!signal.aborted) setState((s) => (s.key !== key ? s : { ...s, posterior, posteriorKey: key, posteriorLoading: false, posteriorError: null }));
+        },
+        (error: unknown) => {
+          if (!isAbort(error) && !signal.aborted) {
+            setState((s) => (s.key !== key ? s : { ...s, posterior: null, posteriorKey: null, posteriorLoading: false, posteriorError: exploreText(error) }));
           }
         },
       );
@@ -126,22 +138,43 @@ export function useRegionData({ path, prior, dataId, map, region, isPost, enable
       clearTimeout(timer);
       controller.abort();
     };
-    // `key` stands for path, prior, data type, region version and stride; `indices` follows the region
+    // `key` stands for path, prior, data type, file kind, region version and stride; `indices` follows the region
   }, [key]);
 
-  if (key === null) {
-    return { indices, data: null, loading: false, stale: false, error: null, posterior: null, posteriorLoading: false, posteriorError: null };
-  }
-  const stale = state.data !== null && state.dataKey !== key;
-  return {
-    indices,
-    data: state.data,
-    loading: state.key !== key || state.loading,
-    stale,
-    error: state.key === key ? state.error : null,
-    // a posterior is drawn only with the observed answer it belongs to
-    posterior: state.posterior !== null && state.posteriorKey === state.dataKey ? state.posterior : null,
-    posteriorLoading: state.key === key && state.posteriorLoading,
-    posteriorError: state.key === key ? state.posteriorError : null,
-  };
+  const current = key !== null && state.key === key;
+  const data = key === null ? null : state.data;
+  const posterior = key === null || !isPost ? null : state.posterior;
+  const stale = data !== null && state.dataKey !== key;
+  const posteriorStale = posterior !== null && state.posteriorKey !== key;
+  const loading = key !== null && (!current || state.loading);
+  const posteriorLoading = key !== null && isPost && (!current || state.posteriorLoading);
+  const error = current ? state.error : null;
+  const posteriorError = current ? state.posteriorError : null;
+  const inRegion = focusInRegion(region, stride, focus);
+  const version = region?.version ?? 0;
+  const nSelected = indices?.length ?? 0;
+
+  const plot = useMemo<DataPlotRegion | null>(
+    () =>
+      key === null || nSelected < 1
+        ? null
+        : {
+            nSelected,
+            version,
+            data,
+            stale,
+            loading,
+            error,
+            posterior,
+            posteriorStale,
+            posteriorLoading,
+            posteriorError,
+            focusInRegion: inRegion,
+            lineOf,
+            merged: isPost && merged,
+          },
+    [key, nSelected, version, data, stale, loading, error, posterior, posteriorStale, posteriorLoading, posteriorError, inRegion, lineOf, isPost, merged],
+  );
+
+  return { indices, data, loading, stale, error, posterior, posteriorStale, posteriorLoading, posteriorError, plot };
 }

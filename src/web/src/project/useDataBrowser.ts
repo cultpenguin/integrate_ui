@@ -35,8 +35,12 @@ const IDLE = { status: "idle", data: null, error: null } as const;
 const LOADING = { status: "loading", data: null, error: null } as const;
 /** Posterior predicted data: only the sounding the user stops on is fetched. */
 export const POSTERIOR_DELAY_MS = 120;
-export const POSTERIOR_REALIZATIONS = 100;
-export const PRIOR_SAMPLE = 100;
+/**
+ * Nshowmax (docs/design/data-browser.md §Nshowmax): the cap of every curve family the data plot draws: prior
+ * realizations, posterior predicted realizations and, in region mode, observed curves. The library's own
+ * `plot_data_prior_post(..., nr=200)` default.
+ */
+export const NSHOWMAX = 200;
 export const LINE_CACHE = 8;
 
 export const NO_DATA_TEXT = "This file holds no observed data that can be shown (no /D1 d_obs, or the arrays are missing)";
@@ -205,7 +209,7 @@ export function useDataBrowser(source: DataSource | null): DataBrowserApi {
     setPrior(null);
     if (src === null || dataId === null || !priorFound || merged) return;
     const controller = new AbortController();
-    fetchPriorData(src, dataId, PRIOR_SAMPLE, controller.signal).then(
+    fetchPriorData(src, dataId, NSHOWMAX, controller.signal).then(
       (data) => {
         if (!controller.signal.aborted) setPrior(data);
       },
@@ -227,7 +231,7 @@ export function useDataBrowser(source: DataSource | null): DataBrowserApi {
     const controller = new AbortController();
     setPosterior((s) => ({ status: "loading", data: s.data, error: null }));
     const timer = setTimeout(() => {
-      fetchDataSounding(src, dataId, focus, POSTERIOR_REALIZATIONS, controller.signal, merged ? PRIOR_SAMPLE : 0).then(
+      fetchDataSounding(src, dataId, focus, NSHOWMAX, controller.signal, merged ? NSHOWMAX : 0).then(
         (data) => {
           if (!controller.signal.aborted) setPosterior({ status: "ok", data, error: null });
         },
