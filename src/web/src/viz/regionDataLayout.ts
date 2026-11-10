@@ -1,9 +1,14 @@
 // Geometry and drawing of the region data panel (docs/design/data-browser.md, "Region data panel"): the layers
 // back to front, the hover pick and the text for screen readers. Already-computed arrays only (AGENT.md rule 2): the
 // percentiles come from the route; here they are only placed on the axes (y log when the meta says so).
+// OBSOLETE since 2026-11-10 ("One data plot"): the region shows in `DataPlot` (dataRegionLayout.ts). This file and
+// `RegionDataPlot` stay only while `project/DataRegionPanel.tsx` imports them; delete all three together.
+import { bandBetween, formatCount, gated, nearestCurve, REGION_PICK_PX } from "./dataRegionLayout";
 import { statsOf, type RegionData, type RegionPosterior } from "./regionData";
 import { DATA_NUMBER_BASE, SOUNDING_MARGIN, appendPath, clipTo, drawAxes, drawEmpty, frameOf, type Frame } from "./SoundingView";
 import { lineVertices, makeScale, padRange, valueRange, type Scale } from "./soundingLayout";
+
+export { bandBetween, formatCount, gated, nearestCurve, REGION_PICK_PX };
 import { formatTick } from "./ticks";
 import type { VizTokens } from "./tokens";
 
@@ -24,8 +29,6 @@ export interface RegionLayers {
 export const DEFAULT_REGION_LAYERS: RegionLayers = Object.freeze({ curves: true, envelope: true, noise: true, prior: true, posterior: true });
 
 export const REGION_MARGIN = SOUNDING_MARGIN;
-/** Hover picks the nearest curve within this screen distance (CSS px). */
-export const REGION_PICK_PX = 6;
 /** Half the width of the noise bars' caps (6 px). */
 const CAP_HALF_PX = 3;
 const PRIOR_FILL_ALPHA = 0.25;
@@ -50,12 +53,6 @@ export function fittingPosterior(data: RegionData, posterior: RegionPosterior | 
 /** One sounding in the region: no spread (layers 3 and 5 are hidden, the curve is drawn 2 px). */
 export const isSingle = (data: RegionData): boolean => data.meta.n_selected === 1;
 
-/** `values` with NaN at the data numbers no selected sounding has a value for (gaps in layers 3–7, never bridged). */
-export function gated(values: ArrayLike<number>, nValid: ArrayLike<number>): Float64Array {
-  const out = new Float64Array(values.length);
-  for (let i = 0; i < values.length; i++) out[i] = (nValid[i] as number) > 0 ? (values[i] as number) : Number.NaN;
-  return out;
-}
 
 /**
  * The noise bars' ends as the route computed them (`noise_band`: observed p50 ∓ 2·median d_std), with the data numbers
@@ -116,36 +113,6 @@ export function regionLayout(data: RegionData, posterior: RegionPosterior | null
 }
 
 // ---- drawing ------------------------------------------------------------------------------------------
-
-/** Closed rings between `lo` and `hi` per run of data numbers where both can be placed (hi > 0 on a log axis; a lower
- * edge <= 0 is pinned to the axis). */
-export function bandBetween(lo: ArrayLike<number>, hi: ArrayLike<number>, xPx: ArrayLike<number>, y: Scale): number[][] {
-  const rings: number[][] = [];
-  let run: number[] = [];
-  const flush = (): void => {
-    if (run.length >= 6) {
-      const n = run.length / 3;
-      const ring: number[] = [];
-      for (let i = 0; i < n; i++) ring.push(run[3 * i] as number, run[3 * i + 1] as number);
-      for (let i = n - 1; i >= 0; i--) ring.push(run[3 * i] as number, run[3 * i + 2] as number);
-      rings.push(ring);
-    }
-    run = [];
-  };
-  const n = Math.min(lo.length, hi.length, xPx.length);
-  for (let i = 0; i < n; i++) {
-    const a = lo[i] as number;
-    const b = hi[i] as number;
-    const px = xPx[i] as number;
-    if (!Number.isFinite(a) || !Number.isFinite(b) || (y.log && !(b > 0)) || Number.isNaN(px)) {
-      flush();
-      continue;
-    }
-    run.push(px, y.pxClamped(b), y.pxClamped(a));
-  }
-  flush();
-  return rings;
-}
 
 function fillRings(ctx: CanvasRenderingContext2D, rings: readonly (readonly number[])[]): void {
   if (rings.length === 0) return;
@@ -336,38 +303,6 @@ export function curvePixels(data: RegionData, l: RegionLayout): Float32Array {
   return out;
 }
 
-function segmentDistance2(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
-  const dx = bx - ax;
-  const dy = by - ay;
-  const len2 = dx * dx + dy * dy;
-  const s = len2 > 0 ? Math.min(1, Math.max(0, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
-  const ex = ax + s * dx - px;
-  const ey = ay + s * dy - py;
-  return ex * ex + ey * ey;
-}
-
-/** Row of the curve nearest to `(px, py)` within `radius` px (distance to its segments, or to a lone point), else -1. */
-export function nearestCurve(pixels: Float32Array, nCurves: number, g: number, px: number, py: number, radius = REGION_PICK_PX): number {
-  let best = -1;
-  let bestD = radius * radius;
-  for (let r = 0; r < nCurves; r++) {
-    const base = 2 * r * g;
-    for (let i = 0; i < g; i++) {
-      const ax = pixels[base + 2 * i] as number;
-      const ay = pixels[base + 2 * i + 1] as number;
-      if (Number.isNaN(ay)) continue;
-      const hasNext = i + 1 < g && !Number.isNaN(pixels[base + 2 * i + 3] as number);
-      const d = hasNext
-        ? segmentDistance2(px, py, ax, ay, pixels[base + 2 * i + 2] as number, pixels[base + 2 * i + 3] as number)
-        : (ax - px) ** 2 + (ay - py) ** 2;
-      if (d < bestD || (best < 0 && d === bestD)) {
-        best = r;
-        bestD = d;
-      }
-    }
-  }
-  return best;
-}
 
 /** The data number whose x pixel is nearest to `px`. */
 export function nearestGate(l: RegionLayout, px: number): number {
@@ -401,9 +336,6 @@ export function curveRowOf(data: RegionData, index: number | null): number {
 
 // ---- text ---------------------------------------------------------------------------------------------
 
-const COUNT = new Intl.NumberFormat("en-US");
-/** A count with thousands separators (`1,234`). */
-export const formatCount = (n: number): string => COUNT.format(n);
 const value = (v: number): string => (Number.isFinite(v) ? formatTick(v) : "no value");
 
 /** The hovered curve: `Sounding #i, line L` and `data number g: value unit`. */

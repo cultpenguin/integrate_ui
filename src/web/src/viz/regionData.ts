@@ -1,6 +1,7 @@
 // Typed access to the region data routes `POST /api/project/data/region` and `/region/posterior` (docs/design/
-// data-browser.md, "Region data panel"): all observed data of the soundings selected with the map's lasso or box, their
-// p5/p50/p95 per data number and the posterior's predicted data. The metas are the generated OpenAPI types; nothing from
+// data-browser.md, "One data plot: focus and region"): observed data of the soundings selected with the map's lasso or
+// box, their p5/p50/p95 per data number and the posterior's predicted data (up to `n_post_curves` realizations; the
+// percentiles of the retired region panel only with `percentiles`). The metas are the generated OpenAPI types; nothing from
 // the server is trusted: every field, block shape, offset and the body length are checked. No statistics here.
 import type { components } from "../api/generated/schema";
 import type { MapArray } from "./arrays";
@@ -16,7 +17,14 @@ export type RegionPosteriorRequest = components["schemas"]["RegionPosteriorReque
  */
 export type RegionDataMeta = components["schemas"]["RegionDataMeta"] & { n_stats?: number; stats_subsampled?: boolean };
 type ParsedRegionDataMeta = RegionDataMeta & { n_stats: number; stats_subsampled: boolean };
+/**
+ * The generated meta; its posterior-curve fields (`n_post_curves`, `n_post_curve_soundings`, `per_sounding_min`,
+ * `per_sounding_max`, `percentiles`) are optional in the contract, and `parseRegionPosterior` always sets them (an older
+ * server without them: no curves, percentiles on).
+ */
 export type RegionPosteriorMeta = components["schemas"]["RegionPosteriorMeta"];
+type ParsedRegionPosteriorMeta = RegionPosteriorMeta &
+  Required<Pick<RegionPosteriorMeta, "n_post_curves" | "n_post_curve_soundings" | "per_sounding_min" | "per_sounding_max" | "percentiles">>;
 
 /**
  * A request body: the fields the route defaults (`n_curves`, `max_soundings`, `nr`) may be left out, and `indices` may
@@ -114,15 +122,54 @@ export function statsOf(data: RegionData): { nStats: number; subsampled: boolean
   return { nStats: data.nStats ?? data.meta.n_stats ?? data.meta.n_selected, subsampled: data.statsSubsampled ?? data.meta.stats_subsampled ?? false };
 }
 
+/**
+ * The posterior answer. `parseRegionPosterior` always sets the curve fields (`hasPercentiles`, `nPostCurves`,
+ * `postCurves`, `postCurveIndex`) and the meta's curve fields; absent (a hand-built value) means percentiles on and no
+ * curves. Read the curves through `postCurvesOf`.
+ */
 export interface RegionPosterior {
   readonly meta: RegionPosteriorMeta;
   readonly nGates: number;
+  /**
+   * The request asked for the percentiles (`percentiles`, default true). Without them `post` is all NaN, `postIndex`
+   * empty and `nPost` 0: nothing to draw, not "no predicted data" (read `nPostCurves` then).
+   */
+  readonly hasPercentiles?: boolean;
   /** p5, p50, p95 across the soundings' median predicted data (all NaN when `nPost` is 0). */
   readonly post: Percentiles;
   /** The soundings that had predicted data `[m]`. */
   readonly postIndex: Int32Array;
   /** m = `meta.n_post_soundings`; 0 means "no predicted data", not an error. */
   readonly nPost: number;
+  /** Rows of `postCurves` (`meta.n_post_curves`): posterior predicted realizations; 0 when none were asked or found. */
+  readonly nPostCurves?: number;
+  /** The predicted data of each realization, flat `[nPostCurves * G]`, rows by sounding then `i_use` column. */
+  readonly postCurves?: Float32Array;
+  /** The file sounding index of each row `[nPostCurves]`, ascending (repeats: several rows of one sounding). */
+  readonly postCurveIndex?: Int32Array;
+}
+
+/** The posterior predicted realizations of an answer and what the meta says of them (none for a value without them). */
+export interface PostCurves {
+  /** Rows. */
+  readonly n: number;
+  /** Flat `[n * G]`. */
+  readonly curves: Float32Array;
+  /** The file sounding of each row `[n]`. */
+  readonly index: Int32Array;
+  /** Soundings with rows, and the fewest and most rows of one of them. */
+  readonly soundings: number;
+  readonly perMin: number;
+  readonly perMax: number;
+}
+
+const NO_CURVES: PostCurves = Object.freeze({ n: 0, curves: new Float32Array(0), index: new Int32Array(0), soundings: 0, perMin: 0, perMax: 0 });
+
+export function postCurvesOf(p: RegionPosterior): PostCurves {
+  const n = p.nPostCurves ?? 0;
+  if (n === 0 || p.postCurves === undefined || p.postCurveIndex === undefined) return NO_CURVES;
+  const m = p.meta;
+  return { n, curves: p.postCurves, index: p.postCurveIndex, soundings: m.n_post_curve_soundings ?? 0, perMin: m.per_sounding_min ?? 0, perMax: m.per_sounding_max ?? 0 };
 }
 
 // ---- validation ---------------------------------------------------------------------------------------
@@ -246,7 +293,7 @@ export function parseRegionDataMeta(header: string | null): { meta: ParsedRegion
 }
 
 /** The `X-Array-Meta` of the region posterior route, checked against the generated `RegionPosteriorMeta`. */
-export function parseRegionPosteriorMeta(header: string | null): { meta: RegionPosteriorMeta; blocks: Map<string, Block>; total: number } {
+export function parseRegionPosteriorMeta(header: string | null): { meta: ParsedRegionPosteriorMeta; blocks: Map<string, Block>; total: number } {
   const m = parseJsonHeader(header);
   checkFormat(m);
   const { data, n_selected: nSel, n_sampled: nSampled, n_post_soundings: nPost, n_gates: g, nr, seed } = m;
@@ -256,9 +303,29 @@ export function parseRegionPosteriorMeta(header: string | null): { meta: RegionP
   checkQuantiles(m.quantiles);
   const nBins = m.n_bins;
   if (nBins !== null && nBins !== undefined && !isInt(nBins, 0, 1000)) fail();
-  const { blocks, total } = readBlocks(m.blocks, { post_pct: [3, g], post_index: [nPost] });
-  if (!blocks.has("post_pct") || !blocks.has("post_index")) fail();
-  const meta: RegionPosteriorMeta = {
+  // The posterior curves (2026-11-10): absent fields are an older server (no curves, percentiles on).
+  const pct = m.percentiles === undefined || m.percentiles === null ? true : m.percentiles;
+  if (typeof pct !== "boolean") fail();
+  const opt = (v: unknown): unknown => (v === undefined || v === null ? 0 : v);
+  const nCurves = opt(m.n_post_curves);
+  const nCurveSoundings = opt(m.n_post_curve_soundings);
+  const perMin = opt(m.per_sounding_min);
+  const perMax = opt(m.per_sounding_max);
+  if (!isInt(nCurves, 0, MAX_REGION_POSTERIOR) || !isInt(nCurveSoundings, 0, Math.min(MAX_REGION_POSTERIOR, nSel))) fail();
+  if (!isInt(perMin, 0, nCurves) || !isInt(perMax, perMin, nCurves)) fail();
+  if (nCurves > 0 && (nCurveSoundings < 1 || perMax < 1 || perMin * nCurveSoundings > nCurves || perMax * nCurveSoundings < nCurves)) fail();
+  if (!pct && (nSampled !== 0 || nPost !== 0)) fail();
+  const { blocks, total } = readBlocks(m.blocks, {
+    post_pct: pct ? [3, g] : null,
+    post_index: pct ? [nPost] : null,
+    post_curves: [nCurves, g],
+    post_curve_index: [nCurves],
+  });
+  if (pct && (!blocks.has("post_pct") || !blocks.has("post_index"))) fail();
+  // The curve blocks come together; with rows they must be there (a request without curves leaves them out).
+  if (blocks.has("post_curves") !== blocks.has("post_curve_index") || (nCurves > 0 && !blocks.has("post_curves"))) fail();
+  if (!pct && !blocks.has("post_curves")) fail(); // neither percentiles nor curves: the route answers 422, never this
+  const meta: ParsedRegionPosteriorMeta = {
     blocks: (m.blocks as Json[]).map((b) => ({ name: b.name as string, offset: b.offset as number, shape: [...(b.shape as number[])] })),
     byteAlignment: 4,
     data,
@@ -274,6 +341,11 @@ export function parseRegionPosteriorMeta(header: string | null): { meta: RegionP
     order: "C",
     quantiles: [...QUANTILES],
     seed,
+    n_post_curves: nCurves,
+    n_post_curve_soundings: nCurveSoundings,
+    per_sounding_min: perMin,
+    per_sounding_max: perMax,
+    percentiles: pct,
   };
   return { meta, blocks, total };
 }
@@ -338,17 +410,47 @@ export function parseRegionData(body: ArrayBuffer, header: string | null): Regio
   };
 }
 
-/** Body and `X-Array-Meta` of `POST data/region/posterior`: `post_pct [3, G]` and `post_index [m]` (m = 0 parses). */
+/**
+ * Body and `X-Array-Meta` of `POST data/region/posterior`: `post_pct [3, G]` and `post_index [m]` (with `percentiles`;
+ * m = 0 parses), `post_curves [n, G]` and `post_curve_index [n]` (with `n_post_curves`). The curve index must be
+ * ascending and name exactly `n_post_curve_soundings` soundings of `per_sounding_min` to `per_sounding_max` rows each
+ * (a check of the answer against its meta, not a statistic).
+ */
 export function parseRegionPosterior(body: ArrayBuffer, header: string | null): RegionPosterior {
   const { meta, blocks, total } = parseRegionPosteriorMeta(header);
   if (body.byteLength !== total * 4) throw new ArrayError("body");
   const all = floats(body);
+  const g = meta.n_gates;
+  const n = meta.n_post_curves;
+  const pct = meta.percentiles;
+  const curves = blocks.has("post_curves") ? view(all, blocks.get("post_curves")) : new Float32Array(0);
+  const curveIndex = blocks.has("post_curve_index") ? indicesOf(view(all, blocks.get("post_curve_index"))) : new Int32Array(0);
+  let runs = 0;
+  let shortest = Infinity;
+  let longest = 0;
+  for (let j = 1, start = 0; j <= n; j++) {
+    if (j < n && (curveIndex[j] as number) < (curveIndex[j - 1] as number)) throw new ArrayError("body");
+    if (j === n || curveIndex[j] !== curveIndex[j - 1]) {
+      runs += 1;
+      shortest = Math.min(shortest, j - start);
+      longest = Math.max(longest, j - start);
+      start = j;
+    }
+  }
+  // A sounding of the meta's count may have given no rows (it then has no run here): runs <= soundings, shortest >= min.
+  if (runs > meta.n_post_curve_soundings || (n > 0 && (shortest < meta.per_sounding_min || longest !== meta.per_sounding_max))) {
+    throw new ArrayError("body");
+  }
   return {
     meta,
-    nGates: meta.n_gates,
-    post: percentiles(view(all, blocks.get("post_pct")), meta.n_gates),
-    postIndex: indicesOf(view(all, blocks.get("post_index"))),
+    nGates: g,
+    hasPercentiles: pct,
+    post: pct ? percentiles(view(all, blocks.get("post_pct")), g) : percentiles(new Float32Array(3 * g).fill(Number.NaN), g),
+    postIndex: pct ? indicesOf(view(all, blocks.get("post_index"))) : new Int32Array(0),
     nPost: meta.n_post_soundings,
+    nPostCurves: n,
+    postCurves: curves,
+    postCurveIndex: curveIndex,
   };
 }
 

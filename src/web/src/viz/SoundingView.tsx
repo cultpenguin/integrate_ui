@@ -266,7 +266,7 @@ export interface DataPanelOptions {
 }
 
 /** Observed data +- 2 std (null without noise), as plot_data_prior_post draws the band. */
-function bandEdges(d: SoundingData): { upper: Float64Array; lower: Float64Array } | null {
+export function bandEdges(d: SoundingData): { upper: Float64Array; lower: Float64Array } | null {
   if (d.dObs === null || d.dStd === null || d.meta.noiseSource === "none") return null;
   const obs = d.dObs;
   const std = d.dStd;

@@ -545,3 +545,88 @@
 .viz-swatch--post-p50 {
   border-top: 2px solid var(--color-text);
 }
+
+/* The one data plot (docs/design/data-browser.md, "One data plot: focus and region"): the hover overlay canvas sits on
+   the base canvas, the tooltip beside the pointer; region-mode legend swatches in each layer's style. */
+.viz-data-plot__frame {
+  position: relative;
+  overflow: visible;
+}
+
+.viz-data-plot__stage {
+  position: relative;
+}
+
+.viz-data-plot__stage--on-curve {
+  cursor: pointer;
+}
+
+.viz-data-plot__layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.viz-data-plot__tooltip {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  gap: var(--space-1);
+  max-width: 28em;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font-size: var(--size-text-sm);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.viz-data-plot__table summary {
+  cursor: pointer;
+  font-size: var(--size-text-sm);
+  color: var(--color-text-muted);
+}
+
+.viz-data-plot__table caption {
+  text-align: left;
+  font-size: var(--size-text-sm);
+  color: var(--color-text-muted);
+}
+
+/* thin translucent line with a square marker (the region's observed curves) */
+.viz-swatch--region-obs {
+  position: relative;
+  border-top: 1px solid var(--color-kind-data);
+}
+
+.viz-swatch--region-obs::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  left: 50%;
+  width: 3px;
+  height: 3px;
+  transform: translateX(-50%);
+  background: var(--color-kind-data);
+}
+
+/* tinted fill with thin solid edges (observed p5–p95) */
+.viz-swatch--region-band {
+  height: var(--space-2);
+  border: 1px solid var(--color-kind-data);
+  background: color-mix(in srgb, var(--color-kind-data) 12%, transparent);
+}
+
+/* long dashes (observed p50) */
+.viz-swatch--region-p50 {
+  border-top: 2px dashed var(--color-kind-data);
+}
+
+/* outline, no fill (the observed histogram of one value per sounding) */
+.viz-swatch--region-hist {
+  height: var(--space-2);
+  border: 2px solid var(--color-kind-data);
+  border-bottom: 0;
+}

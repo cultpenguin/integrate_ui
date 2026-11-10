@@ -10,6 +10,7 @@ import {
   mapLineOf,
   parseRegionData,
   parseRegionPosterior,
+  postCurvesOf,
   regionIndices,
 } from "./regionData";
 import { arrayResponse, makeMap, regionDataParts, regionPosteriorParts, type RegionDataSpec } from "./testUtils";
@@ -242,6 +243,79 @@ describe("parseRegionPosterior", () => {
     }
     expect(() => parseRegionPosterior(body.slice(4), JSON.stringify(meta))).toThrow(ArrayError);
   });
+
+  it("reads an older server's meta (no curve fields) as percentiles on and no curves", () => {
+    const { meta, body } = regionPosteriorParts({ post: [[1], [2], [3]], postIndex: [7], nSelected: 2 });
+    const old: Record<string, unknown> = { ...meta };
+    for (const k of ["n_post_curves", "n_post_curve_soundings", "per_sounding_min", "per_sounding_max", "percentiles"]) delete old[k];
+    const p = parseRegionPosterior(body, JSON.stringify(old));
+    expect(p.hasPercentiles).toBe(true);
+    expect(p.nPostCurves).toBe(0);
+    expect(postCurvesOf(p).curves.length).toBe(0);
+    expect(p.meta).toMatchObject({ n_post_curves: 0, n_post_curve_soundings: 0, per_sounding_min: 0, per_sounding_max: 0, percentiles: true });
+  });
+
+  it("decodes post_curves and post_curve_index without percentiles (the data plot's request)", () => {
+    const curves = [
+      [10, 5, 1],
+      [11, 6, 2],
+      [12, 7, 3],
+      [20, 8, NAN],
+      [21, 9, 1],
+    ];
+    const { meta, body } = regionPosteriorParts({ post: null, postIndex: [], curves, curveIndex: [40, 40, 40, 120, 120], nSelected: 3 });
+    expect(meta).toMatchObject({ percentiles: false, n_post_curves: 5, n_post_curve_soundings: 2, per_sounding_min: 2, per_sounding_max: 3, n_sampled: 0 });
+    const p = parseRegionPosterior(body, JSON.stringify(meta));
+    expect(p.hasPercentiles).toBe(false);
+    expect(p.nPost).toBe(0);
+    expect(p.postIndex.length).toBe(0);
+    expect([...p.post.p50].every(Number.isNaN)).toBe(true);
+    expect(p.nPostCurves).toBe(5);
+    const pc = postCurvesOf(p);
+    expect([...pc.index]).toEqual([40, 40, 40, 120, 120]);
+    expect([...pc.curves.subarray(9, 12)]).toEqual([20, 8, NAN]);
+    expect(pc).toMatchObject({ n: 5, soundings: 2, perMin: 2, perMax: 3 });
+    // a hand-built value without the curve fields has none
+    expect(postCurvesOf({ ...p, nPostCurves: undefined }).n).toBe(0);
+  });
+
+  it("decodes both families together, and none found (n = 0 with the blocks)", () => {
+    const both = regionPosteriorParts({ post: [[1], [2], [3]], postIndex: [7], curves: [[4], [5]], curveIndex: [7, 7], nSelected: 2 });
+    const p = parseRegionPosterior(both.body, JSON.stringify(both.meta));
+    expect(p.nPost).toBe(1);
+    expect([...postCurvesOf(p).curves]).toEqual([4, 5]);
+    const none = regionPosteriorParts({ post: null, postIndex: [], curves: [], curveIndex: [], nSelected: 4 });
+    const q = parseRegionPosterior(none.body, JSON.stringify({ ...none.meta, n_gates: 3, blocks: [
+      { name: "post_curves", offset: 0, shape: [0, 3] },
+      { name: "post_curve_index", offset: 0, shape: [0] },
+    ] }));
+    expect(q.nPostCurves).toBe(0);
+    expect(q.nGates).toBe(3);
+  });
+
+  it("refuses curve metas and bodies that disagree", () => {
+    const { meta, body } = regionPosteriorParts({ post: null, postIndex: [], curves: [[1], [2], [3]], curveIndex: [7, 7, 9], nSelected: 2 });
+    const bad = (patch: Record<string, unknown>, b: ArrayBuffer = body) => () => parseRegionPosterior(b, JSON.stringify({ ...meta, ...patch }));
+    for (const patch of [
+      { n_post_curves: 2 }, // the blocks say 3
+      { n_post_curves: 501 },
+      { n_post_curve_soundings: 0 },
+      { per_sounding_max: 1 },
+      { per_sounding_min: 3 },
+      { percentiles: "no" },
+      { n_sampled: 2 }, // no percentiles: nothing sampled
+      { blocks: (meta.blocks as unknown[]).slice(0, 1) }, // curves without their index
+    ]) {
+      expect(bad(patch), JSON.stringify(patch)).toThrow(ArrayError);
+    }
+    // percentiles off and no curves at all: the route never answers that
+    const empty = regionPosteriorParts({ post: null, postIndex: [], nSelected: 2 });
+    expect(() => parseRegionPosterior(empty.body, JSON.stringify(empty.meta))).toThrow(ArrayError);
+    // an index that is not ascending, or runs that disagree with the meta
+    const unsorted = regionPosteriorParts({ post: null, postIndex: [], curves: [[1], [2], [3]], curveIndex: [9, 7, 7], nSelected: 2 });
+    expect(() => parseRegionPosterior(unsorted.body, JSON.stringify({ ...unsorted.meta, per_sounding_min: 1, per_sounding_max: 2 }))).toThrow(ArrayError);
+    expect(bad({ per_sounding_min: 1, per_sounding_max: 3 })).toThrow(ArrayError);
+  });
 });
 
 describe("fetching", () => {
@@ -279,6 +353,16 @@ describe("fetching", () => {
     expect(e).toBeInstanceOf(ArrayError);
     expect((e as ArrayError).status).toBe(409);
     expect((e as ArrayError).message).not.toMatch(/secret/);
+  });
+
+  it("sends the data plot's posterior body: n_post_curves 200, percentiles false", async () => {
+    const { meta, body } = regionPosteriorParts({ post: null, postIndex: [], curves: [[1], [2]], curveIndex: [7, 9], nSelected: 2 });
+    const fn = vi.fn(async () => arrayResponse(meta, body));
+    vi.stubGlobal("fetch", fn);
+    const p = await fetchRegionPosterior({ path: "POST.h5", data: 1, indices: Int32Array.from([7, 9]), n_post_curves: 200, percentiles: false });
+    expect(p.nPostCurves).toBe(2);
+    const [, init] = fn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({ path: "POST.h5", data: 1, indices: [7, 9], n_post_curves: 200, percentiles: false });
   });
 
   it("refuses a body longer than the header announces, and turns an abort into kind 'aborted'", async () => {
