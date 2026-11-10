@@ -185,3 +185,23 @@ History: Proposed, 2026-10-19. Not Accepted because axes that would justify the 
 Owner decision (2026-11-10): the custom renderer.
 
 Exact re-run: the three commands in `spikes/s3-forms/README.md`.
+
+## Amendment 2026-11-10 (generic prior, first product form)
+
+Settled by the orchestrator from `docs/design/module-form.md` and the parity inventory
+`docs/parity/modules/prior-generic.md` (blockers B1 to B3); the owner decisions of the same day are in ADR-0014.
+
+- **One spec per library function.** Each generator (`prior_model_layered`, `_smooth`, `_blocky`, `_sharp`) gets its
+  own `ModuleSpec`; the form switches spec when the generator changes and carries over values of fields with the same
+  name. This keeps `x-visible-if` to one condition per field (B2).
+- **Rules live in one place:** `ModuleSpec.rules`. `params_schema` carries no `x-rules` (closes the Phase 1 roadmap
+  question). A rule with a hidden field, or a field left on "library default", is not evaluated, matching "hidden or
+  default fields are not sent" (B3). Rule kinds stay `le` and `lt`; a new kind needs a shared test-vector file used by
+  both evaluators.
+- **Ranges that depend on another field are not expressed** (B1). Where the library needs one (`prior_model_layered`
+  with `RHO_dist='log-normal'` needs `RHO_std >= 1`), the choice is left out of that function's spec and listed in the
+  inventory as `excluded(reason)` until upstream fixes it.
+- **Vocabulary additions** (from module-form.md): `x-group` (section heading of a field), `x-presets` on the root
+  (named value sets with their example file and line), `x-preview` on the root (which preview the module offers and
+  the small-N override), `x-app` on a field that is the app's own and not a library argument (`seed`, output name).
+  `x-source` uses the module-path form whenever the function is not a top-level `integrate` export.
