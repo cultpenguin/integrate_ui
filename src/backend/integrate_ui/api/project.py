@@ -39,6 +39,7 @@ from integrate_ui.adapter.h5 import (
     prepare_classification,
 )
 from integrate_ui.adapter.post_arrays import NotPosterior
+from integrate_ui.adapter.post_region import NoPosteriorStats
 from integrate_ui.adapter.query_job import QueryTooLarge, Voronoi3dTooLarge, VtuTooLarge
 from integrate_ui.adapter.render import FigureFailed, FigureRenderer, FigureTimeout, NoFigure
 from integrate_ui.adapter.results_io import BadArrays
@@ -52,6 +53,7 @@ from integrate_ui.project.service import NoProjectOpen, ProjectService, ProjectS
 log = logging.getLogger("integrate_ui.api")
 
 INVALID_REQUEST_DETAIL = "invalid request"
+NO_POSTERIOR_STATS_DETAIL = "no posterior statistics for this model: run integrate_posterior_stats"
 
 
 _ERRORS: tuple[tuple[type[BaseException], int, str], ...] = (
@@ -69,6 +71,7 @@ _ERRORS: tuple[tuple[type[BaseException], int, str], ...] = (
     (Voronoi3dTooLarge, 409, "too many cells for the 3D view"),
     (VtuTooLarge, 409, "too many cells for a .vtu export"),
     (NotDataFile, 409, "not a data file with the needed arrays"),  # before NotPosterior
+    (NoPosteriorStats, 409, NO_POSTERIOR_STATS_DETAIL),  # before NotPosterior
     (NotPosterior, 409, "not a posterior file with the needed arrays"),
     (NoSuchJob, 404, "not found"),
     (NoJobResult, 409, "the job has no result"),

@@ -28,6 +28,30 @@
         "title": "ArrayBlock",
         "type": "object"
       },
+      "ClassInfo": {
+        "description": "One class of a discrete model: its id as stored in `Mode`, its name and the colour the library draws it with.",
+        "properties": {
+          "colour": {
+            "title": "Colour",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "colour"
+        ],
+        "title": "ClassInfo",
+        "type": "object"
+      },
       "CloseResponse": {
         "properties": {
           "closed": {
@@ -622,6 +646,377 @@
           "depth"
         ],
         "title": "ExploreModel",
+        "type": "object"
+      },
+      "ExploreRegionMeta": {
+        "description": "`X-Array-Meta` of `POST /api/project/explore/region`: the blocks (see `blocks`) and how to draw them.\n\n`stat` is the statistic summarised (`P` for a discrete model), `stat_fallback` true when it is not the one asked\n(or the default `HarmonicMean`). `unc_source` names the per-sounding uncertainty behind `unc_pct` (`LogStd`:\nstd of log10 of the realizations, in decades, `log_base` '10'; `Std` in the model's unit; `Entropy` 0..1); null\nwhen the file has none (the block is then absent). `clim`, `log`, `cmap`, `lut`, `colour_source` are the\nsection's (continuous) or the classes' (discrete, `classes` in the order of the class axis of `P`). `n_stats`\nand `n_outside_stats` are the soundings behind the statistics (a seeded subsample when `stats_subsampled` /\n`outside_subsampled`); the outside blocks are present only when `compare` is true and `n_outside > 0`.",
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/ArrayBlock"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "byteAlignment": {
+            "default": 4,
+            "title": "Bytealignment",
+            "type": "integer"
+          },
+          "classes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ClassInfo"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classes"
+          },
+          "clim": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Clim",
+            "type": "array"
+          },
+          "clim_defined": {
+            "title": "Clim Defined",
+            "type": "boolean"
+          },
+          "cmap": {
+            "title": "Cmap",
+            "type": "string"
+          },
+          "cmap_defined": {
+            "title": "Cmap Defined",
+            "type": "boolean"
+          },
+          "colour_defined_in_prior": {
+            "title": "Colour Defined In Prior",
+            "type": "boolean"
+          },
+          "colour_rule": {
+            "title": "Colour Rule",
+            "type": "string"
+          },
+          "colour_source": {
+            "title": "Colour Source",
+            "type": "string"
+          },
+          "compare": {
+            "title": "Compare",
+            "type": "boolean"
+          },
+          "dtype": {
+            "const": "float32",
+            "default": "float32",
+            "title": "Dtype",
+            "type": "string"
+          },
+          "endianness": {
+            "const": "little",
+            "default": "little",
+            "title": "Endianness",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "continuous",
+              "categorical"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "log": {
+            "title": "Log",
+            "type": "boolean"
+          },
+          "log_base": {
+            "anyOf": [
+              {
+                "const": "10",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Base"
+          },
+          "lut": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Lut",
+            "type": "array"
+          },
+          "model": {
+            "title": "Model",
+            "type": "integer"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "n_curves": {
+            "title": "N Curves",
+            "type": "integer"
+          },
+          "n_layers": {
+            "title": "N Layers",
+            "type": "integer"
+          },
+          "n_outside": {
+            "title": "N Outside",
+            "type": "integer"
+          },
+          "n_outside_stats": {
+            "title": "N Outside Stats",
+            "type": "integer"
+          },
+          "n_selected": {
+            "title": "N Selected",
+            "type": "integer"
+          },
+          "n_stats": {
+            "title": "N Stats",
+            "type": "integer"
+          },
+          "order": {
+            "const": "C",
+            "default": "C",
+            "title": "Order",
+            "type": "string"
+          },
+          "outside_subsampled": {
+            "title": "Outside Subsampled",
+            "type": "boolean"
+          },
+          "prior_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prior File"
+          },
+          "prior_found_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "reference",
+                  "name"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prior Found By"
+          },
+          "quantiles": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Quantiles",
+            "type": "array"
+          },
+          "seed": {
+            "title": "Seed",
+            "type": "integer"
+          },
+          "stat": {
+            "enum": [
+              "HarmonicMean",
+              "Median",
+              "Mean",
+              "LogMean",
+              "P"
+            ],
+            "title": "Stat",
+            "type": "string"
+          },
+          "stat_fallback": {
+            "title": "Stat Fallback",
+            "type": "boolean"
+          },
+          "stats_subsampled": {
+            "title": "Stats Subsampled",
+            "type": "boolean"
+          },
+          "unc_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "LogStd",
+                  "Std",
+                  "Entropy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unc Source"
+          },
+          "z": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Z"
+          },
+          "z_source": {
+            "enum": [
+              "prior",
+              "none"
+            ],
+            "title": "Z Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "blocks",
+          "model",
+          "model_name",
+          "stat",
+          "stat_fallback",
+          "kind",
+          "label",
+          "n_layers",
+          "z",
+          "z_source",
+          "clim",
+          "log",
+          "cmap",
+          "lut",
+          "colour_source",
+          "colour_defined_in_prior",
+          "clim_defined",
+          "cmap_defined",
+          "colour_rule",
+          "classes",
+          "unc_source",
+          "log_base",
+          "quantiles",
+          "n_selected",
+          "n_stats",
+          "stats_subsampled",
+          "n_curves",
+          "compare",
+          "n_outside",
+          "n_outside_stats",
+          "outside_subsampled",
+          "seed",
+          "prior_file",
+          "prior_found_by"
+        ],
+        "title": "ExploreRegionMeta",
+        "type": "object"
+      },
+      "ExploreRegionRequest": {
+        "additionalProperties": false,
+        "description": "The soundings of a region selected on the Explore map (lasso, box, value range or Decision's coherent\narea) and the model whose posterior is summarised with depth.",
+        "properties": {
+          "compare": {
+            "default": true,
+            "description": "Also summarise the file's other soundings (the outside blocks `out_*`).",
+            "title": "Compare",
+            "type": "boolean"
+          },
+          "model": {
+            "description": "The model `/M{model}` (the library's 1-based index).",
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Model",
+            "type": "integer"
+          },
+          "path": {
+            "description": "A POST (posterior) HDF5 file of the project, relative to its root.",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Seed of every subsample (statistics, curves, outside); absent = derived from the path, the model and the sorted distinct soundings (the same request draws the same soundings). Returned in the meta.",
+            "title": "Seed"
+          },
+          "soundings": {
+            "description": "The selected soundings: 0-based file indices (map point index x map stride), any order, duplicates ignored. Empty, an index the file does not have, or a file of more than 2**24 soundings (indices travel as float32) is the constant `422`.",
+            "items": {
+              "maximum": 2000000000.0,
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "maxItems": 200000,
+            "minItems": 1,
+            "title": "Soundings",
+            "type": "array"
+          },
+          "stat": {
+            "anyOf": [
+              {
+                "enum": [
+                  "HarmonicMean",
+                  "Median",
+                  "Mean",
+                  "LogMean"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The per-sounding statistic of a continuous model whose spread across the region is shown; absent = `HarmonicMean`. A statistic the file lacks falls back to `Median`, `Mean`, `LogMean` (the first present; `stat` and `stat_fallback` in the meta say which). Ignored for a discrete model (its `P`).",
+            "title": "Stat"
+          }
+        },
+        "required": [
+          "path",
+          "model",
+          "soundings"
+        ],
+        "title": "ExploreRegionRequest",
         "type": "object"
       },
       "ExploreSummary": {
@@ -7539,6 +7934,127 @@
           }
         },
         "summary": "Explore Profile Route",
+        "tags": [
+          "explore"
+        ]
+      }
+    },
+    "/api/project/explore/region": {
+      "post": {
+        "description": "The posterior with depth of the soundings selected on the map: aggregation over the region's soundings of\nthe per-sounding arrays `integrate_posterior_stats` stored in the POST file (no new statistic per sounding).\n\nContinuous model (`kind` 'continuous'):\n- `value_pct [3, L]`: `np.nanpercentile(rows, [5, 50, 95], axis=0)` of `/M{model}/{stat}` over the `n_stats`\n  soundings, `n_valid [L]` their finite values per layer;\n- `curves [k, L]`: the rows of `k <= 200` of those soundings drawn at random (seed `seed`), sorted by index,\n  `curve_index [k]` their file indices;\n- `unc_pct [3, L]`: the same percentiles of `/M{model}/LogStd` (std of log10, decades), else `/M{model}/Std`\n  (`unc_source`); absent, and `unc_source` null, when the file has neither.\n\nDiscrete model (`kind` 'categorical', `classes` in the order of `P`'s class axis):\n- `p_mean [C, L]`: `np.nanmean(rows, axis=0)` of `/M{model}/P` (the share of the region's accepted\n  realizations in each class), `region_mode [L]` the class id of its arg-max per layer (the first on ties),\n  `n_valid [L]` the soundings with a probability per layer;\n- `unc_pct [3, L]`: the percentiles of `/M{model}/Entropy` (absent without it).\n\nWith `compare` (default) the same blocks prefixed `out_` (`out_mode` for the mode, no curves) summarise the\nfile's soundings NOT in the region (`n_outside`); left out when there are none.\n\n`n_stats` is every selected sounding while `selected x width <= 20,000,000` values (`width` = L, or C x L for\n`P`); above, a seeded random subsample (`stats_subsampled`); the outside likewise (`n_outside_stats`,\n`outside_subsampled`). Only those rows are read, in sorted chunks. A model without statistics (or without `P`)\nis the constant `409` `no posterior statistics for this model: run integrate_posterior_stats`; a file that is not\na posterior the constant `409`. At most two region requests (this one and the data browser's) are read at a\ntime; a third waits.",
+        "operationId": "explore_region_route_api_project_explore_region_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExploreRegionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Float32 blocks (`blocks` in `X-Array-Meta`, `ExploreRegionMeta`). Continuous: value_pct [3, L], n_valid [L], curves [k, L], curve_index [k], unc_pct [3, L] (with LogStd or Std), out_value_pct [3, L], out_n_valid [L], out_unc_pct [3, L] (with the outside). Discrete: p_mean [C, L], region_mode [L], n_valid [L], unc_pct [3, L] (with Entropy), out_p_mean [C, L], out_mode [L], out_n_valid [L], out_unc_pct [3, L].",
+            "headers": {
+              "X-Array-Meta": {
+                "description": "Compact JSON `ExploreRegionMeta` (see components.schemas): dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), blocks [{name, offset in float32 elements, shape}], the statistic used (stat, stat_fallback), kind, label, n_layers, z, z_source, the colours (clim, log, cmap, lut, colour_source; classes of a discrete model), unc_source, log_base, quantiles, the counts (n_selected, n_stats, stats_subsampled, n_curves, n_outside, n_outside_stats, outside_subsampled), seed, prior_file, prior_found_by. Never a path other than the project-relative prior_file.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not a posterior with the needed arrays, or could not be read (constant body); a model without statistics is the constant `no posterior statistics for this model: run integrate_posterior_stats`."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not an HDF5 file."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed request (constant body; the request is never echoed)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The INTEGRATE library cannot be imported."
+          }
+        },
+        "summary": "Explore Region Route",
         "tags": [
           "explore"
         ]

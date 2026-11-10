@@ -11,11 +11,13 @@ from fastapi.exceptions import RequestValidationError
 from integrate_ui import __version__
 from integrate_ui.adapter.data_arrays import RegionDataMeta, RegionPosteriorMeta
 from integrate_ui.adapter.library import library_info
+from integrate_ui.adapter.post_region import ExploreRegionMeta
 from integrate_ui.adapter.render import FigureRenderer
 from integrate_ui.api.data import router as data_router
 from integrate_ui.api.decision import router as decision_router
 from integrate_ui.api.docs_page import mount_docs
 from integrate_ui.api.explore import router as explore_router
+from integrate_ui.api.explore_region import router as explore_region_router
 from integrate_ui.api.fs import router as fs_router
 from integrate_ui.api.headers import SecurityHeadersMiddleware, server_error_handler
 from integrate_ui.api.jobs import router as jobs_router
@@ -38,7 +40,7 @@ router = APIRouter(prefix="/api")
 
 # Models that describe a binary response's `X-Array-Meta` header rather than a JSON body: FastAPI does not list them,
 # so they are added to `components.schemas` for the generated TypeScript types (AGENT.md rule 4).
-HEADER_MODELS = (Voronoi3dMeta, RegionDataMeta, RegionPosteriorMeta)
+HEADER_MODELS = (Voronoi3dMeta, RegionDataMeta, RegionPosteriorMeta, ExploreRegionMeta)
 
 
 def _with_header_models(app: FastAPI) -> None:
@@ -80,6 +82,7 @@ def health() -> HealthResponse:
 
 router.include_router(project_router)
 router.include_router(explore_router)
+router.include_router(explore_region_router)
 router.include_router(data_router)
 router.include_router(fs_router)
 router.include_router(jobs_router)
