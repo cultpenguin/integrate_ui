@@ -188,9 +188,9 @@
     "90_other/integrate_timing_example.py"
   ],
   "library": {
-    "git_sha": "4d9c00b29b1937c124497be6b9734e72d7a323e8",
+    "git_sha": "df8eda6f0745375d0f4d4e532fa34d0f1be927c7",
     "status": "ok",
-    "version": "1.0.1"
+    "version": "1.0.2"
   },
   "symbols": {
     "integrate.anemone_forward.forward_anemone": {

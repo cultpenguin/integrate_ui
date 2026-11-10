@@ -298,6 +298,12 @@ asserted there yet (the fixture's `/M2` has a `clim`, so 7.6 does not occur in i
 - What integrate-ui does: it follows each library function (the map with the rule of `h5_get_clim_cmap`, the profile
   and line section with that of `plot_profile_continuous`, `_profile_scale` in `adapter/post_arrays.py`) and prints
   the colour source under the profile and line sections, so the difference is visible. If upstream unifies the defaults, we follow.
+- Update 2026-11-10 (pin `df8eda6`, library 1.0.2, upstream commit `1f014e3`): partly resolved at the source.
+  `prior_model_layered`, `prior_model_workbench`, `prior_model_workbench_direct` and `prior_model_smooth` (so also
+  `prior_model_blocky` and `prior_model_sharp`) now store `clim` = `[0.1, 2600]` and `cmap` = the colours of
+  `get_colormap_and_limits('resistivity')` on `/M1`, so the map and the profile of such a PRIOR agree. Still open:
+  `h5_get_clim_cmap` keeps the jet / [10, 500] fallback for every PRIOR without these attributes (files written
+  before 1.0.2, by hand, or by other generators), and neither docstring mentions the other default.
 
 ## Explore region draft (10)
 
