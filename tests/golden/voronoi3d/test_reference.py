@@ -27,9 +27,10 @@ def committed() -> dict[str, Any]:
 
 
 @pytest.fixture(scope="module")
-def fresh() -> dict[str, Any]:
-    # The same JSON round trip as the file (tuples become lists, floats stay float64).
-    return json.loads(make_reference.dumps(make_reference.build_reference()))
+def fresh(isolated) -> dict[str, Any]:
+    # The same JSON round trip as the file (tuples become lists, floats stay float64); built in a fresh process
+    # (tests/golden/conftest.py).
+    return json.loads(make_reference.dumps(isolated(make_reference.build_reference)))
 
 
 def _diff(a: Any, b: Any, path: str, coordinate: bool, out: list[str]) -> None:

@@ -20,8 +20,8 @@ def committed() -> dict[str, Any]:
 
 
 @pytest.fixture(scope="session")
-def build() -> mrr.Build:
-    return mrr.build()
+def build(isolated) -> mrr.Build:
+    return isolated(mrr.build)  # a fresh process (tests/golden/conftest.py)
 
 
 @pytest.fixture(scope="session")

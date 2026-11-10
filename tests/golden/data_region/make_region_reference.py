@@ -82,6 +82,9 @@ QUANT = [5.0, 50.0, 95.0]
 NAN_EVERY = 7  # sounding i with i % 7 == 3 has no value in the last two data numbers of /D1
 EM_BINS = {"Nbins": 2, "n_min_bin": 100, "dh_max": 40.0, "dh_round": 0.5}
 SEED = 20261104
+# The rejection backend, explicit: the library otherwise reads `REJECTION_BACKEND` from the environment (the jax
+# backend gives other draws, and importing jax draws from numpy's global random state; tests/golden/conftest.py)
+BACKEND = "numpy"
 
 # The big region: parts of three lines (a lasso holds runs along flight lines) and a few scattered soundings; sent
 # unsorted and with duplicates (the route ignores them). It holds both flight-height intervals.
@@ -208,12 +211,12 @@ def write_project(root: Path) -> dict[str, Any]:
         np.random.seed(SEED)
         ig.integrate_rejection(
             "PRIOR.h5", "DATA.h5", f_post_h5="POST.h5", id_use=[1], nr=NR_STORED,
-            parallel=False, updatePostStat=False, showInfo=-1, console_progress=False,
+            parallel=False, backend=BACKEND, updatePostStat=False, showInfo=-1, console_progress=False,
         )  # fmt: skip
         np.random.seed(SEED + 1)
         ig.integrate_rejection_em_height(
             "PRIOR.h5", "DATA.h5", f_post_h5="POST_EMH.h5", id_use=[1], nr=NR_STORED,
-            parallel=False, prior_data_fn=interval_prior_data, height=geo["height"],
+            parallel=False, backend=BACKEND, prior_data_fn=interval_prior_data, height=geo["height"],
             updatePostStat=False, showInfo=-1, console_progress=False, seed=SEED, **EM_BINS,
         )  # fmt: skip
         # the one data plot: a single-value type and a posterior with more than Nshowmax realizations
@@ -226,7 +229,7 @@ def write_project(root: Path) -> dict[str, Any]:
         np.random.seed(SEED + 3)
         ig.integrate_rejection(
             "PRIOR.h5", "DATA.h5", f_post_h5=PLOT_POST, id_use=[1, 3], nr=NR_PLOT_STORED,
-            parallel=False, updatePostStat=False, showInfo=-1, console_progress=False,
+            parallel=False, backend=BACKEND, updatePostStat=False, showInfo=-1, console_progress=False,
         )  # fmt: skip
     return geo
 
@@ -867,6 +870,7 @@ def build() -> Build:
             "library_git_sha": _library_sha(ig.__file__),
             "matplotlib_version": matplotlib.__version__,
             "generator": COMMAND,
+            "rejection_backend": BACKEND,
             "upstream_calls": [
                 "ig.save_data_gaussian(d_obs, D_std=d_std, id=1, ...)",
                 "ig.save_data_gaussian(d2, Cd=cd2, id=2, ...)",

@@ -41,7 +41,10 @@ draws the observed band and p50 from `obs_pct`.
   so the 2026-11-04 answers did not change (their committed bodies are byte-identical; only additive meta fields
   and the additive `noise_band` block were added on regeneration).
 
-Every library call that draws random numbers gets a fixed `np.random.seed` first.
+Every library call that draws random numbers gets a fixed `np.random.seed` first. The inversions pass
+`backend="numpy"`: the library otherwise takes its backend from `REJECTION_BACKEND`, and the jax backend gives
+other draws. pytest builds the project in a fresh interpreter (`../golden_isolation.py`), so nothing another golden
+build left in the worker (numpy's global random state, imported modules, caches) changes the answer.
 
 ## The cases
 

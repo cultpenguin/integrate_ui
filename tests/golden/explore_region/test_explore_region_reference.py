@@ -69,8 +69,8 @@ def committed() -> dict[str, Any]:
 
 
 @pytest.fixture(scope="module")
-def build() -> mer.Build:
-    return mer.build()
+def build(isolated) -> mer.Build:
+    return isolated(mer.build)  # a fresh process (tests/golden/conftest.py)
 
 
 @pytest.fixture(scope="module")
