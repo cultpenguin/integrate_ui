@@ -1,5 +1,6 @@
 """FastAPI application factory."""
 
+import logging
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -21,6 +22,7 @@ from integrate_ui.api.explore_region import router as explore_region_router
 from integrate_ui.api.fs import router as fs_router
 from integrate_ui.api.headers import SecurityHeadersMiddleware, server_error_handler
 from integrate_ui.api.jobs import router as jobs_router
+from integrate_ui.api.modules import router as modules_router
 from integrate_ui.api.project import invalid_request_handler
 from integrate_ui.api.project import router as project_router
 from integrate_ui.api.results import router as results_router
@@ -33,7 +35,9 @@ from integrate_ui.api.security import (
 from integrate_ui.api.security import allowed_hosts as default_allowed_hosts
 from integrate_ui.api.web_ui import find_web_dist, mount_web_ui
 from integrate_ui.jobs.models import Voronoi3dMeta
+from integrate_ui.jobs.module_jobs import ModuleJobs
 from integrate_ui.jobs.registry import JobRegistry
+from integrate_ui.project.module_outputs import cleanup_stale
 from integrate_ui.project.service import ProjectService
 
 router = APIRouter(prefix="/api")
@@ -86,6 +90,7 @@ router.include_router(explore_region_router)
 router.include_router(data_router)
 router.include_router(fs_router)
 router.include_router(jobs_router)
+router.include_router(modules_router)
 router.include_router(decision_router)
 router.include_router(results_router)
 
@@ -119,19 +124,23 @@ def create_app(
     `browse_filesystem` turns `GET /api/fs/dirs` (the folder browser, see `api/fs.py`) on; off, it answers `404`.
     `enable_jobs` turns the job routes (`/api/jobs`, see `api/jobs.py`) on; off, they answer `404`. Jobs run local
     code on user-chosen files, so the CLI turns them off together with the folder browser on a network bind.
-    Saving decision results into the project (`api/results.py`, ADR-0010) is the only write into a project folder; it is
-    off (constant `403`) with `read_only` and whenever jobs are off.
+    Saving decision results into the project (`api/results.py`, ADR-0010) and module runs (`kind: module` jobs, a new
+    file in the project root, ADR-0014) are the only writes into a project folder; both are off (constant `403`) with
+    `read_only` and whenever jobs are off. Opening a project with writes on removes stale `.integrate-ui-staging/`
+    folders of runs whose server is gone.
     Mutating `/api` requests must be `application/json` (see `JsonOnlyMutations`).
     Every HTTP response, errors included, carries the security headers and CSP (see `SecurityHeadersMiddleware`).
     The API docs live under `/api` so that every other path belongs to the web app; the Swagger page is
     self-hosted (`/api/docs`, assets under `/docs-assets/`), there is no ReDoc.
     """
     jobs = JobRegistry()
+    module_jobs = ModuleJobs()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
         jobs.shutdown()  # kill the workers, remove their temporary directories
+        module_jobs.shutdown()  # also their staging folders in the project
 
     app = FastAPI(
         lifespan=lifespan,
@@ -151,9 +160,21 @@ def create_app(
     app.state.browse_filesystem = browse_filesystem
     app.state.enable_jobs = enable_jobs
     app.state.jobs = jobs
-    app.state.project.add_listener(
-        jobs.clear
-    )  # a closed or replaced project: its jobs and files go
+    app.state.module_jobs = module_jobs
+    project: ProjectService = app.state.project
+
+    def project_changed() -> None:
+        """A closed or replaced project: its jobs and files go; a newly opened one loses stale staging folders."""
+        jobs.clear()
+        module_jobs.clear()
+        state = project.current()
+        if writes_enabled and state is not None:
+            try:
+                cleanup_stale(state[0].path)
+            except Exception:  # a listener must not raise
+                logging.getLogger("integrate_ui.api").exception("staging cleanup failed")
+
+    project.add_listener(project_changed)
     # FastAPI's default 422 body echoes the submitted input (for `open`, an absolute path); answer a constant.
     app.add_exception_handler(RequestValidationError, invalid_request_handler)  # type: ignore[arg-type]
     app.add_exception_handler(

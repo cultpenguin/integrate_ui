@@ -38,6 +38,7 @@ from test_explore_discrete import (  # noqa: F401 - session fixture building the
 from test_jobs_query import (  # noqa: F401 - helpers and the fake-worker fixture
     CONSTANT_422,
     FAKE_DONE,
+    NO_UNIT,
     NOT_FOUND,
     NOT_POSTERIOR,
     SLEEPER,
@@ -196,7 +197,13 @@ def p_of(opened: TestClient, job_id: str) -> np.ndarray:
 def test_a_coherent_area_from_a_seed_is_the_block(opened: TestClient, queried: str, folder: Path):
     status = done(opened, region_body(queried, 1.0, seed_index=SEED))
     assert status["kind"] == "region" and status["parent"] == queried
-    assert status["progress"] == {"done": 1, "total": 1, "fraction": 1.0, "indeterminate": True}
+    assert status["progress"] == {
+        "done": 1,
+        "total": 1,
+        "fraction": 1.0,
+        "indeterminate": True,
+        **NO_UNIT,
+    }
     assert status["library_calls"] == ["ig.find_coherent_area(X, Y, P, p_min=1.0, seed_index=30)"]
     result = status["region_result"]
     assert (result["n"], result["seed"], result["p_min"], result["n_soundings"]) == (

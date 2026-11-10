@@ -15,3 +15,11 @@ class NoJobResult(Exception):
 
 class InvalidJobRequest(Exception):
     """A valid-looking request that does not fit the jobs it names (an index outside the posterior, ...)."""
+
+
+class NotEnoughDisk(Exception):
+    """The estimated file does not fit the free space of the project's file system."""
+
+
+class NotEnoughMemory(Exception):
+    """The estimated run needs more memory than is available."""

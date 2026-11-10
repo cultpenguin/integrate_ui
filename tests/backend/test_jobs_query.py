@@ -41,6 +41,7 @@ MakeClient = Callable[..., TestClient]
 MakeApp = Callable[..., FastAPI]
 CONSTANT_422 = {"detail": "invalid request"}
 NOT_FOUND = {"detail": "not found"}
+NO_UNIT = {"unit": None, "phase": None}  # the progress fields of module jobs
 NOT_POSTERIOR = {"detail": "not a posterior file with the needed arrays"}
 TOO_LARGE = {"detail": "prior model too large for a query on this machine"}
 N, NP, L = 6, 6, 4
@@ -209,7 +210,13 @@ def test_probability_is_what_the_hand_computation_says(opened: TestClient, name:
         "min": min(expected),
         "max": max(expected),
     }
-    assert status["progress"] == {"done": N, "total": N, "fraction": 1.0, "indeterminate": False}
+    assert status["progress"] == {
+        "done": N,
+        "total": N,
+        "fraction": 1.0,
+        "indeterminate": False,
+        **NO_UNIT,
+    }
     assert meta["shape"] == [4, N] and meta["columns"] == ["x", "y", "value", "line_id"]
     np.testing.assert_array_equal(data[0], 1000 + 10 * np.arange(N))  # the coordinates of the POST
     np.testing.assert_array_equal(data[1], 2000 + 5 * np.arange(N))
@@ -247,6 +254,9 @@ def test_status_and_map_meta_formats(opened: TestClient, folder: Path):
             "volume_result",
             "voronoi3d_result",
             "vtu_result",
+            "module",
+            "module_result",
+            "preview_result",
         ]
     )
     assert status["kind"] == "query" and status["error"] is None and status["error_code"] is None
@@ -583,7 +593,13 @@ def test_progress_is_monotonic_within_the_total_and_a_done_job_is_complete(
     seen: list[int] = []
     status = wait(opened, start(opened, A).json()["id"], seen=seen)
     assert status["state"] == "done" and seen == sorted(seen) and max(seen) <= 6
-    assert status["progress"] == {"done": 6, "total": 6, "fraction": 1.0, "indeterminate": False}
+    assert status["progress"] == {
+        "done": 6,
+        "total": 6,
+        "fraction": 1.0,
+        "indeterminate": False,
+        **NO_UNIT,
+    }
 
 
 def test_cancel_kills_the_whole_process_group(opened: TestClient, app: FastAPI, fake):

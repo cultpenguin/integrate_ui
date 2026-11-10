@@ -27,6 +27,7 @@ from test_explore_api import (  # noqa: F401 - the autouse recorder fixture must
     manifest,
     no_secret_in_any_response,
 )
+from test_jobs_query import NO_UNIT
 
 MakeClient = Callable[..., TestClient]
 MakeApp = Callable[..., FastAPI]
@@ -307,7 +308,13 @@ def test_columns_match_the_library_and_the_vtu_its_grid(
     estimate = opened.post("/api/jobs/estimate", json=body()).json()["voronoi3d"]
     status = run(opened)
     assert status["state"] == "done", status
-    assert status["progress"] == {"done": 1, "total": 1, "fraction": 1.0, "indeterminate": True}
+    assert status["progress"] == {
+        "done": 1,
+        "total": 1,
+        "fraction": 1.0,
+        "indeterminate": True,
+        **NO_UNIT,
+    }
     assert status["voronoi3d_params"] == {
         "model": 1,
         "stat": "Median",

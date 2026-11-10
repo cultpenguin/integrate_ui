@@ -95,8 +95,17 @@ export interface paths {
          *       saved as `.vtu` by a worker (the file stays with the job). Download: `GET /api/jobs/{id}/vtu`. Refused
          *       (`409`) above the wedge cap (see the estimate, `Voronoi3dResult.max_vtu_wedges`).
          *
-         *     At most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted). Nothing is
-         *     written into the project. Poll `GET /api/jobs/{id}`.
+         *     - `kind: module_preview`: the module's library call (`module`, `params` as in its spec, the seed `params.seed`
+         *       or a random one) with `N` = 1000 into a private temp file; `preview_result` lists the models, the figure is
+         *       `GET /api/jobs/{id}/preview-figure`. A kept done preview of the same values and seed is answered again.
+         *     - `kind: module`: the run (ADR-0014): the library writes into `.integrate-ui-staging/<job id>/`, then the file
+         *       gets its name in the project root (`output`, default `PRIOR_<generator>_N<N>.h5`; `_2`, `_3`, ... when taken,
+         *       never an overwrite) with the root attribute `integrate_ui_provenance`. `module.python` in the status is the
+         *       Copy-as-Python text, identical to the provenance's `call`. Cancel, failure or a closed project leave nothing.
+         *       `403` with `--read-only` or an unwritable folder; `409` when the estimate refuses (disk, memory).
+         *
+         *     At most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted); module jobs
+         *     have their own 2 and 8. Only a `module` job writes into the project. Poll `GET /api/jobs/{id}`.
          */
         post: operations["start_job_api_jobs_post"];
         delete?: never;
@@ -127,6 +136,12 @@ export interface paths {
          *     (`over_cap` true), so that the client can show the suggested stride. A `voronoi3d_vtu` job reads nothing; its
          *     `vtu` field has the wedges, the approximate file size and peak memory, and the cap (`over_cap` true above it;
          *     the start then refuses).
+         *
+         *     A `module` or `module_preview` job has its cost in `module` (the posterior fields are 0): seconds, file size
+         *     and memory from the per-realization costs of the parity inventory (the file size from a done preview of the
+         *     same values when `preview` names one), the free disk and memory, `refused` and `confirm` (above 10 s or 1 GB).
+         *     A `module` estimate needs an open project (its disk). Values that fail the spec are the constant `422`; the
+         *     field errors come from `POST /api/modules/{id}/validate`.
          */
         post: operations["estimate_job_api_jobs_estimate_post"];
         delete?: never;
@@ -155,7 +170,8 @@ export interface paths {
          * @description Cancel a queued or running job (its process group is killed; it stays listed as `cancelled`).
          *
          *     A finished job is removed (its temporary files too) and its last status returned. The request must carry
-         *     `Content-Type: application/json` like every mutating `/api` request.
+         *     `Content-Type: application/json` like every mutating `/api` request. Cancelling a `module` job removes its
+         *     staging folder (nothing reaches the project); removing a finished one never touches the file it wrote.
          */
         delete: operations["cancel_job_api_jobs__job_id__delete"];
         options?: never;
@@ -201,6 +217,30 @@ export interface paths {
          *     preserved) with the tolerance `simplify_tolerance_m` [m] when it has more (0: unchanged).
          */
         get: operations["job_polygon_api_jobs__job_id__polygon_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}/preview-figure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Job Preview Figure
+         * @description The library's own `plot_prior_stats` of a done preview (the figure of the PRIOR file view, Tier 1).
+         *
+         *     `model` is the library's `im` (`/M{model}`, see `preview_result.models`); without it the library's default.
+         *     Rendered by the figure worker (cached); the preview file lives in the job's private temp folder, never in the
+         *     project.
+         */
+        get: operations["job_preview_figure_api_jobs__job_id__preview_figure_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -278,6 +318,90 @@ export interface paths {
         get: operations["job_vtu_api_jobs__job_id__vtu_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/modules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Modules
+         * @description The modules: one per library function (first: the generic prior generators, layered first).
+         */
+        get: operations["list_modules_api_modules_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/modules/{module_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Module Spec
+         * @description The `ModuleSpec` of one library function: `params_schema` (JSON Schema + `x-*`) and `rules`.
+         */
+        get: operations["module_spec_api_modules__module_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/modules/{module_id}/call": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Module Call
+         * @description The validation plus the call line and the Copy-as-Python text of these values (no job, nothing written).
+         *
+         *     The output in the text is the name a run started now would write (`free_output`). The text of a started run
+         *     (its `module.python` in the job status) is the one stored in the file; it differs only when the name or the seed
+         *     was chosen at the start.
+         */
+        post: operations["module_call_api_modules__module_id__call_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/modules/{module_id}/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Validate Module
+         * @description Check values as a run would: field errors (`valid` false, still 200), the output name and its free form.
+         */
+        post: operations["validate_module_api_modules__module_id__validate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1374,6 +1498,16 @@ export interface components {
             /** Ymin */
             ymin: number;
         };
+        /**
+         * FieldError
+         * @description One refused parameter: the field it belongs to and the constant text of `docs/design/module-form.md` §3.
+         */
+        FieldError: {
+            /** Field */
+            field: string;
+            /** Message */
+            message: string;
+        };
         /** H5Dataset */
         H5Dataset: {
             /** Attributes */
@@ -1461,6 +1595,8 @@ export interface components {
              * @description The server's limit for `prior_bytes + post_bytes` (409 above it).
              */
             max_bytes: number;
+            /** @description `module` and `module_preview` jobs (their posterior fields above are 0): time, file size, memory, free disk and memory, refusal and the confirm flag. */
+            module?: components["schemas"]["ModuleEstimate"] | null;
             /**
              * N Layers
              * @description Layers of the largest model the job loads (0: none).
@@ -1501,8 +1637,18 @@ export interface components {
              * @default false
              */
             indeterminate: boolean;
+            /**
+             * Phase
+             * @description Module jobs: the phase of the library's last progress report.
+             */
+            phase?: ("generating" | "saving" | "completed") | null;
             /** Total */
             total: number;
+            /**
+             * Unit
+             * @description Module jobs: the unit of the library's last progress report (`total` is N or 100; the scale can change during a run).
+             */
+            unit?: ("realizations" | "percent") | null;
         };
         /** JobStatus */
         JobStatus: {
@@ -1529,10 +1675,13 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "query" | "region" | "volume" | "voronoi3d" | "voronoi3d_vtu";
+            kind: "query" | "region" | "volume" | "voronoi3d" | "voronoi3d_vtu" | "module" | "module_preview";
             /** Library Calls */
             library_calls: string[];
             metric?: components["schemas"]["QueryMetric"] | null;
+            /** @description `module` and `module_preview` jobs: what runs. */
+            module?: components["schemas"]["ModuleJobInfo"] | null;
+            module_result?: components["schemas"]["ModuleRunResult"] | null;
             /**
              * N Region Indices
              * @description Volume jobs over a lasso.
@@ -1547,6 +1696,7 @@ export interface components {
             parent?: string | null;
             /** Percentiles */
             percentiles?: number[] | null;
+            preview_result?: components["schemas"]["ModulePreviewResult"] | null;
             progress: components["schemas"]["JobProgress"];
             /** @description Query jobs: the constraints. */
             question?: components["schemas"]["QuerySpec"] | null;
@@ -1658,6 +1808,392 @@ export interface components {
              */
             title?: string | null;
         };
+        /** ModuleCallText */
+        ModuleCallText: {
+            /**
+             * Call Line
+             * @description `integrate.<fn>(..., f_prior_h5='<free_output or output>')`.
+             */
+            call_line: string | null;
+            /**
+             * Errors
+             * @description One per refused field (unknown keys too), with the constant texts of the form.
+             */
+            errors: components["schemas"]["FieldError"][];
+            /**
+             * Free Output
+             * @description The name a run started now would write: `output`, or the first free `_2`, `_3`, ... (None without a project or valid values).
+             */
+            free_output: string | null;
+            /**
+             * Output
+             * @description The output file name (`.h5` added; the default `PRIOR_<generator>_N<N>.h5` when none is given); None when the values are not valid.
+             */
+            output: string | null;
+            /**
+             * Output Taken
+             * @description A file (or link) of that name exists in the open project.
+             */
+            output_taken: boolean;
+            /**
+             * Params
+             * @description The library arguments that would be sent (schema order; hidden, null and app fields left out). Empty when not valid.
+             */
+            params: {
+                [key: string]: unknown;
+            };
+            /**
+             * Python
+             * @description The Copy-as-Python text: imports, `np.random.seed(<seed>)`, the call line.
+             */
+            python: string | null;
+            /**
+             * Seed
+             * @description The seed (None: drawn when the run starts).
+             */
+            seed: number | null;
+            /** Valid */
+            valid: boolean;
+        };
+        /**
+         * ModuleEstimate
+         * @description The cost of a module run (`kind: module`; also answered for `module_preview`): a range, not a promise.
+         */
+        ModuleEstimate: {
+            /**
+             * Available Memory Bytes
+             * @description Memory available on this computer (None: not known here).
+             */
+            available_memory_bytes?: number | null;
+            /**
+             * Basis
+             * @description `model`: the per-realization costs measured for the parity inventory (time and memory always come from them); `preview`: the file size is extrapolated from the `preview` job named in the request.
+             * @enum {string}
+             */
+            basis: "model" | "preview";
+            /**
+             * Confirm
+             * @description Above 10 s or 1 GB the UI asks before it runs.
+             */
+            confirm: boolean;
+            /**
+             * File Bytes
+             * @description About the size of the new file.
+             */
+            file_bytes: number;
+            /**
+             * Free Disk Bytes
+             * @description Free space of the project's file system (None: no project open).
+             */
+            free_disk_bytes?: number | null;
+            /**
+             * Memory Bytes
+             * @description About the peak memory of the worker.
+             */
+            memory_bytes: number;
+            /**
+             * N
+             * @description Realizations (`N`).
+             */
+            n: number;
+            /**
+             * Preview N
+             * @description Realizations of that preview.
+             */
+            preview_n?: number | null;
+            /**
+             * Refused
+             * @description `disk`: the file needs more than the free space; `memory`: the run more than the available memory. Starting it answers the constant 409 then.
+             */
+            refused?: ("disk" | "memory") | null;
+            /** Seconds Max */
+            seconds_max: number;
+            /** Seconds Min */
+            seconds_min: number;
+        };
+        /**
+         * ModuleJobInfo
+         * @description What a module job runs (the values at the start; no path).
+         */
+        ModuleJobInfo: {
+            /**
+             * Call Line
+             * @description The library call (`f_prior_h5=<temp>` for a preview, else the output name).
+             */
+            call_line: string;
+            /** Module */
+            module: string;
+            /**
+             * N
+             * @description Realizations of this job (the preview's N for a preview).
+             */
+            n: number;
+            /**
+             * Output
+             * @description Runs: the file name written in the project root once done (`_2`, ... when the asked name was taken by then).
+             */
+            output?: string | null;
+            /**
+             * Params
+             * @description The library arguments sent (output name aside).
+             */
+            params: {
+                [key: string]: unknown;
+            };
+            /**
+             * Python
+             * @description Runs: the Copy as Python text, identical to the `call` of the file's provenance.
+             */
+            python?: string | null;
+            /**
+             * Requested Output
+             * @description Runs: the file name asked for (with `.h5`).
+             */
+            requested_output?: string | null;
+            /**
+             * Seed
+             * @description Applied with `np.random.seed(seed)` right before the call.
+             */
+            seed: number;
+        };
+        /**
+         * ModuleJobRequest
+         * @description Run a module and add its file to the project root (ADR-0014): staged, never overwriting (`_2`, `_3`, ...
+         *     when the name is taken), with the provenance attribute `integrate_ui_provenance`.
+         */
+        ModuleJobRequest: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "module";
+            /**
+             * Module
+             * @description A module id (`GET /api/modules`).
+             */
+            module: string;
+            /**
+             * Output
+             * @description The new file's name (`.h5` added when missing); default `PRIOR_<generator>_N<N>.h5`.
+             */
+            output?: string | null;
+            /**
+             * Params
+             * @description The form's values by field name (`params_schema`); fields left out take the spec default. Unknown keys are refused.
+             * @default {}
+             */
+            params: {
+                [key: string]: unknown;
+            };
+            /**
+             * Preview
+             * @description Estimate only: a done `module_preview` job of the same module and values (N, seed and output aside); its file size per realization is extrapolated (`ModuleEstimate.basis` `preview`).
+             */
+            preview?: string | null;
+        };
+        /** ModuleList */
+        ModuleList: {
+            /** Modules */
+            modules: components["schemas"]["ModuleSummary"][];
+        };
+        /**
+         * ModulePreviewJobRequest
+         * @description Run the module's library call at the preview size (`x-preview.params`, N = 1000) into a private temp file
+         *     (never the project), then serve the library figure of it (`GET /api/jobs/{id}/preview-figure`). The same
+         *     module, values and seed as a kept, done preview give that job back (a cache).
+         */
+        ModulePreviewJobRequest: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "module_preview";
+            /**
+             * Module
+             * @description A module id (`GET /api/modules`).
+             */
+            module: string;
+            /**
+             * Params
+             * @description The form's values by field name (`params_schema`); fields left out take the spec default. Unknown keys are refused.
+             * @default {}
+             */
+            params: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * ModulePreviewResult
+         * @description A done preview: its models (the figure: `GET /api/jobs/{id}/preview-figure?model=<index>`) and costs.
+         */
+        ModulePreviewResult: {
+            /** File Bytes */
+            file_bytes: number;
+            /**
+             * Library Seconds
+             * @description Time of the library call alone.
+             */
+            library_seconds: number;
+            /** Models */
+            models: components["schemas"]["PriorModelFact"][];
+            /** N */
+            n: number;
+            /**
+             * Peak Memory Bytes
+             * @description Peak memory of the worker (None: unknown).
+             */
+            peak_memory_bytes: number | null;
+        };
+        /**
+         * ModuleRule
+         * @description A cross-field rule: `le` means fields[0] <= fields[1], `lt` fields[0] < fields[1]; the message is shown on
+         *     fields[1], with `{a}` replaced by the value of fields[0]. Not evaluated while either field is hidden or null.
+         */
+        ModuleRule: {
+            /** Fields */
+            fields: string[];
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "le" | "lt";
+            /** Message */
+            message: string;
+        };
+        /**
+         * ModuleRunResult
+         * @description A done run: the new file in the project root.
+         */
+        ModuleRunResult: {
+            /** File Bytes */
+            file_bytes: number;
+            /** Models */
+            models: components["schemas"]["PriorModelFact"][];
+            /**
+             * Path
+             * @description Project-relative name of the new file.
+             */
+            path: string;
+            /**
+             * Renamed
+             * @description The asked name was taken: `path` has `_2`, `_3`, ...
+             */
+            renamed: boolean;
+            /**
+             * Seconds
+             * @description Wall time of the job.
+             */
+            seconds: number;
+        };
+        /**
+         * ModuleSpec
+         * @description One library function as a form (ADR-0006: one spec per function).
+         */
+        ModuleSpec: {
+            /**
+             * Description
+             * @description The docstring's first sentence.
+             */
+            description: string;
+            /**
+             * Group
+             * @description The product module (`AGENT.md` section 2).
+             * @constant
+             */
+            group: "prior";
+            /**
+             * Id
+             * @description The library function name, e.g. `prior_model_layered`.
+             */
+            id: string;
+            /**
+             * Output Role
+             * @description The kind of file a run writes.
+             * @constant
+             */
+            output_role: "PRIOR";
+            /**
+             * Params Schema
+             * @description JSON Schema of the parameters with the ADR-0006 `x-*` vocabulary (`x-source`, `x-unit`, `x-advanced`, `x-visible-if`, `x-nullable`, `x-group`, `x-via-kwargs`, `x-app`, `x-widget`, `x-file`; root: `x-source`, `x-presets`, `x-preview`).
+             */
+            params_schema: {
+                [key: string]: unknown;
+            };
+            /**
+             * Rules
+             * @description Cross-field rules (the only place they live).
+             */
+            rules: components["schemas"]["ModuleRule"][];
+            /**
+             * Source
+             * @description The library function: `integrate.<fn>`.
+             */
+            source: string;
+            /**
+             * Title
+             * @description The heading of the form (the library function name).
+             */
+            title: string;
+        };
+        /** ModuleSummary */
+        ModuleSummary: {
+            /** Description */
+            description: string;
+            /**
+             * Group
+             * @constant
+             */
+            group: "prior";
+            /** Id */
+            id: string;
+            /** Source */
+            source: string;
+            /** Title */
+            title: string;
+        };
+        /** ModuleValidation */
+        ModuleValidation: {
+            /**
+             * Errors
+             * @description One per refused field (unknown keys too), with the constant texts of the form.
+             */
+            errors: components["schemas"]["FieldError"][];
+            /**
+             * Free Output
+             * @description The name a run started now would write: `output`, or the first free `_2`, `_3`, ... (None without a project or valid values).
+             */
+            free_output: string | null;
+            /**
+             * Output
+             * @description The output file name (`.h5` added; the default `PRIOR_<generator>_N<N>.h5` when none is given); None when the values are not valid.
+             */
+            output: string | null;
+            /**
+             * Output Taken
+             * @description A file (or link) of that name exists in the open project.
+             */
+            output_taken: boolean;
+            /** Valid */
+            valid: boolean;
+        };
+        /**
+         * ModuleValuesRequest
+         * @description The form's values (`params`, by field name) and the output name (also accepted as `params.output`).
+         */
+        ModuleValuesRequest: {
+            /** Output */
+            output?: string | null;
+            /**
+             * Params
+             * @description The form's values by field name (`params_schema`); fields left out take the spec default. Unknown keys are refused.
+             * @default {}
+             */
+            params: {
+                [key: string]: unknown;
+            };
+        };
         /**
          * OpenProjectRequest
          * @description `path` is the only absolute path the API accepts (ADR-0009): any existing folder opens.
@@ -1693,6 +2229,47 @@ export interface components {
             n_layers: number | null;
             /** Name */
             name: string;
+        };
+        /**
+         * PriorModelFact
+         * @description One model `/M{index}` of a written PRIOR file: names and shapes only.
+         */
+        PriorModelFact: {
+            /**
+             * Index
+             * @description The library's `im` (1-based).
+             */
+            index: number;
+            /**
+             * Key
+             * @description `M1`, `M2`, ...
+             */
+            key: string;
+            /**
+             * Name
+             * @description The dataset's `name` attribute (`Resistivity`, ...).
+             */
+            name: string | null;
+            /**
+             * Values
+             * @description Values per realization (`shape[1]`).
+             */
+            values: number;
+            /**
+             * Width Varies
+             * @description The width depends on the largest draw (sparse model of `lay_dist='chi2'` or sharp).
+             */
+            width_varies: boolean;
+            /**
+             * X Max
+             * @description Largest value of the `x` attribute.
+             */
+            x_max: number | null;
+            /**
+             * X Min
+             * @description Smallest value of the `x` attribute (depth for /M1).
+             */
+            x_min: number | null;
         };
         /**
          * ProfileRequest
@@ -1738,7 +2315,7 @@ export interface components {
         ProjectSummary: {
             /**
              * Can Save
-             * @description Saving decision results into the project works: writes are on (not `--read-only`, jobs on) and the folder is writable. The UI hides the save buttons otherwise.
+             * @description Saving decision results into the project works: writes are on (not `--read-only`, jobs on) and the folder is writable. The UI hides the save buttons and module Run buttons otherwise.
              */
             can_save?: boolean;
             /** Folder Name */
@@ -3091,7 +3668,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"] | components["schemas"]["Voronoi3dJobRequest"] | components["schemas"]["Voronoi3dVtuJobRequest"];
+                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"] | components["schemas"]["Voronoi3dJobRequest"] | components["schemas"]["Voronoi3dVtuJobRequest"] | components["schemas"]["ModuleJobRequest"] | components["schemas"]["ModulePreviewJobRequest"];
             };
         };
         responses: {
@@ -3113,7 +3690,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description The operating system denied access. */
+            /** @description `module` start: `saving is disabled on this server` (--read-only), or the project folder is not writable (`permission denied`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3131,7 +3708,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). */
+            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). `module` (start only): `not enough free disk space`, `not enough memory for this run`, `no free file name`, or `.integrate-ui-staging` is not a real directory (`the staging folder cannot be used`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3196,7 +3773,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"] | components["schemas"]["Voronoi3dJobRequest"] | components["schemas"]["Voronoi3dVtuJobRequest"];
+                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"] | components["schemas"]["Voronoi3dJobRequest"] | components["schemas"]["Voronoi3dVtuJobRequest"] | components["schemas"]["ModuleJobRequest"] | components["schemas"]["ModulePreviewJobRequest"];
             };
         };
         responses: {
@@ -3218,7 +3795,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description The operating system denied access. */
+            /** @description `module` start: `saving is disabled on this server` (--read-only), or the project folder is not writable (`permission denied`). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3236,7 +3813,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). */
+            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). `module` (start only): `not enough free disk space`, `not enough memory for this run`, `no free file name`, or `.integrate-ui-staging` is not a real directory (`the staging folder cannot be used`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3557,6 +4134,97 @@ export interface operations {
             };
         };
     };
+    job_preview_figure_api_jobs__job_id__preview_figure_get: {
+        parameters: {
+            query?: {
+                /** @description PRIOR only: the model `/M{model}` to plot (the library's 1-based `im`). */
+                model?: number | null;
+            };
+            header?: never;
+            path: {
+                /** @description The job id. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The library's figure of the preview file as a PNG. */
+            200: {
+                headers: {
+                    /** @description Constant text: the library call that made the figure (never a path). */
+                    "X-Library-Call"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The job is not a done module_preview job, or the figure could not be rendered. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed job id or model. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The figure took longer than 60 seconds. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
     job_region_api_jobs__job_id__region_get: {
         parameters: {
             query?: never;
@@ -3791,6 +4459,193 @@ export interface operations {
                 };
             };
             /** @description Malformed job id. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    list_modules_api_modules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleList"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    module_spec_api_modules__module_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A module id (`GET /api/modules`). */
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleSpec"];
+                };
+            };
+            /** @description No such module. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed module id. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    module_call_api_modules__module_id__call_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A module id (`GET /api/modules`). */
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModuleValuesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleCallText"];
+                };
+            };
+            /** @description No such module. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request (constant body; the request is never echoed). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    validate_module_api_modules__module_id__validate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A module id (`GET /api/modules`). */
+                module_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModuleValuesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleValidation"];
+                };
+            };
+            /** @description No such module. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request (constant body; the request is never echoed). */
             422: {
                 headers: {
                     [name: string]: unknown;
