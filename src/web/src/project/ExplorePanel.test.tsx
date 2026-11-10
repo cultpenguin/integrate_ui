@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clear, getSelection, setFocus, setRegion } from "../viz";
+import { clear, getSelection, setFocus, setRegion, type MapToolControl } from "../viz";
 import { arrayResponse, soundingParts } from "../viz/testUtils";
 import ProjectView from "./ProjectView";
 import {
@@ -23,14 +23,46 @@ vi.mock("../viz", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../viz")>();
   return {
     ...actual,
-    MapView: ({ map }: { map: { meta: { label: string }; n: number } }) => (
-      <div role="img" aria-label={`map: ${map.meta.label}`}>{`map ${map.n} ${map.meta.label}`}</div>
-    ),
+    MapView: ({ map, toolControl }: { map: { meta: { label: string }; n: number }; toolControl?: MapToolControl | null }) => {
+      const tool = actual.useMapToolState(toolControl);
+      return (
+        <div role="img" aria-label={`map: ${map.meta.label}`}>
+          {`map ${map.n} ${map.meta.label}`}
+          <span data-testid="map-tool">{`${toolControl ? "controlled" : "private"} ${tool.tool} ${tool.focusRequest}`}</span>
+        </div>
+      );
+    },
     SectionView: ({ section, mapStride }: { section: { meta: { label: string; line: number } }; mapStride?: number }) => (
       <div role="img" aria-label={`section: ${section.meta.label}`}>{`section line ${section.meta.line} stride ${mapStride}`}</div>
     ),
-    RegionPanel: ({ map }: { map: { n: number; meta: { label: string } } }) => (
-      <div role="region" aria-label="Region statistics">{`region panel of ${map.n} points: ${map.meta.label}`}</div>
+    // Keeps the posterior props visible and plays the real panel's draw buttons on the control it is given.
+    RegionPanel: ({
+      map,
+      path,
+      model,
+      mapLayer,
+      toolControl,
+    }: {
+      map: { n: number; meta: { label: string } };
+      path?: string | null;
+      model?: number | null;
+      mapLayer?: number | null;
+      toolControl?: MapToolControl | null;
+    }) => (
+      <div role="region" aria-label="Region statistics">
+        {`region panel of ${map.n} points: ${map.meta.label}`}
+        <span data-testid="region-posterior">{`path ${path ?? "null"} model ${model ?? "null"} layer ${mapLayer ?? "null"}`}</span>
+        {toolControl != null && (
+          <>
+            <button type="button" onClick={() => toolControl.setTool("lasso", { focus: true })}>
+              Draw with Lasso (L)
+            </button>
+            <button type="button" onClick={() => toolControl.setTool("box", { focus: true })}>
+              Draw a box (B)
+            </button>
+          </>
+        )}
+      </div>
     ),
     SoundingView: ({
       data,
@@ -353,6 +385,8 @@ describe("ExplorePanel", () => {
     expect(urls(calls, "section")).toEqual([]);
     expect(screen.queryByRole("img", { name: /^section/ })).toBeNull();
     expect(screen.queryByRole("slider")).toBeNull();
+    // No model to summarise: the Region block gets no model, so it has no posterior column.
+    expect((await screen.findByTestId("region-posterior")).textContent).toBe("path post.h5 model null layer null");
     // There is something to explore (the scalar map), so the library figure stays collapsed.
     expect(calls.some((c) => c.path === "/api/project/figure")).toBe(false);
   });
@@ -708,6 +742,38 @@ describe("ExplorePanel", () => {
 
       fireEvent.change(screen.getByRole("slider", { name: "Depth layer" }), { target: { value: "5" } });
       await screen.findByText("region panel of 5 points: Median L5 M1");
+    });
+
+    it("gives the panel the POST path, the Explore model and the map layer; a scalar map keeps the model and has no layer", async () => {
+      open();
+      render(<ProjectView />);
+      await select();
+      await screen.findByText("region panel of 5 points: Median L10 M1");
+      expect(screen.getByTestId("region-posterior").textContent).toBe("path post.h5 model 1 layer 10");
+
+      fireEvent.change(screen.getByRole("slider", { name: "Depth layer" }), { target: { value: "5" } });
+      await waitFor(() => expect(screen.getByTestId("region-posterior").textContent).toBe("path post.h5 model 1 layer 5"));
+
+      fireEvent.change(screen.getByRole("combobox", { name: "Model" }), { target: { value: "2" } });
+      await screen.findByText("region panel of 5 points: Median L2 M2");
+      expect(screen.getByTestId("region-posterior").textContent).toBe("path post.h5 model 2 layer 2");
+
+      fireEvent.change(screen.getByRole("combobox", { name: "Colour by" }), { target: { value: "s:EV" } });
+      await screen.findByText("region panel of 5 points: EV");
+      expect(screen.getByTestId("region-posterior").textContent).toBe("path post.h5 model 2 layer null");
+    });
+
+    it("the panel's draw buttons switch the Explore map's tool through one shared control", async () => {
+      open();
+      render(<ProjectView />);
+      await select();
+      await screen.findByText("region panel of 5 points: Median L10 M1");
+      expect(screen.getByTestId("map-tool").textContent).toBe("controlled pan 0");
+
+      fireEvent.click(screen.getByRole("button", { name: "Draw with Lasso (L)" }));
+      expect(screen.getByTestId("map-tool").textContent).toBe("controlled lasso 1");
+      fireEvent.click(screen.getByRole("button", { name: "Draw a box (B)" }));
+      expect(screen.getByTestId("map-tool").textContent).toBe("controlled box 2");
     });
 
     it("keeps the region when the layer or the statistic changes, and drops it with the file and the project", async () => {

@@ -1,9 +1,9 @@
 import { useId } from "react";
-import { Colorbar, MapView, RegionPanel, SoundingView, describeValue, setLine } from "../viz";
+import { Colorbar, MapView, RegionPanel, SoundingView, describeValue, setLine, useMapToolControl } from "../viz";
 import { safeText } from "./format";
 import { LoadingBadge } from "../ui/loading";
 import { ExploreSection } from "./ExploreSection";
-import { defaultClass, defaultStat, type ExploreApi } from "./useExplore";
+import { defaultClass, defaultStat, type Colour, type ExploreApi } from "./useExplore";
 
 const STAT_LABEL: Record<string, string> = {
   Mode: "Mode (most probable class)",
@@ -20,6 +20,11 @@ export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
   const ids = { colour: useId(), model: useId(), stat: useId(), cls: useId(), layer: useId(), line: useId() };
   const { summary, colour, map } = explore;
   const data = summary.data;
+  // One tool control for the map and the Region block's draw buttons (docs/design/explore-region.md §2).
+  const mapTool = useMapToolControl();
+  // The Region block summarises the Explore model; Colour.model is kept while the map shows a scalar (§1).
+  const regionModel = colour !== null && (data?.models.length ?? 0) > 0 ? colour.model : null;
+  const mapLayer = mapLayerOf(data, colour);
 
   return (
     <section className="explore" aria-label="Explore the posterior">
@@ -105,7 +110,7 @@ export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
               )}
               {map.data !== null && (
                 <>
-                  <MapView map={map.data} profilePoints={explore.profilePoints} />
+                  <MapView map={map.data} profilePoints={explore.profilePoints} toolControl={mapTool} />
                   <Colorbar meta={map.data.meta} />
                   <FocusLine explore={explore} />
                 </>
@@ -115,12 +120,21 @@ export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
               <ExploreSection explore={explore} map={map.data} hasLines={data.lines.length > 0} />
             )}
           </div>
-          {map.data !== null && <RegionPanel map={map.data} />}
+          {map.data !== null && (
+            <RegionPanel map={map.data} path={explore.path} model={regionModel} mapLayer={mapLayer} toolControl={mapTool} />
+          )}
           <SoundingBlock explore={explore} />
         </>
       )}
     </section>
   );
+}
+
+/** The layer the map shows (0-based) when it is coloured by a model statistic, else null (a scalar map has no layer). */
+function mapLayerOf(data: ExploreApi["summary"]["data"], colour: Colour | null): number | null {
+  if (data === null || colour === null || colour.mode !== "stat") return null;
+  const nLayers = data.models.find((m) => m.index === colour.model)?.n_layers ?? 1;
+  return Math.max(0, Math.min(colour.layer, nLayers - 1));
 }
 
 /** The data and the model realizations of the focus sounding (keyed on the one selection's focus). */
