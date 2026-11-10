@@ -298,3 +298,75 @@ asserted there yet (the fixture's `/M2` has a `clim`, so 7.6 does not occur in i
 - What integrate-ui does: it follows each library function (the map with the rule of `h5_get_clim_cmap`, the profile
   and line section with that of `plot_profile_continuous`, `_profile_scale` in `adapter/post_arrays.py`) and prints
   the colour source under the profile and line sections, so the difference is visible. If upstream unifies the defaults, we follow.
+
+## Explore region draft (10)
+
+Found while designing the Explore region posterior summary (`docs/design/explore-region.md` §8 and §9, design contract
+2026-11-10; not yet implemented). Written by `parity-scout`; not filed on GitHub. The numbered section is the text of
+one upstream issue.
+
+Line numbers refer to upstream `df8eda6f0745375d0f4d4e532fa34d0f1be927c7` (the `../integrate_module` checkout on
+2026-11-10): `integrate/integrate_plot.py` (P) and `integrate/integrate.py` (I). Neither function changed since the
+pin `4d9c00b`: in I the lines are the same, in P the pin's lines are 3 lower (`plot_post_stats` is at 4474 there).
+Every item below was checked by reading that code.
+
+## 10. Feature request: a region variant of `plot_post_stats`, and a read accessor for the stored posterior statistics
+
+- Now: `plot_post_stats(f_post_h5, i_plot=0, Mkey=[], nr=100, use_log=None, showInfo=0, im=None, **kwargs)` (P:4477)
+  draws ONE sounding: `i_plot` is an int (bounds check `i_plot < 0 or i_plot >= n_data`, P:4587, fails for an array;
+  the hardcopy name uses `%d`, P:4976). No library figure summarises the posterior of a set of soundings (a region)
+  with depth. `integrate_posterior_stats` (I:476) writes per-sounding statistics into POST
+  (`/Mx/Mean|Median|Std|LogStd|LogMean|HarmonicMean` `[Np, Nm]`, I:768; `/Mx/Mode|Entropy` `[Np, Nm]` and
+  `/Mx/P` `[Np, Nclass, Nm]`, I:821, I:828), but the library has no public function to read them back for a list of
+  soundings: the closest, `extract_feature_at_elevation` (`integrate_io.py`), returns one value per sounding at one
+  elevation, and `plot_post_stats` reads only `Mean` and `Median` (P:4616, P:4621) inline with h5py.
+- Why: integrate-ui gets a Region panel "Posterior with depth" (`docs/design/explore-region.md` §3, §4): for the
+  soundings inside a lasso, box or coherent area it draws p5/p50/p95 ACROSS the soundings of each one's stored
+  `/M{k}/HarmonicMean` (default; `Median`, `Mean`, `LogMean` selectable), a separate uncertainty track (`LogStd`, else
+  `Std`; `Entropy` for a discrete model), the mean over the soundings of `/M{k}/P`, and the same for the soundings
+  outside the region as reference. That is aggregation of library-computed arrays, but it is not a library figure,
+  so our golden test (every interactive view checked against a library figure, same arrays) can only compare its
+  one-sounding degenerate case with `plot_post_stats(f_post_h5, i_plot=i, im=k)`. And our adapter reads
+  `/M{k}/*` with h5py, which duplicates knowledge of the POST layout.
+- Request A, a region figure: either `plot_post_stats(..., i_plot=array)` or a new function, for example
+
+  ```python
+  plot_post_stats_region(f_post_h5, ii, im=1, key='HarmonicMean', pct=(5, 50, 95),
+                         compare=True, hardcopy=False)
+  # continuous: with depth, np.nanpercentile(post['/M{im}/{key}'][ii], pct, axis=0) (band + p50 line),
+  #   a second panel with the same percentiles of /M{im}/LogStd (decades), and with compare=True the
+  #   same curves for the complement of ii (dashed);
+  # discrete: with depth, np.nanmean(post['/M{im}/P'][ii], axis=0) as stacked bars per layer (class
+  #   colours from the PRIOR), a second panel with the percentiles of /M{im}/Entropy, and the
+  #   complement's mean P with compare=True.
+  ```
+
+  With a documented default of `key='HarmonicMean'` (the trimmed harmonic mean, 10 % cut from each tail, I:727,
+  I:746) and a label stating that the band is the spread ACROSS soundings (lateral variability), not posterior
+  uncertainty. It only reads stored statistics, so it needs no PRIOR realizations and writes nothing. Please also
+  return the `Figure` (request 6). With it, integrate-ui's golden test gets a real Tier-1 figure for the region case.
+- Request B, a read accessor: for example `get_post_stat(f_post_h5, im, key, ii=None)` returning the stored
+  `/M{im}/{key}` rows for the sounding indices `ii` (all when `None`) as an array, plus the model's `z` (layer
+  tops), and raising a clear error when the statistic is not in the file (older POST files have no
+  `HarmonicMean`). Reading `ii` in sorted chunks matters: `/M2/P` of a 155,820-sounding file with 8 classes and 30
+  layers is 300 MB as float64. This is one case of the array-accessor ask (`docs/PLAN.md` §9 item 2: lightweight stat
+  accessors for interactive views without matplotlib); with it our adapter stops reading `/M{k}/*` itself.
+- Note C, `plot_post_stats` recomputes what is stored:
+  - Discrete middle panel: `P_class` is recomputed from the realizations (P:4896 to P:4900, `np.sum(M_all[:, i] ==
+    class_val) / N_all`) although `integrate_posterior_stats` stores exactly that as `/Mx/P` (I:843, `n_post / nr`
+    over the same `i_use` row). To get the realizations it loads the WHOLE prior model array (`f_prior[Mkey][:]`,
+    P:4653) and then indexes the accepted rows (P:4654). Reading `/Mx/P[i_plot]` when present would be faster and
+    guarantee that the figure shows the stored numbers (today they agree only up to the float32 storage of `P`).
+    The panel's class count is `len(class_name)`, while the stored `P` uses `len(class_id)`: a PRIOR without
+    `class_name` gets an empty panel.
+    It also computes `M_mode` with `scipy.stats.mode` per layer (P:4891 to P:4894) and never uses it (`/Mx/Mode` is stored).
+  - Continuous middle panel: `Mean` and `Median` come from the stored statistics only when BOTH exist (P:4781),
+    otherwise from the realizations; `HarmonicMean`, `LogMean` and `LogStd` are never shown, and there is no `key`
+    argument. The grey band labelled `95% CI` is p2.5 to p97.5 of the realizations (P:4788, P:4789, P:4796), while
+    the docstring (P:4522) says "±1 Std". Please fix the docstring, and consider an option to draw the stored
+    `HarmonicMean` (the statistic integrate-ui shows by default).
+- What integrate-ui does meanwhile: the panel's caption names `integrate_posterior_stats`, every dataset read and
+  the aggregation, and points to `plot_post_stats(f_post_h5, i_plot=i, im=k)` as the one-sounding library figure.
+  Its p5 to p95 band is across soundings, a different quantity from the library's p2.5 to p97.5 of one sounding's
+  realizations, and is labelled so. The golden test compares a one-sounding region with `stat=Median` against the
+  figure's blue `Median` line and its `P_class` lines (tolerance 1/n_accepted).
