@@ -440,7 +440,17 @@ export interface paths {
          *     the median over its first `nr` accepted realizations of the predicted data `PRIOR/D{id_prior}[i_use[i, :nr]]`,
          *     exactly as `/data/sounding` reads them (a merged posterior through the sounding's flight-height interval);
          *     `post_pct [3, G]` is the p5, p50, p95 across those medians and `post_index [m]` the soundings that had
-         *     predicted data (`n_post_soundings`; 0 is a `200` with NaN percentiles).
+         *     predicted data (`n_post_soundings`; 0 is a `200` with NaN percentiles). `percentiles` false leaves both out.
+         *
+         *     `n_post_curves` > 0 adds `post_curves [n, G]`: at most `n_post_curves` predicted realizations (fewer when
+         *     `n_post_curves x G` exceeds 500,000 values) from the `m` soundings `/data/region` draws for its curves with
+         *     `n_curves = n_post_curves` (same seed, same draw: same soundings). `q, r = divmod(n_post_curves, m)`: the k-th
+         *     of them (by index) gives its first `q + 1` (k < r) or `q` accepted realizations `PRIOR/D{id_prior}[i_use[i, :q_k]]`,
+         *     read as `/data/sounding` reads them (all of them when `i_use` has fewer columns; none without predicted data, not
+         *     refilled). Rows by sounding index, then `i_use` column; `post_curve_index [n]` is each row's sounding. A region of
+         *     one sounding gives exactly `/data/sounding?nr=n_post_curves` `d_pred`. The meta's `n_post_curves`,
+         *     `n_post_curve_soundings`, `per_sounding_min`, `per_sounding_max` describe the rows returned. `percentiles` false
+         *     with `n_post_curves` 0 is the constant `422`.
          */
         post: operations["data_region_posterior_route_api_project_data_region_posterior_post"];
         delete?: never;
@@ -2098,7 +2108,8 @@ export interface components {
         };
         /**
          * RegionPosteriorMeta
-         * @description `X-Array-Meta` of the region posterior route: the blocks `post_pct [3, G]`, `post_index [m]`.
+         * @description `X-Array-Meta` of the region posterior route: the blocks `post_pct [3, G]`, `post_index [m]` (with
+         *     `percentiles`), then `post_curves [n, G]`, `post_curve_index [n]` (when the request asked for curves).
          */
         RegionPosteriorMeta: {
             /** Blocks */
@@ -2131,6 +2142,10 @@ export interface components {
             n_bins: number | null;
             /** N Gates */
             n_gates: number;
+            /** N Post Curve Soundings */
+            n_post_curve_soundings?: number;
+            /** N Post Curves */
+            n_post_curves?: number;
             /** N Post Soundings */
             n_post_soundings: number;
             /** N Sampled */
@@ -2145,6 +2160,12 @@ export interface components {
              * @constant
              */
             order: "C";
+            /** Per Sounding Max */
+            per_sounding_max?: number;
+            /** Per Sounding Min */
+            per_sounding_min?: number;
+            /** Percentiles */
+            percentiles?: boolean;
             /** Quantiles */
             quantiles: number[];
             /** Seed */
@@ -2178,8 +2199,13 @@ export interface components {
              */
             n_curves: number;
             /**
+             * N Post Curves
+             * @description Default 0. At most this many posterior predicted realizations (blocks `post_curves`, `post_curve_index`), from the soundings `/data/region` draws for its curves with `n_curves` equal to this, split evenly (`divmod`), the first accepted realizations of each.
+             */
+            n_post_curves?: number;
+            /**
              * Nr
-             * @description Accepted realizations per sounding (the first of `i_use`, as the sounding route).
+             * @description Accepted realizations per sounding (the first of `i_use`, as the sounding route) behind the percentiles.
              * @default 100
              */
             nr: number;
@@ -2188,6 +2214,11 @@ export interface components {
              * @description A DATA or POST HDF5 file of the project, relative to its root.
              */
             path: string;
+            /**
+             * Percentiles
+             * @description Default true. False skips the per-sounding medians and their percentiles (no `post_pct`, `post_index`; `max_soundings` and `nr` play no part). False with `n_post_curves` 0 is the constant `422`.
+             */
+            percentiles?: boolean;
             /**
              * Prior
              * @description A PRIOR file of the project, relative to its root (DATA files only).
@@ -3876,7 +3907,7 @@ export interface operations {
             /** @description Float32 `[n, 3 + 2G]`: distance, elevation, sounding_index, G values of d_obs, G of d_std. */
             200: {
                 headers: {
-                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior; region - RegionDataMeta (blocks curves, curve_index, obs_pct, n_valid, std_pct, noise_band, prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index). Never a path. */
+                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior; region - RegionDataMeta (blocks curves, curve_index, obs_pct, n_valid, std_pct, noise_band, prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index, post_curves, post_curve_index). Never a path. */
                     "X-Array-Meta"?: string;
                     [name: string]: unknown;
                 };
@@ -3981,7 +4012,7 @@ export interface operations {
             /** @description Float32 `[4, M]`: x, y, value, line_id. */
             200: {
                 headers: {
-                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior; region - RegionDataMeta (blocks curves, curve_index, obs_pct, n_valid, std_pct, noise_band, prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index). Never a path. */
+                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior; region - RegionDataMeta (blocks curves, curve_index, obs_pct, n_valid, std_pct, noise_band, prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index, post_curves, post_curve_index). Never a path. */
                     "X-Array-Meta"?: string;
                     [name: string]: unknown;
                 };
@@ -4084,7 +4115,7 @@ export interface operations {
             /** @description Float32 `[3 + k, G]`: p5, p50, p95 of the PRIOR's data, then k realizations. */
             200: {
                 headers: {
-                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior; region - RegionDataMeta (blocks curves, curve_index, obs_pct, n_valid, std_pct, noise_band, prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index). Never a path. */
+                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior; region - RegionDataMeta (blocks curves, curve_index, obs_pct, n_valid, std_pct, noise_band, prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index, post_curves, post_curve_index). Never a path. */
                     "X-Array-Meta"?: string;
                     [name: string]: unknown;
                 };
@@ -4182,7 +4213,7 @@ export interface operations {
             /** @description Float32 blocks (`blocks` in `X-Array-Meta`, `RegionDataMeta`): curves [k, G], curve_index [k], obs_pct [3, G], n_valid [G], std_pct [3, G] and noise_band [2, G] (with noise), prior_pct [3, G] (with a fitting PRIOR). */
             200: {
                 headers: {
-                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior; region - RegionDataMeta (blocks curves, curve_index, obs_pct, n_valid, std_pct, noise_band, prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index). Never a path. */
+                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior; region - RegionDataMeta (blocks curves, curve_index, obs_pct, n_valid, std_pct, noise_band, prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index, post_curves, post_curve_index). Never a path. */
                     "X-Array-Meta"?: string;
                     [name: string]: unknown;
                 };
@@ -4277,10 +4308,10 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Float32 blocks (`blocks` in `X-Array-Meta`, `RegionPosteriorMeta`): post_pct [3, G], post_index [m]. */
+            /** @description Float32 blocks (`blocks` in `X-Array-Meta`, `RegionPosteriorMeta`): post_pct [3, G], post_index [m] (with `percentiles`), then post_curves [n, G], post_curve_index [n] (with `n_post_curves` > 0). */
             200: {
                 headers: {
-                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior; region - RegionDataMeta (blocks curves, curve_index, obs_pct, n_valid, std_pct, noise_band, prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index). Never a path. */
+                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior; region - RegionDataMeta (blocks curves, curve_index, obs_pct, n_valid, std_pct, noise_band, prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index, post_curves, post_curve_index). Never a path. */
                     "X-Array-Meta"?: string;
                     [name: string]: unknown;
                 };
@@ -4387,7 +4418,7 @@ export interface operations {
             /** @description Float32 blocks (`blocks` in `X-Array-Meta`): d_obs [G], d_std [G], d_pred [nr, G]. */
             200: {
                 headers: {
-                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior; region - RegionDataMeta (blocks curves, curve_index, obs_pct, n_valid, std_pct, noise_band, prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index). Never a path. */
+                    /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, plus: map - the explore map's fields (columns, stride, n_total, clim, log, cmap, lut, label, colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields (blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, prior_sample_seed, n_prior; region - RegionDataMeta (blocks curves, curve_index, obs_pct, n_valid, std_pct, noise_band, prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index, post_curves, post_curve_index). Never a path. */
                     "X-Array-Meta"?: string;
                     [name: string]: unknown;
                 };

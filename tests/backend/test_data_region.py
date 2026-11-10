@@ -10,6 +10,7 @@ import json
 import math
 import threading
 import time
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import h5py
@@ -425,6 +426,284 @@ def test_a_missing_interval_leaves_its_soundings_out(opened: TestClient, folder:
     meta, b = blocks(posterior(opened, path="merged.h5", indices=[25, 30], nr=5))
     assert meta["n_post_soundings"] == 0 and b["post_index"].shape == (0,)
     assert np.isnan(b["post_pct"]).all() and b["post_pct"].shape == (3, G)
+
+
+# -- posterior predicted curves (`n_post_curves`, `percentiles`) ----------------------------------------------
+
+KW = 300  # stored realizations of the wide POST: more than the 200 the browser asks for
+
+
+def i_use_wide(i: int) -> np.ndarray:
+    return (i * 11 + 3 * np.arange(KW)) % test_data_api.NP
+
+
+def make_wide(root: Path) -> None:
+    """`wide.h5`: the POST of `post.h5` with KW (> 200) accepted realizations per sounding."""
+    test_data_api.make_post(root / "wide.h5")
+    with h5py.File(root / "wide.h5", "a") as f:
+        del f["i_use"]
+        f["i_use"] = np.array([i_use_wide(i) for i in range(N)], dtype="i8")
+
+
+def prior_rows(rows: np.ndarray | list[int]) -> np.ndarray:
+    """`PRIOR/D1[rows]` of the synthetic `prior.h5` (1e-7 * (1 + row) in every column), as float32."""
+    return (1e-7 * (1 + np.asarray(rows, dtype=np.float64))[:, None] * np.ones(G)).astype("<f4")
+
+
+def expected_curves(
+    chosen: list[int], n: int, i_use: Callable[[int], Sequence[int]]
+) -> tuple[np.ndarray, np.ndarray, list[int]]:
+    """Rule 3 of the design: `q, r = divmod(n, m)`, the k-th sounding takes its first `q + 1` (k < r) or `q`."""
+    q, r = divmod(n, len(chosen))
+    rows: list[int] = []
+    index: list[int] = []
+    counts: list[int] = []
+    for k, j in enumerate(chosen):
+        first = list(i_use(j)[: q + 1 if k < r else q])
+        rows += first
+        index += [j] * len(first)
+        counts.append(len(first))
+    return prior_rows(rows), np.array(index, dtype=np.float32), counts
+
+
+def test_the_default_body_is_unchanged(opened: TestClient):
+    default = posterior(opened, indices=REGION, nr=5)
+    explicit = posterior(opened, indices=REGION, nr=5, n_post_curves=0, percentiles=True)
+    assert explicit.content == default.content
+    meta, b = blocks(default)
+    assert list(b) == ["post_pct", "post_index"]
+    assert meta["n_post_curves"] == 0 and meta["n_post_curve_soundings"] == 0
+    assert meta["per_sounding_min"] == 0 and meta["per_sounding_max"] == 0
+    assert meta["percentiles"] is True
+    assert json.loads(explicit.headers["x-array-meta"]) == meta
+
+
+def test_post_curves_follow_divmod(opened: TestClient, folder: Path):
+    make_wide(folder)
+    # 10 soundings, 23 curves: q, r = 2, 3 -> the first three soundings give 3, the others 2
+    meta, b = blocks(posterior(opened, path="wide.h5", indices=REGION, nr=5, n_post_curves=23))
+    assert list(b) == ["post_pct", "post_index", "post_curves", "post_curve_index"]
+    curves, index, counts = expected_curves(REGION, 23, i_use_wide)
+    assert counts == [3, 3, 3] + [2] * 7
+    np.testing.assert_array_equal(b["post_curves"], curves)
+    np.testing.assert_array_equal(b["post_curve_index"], index)
+    assert meta["n_post_curves"] == 23 and meta["n_post_curve_soundings"] == len(REGION)
+    assert meta["per_sounding_min"] == 2 and meta["per_sounding_max"] == 3
+    # the percentiles are those of the default request
+    _, default = blocks(posterior(opened, path="wide.h5", indices=REGION, nr=5))
+    np.testing.assert_array_equal(b["post_pct"], default["post_pct"])
+    np.testing.assert_array_equal(b["post_index"], default["post_index"])
+    # 50 over 10: 5 each; the row order is by sounding, then i_use column
+    meta, b = blocks(posterior(opened, path="wide.h5", indices=REGION, n_post_curves=50))
+    curves, index, counts = expected_curves(REGION, 50, i_use_wide)
+    assert counts == [5] * 10 and meta["per_sounding_min"] == meta["per_sounding_max"] == 5
+    np.testing.assert_array_equal(b["post_curves"], curves)
+    np.testing.assert_array_equal(b["post_curve_index"], index)
+
+
+def test_fewer_curves_than_soundings_take_one_each(opened: TestClient, folder: Path):
+    make_wide(folder)
+    selection = list(range(N))
+    meta, b = blocks(posterior(opened, path="wide.h5", indices=selection, n_post_curves=13))
+    chosen = data_arrays.region_subsample(np, meta["seed"], np.arange(N), 13)
+    np.testing.assert_array_equal(b["post_curve_index"], chosen)
+    np.testing.assert_array_equal(b["post_curves"], prior_rows([i_use_wide(j)[0] for j in chosen]))
+    assert meta["n_post_curves"] == 13 and meta["n_post_curve_soundings"] == 13
+    assert meta["per_sounding_min"] == meta["per_sounding_max"] == 1
+
+
+def test_a_short_i_use_gives_all_its_columns(opened: TestClient):
+    # post.h5 stores K = 8 realizations: 200 over 10 soundings asks 20 each, every sounding gives its 8
+    meta, b = blocks(posterior(opened, indices=REGION, n_post_curves=200))
+    curves, index, counts = expected_curves(REGION, test_data_api.K * len(REGION), i_use_of)
+    assert counts == [test_data_api.K] * len(REGION)
+    np.testing.assert_array_equal(b["post_curves"], curves)
+    np.testing.assert_array_equal(b["post_curve_index"], index)
+    assert meta["n_post_curves"] == test_data_api.K * len(REGION)
+    assert meta["per_sounding_min"] == meta["per_sounding_max"] == test_data_api.K
+
+
+@pytest.mark.parametrize("n", [1, 7, 13, 39, 200])
+def test_post_curves_come_from_the_observed_curves_soundings(
+    opened: TestClient, folder: Path, n: int
+):
+    make_wide(folder)
+    selection = list(range(1, N))
+    _, observed = blocks(region(opened, indices=selection, path="wide.h5", n_curves=n))
+    meta, b = blocks(posterior(opened, indices=selection, path="wide.h5", n_post_curves=n))
+    np.testing.assert_array_equal(np.unique(b["post_curve_index"]), observed["curve_index"])
+    assert meta["n_post_curve_soundings"] == observed["curve_index"].size
+
+
+def test_the_shared_draw_holds_under_the_statistics_budget(
+    opened: TestClient, folder: Path, monkeypatch: pytest.MonkeyPatch
+):
+    make_wide(folder)
+    monkeypatch.setattr(data_arrays, "REGION_STATS_ELEMENTS", 9 * G)  # 9 of the 40 soundings
+    selection = list(range(N))
+    rmeta, observed = blocks(region(opened, indices=selection, path="wide.h5", n_curves=5))
+    assert rmeta["stats_subsampled"] is True
+    meta, b = blocks(posterior(opened, indices=selection, path="wide.h5", n_post_curves=5))
+    np.testing.assert_array_equal(b["post_curve_index"], observed["curve_index"])
+    assert meta["seed"] == rmeta["seed"]
+
+
+def test_the_curve_sample_is_deterministic(opened: TestClient, folder: Path):
+    make_wide(folder)
+    selection = list(range(0, N, 3))
+
+    def call(indices: list[int]) -> httpx.Response:
+        return posterior(
+            opened, path="wide.h5", indices=indices, n_post_curves=9, percentiles=False
+        )
+
+    first = call(selection)
+    again = call(selection[::-1] + selection[:2])
+    assert again.content == first.content
+    assert again.headers["x-array-meta"] == first.headers["x-array-meta"]
+    seed = json.loads(first.headers["x-array-meta"])["seed"]
+    assert json.loads(call(selection[1:]).headers["x-array-meta"])["seed"] != seed
+
+
+@pytest.mark.parametrize(("path", "index"), [("wide.h5", 7), ("post.h5", 7), ("merged.h5", 25)])
+def test_one_sounding_is_the_sounding_route(
+    opened: TestClient, folder: Path, path: str, index: int
+):
+    make_wide(folder)
+    make_merged(folder)
+    meta, b = blocks(posterior(opened, path=path, indices=[index], n_post_curves=200))
+    _, s = blocks(get(opened, "sounding", path=path, data=1, index=index, nr=200))
+    np.testing.assert_array_equal(b["post_curves"], s["d_pred"])
+    np.testing.assert_array_equal(b["post_curve_index"], np.full(len(s["d_pred"]), index))
+    assert meta["n_post_curves"] == len(s["d_pred"]) and meta["n_post_curve_soundings"] == 1
+    if path == "wide.h5":
+        assert b["post_curves"].shape == (200, G)
+        np.testing.assert_array_equal(b["post_curves"], prior_rows(i_use_wide(index)[:200]))
+
+
+def test_percentiles_false_skips_the_medians(opened: TestClient, folder: Path):
+    make_wide(folder)
+
+    def call(**body: object) -> httpx.Response:
+        return posterior(opened, path="wide.h5", indices=REGION, n_post_curves=23, **body)
+
+    meta, b = blocks(call(percentiles=False))
+    assert list(b) == ["post_curves", "post_curve_index"]
+    assert meta["percentiles"] is False and meta["n_sampled"] == 0 and meta["n_post_soundings"] == 0
+    _, both = blocks(call())
+    np.testing.assert_array_equal(b["post_curves"], both["post_curves"])
+    np.testing.assert_array_equal(b["post_curve_index"], both["post_curve_index"])
+    # max_soundings plays no part (nr only echoes in the meta)
+    assert call(percentiles=False, max_soundings=1).content == call(percentiles=False).content
+
+
+def test_the_curve_rows_are_capped_by_the_body_budget(
+    opened: TestClient, folder: Path, monkeypatch: pytest.MonkeyPatch
+):
+    make_wide(folder)
+    monkeypatch.setattr(data_arrays, "MAX_SOUNDING_ELEMENTS", 4 * G)
+    meta, b = blocks(posterior(opened, path="wide.h5", indices=REGION, n_post_curves=200))
+    assert meta["n_post_curves"] == 4 and b["post_curves"].shape == (4, G)
+    _, observed = blocks(region(opened, path="wide.h5", indices=REGION, n_curves=200))
+    np.testing.assert_array_equal(b["post_curve_index"], observed["curve_index"])
+
+
+def test_merged_posterior_curves_read_each_sounding_through_its_interval(
+    opened: TestClient, folder: Path
+):
+    make_merged(folder)
+    meta, b = blocks(
+        posterior(opened, path="merged.h5", indices=REGION, n_post_curves=20, percentiles=False)
+    )
+    assert meta["n_bins"] == 2 and meta["n_post_curves"] == 20
+    index = b["post_curve_index"].astype(int)
+    # interval k's prior data are (k + 1) * 1000 + row
+    np.testing.assert_array_equal(b["post_curves"][:, 0] // 1000, index // (N // 2) + 1)
+    for j in REGION:
+        _, s = blocks(get(opened, "sounding", path="merged.h5", data=1, index=j, nr=2))
+        np.testing.assert_array_equal(b["post_curves"][index == j], s["d_pred"])
+
+
+def test_merged_posterior_soundings_without_an_interval_are_not_refilled(
+    opened: TestClient, folder: Path
+):
+    make_merged(folder, missing="prior_h1.h5")
+    meta, b = blocks(posterior(opened, path="merged.h5", indices=REGION, n_post_curves=20))
+    first_interval = [i for i in REGION if i < N // 2]
+    assert meta["n_post_curve_soundings"] == len(first_interval)
+    assert meta["n_post_curves"] == 2 * len(first_interval) and meta["per_sounding_max"] == 2
+    assert set(b["post_curve_index"].astype(int)) == set(first_interval)
+    # none at all: empty blocks, all counts 0
+    meta, b = blocks(posterior(opened, path="merged.h5", indices=[25, 30], n_post_curves=20))
+    assert b["post_curves"].shape == (0, G) and b["post_curve_index"].shape == (0,)
+    assert meta["n_post_curves"] == 0 and meta["n_post_curve_soundings"] == 0
+    assert meta["per_sounding_min"] == 0 and meta["per_sounding_max"] == 0
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"n_post_curves": 501},
+        {"n_post_curves": -1},
+        {"n_post_curves": 1.5},
+        {"n_post_curves": "5"},
+        {"n_post_curves": True},
+        {"percentiles": "false"},
+        {"percentiles": 0},
+        {"percentiles": None},
+        {"percentiles": False},  # neither percentiles nor curves
+        {"percentiles": False, "n_post_curves": 0},
+    ],
+)
+def test_invalid_curve_requests_are_422(opened: TestClient, body: dict):
+    response = posterior(opened, indices=[0], **body)
+    assert response.status_code == 422 and response.json() == INVALID
+
+
+def test_curve_bounds_are_accepted(opened: TestClient):
+    for n in (1, data_arrays.MAX_REGION_POSTERIOR):
+        meta, _ = blocks(posterior(opened, indices=[0], n_post_curves=n, percentiles=False))
+        assert meta["n_post_curves"] == min(n, test_data_api.K)
+
+
+def test_curves_need_a_posterior(opened: TestClient):
+    for body in ({"path": "data.h5"}, {"prior": "prior.h5"}):
+        response = posterior(opened, indices=[0], n_post_curves=5, percentiles=False, **body)
+        assert response.json() == CONSTANT_409
+
+
+def test_the_adapter_refuses_an_empty_request(folder: Path):
+    with pytest.raises(ValueError):
+        data_arrays.data_region_posterior(
+            folder / "post.h5",
+            lambda name: None,
+            data_id=1,
+            indices=[0],
+            n_post_curves=0,
+            percentiles=False,
+            sample_key="k",
+        )
+
+
+def test_the_new_fields_are_optional_in_the_contract(opened: TestClient):
+    schemas = opened.get("/api/openapi.json").json()["components"]["schemas"]
+    meta_fields = [
+        "n_post_curves",
+        "n_post_curve_soundings",
+        "per_sounding_min",
+        "per_sounding_max",
+        "percentiles",
+    ]
+    for name, fields in [
+        ("RegionPosteriorMeta", meta_fields),
+        ("RegionPosteriorRequest", ["n_post_curves", "percentiles"]),
+    ]:
+        schema = schemas[name]
+        for field in fields:
+            assert "default" not in schema["properties"][field]
+            assert field not in schema.get("required", [])
+    request = schemas["RegionPosteriorRequest"]["properties"]["n_post_curves"]
+    assert request["maximum"] == data_arrays.MAX_REGION_POSTERIOR and request["minimum"] == 0
 
 
 def test_nothing_is_written(opened: TestClient, folder: Path):

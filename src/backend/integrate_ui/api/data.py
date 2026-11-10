@@ -19,7 +19,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, Response
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from integrate_ui.adapter.data_arrays import (
     DEFAULT_REGION_CURVES,
@@ -35,6 +35,7 @@ from integrate_ui.adapter.data_arrays import (
     data_region,
     data_region_posterior,
     data_sounding,
+    optional_in_contract,
     summarize_data,
 )
 from integrate_ui.api.explore import _NAME, ARRAY_HEADER, _prior_finder
@@ -54,7 +55,8 @@ HEADER_TEXT = (
     "colour_source); line - columns, line, data_id, n_data, noise_source; sounding - the explore sounding's fields "
     "(blocks d_obs, d_std, d_pred); prior - data_id, id_prior, n_data, quantiles, n_quantile_rows, nr_returned, "
     "prior_sample_seed, n_prior; region - RegionDataMeta (blocks curves, curve_index, obs_pct, n_valid, std_pct, "
-    "noise_band, prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index). Never a path."
+    "noise_band, prior_pct); region/posterior - RegionPosteriorMeta (blocks post_pct, post_index, post_curves, "
+    "post_curve_index). Never a path."
 )
 
 router = APIRouter(prefix="/project/data", tags=["data"], responses=_RESPONSES)
@@ -298,6 +300,13 @@ class RegionRequest(BaseModel):
 class RegionPosteriorRequest(RegionRequest):
     """A region of a POST file: the posterior predicted data of a subsample of its soundings."""
 
+    # `n_post_curves` and `percentiles` (2026-11-10) are optional in the contract until the web sends them
+    model_config = ConfigDict(
+        extra="forbid",
+        strict=True,
+        json_schema_extra=optional_in_contract("n_post_curves", "percentiles"),
+    )
+
     max_soundings: Annotated[StrictInt, Field(ge=1, le=MAX_REGION_POSTERIOR)] = Field(
         default=DEFAULT_REGION_POSTERIOR,
         description="At most this many soundings (a seeded random subsample) give the posterior band; "
@@ -305,7 +314,20 @@ class RegionPosteriorRequest(RegionRequest):
     )
     nr: Annotated[StrictInt, Field(ge=1, le=500)] = Field(
         default=100,
-        description="Accepted realizations per sounding (the first of `i_use`, as the sounding route).",
+        description="Accepted realizations per sounding (the first of `i_use`, as the sounding route) behind "
+        "the percentiles.",
+    )
+    n_post_curves: Annotated[StrictInt, Field(ge=0, le=MAX_REGION_POSTERIOR)] = Field(
+        default=0,
+        description="Default 0. At most this many posterior predicted realizations (blocks `post_curves`, "
+        "`post_curve_index`), from the soundings `/data/region` draws for its curves with `n_curves` equal to "
+        "this, split evenly (`divmod`), the first accepted realizations of each.",
+    )
+    percentiles: StrictBool = Field(
+        default=True,
+        description="Default true. False skips the per-sounding medians and their percentiles (no `post_pct`, "
+        "`post_index`; `max_soundings` and `nr` play no part). False with `n_post_curves` 0 is the constant "
+        "`422`.",
     )
 
 
@@ -381,7 +403,8 @@ def data_region_route(service: Service, body: RegionRequest) -> Response:
     response_class=Response,
     responses={
         **_binary(
-            "Float32 blocks (`blocks` in `X-Array-Meta`, `RegionPosteriorMeta`): post_pct [3, G], post_index [m]."
+            "Float32 blocks (`blocks` in `X-Array-Meta`, `RegionPosteriorMeta`): post_pct [3, G], post_index [m] "
+            "(with `percentiles`), then post_curves [n, G], post_curve_index [n] (with `n_post_curves` > 0)."
         ),
         **_COMMON,
     },
@@ -394,7 +417,19 @@ def data_region_posterior_route(service: Service, body: RegionPosteriorRequest) 
     the median over its first `nr` accepted realizations of the predicted data `PRIOR/D{id_prior}[i_use[i, :nr]]`,
     exactly as `/data/sounding` reads them (a merged posterior through the sounding's flight-height interval);
     `post_pct [3, G]` is the p5, p50, p95 across those medians and `post_index [m]` the soundings that had
-    predicted data (`n_post_soundings`; 0 is a `200` with NaN percentiles)."""
+    predicted data (`n_post_soundings`; 0 is a `200` with NaN percentiles). `percentiles` false leaves both out.
+
+    `n_post_curves` > 0 adds `post_curves [n, G]`: at most `n_post_curves` predicted realizations (fewer when
+    `n_post_curves x G` exceeds 500,000 values) from the `m` soundings `/data/region` draws for its curves with
+    `n_curves = n_post_curves` (same seed, same draw: same soundings). `q, r = divmod(n_post_curves, m)`: the k-th
+    of them (by index) gives its first `q + 1` (k < r) or `q` accepted realizations `PRIOR/D{id_prior}[i_use[i, :q_k]]`,
+    read as `/data/sounding` reads them (all of them when `i_use` has fewer columns; none without predicted data, not
+    refilled). Rows by sounding index, then `i_use` column; `post_curve_index [n]` is each row's sounding. A region of
+    one sounding gives exactly `/data/sounding?nr=n_post_curves` `d_pred`. The meta's `n_post_curves`,
+    `n_post_curve_soundings`, `per_sounding_min`, `per_sounding_max` describe the rows returned. `percentiles` false
+    with `n_post_curves` 0 is the constant `422`."""
+    if not body.percentiles and body.n_post_curves == 0:
+        raise RequestValidationError([])
     key = PurePosixPath(body.path).as_posix()
 
     def call() -> Any:
@@ -407,6 +442,8 @@ def data_region_posterior_route(service: Service, body: RegionPosteriorRequest) 
             indices=body.indices,
             max_soundings=body.max_soundings,
             nr=body.nr,
+            n_post_curves=body.n_post_curves,
+            percentiles=body.percentiles,
             sample_key=key,
         )
 
