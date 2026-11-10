@@ -136,17 +136,18 @@ const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null 
 const isInt = (v: unknown, min: number, max: number): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= min && v <= max;
 const oneOf = <T extends string>(v: unknown, allowed: readonly T[]): v is T => typeof v === "string" && (allowed as readonly string[]).includes(v);
 
-interface Block {
+/** A block of a float32 body: its offset (float32 elements) and shape. Shared with `exploreRegion.ts`. */
+export interface Block {
   readonly offset: number;
   readonly shape: readonly number[];
 }
 
-function checkFormat(m: Json): void {
+export function checkFormat(m: Record<string, unknown>): void {
   if (m.dtype !== "float32" || m.endianness !== "little" || m.order !== "C") fail();
   if (m.byteAlignment !== undefined && m.byteAlignment !== 4) fail();
 }
 
-function checkQuantiles(q: unknown): void {
+export function checkQuantiles(q: unknown): void {
   if (!Array.isArray(q) || q.length !== 3 || q.some((v, i) => v !== QUANTILES[i])) fail();
 }
 
@@ -154,7 +155,7 @@ function checkQuantiles(q: unknown): void {
  * The blocks by name: known names only, each once, the expected shape, no overlap and no gap at the end. Returns
  * them and the total number of float32 elements of the body.
  */
-function readBlocks(raw: unknown, expected: Readonly<Record<string, readonly number[] | null>>): { blocks: Map<string, Block>; total: number } {
+export function readBlocks(raw: unknown, expected: Readonly<Record<string, readonly number[] | null>>): { blocks: Map<string, Block>; total: number } {
   if (!Array.isArray(raw) || raw.length > Object.keys(expected).length) fail();
   const blocks = new Map<string, Block>();
   for (const b of raw as unknown[]) {
@@ -279,17 +280,17 @@ export function parseRegionPosteriorMeta(header: string | null): { meta: RegionP
 
 // ---- decoding -----------------------------------------------------------------------------------------
 
-function view(all: Float32Array, b: Block | undefined): Float32Array {
+export function view(all: Float32Array, b: Block | undefined): Float32Array {
   if (b === undefined) throw new ArrayError("body");
   return all.subarray(b.offset, b.offset + b.shape.reduce((a, d) => a * d, 1));
 }
 
-function percentiles(flat: Float32Array, g: number): Percentiles {
+export function percentiles(flat: Float32Array, g: number): Percentiles {
   return { p5: flat.subarray(0, g), p50: flat.subarray(g, 2 * g), p95: flat.subarray(2 * g, 3 * g) };
 }
 
 /** Sounding indices sent as float32: whole numbers within the backend's bound, else the body is wrong. */
-function indicesOf(values: Float32Array): Int32Array {
+export function indicesOf(values: Float32Array): Int32Array {
   const out = new Int32Array(values.length);
   for (let i = 0; i < values.length; i++) {
     const v = values[i] as number;

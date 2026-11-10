@@ -4,6 +4,7 @@ import { vi } from "vitest";
 import classFixture from "./fixtures/classColours.json";
 import type { ClassInfo, MapArray, ProfileArray, SectionArray, SoundingData } from "./arrays";
 import { decodeMap, decodeSection, decodeSounding, parseMapMeta, parseProfile, parseSectionMeta, parseSoundingMeta } from "./arrays";
+import { parseExploreRegion, type ExploreRegion } from "./exploreRegion";
 import { parseRegionData, parseRegionPosterior, type RegionData, type RegionPosterior } from "./regionData";
 
 export function rampLut(): string[] {
@@ -449,6 +450,116 @@ export function makeRegionPosterior(spec: RegionPosteriorSpec): RegionPosterior 
   return parseRegionPosterior(body, JSON.stringify(meta));
 }
 
+export interface ExploreRegionSpec {
+  /** Continuous: `[p5, p50, p95][layer]`. Leave out for a discrete model. */
+  value?: number[][];
+  /** Continuous: `[curve][layer]` and their file indices (ascending). */
+  curves?: number[][];
+  curveIndex?: number[];
+  /** Discrete: `[class][layer]` (classes default CLASSES' first `pMean.length`) and the mode per layer. */
+  pMean?: number[][];
+  mode?: number[];
+  classes?: ClassInfo[];
+  nValid: number[];
+  /** `[p5, p50, p95][layer]`, null: no uncertainty (`unc_source` null). */
+  unc?: number[][] | null;
+  /** The outside blocks; absent: none (`n_outside` 0). */
+  outside?: { value?: number[][]; pMean?: number[][]; mode?: number[]; nValid: number[]; unc?: number[][] | null; nOutside: number; nOutsideStats?: number };
+  z?: number[] | null;
+  stat?: string;
+  statFallback?: boolean;
+  uncSource?: "LogStd" | "Std" | "Entropy" | null;
+  nSelected?: number;
+  nStats?: number;
+  model?: number;
+  modelName?: string | null;
+  clim?: [number, number];
+  log?: boolean;
+  meta?: Record<string, unknown>;
+}
+
+/** `X-Array-Meta` and body of `POST explore/region` in the backend's format (`adapter/post_region.py`). */
+export function exploreRegionParts(spec: ExploreRegionSpec): { meta: Record<string, unknown>; body: ArrayBuffer } {
+  const continuous = spec.pMean === undefined;
+  const L = spec.nValid.length;
+  const unc = spec.unc ?? null;
+  const out = spec.outside;
+  const parts: [string, number[], number[]][] = [];
+  let classes: ClassInfo[] | null = null;
+  if (continuous) {
+    const curves = spec.curves ?? [];
+    parts.push(["value_pct", (spec.value as number[][]).flat(), [3, L]], ["n_valid", spec.nValid, [L]], ["curves", curves.flat(), [curves.length, L]], ["curve_index", spec.curveIndex ?? [], [curves.length]]);
+  } else {
+    const p = spec.pMean as number[][];
+    classes = spec.classes ?? CLASSES.slice(0, p.length);
+    parts.push(["p_mean", p.flat(), [p.length, L]], ["region_mode", spec.mode ?? [], [L]], ["n_valid", spec.nValid, [L]]);
+  }
+  if (unc !== null) parts.push(["unc_pct", unc.flat(), [3, L]]);
+  if (out !== undefined) {
+    if (continuous) parts.push(["out_value_pct", (out.value as number[][]).flat(), [3, L]], ["out_n_valid", out.nValid, [L]]);
+    else {
+      const p = out.pMean as number[][];
+      parts.push(["out_p_mean", p.flat(), [p.length, L]], ["out_mode", out.mode ?? [], [L]], ["out_n_valid", out.nValid, [L]]);
+    }
+    if (unc !== null && out.unc) parts.push(["out_unc_pct", out.unc.flat(), [3, L]]);
+  }
+  const { blocks, body } = packBlocks(parts);
+  const nSelected = spec.nSelected ?? Math.max(1, ...spec.nValid);
+  const nStats = spec.nStats ?? nSelected;
+  const nOutside = out?.nOutside ?? 0;
+  const nOutsideStats = out?.nOutsideStats ?? nOutside;
+  const stat = spec.stat ?? (continuous ? "HarmonicMean" : "P");
+  const uncSource = spec.uncSource !== undefined ? spec.uncSource : unc === null ? null : continuous ? "LogStd" : "Entropy";
+  const clim = spec.clim ?? (continuous ? [1, 1000] : [0.5, (classes?.length ?? 1) + 0.5]);
+  const meta = {
+    dtype: "float32",
+    endianness: "little",
+    order: "C",
+    byteAlignment: 4,
+    blocks,
+    model: spec.model ?? 1,
+    model_name: spec.modelName === undefined ? "resistivity" : spec.modelName,
+    stat,
+    stat_fallback: spec.statFallback ?? false,
+    kind: continuous ? "continuous" : "categorical",
+    label: `M${spec.model ?? 1} ${stat}`,
+    n_layers: L,
+    z: spec.z === undefined ? null : spec.z,
+    z_source: spec.z === undefined || spec.z === null ? "none" : "prior",
+    clim,
+    log: spec.log ?? continuous,
+    cmap: continuous ? "jet" : "classes",
+    lut: continuous ? rampLut() : (classes as ClassInfo[]).map((c) => c.colour),
+    colour_source: "test",
+    colour_defined_in_prior: false,
+    clim_defined: false,
+    cmap_defined: false,
+    colour_rule: "library_default",
+    classes,
+    unc_source: uncSource,
+    log_base: uncSource === "LogStd" ? "10" : null,
+    quantiles: [5.0, 50.0, 95.0],
+    n_selected: nSelected,
+    n_stats: nStats,
+    stats_subsampled: nStats < nSelected,
+    n_curves: continuous ? (spec.curves ?? []).length : 0,
+    compare: out !== undefined,
+    n_outside: nOutside,
+    n_outside_stats: nOutsideStats,
+    outside_subsampled: nOutsideStats < nOutside,
+    seed: 4242,
+    prior_file: "PRIOR.h5",
+    prior_found_by: "reference",
+    ...spec.meta,
+  };
+  return { meta, body };
+}
+
+export function makeExploreRegion(spec: ExploreRegionSpec): ExploreRegion {
+  const { meta, body } = exploreRegionParts(spec);
+  return parseExploreRegion(body, JSON.stringify(meta));
+}
+
 /** A fetch `Response` with a raw body and `X-Array-Meta`. */
 export function arrayResponse(meta: unknown, body: ArrayBuffer | Uint8Array, status = 200): Response {
   const headers = new Headers({ "Content-Type": "application/octet-stream" });
@@ -548,3 +659,75 @@ export function stubSize(width: number, height: number): () => void {
     .mockReturnValue({ width, height, left: 0, top: 0, right: width, bottom: height, x: 0, y: 0, toJSON: () => ({}) });
   return () => spy.mockRestore();
 }
+
+/** A continuous region answer: 4 layers (tops 0, 10, 20, 40 m), 5 soundings, 2 curves, LogStd, 100 soundings outside. */
+export const EXPLORE_CONTINUOUS: ExploreRegionSpec = {
+  value: [
+    [10, 20, 30, 40],
+    [20, 40, 60, 80],
+    [40, 80, 120, 160],
+  ],
+  nValid: [5, 5, 5, 4],
+  curves: [
+    [15, 30, 50, 70],
+    [25, 45, 70, Number.NaN],
+  ],
+  curveIndex: [3, 9],
+  unc: [
+    [0.1, 0.1, 0.2, 0.2],
+    [0.2, 0.25, 0.3, 0.35],
+    [0.3, 0.4, 0.5, 0.6],
+  ],
+  outside: {
+    value: [
+      [5, 10, 15, 20],
+      [30, 50, 70, 90],
+      [100, 200, 300, 400],
+    ],
+    nValid: [100, 100, 100, 90],
+    unc: [
+      [0.1, 0.1, 0.1, 0.1],
+      [0.3, 0.3, 0.3, 0.3],
+      [0.5, 0.5, 0.5, 0.5],
+    ],
+    nOutside: 100,
+  },
+  z: [0, 10, 20, 40],
+  nSelected: 5,
+};
+
+/** A discrete region answer (M2, classes 1..3 of CLASSES), with Entropy and 50 soundings outside. */
+export const EXPLORE_DISCRETE: ExploreRegionSpec = {
+  pMean: [
+    [0.5, 0.2, 0.1, 0],
+    [0.3, 0.5, 0.3, 0.2],
+    [0.2, 0.3, 0.6, 0.8],
+  ],
+  mode: [1, 2, 3, 3],
+  nValid: [5, 5, 5, 5],
+  unc: [
+    [0.1, 0.2, 0.2, 0.1],
+    [0.3, 0.4, 0.5, 0.2],
+    [0.5, 0.6, 0.7, 0.3],
+  ],
+  outside: {
+    pMean: [
+      [0.1, 0.1, 0.1, 0.1],
+      [0.8, 0.8, 0.2, 0.2],
+      [0.1, 0.1, 0.7, 0.7],
+    ],
+    mode: [2, 2, 3, 3],
+    nValid: [50, 50, 50, 50],
+    unc: [
+      [0.1, 0.1, 0.1, 0.1],
+      [0.2, 0.2, 0.2, 0.2],
+      [0.3, 0.3, 0.3, 0.3],
+    ],
+    nOutside: 50,
+  },
+  z: [0, 10, 20, 40],
+  nSelected: 5,
+  model: 2,
+  modelName: "lithology",
+};
+

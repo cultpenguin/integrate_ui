@@ -22,6 +22,7 @@ import {
   type Region,
 } from "./selection";
 import { lineSegments, placeLabel, type LineSegments } from "./lineSegments";
+import { useMapToolState, type MapToolControl } from "./mapTool";
 import { combineMasks, polygonMask, rectMask, type CombineMode } from "./regionSelect";
 import { formatTick } from "./ticks";
 import { readTokens, useThemeVersion } from "./tokens";
@@ -65,23 +66,17 @@ function toolKeysHint(tools: readonly MapTool[]): string {
   return text === "" ? "" : `${text} `;
 }
 
-/** What each tool is for: the line under the toolbar and the button's title (docs/design/explore-profile.md §2). */
+/**
+ * What each tool is for: the line under the toolbar and the button's title (docs/design/explore-profile.md §2; the lasso
+ * and box lines of Explore, docs/design/explore-region.md §2). Another view passes its own lines as `toolPurpose`.
+ */
 export const MAP_TOOL_PURPOSE: Readonly<Record<MapTool, string>> = {
   pan: "Pan: drag to move, wheel to zoom. Click a dot to focus it; the section shows its flight line unless a profile is drawn.",
   lasso:
-    'Lasso: drag a free shape to select a region. The region is counted in the Region panel, ticked on top of the section and offered in Decision as "My lasso or box region".',
-  box: "Box: drag a rectangle to select a region (the same region as the lasso: Region panel, section ticks, Decision).",
+    'Lasso: drag a free shape to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on the section and offered in Decision as "My lasso or box region".',
+  box: 'Box: drag a rectangle to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on the section and offered in Decision as "My lasso or box region".',
   profile:
     "Profile: click to add points, double-click or Enter to finish, Backspace removes the last point, Escape cancels. The section shows every sounding within the buffer of the line.",
-};
-/**
- * The purpose lines of the data browser (docs/design/data-browser.md, "Map tool hints in the data browser"): the lasso and
- * box plot all data of the region below the map. Pass as `toolPurpose`.
- */
-export const DATA_BROWSER_TOOL_PURPOSE: Readonly<Partial<Record<MapTool, string>>> = {
-  pan: "Pan: drag to move, wheel to zoom. Click a dot to see its data.",
-  lasso: "Lasso: select soundings to plot all their data. Drag a free shape; the data appear below the map.",
-  box: "Box: select soundings to plot all their data. Drag a rectangle; the data appear below the map.",
 };
 /** The tools of the data browser: no Profile tool yet (docs/design/data-browser.md, slice 3). Pass as `tools`. */
 export const DATA_BROWSER_TOOLS: readonly MapTool[] = Object.freeze(["pan", "lasso", "box"]);
@@ -106,8 +101,17 @@ export interface RegionDrawnEvent {
 
 export interface MapViewProps {
   map: MapArray;
-  /** The tool that is active at the start (default "pan"). The buttons and the keys P, L and B change it. */
+  /**
+   * The tool that is active at the start (default "pan"). The buttons and the keys P, L and B change it. Ignored with
+   * `toolControl` (the control's tool applies).
+   */
   initialTool?: MapTool;
+  /**
+   * The active tool held outside the map (`useMapToolControl`), so another component can switch it and move keyboard
+   * focus to the map (the Region panel's "Draw with Lasso (L)"). The toolbar and the keys write to it; a tool this view
+   * does not offer shows as the first offered one. Absent: the map keeps its tool itself.
+   */
+  toolControl?: MapToolControl | null;
   /**
    * Outline of a region in DATA coordinates (absolute UTM metres, the map's own coordinates): rings of `[x, y]`, exterior
    * first then holes. Drawn on the overlay with a two-tone stroke (halo and line), correct under pan, zoom and dpr.
@@ -144,7 +148,7 @@ export interface MapViewProps {
   } | null;
   /**
    * Per-view purpose lines of the tools (the line under the toolbar and the buttons' titles); a tool left out keeps
-   * `MAP_TOOL_PURPOSE`. The data browser passes `DATA_BROWSER_TOOL_PURPOSE`.
+   * `MAP_TOOL_PURPOSE`. The data browser passes its own lines.
    */
   toolPurpose?: Readonly<Partial<Record<MapTool, string>>>;
   /**
@@ -342,6 +346,7 @@ export function MapView({
   profilePoints = null,
   toolPurpose,
   tools,
+  toolControl = null,
   createRenderer = createPointsRenderer,
 }: MapViewProps) {
   const purposeOf = (t: MapTool): string => toolPurpose?.[t] ?? MAP_TOOL_PURPOSE[t];
@@ -362,8 +367,11 @@ export function MapView({
   const rafRef = useRef<number | null>(null);
   const drawRef = useRef<() => void>(() => undefined);
   const [notice, setNotice] = useState<string | null>(null);
-  const [tool, setTool] = useState<MapTool>(startTool);
-  const toolRef = useRef<MapTool>(startTool);
+  const [localTool, setLocalTool] = useState<MapTool>(startTool);
+  const controlled = useMapToolState(toolControl);
+  const wantedTool = toolControl !== null ? controlled.tool : localTool;
+  const tool: MapTool = has(wantedTool) ? wantedTool : startTool;
+  const toolRef = useRef<MapTool>(tool);
   const gestureRef = useRef<RegionGesture | null>(null);
   const scratchRef = useRef<Uint8Array | null>(null);
   const onRegionChangeRef = useRef(onRegionChange);
@@ -448,10 +456,26 @@ export function MapView({
       if (t !== "profile") cancelDraft();
       setTooFew(false);
       toolRef.current = t;
-      setTool(t);
+      if (toolControl !== null) toolControl.setTool(t);
+      else setLocalTool(t);
     },
-    [cancelDraft],
+    [cancelDraft, toolControl],
   );
+  // A tool switched from outside (`toolControl`): leaving the profile tool drops the profile being drawn, as the buttons do.
+  useEffect(() => {
+    toolRef.current = tool;
+    if (tool !== "profile" && draftRef.current !== null) {
+      cancelDraft();
+      schedule();
+    }
+  }, [tool, cancelDraft, schedule]);
+  // `setTool(..., { focus: true })` on the control: keyboard focus to the map (not on mount).
+  const focusSeenRef = useRef(controlled.focusRequest);
+  useEffect(() => {
+    if (toolControl === null || controlled.focusRequest === focusSeenRef.current) return;
+    focusSeenRef.current = controlled.focusRequest;
+    wrapperRef.current?.focus();
+  }, [toolControl, controlled.focusRequest]);
 
   /** A vertex at screen point (px, py) (CSS px). Within the drag threshold of the last vertex nothing is added (a double-click). */
   const addVertex = useCallback(

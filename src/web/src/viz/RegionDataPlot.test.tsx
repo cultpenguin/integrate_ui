@@ -31,6 +31,8 @@ const T: VizTokens = {
   surface: "surface",
   surfaceRaised: "raised",
   accent: "accent",
+  accentText: "accent-text",
+  post: "post",
   series: "data",
   prior: "prior",
   font: "sans-serif",

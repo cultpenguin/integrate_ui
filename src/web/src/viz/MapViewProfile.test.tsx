@@ -1,11 +1,13 @@
 // The map's Profile tool (docs/design/explore-profile.md §2): pointer and keyboard paths, the purpose line, drawing.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DATA_BROWSER_TOOL_PURPOSE, DATA_BROWSER_TOOLS, MAP_TOOL_PURPOSE, MapView, PROFILE_TOO_FEW, prepareMap } from "./MapView";
+import { DATA_BROWSER_TOOLS, MAP_TOOL_PURPOSE, MapView, PROFILE_TOO_FEW, prepareMap, type MapTool } from "./MapView";
 import { clear, getSelection, setFocus, setProfile, setRegion } from "./selection";
 import { fitView, panBy, toScreen } from "./viewMath";
 import { makeMap, stubCanvas, stubSize, type CanvasStub } from "./testUtils";
 import type { PointsRenderer } from "./webglPoints";
+import { createMapToolControl, useMapToolControl } from "./mapTool";
+import { RegionPanel } from "./RegionPanel";
 
 const W = 400;
 const H = 300;
@@ -17,6 +19,13 @@ const MAP = makeMap({
   line: Array.from({ length: 100 }, (_, i) => Math.floor(i / 10) + 1),
   clim: [0, 99],
 });
+
+/** A view's own purpose lines (the data browser passes its own, `project/regionPanel.ts`). */
+const VIEW_PURPOSE: Readonly<Partial<Record<MapTool, string>>> = {
+  pan: "Pan: drag to move, wheel to zoom. Click a dot to see its data.",
+  lasso: "Lasso: select soundings to plot all their data. Drag a free shape; the data appear below the map.",
+  box: "Box: select soundings to plot all their data. Drag a rectangle; the data appear below the map.",
+};
 
 const renderer = (): PointsRenderer => ({
   kind: "webgl2",
@@ -86,22 +95,22 @@ const near = (got: readonly (readonly [number, number])[] | undefined, want: [nu
 };
 
 describe("MapView toolbar and purpose line", () => {
-  it("takes per-view purpose lines (the data browser's); a tool left out keeps the default", async () => {
-    render(<MapView map={MAP} createRenderer={renderer} toolPurpose={DATA_BROWSER_TOOL_PURPOSE} />);
+  it("takes per-view purpose lines; a tool left out keeps the default", async () => {
+    render(<MapView map={MAP} createRenderer={renderer} toolPurpose={VIEW_PURPOSE} />);
     await flush();
     expect(purpose()).toBe("Pan: drag to move, wheel to zoom. Click a dot to see its data.");
     key("L");
     expect(purpose()).toBe("Lasso: select soundings to plot all their data. Drag a free shape; the data appear below the map.");
     key("B");
     expect(purpose()).toBe("Box: select soundings to plot all their data. Drag a rectangle; the data appear below the map.");
-    expect(screen.getByRole("button", { name: "Box" }).getAttribute("title")).toBe(DATA_BROWSER_TOOL_PURPOSE.box);
+    expect(screen.getByRole("button", { name: "Box" }).getAttribute("title")).toBe(VIEW_PURPOSE.box);
     expect(screen.getByRole("button", { name: "Profile" }).getAttribute("title")).toBe(MAP_TOOL_PURPOSE.profile);
     key("D");
     expect(purpose()).toBe(MAP_TOOL_PURPOSE.profile);
   });
 
   it("offers only the tools it is given: no button, and the hidden tool's key does nothing", async () => {
-    render(<MapView map={MAP} createRenderer={renderer} tools={DATA_BROWSER_TOOLS} toolPurpose={DATA_BROWSER_TOOL_PURPOSE} />);
+    render(<MapView map={MAP} createRenderer={renderer} tools={DATA_BROWSER_TOOLS} toolPurpose={VIEW_PURPOSE} />);
     await flush();
     expect(DATA_BROWSER_TOOLS).toEqual(["pan", "lasso", "box"]);
     const toolbar = screen.getByRole("toolbar", { name: "Map tools" });
@@ -110,7 +119,7 @@ describe("MapView toolbar and purpose line", () => {
     expect(pressed("Lasso")).toBe("true");
     key("D"); // the Profile tool is not offered
     expect(pressed("Lasso")).toBe("true");
-    expect(purpose()).toBe(DATA_BROWSER_TOOL_PURPOSE.lasso);
+    expect(purpose()).toBe(VIEW_PURPOSE.lasso);
     expect(screen.queryByRole("button", { name: "Profile" })).toBeNull();
     key(" "); // Space adds no vertex: there is no profile being drawn
     key("Enter");
@@ -356,5 +365,69 @@ describe("MapView Profile tool", () => {
     await flush();
     const [sx, sy] = at(3, 0); // absolute (5300, 7000)
     expect(arc.mock.calls.some(([x, y]) => Math.abs((x as number) - sx) < 1e-6 && Math.abs((y as number) - sy) < 1e-6)).toBe(true);
+  });
+});
+
+describe("MapView tool control (docs/design/explore-region.md §2)", () => {
+  function Page() {
+    const control = useMapToolControl();
+    return (
+      <>
+        <MapView map={MAP} createRenderer={renderer} toolControl={control} />
+        <RegionPanel map={MAP} path="POST.h5" model={1} toolControl={control} />
+      </>
+    );
+  }
+
+  it("states the Explore lasso and box purposes of the design", () => {
+    expect(MAP_TOOL_PURPOSE.lasso).toBe(
+      'Lasso: drag a free shape to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on the section and offered in Decision as "My lasso or box region".',
+    );
+    expect(MAP_TOOL_PURPOSE.box).toBe(
+      'Box: drag a rectangle to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on the section and offered in Decision as "My lasso or box region".',
+    );
+  });
+
+  it("switches the map's tool from the Region panel's draw buttons and moves keyboard focus to the map", async () => {
+    render(<Page />);
+    await flush();
+    expect(pressed("Pan")).toBe("true");
+    expect(document.activeElement).not.toBe(app()); // no focus on mount
+    fireEvent.click(screen.getByRole("button", { name: "Draw with Lasso (L)" }));
+    await flush();
+    expect(pressed("Lasso")).toBe("true");
+    expect(purpose()).toBe(MAP_TOOL_PURPOSE.lasso);
+    expect(document.activeElement).toBe(app());
+    fireEvent.click(screen.getByRole("button", { name: "Draw a box (B)" }));
+    await flush();
+    expect(pressed("Box")).toBe("true");
+    expect(pressed("Lasso")).toBe("false");
+    expect(document.activeElement).toBe(app());
+    // the toolbar and the keys write to the same control
+    key("P");
+    expect(pressed("Pan")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Lasso" }));
+    expect(pressed("Lasso")).toBe("true");
+  });
+
+  it("drops a profile being drawn when the tool is switched from outside", async () => {
+    const control = createMapToolControl();
+    const { container } = render(<MapView map={MAP} createRenderer={renderer} toolControl={control} />);
+    await flush();
+    key("D");
+    expect(control.get().tool).toBe("profile");
+    click(stageOf(container), at(1, 1));
+    await flush();
+    expect(screen.getByText(/Drawing a profile: 1 point\./)).toBeTruthy();
+    act(() => control.setTool("lasso"));
+    await flush();
+    expect(pressed("Lasso")).toBe("true");
+    expect(screen.queryByText(/Drawing a profile/)).toBeNull();
+    // a tool the view does not offer shows as the first offered one
+    cleanup();
+    const other = createMapToolControl("profile");
+    render(<MapView map={MAP} createRenderer={renderer} tools={DATA_BROWSER_TOOLS} toolControl={other} />);
+    await flush();
+    expect(pressed("Pan")).toBe("true");
   });
 });
