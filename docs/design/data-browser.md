@@ -2,6 +2,9 @@
 
 Status: slice 1 implemented 2026-11-03 (plan `docs/superpowers/plans/2026-11-03-data-browser.md`). Owner request: browse the
 OBSERVED data sounding by sounding, with the prior's data behind and the posterior's predicted data on top, to see the fit.
+**2026-11-10: one data plot (design contract, §One data plot).** The full-width region data panel of 2026-11-04 and its
+discoverability amendment of 2026-11-10 are superseded: a lasso or box region is now drawn in the same plot as the focus.
+Their text is in git history (`3194736`, `docs/design/data-browser.md`).
 
 ## Where
 
@@ -15,273 +18,353 @@ OBSERVED data sounding by sounding, with the prior's data behind and the posteri
 
 Controls row: Prior data (DATA only) · Data type (`D{id}` with label and number of values; "not used in the inversion" from the
 POST's `id_use`) · Colour the map by (observed data | ELEVATION | CHI2, T, EV... of a POST) · Data number slider · Line.
-Below, two columns (one column under 900 px): **left** the map (all soundings, focus ring with its label, selected line),
-colour bar and the focus readout ("Sounding #i, line L, x, y, value; T, CHI2"); **right** the data plot of the focus.
+Below, two columns (one column under 900 px): **left** the map (all soundings, focus ring with its label, selected line,
+region outline), colour bar, the focus readout ("Sounding #i, line L, x, y, value; T, CHI2") and the region line (§Under the
+map); **right** the one data plot (§One data plot). Nothing is drawn below the two columns any more.
 
 ## Data plot
 
-The library's `plot_data_prior_post` panel, drawn by the sounding view's `drawDataPanel`, back to front: prior sample (100 random
-realizations of `/D{id_prior}`, dim, PRIOR colour), posterior predicted data (`PRIOR/D{id_prior}[i_use[i, :100]]`, grey),
+The library's `plot_data_prior_post` panel, drawn by the sounding view's `drawDataPanel`, back to front: prior sample (200 random
+realizations of `/D{id_prior}`, dim, PRIOR colour), posterior predicted data (`PRIOR/D{id_prior}[i_use[i, :200]]`, grey),
 `d_obs` ± 2·`d_std` band (dashed edges), `d_obs`. y log, x "data number" (0-based, as the library). A data type with ONE value
 (flight altitude) is drawn as the library does: density histograms of prior and posterior, the observed value as a vertical
-line with dashed ±2σ lines. "Show prior data" hides the prior sample.
+line with dashed ±2σ lines. "Show prior data" hides the prior sample. 200 (was 100) since 2026-11-10: §Nshowmax. With a lasso
+or box region the same plot shows the region (§One data plot).
 
 ## Selection and keys (one selection model, AGENT.md rule 6)
 
-- Click a dot: focus and its line (as in Explore). The browser starts on sounding 0, so the plot is never empty.
+- Click a dot: focus and its line (as in Explore). The browser starts on sounding 0, so the plot is never empty. With a region,
+  a click on a curve of the plot also sets the focus (§Hover and click).
 - Arrow keys move the focus in their screen direction. The main axis of the focus sounding's line (east-west or north-south)
   decides: the two arrows of that axis step along the line (Shift: 10), the other two jump to the nearest sounding of another
   line within ±60° of the arrow. Page Up/Down: 100 along the line; Home/End: line ends. Ctrl + arrows pan the map. The map
-  recentres on the focus when it comes within 10 % of an edge (`followFocus`).
+  recentres on the focus when it comes within 10 % of an edge (`followFocus`). With a region the keys work the same; the
+  focus may leave the region (it is then drawn with `(outside the region)`, §Title).
 - The keys work while the map or the plot has keyboard focus (the handler sits on the element around both); sliders and
   selects keep their own keys.
 
 ## Speed
 
 Observed data of the whole selected line is fetched once (`/data/line`, LRU of 8 lines): stepping along a line costs no
-request. The prior sample is the same for every sounding (fetched once per data type). Only the posterior's predicted data is
-fetched per sounding, 120 ms after the last step (the last focus wins; earlier requests are aborted). Measured on the 155,820 ×
-37 example: summary 28 ms, map 26 ms, sounding 15 ms, prior 11 ms (backend test); first map with focus 0.15 s in the browser.
+request. The prior sample is the same for every sounding (fetched once per data type and PRIOR, `nr=200`). Only the
+posterior's predicted data is fetched per sounding, 120 ms after the last step (the last focus wins; earlier requests are
+aborted). Measured on the 155,820 × 37 example with nr = 100: summary 28 ms, map 26 ms, sounding 15 ms, prior 11 ms (backend
+test); first map with focus 0.15 s in the browser. qa re-measures the sounding and prior routes at nr = 200 (budget: sounding
+≤ 40 ms, prior ≤ 25 ms on that example). A region adds two requests per region change (§Loading), never per focus step.
 
 ## Colours
 
 The map coloured by observed data follows `plot_data_xy` (viridis); limits are the 1st–99th percentile of the values shown,
 log when positive over ≥ 2 decades (`colour_rule: data_percentiles`, said in the colour bar caption). Scalars keep the explore
 rules (`plot_T_EV`). Plot colours are the tokens `--color-kind-prior` (prior), `--color-text` (posterior), `--color-kind-data`
-(observed).
+(observed), `--color-surface` (the halo of the focus in region mode), `--color-accent` over a `--color-text` halo (the hovered
+curve). No new token.
 
-## Region data panel (all data of a lasso or box region)
+## One data plot: focus and region (2026-11-10)
 
-Status: design contract 2026-11-04. Owner request the same day: "use the lasso tool to select some data and then show ALL
-these data responses". Until now the lasso and box set the shared `region` (points outside dimmed) but the browser plotted only
-the focus, so nothing seemed to happen. Implementers: `web-dev` (panel, controls, Copy as Python), `viz-dev` (the region plot,
-hover/pick, the per-view purpose lines), `core-dev` (the routes below, built in parallel, referenced not changed), `qa`
-(golden test). Tokens: `docs/design/tokens.json` only; no new token (light `kind-data` darkened, §A11y). Review outcomes of
-2026-11-04 (merge of `feature/data-region`, 389c81a) are folded in below.
+Owner feedback 2026-11-10 on the Data tab: "I do not think we need TWO data figures. Simply use the one at the top right. That
+looks nice and should also be able to plot multiple data. It would be nice to plot a maximum of Nshowmax=200 realizations of
+prior and posterior data, as this would make the plot fast." Owner decisions the same day:
 
-**Data in, no science in the browser.** `POST /api/project/data/region` (file, data type, the region's soundings) returns the
-blocks `curves [k,G]` (`d_obs` of a seeded random subsample of k ≤ 1000 soundings), `curve_index [k]` (their file indices),
-`obs_pct [3,G]` (p5/p50/p95 of `d_obs` over the selected soundings), `n_valid [G]`, `std_pct [3,G]` (the same of `d_std`;
-with noise only), `noise_band [2,G]` (lower and upper end of the error bars, `obs_pct[1] ∓ 2·std_pct[1]`; with noise only),
-`prior_pct [3,G]` (the `/data/prior` percentiles: the first `n_prior_quantile_rows` = 5,000 realizations of PRIOR
-`/D{id_prior}`; with a fitting, non-merged PRIOR only, `prior_source`) and meta `n_selected, n_curves, gates, log, unit, seed,
-noise_source, prior_source, n_prior_quantile_rows, id_prior, n_stats, stats_subsampled`. Above 20,000,000 values
-(`n_selected × G`) the statistics (`obs_pct`, `n_valid`, `std_pct`, `noise_band`) use a seeded subsample of `n_stats`
-soundings and `stats_subsampled` is true; else `n_stats = n_selected`. `POST /api/project/data/region/posterior` (POST only)
-returns `post_pct [3,G]` (p5/p50/p95, across a seeded subsample of m ≤ `max_soundings` (default 200) selected soundings, of
-each one's median over its first `nr` accepted predicted data), `post_index [m]` and meta `n_post_soundings, nr, seed`. The
-browser draws these arrays as given and computes no statistic (rule 2). The soundings sent are the region's file indices
-(mask ones × the map stride, as `soundingsInRegion`); a mask whose length differs from the map is ignored (no panel).
+1. **One data plot, the top-right one.** No region: the focused sounding, as before. A lasso or box region: the same plot shows
+   the region (observed data of its soundings, prior and posterior predicted realizations) and the focused sounding on top in
+   a stronger style.
+2. **Nshowmax = 200 caps every curve family** (§Nshowmax). Percentile statistics, where kept, still use all soundings
+   (backend-computed, as now).
 
-### Where
+Implementers: `core-dev` (route extension, §Backend), `viz-dev` (`DataPlot` region mode; retire `RegionDataPlot`), `web-dev`
+(`DataBrowser` wiring; remove `DataRegionPanel` and the panel discoverability), `qa` (§Tests), `docs-writer`
+(`docs/user/data-browser.md`, §Implementers), `parity-scout` (ledger row of `plot_data_prior_post`). Order: core-dev merges the
+route and the regenerated contract first; viz-dev and web-dev then work in parallel against the `region` prop below.
 
-- The panel appears when the selection has a region with ≥ 1 sounding; it spans the full width **below** the two columns
-  (map | focus plot). The focused-sounding plot stays where it is and unchanged: the region adds a view, it never replaces
-  the focus. `Clear region` (or Escape on the map) removes the panel.
-- A region with 0 soundings: no panel; under the map `The region holds no soundings of this map.`
-- How the user finds the panel (empty state, scroll on draw, the jump line under the map): §Finding the region data
-  (2026-11-10) below. The layout above does not change.
+### Nshowmax
 
-### Finding the region data (2026-11-10)
+One web constant `NSHOWMAX = 200` (web-dev; replaces `PRIOR_SAMPLE` and `POSTERIOR_REALIZATIONS` of `useDataBrowser.ts` and
+`REGION_CURVES`, `REGION_POSTERIOR_*` of `regionPanel.ts`) sets every family's cap:
 
-Owner feedback 2026-11-10: "What is the use of the lasso and box selection tool? I see no use of them." The tools work (a
-region opens this panel) but nothing says so: with no region the panel is absent, and when a region is drawn the panel
-opens below the map | focus-plot columns, usually below the fold, so the drawing seems to do nothing. This amendment fixes
-discoverability only; one slice for `web-dev` (`DataBrowser.tsx`, `DataRegionPanel.tsx`, `regionPanel.ts` strings) plus the
-three purpose lines of §Map tool hints (`viz-dev` prop values, or `web-dev` where the override is passed).
-
-**Placement stays.** The panel keeps the full width below the two columns: up to 1,000 curves over G data numbers need the
-width, and the right column is the focus plot, which the region must never replace (§Where). Discoverability comes from the
-three states below, all shown only when the map is loaded (the panel's own condition: geometry, map data and a data type).
-
-| Region state | Directly under the map (left column, after the focus readout) | Panel slot (full width below the columns) |
+| Family | Single sounding (no region) | Region |
 |---|---|---|
-| none (`region` null) | hint line: `Draw a lasso (L) or a box (B) on the map to plot all data of the soundings inside.` | placeholder: `Region data appear here. Draw a lasso (L) or a box (B) on the map to plot all data of the soundings inside.` |
-| 0 soundings | `The region holds no soundings of this map.` (unchanged) | placeholder (as above) |
-| ≥ 1 sounding | jump button: `Region: {n} soundings — data below ↓` (one: `Region: 1 sounding — data below ↓`) | the panel |
+| Prior realizations | `/data/prior?nr=200` (merged POST: `/data/sounding?nr_prior=200`) | the same `/data/prior?nr=200` sample (merged POST: none, §States) |
+| Posterior predicted realizations | `/data/sounding?nr=200`: `i_use[i, :200]` | `/data/region/posterior` `n_post_curves=200`: ≤ 200 rows sampled across the region (§Backend) |
+| Observed curves | the focus only | `/data/region` `n_curves=200`: ≤ 200 soundings (the existing seeded subsample) |
 
-- `{n}` = the region's sounding count the panel's loading title uses (`indices.length`), thousands separators. It updates
-  with every edit (Shift-add, Alt-remove); it is not `aria-live` (the panel title already announces, §A11y).
-- **Hint line and placeholder** use the existing `hint` style (`--color-text-muted`, `--size-text-sm`). The placeholder is
-  one line in a frame: 1 px dashed `--color-border`, `--radius-md`, padding `--space-3`, margin-top `--space-4`, no
-  heading, no fixed height (it must not reserve the 320 px of the plot). The keys named are the map toolbar's
-  (`Lasso (L)`, `Box (B)`, `explore-profile.md`); if the data browser's map does not take those keys, the slice wires them
-  (same `MapView` toolbar) rather than drop them from the text.
-- **Jump button**: a `<button type="button">` styled as a text link: `--color-text`, underline, no background or border,
-  `--size-text-sm`; hover thickens the underline; the global focus ring on `:focus-visible`. Not `--color-accent` (accent
-  text is 2.2:1 on the dark surface). The arrow `↓` is in an `aria-hidden` span; `aria-label="Region of {n} soundings: go
-  to its data plot"`. Activation (click, Enter, Space): scroll the panel into view (`block: "start"`, motion rule below)
-  and move keyboard focus to the panel title (`h3` with `tabindex="-1"`, the skip-link pattern), because the user asked
-  to go there.
+The library's own default is `plot_data_prior_post(..., nr=200)`, so the single-sounding plot now matches it. Explore's
+sounding view is out of scope (keeps its own count).
 
-**Scroll on draw (rule).** The panel frame is scrolled into view when, and only when, a region is **created or replaced
-by a draw gesture on this browser's map**: a lasso or box completed with no modifier (replace mode), from none, from 0
-soundings or from an earlier region. No scroll on: Shift-add or Alt-remove edits (the user is refining on the map and
-needs it in view); `Clear region` / Escape; a region set elsewhere (Explore, Decision) or already present when the Data tab
-or file opens; a data type or PRIOR change. The trigger is the map's draw-complete event with its mode, not the shared
-store's `version` (which also changes for the cases above). Details:
-- Scroll when the frame first renders after that event (the loading frame, §Loading), not after the data arrive, so the
-  user sees the spinner at once. A replace whose result has 0 soundings does not scroll (no panel; the line under the
-  map says why).
-- `element.scrollIntoView({ block: "nearest", behavior })`: the smallest scroll that shows the panel, so the map stays in
-  view on tall screens. `behavior` is `"smooth"` unless `prefers-reduced-motion: reduce` matches, then `"auto"` (instant).
-  The panel has `scroll-margin-top: var(--space-4)`.
-- Keyboard focus is not moved: it stays on the map (the user may go on drawing or stepping with the arrows). No scroll if
-  the panel's top is already within the viewport.
+### The two modes
 
-### Finding the region data: a11y and qa
+| | Single mode (`region` null, or 0 soundings, or a mask that does not fit the map) | Region mode (a region with ≥ 1 sounding) |
+|---|---|---|
+| Title | the focus label, as today (`b.sounding.meta.label`) | §Title |
+| Layers | today's four (§Data plot) with 200 realizations | §Layers |
+| Hover / click | none (every curve is the focus's) | §Hover and click |
+| Legend | today's list + `Show prior data` | §Legend and controls |
+| Table | none | `Show as table` (§Table) |
 
-- A11y: the hint line, the placeholder and the jump button are plain text in DOM order (map → focus readout → hint or
-  jump button → focus plot → panel), so a screen reader meets them in reading order. The jump button is reachable by Tab
-  and is the keyboard path to the panel; it moves focus, the automatic scroll does not. Drawing a lasso or box still needs
-  a pointer (keyboard region drawing is out of scope, as in Explore); the hint names the keys that choose the tool.
-  Contrast: muted hint text and `--color-text` on `surface` meet AA for 12 px text in both themes (text-muted light
-  `#475569` 7.2:1 on `surface`, 6.9:1 on `bg`; dark `#94a3b8` 6.9:1 on `surface`, 7.3:1 on `bg`); the dashed placeholder border is decorative (the text carries it).
-- qa (`tests/e2e/`, `tests/a11y/`, `tests/visual/`): (1) no region: hint line and placeholder with the exact texts above;
-  (2) draw a box with the page scrolled to the top: the panel frame's top is inside the viewport within 1 s and
-  `document.activeElement` is still the map; (3) then Shift-add and Alt-remove: `scrollY` unchanged, the jump button's
-  count changes; (4) scroll to the top, activate the jump button by keyboard: panel title focused and in view; (5) with
-  `reducedMotion: "reduce"` emulated, step 2 scrolls with no smooth animation; (6) a region drawn in Explore, then the
-  Data tab opened: no scroll, the jump button shown; (7) Escape: back to the hint and placeholder; (8) axe zero serious
-  violations in the none and ≥ 1 states; visual screenshots of both states, light and dark.
-- Title (h3): `Data of {n_selected} soundings in the region (D{id})` and, after a semicolon, `{n_curves} curves drawn` when
-  `n_curves < n_selected`, else `all drawn`. Example: `Data of 1,234 soundings in the region (D1); 1,000 curves drawn`.
-  Numbers with thousands separators. With `stats_subsampled`, the title adds `; statistics of {n_stats}` and the caption
-  says `Statistics over a random {n_stats} of the {n_selected} soundings (seed {seed}): more than 20 million values.`
-  When the map is strided, a hint line: `The map shows every {stride}th sounding; the
-  region holds the drawn ones.` One sounding: `Data of 1 sounding in the region (D1)`.
-- Axes as the focus plot: x "data number" (0-based, `gates`), y log when `log` (unit from `unit`). Height 320 px (240 px
-  under 900 px).
+Switching mode never moves the page and never changes the focus: a region adds to the plot, it does not replace the focus.
+`Clear region` (map toolbar), Escape or Delete on the map return to single mode at once (the focus's sounding answer is
+already there: the sounding request is the same in both modes).
 
-### Layers, back to front (series differ by fill and dash, not only colour)
+### Layers in region mode, back to front
 
-| # | Layer | Style | Toggle |
-|---|-------|-------|--------|
-| 1 | Prior p5–p95 (`prior_pct` 0, 2) | fill `--color-kind-prior`, alpha 0.25, no edge | `Prior data p5–p95` |
-| 2 | Observed curves (`curves`) | 1 px solid `--color-kind-data`, alpha `clamp(15 / n_curves, 0.05, 0.5)` | `Observed, {n_curves} soundings` |
-| 3 | Observed p5–p95 (`obs_pct` 0, 2) | fill `--color-kind-data` alpha 0.15 + 1 px solid edges `--color-kind-data` | `Observed p5–p95 (all {n_selected})`, `(of {n_stats})` when subsampled |
-| 4 | Noise (`noise_band`) | error bars at each data number from row 0 to row 1, 1 px `--color-kind-data`, 6 px caps; a lower end ≤ 0 or NaN on a log axis ends at the axis with no cap | `±2·median d_std ({noise_source})` |
-| 5 | Posterior p5–p95 (`post_pct` 0, 2; POST only) | 1 px dashed (4 3) `--color-text` edges, no fill | `Posterior predicted p5–p95 and p50 ({m} soundings)`: one toggle for 5 and 6 |
-| 6 | Posterior p50 (`post_pct[1]`) | 2 px dashed (6 3) `--color-text` | (with 5) |
-| 7 | Observed p50 (`obs_pct[1]`) | 2 px solid `--color-kind-data` | always drawn; a legend key, not a button |
-| 8 | Focus (if in the region) / hovered curve | 2 px solid `--color-accent` over a 4 px `--color-text` halo (accent alone is 2.2:1 on the dark surface) | — |
+Series differ by width, markers, dash and opacity, not only by colour (in the dark theme all three hues are light).
 
-Data numbers with `n_valid = 0` are gaps in layers 3–7 (no interpolation across). One sounding: the curve is drawn 2 px,
-layers 3 and 5 are hidden (no spread) and the title says so (`; one sounding: no spread`).
+| # | Layer (source) | Style |
+|---|---|---|
+| 1 | Prior realizations (`/data/prior` rows 3…, ≤ 200) | 1 px solid `--color-kind-prior`, alpha 0.08 (single mode's `PRIOR_ALPHA`); hidden by `Show prior data` |
+| 2 | Posterior predicted realizations (`post_curves`, ≤ 200) | 1 px solid `--color-text`, alpha `clamp(40 / n_post_curves, 0.15, 0.4)` (0.2 at 200; 0.4, single mode's value, at ≤ 100) |
+| 3 | Observed curves of the region (`curves`, ≤ 200) | 1 px solid `--color-kind-data` + a 3 px square marker at each data number (the library's `i_plot=-1` draws `'-'` and `'*'`), alpha `clamp(15 / n_curves, 0.05, 0.5)` for line and markers |
+| 4 | Focus ±2σ band (`d_obs ∓ 2·d_std` of `/data/sounding`) | as single mode: fill `--color-kind-data` alpha 0.2, 1 px dashed (4 3) edges |
+| 5 | Focus observed data (`d_obs`) | as single mode (2.5 px solid `--color-kind-data`, 4 px markers) over a 6 px `--color-surface` halo that cuts it out of the clouds |
+| 6 | Hovered curve | 2 px solid `--color-accent` over a 4 px `--color-text` halo (accent alone is 2.2:1 on the dark surface) |
 
-**Legend = 5 layer toggles** (prior, curves, envelope, noise, posterior), in the table's order, then the observed p50 key. A
-`role=group` (`aria-label="Region data layers"`) of buttons with `aria-pressed`, each with a swatch drawn in the layer's own
-style (fill, solid or dashed line, error bar). Tab reaches each; Space/Enter toggles. A layer that cannot exist is disabled
-with the reason as `title`: `Choose a PRIOR file to see its data band.` / `This posterior is merged from flight-height
-intervals, each with its own prior: there is no single prior band.` / `This data type has no noise (no d_std): there are no
-error bars.` / `Posterior predicted data need a POST file.` / `None of the region's soundings has posterior predicted data.`
-The toggles persist for the session (per browser tab), not per region.
+- The focus's own posterior predicted data (`d_pred` of `/data/sounding`) are **not** drawn in region mode: layer 2 is the
+  region's sample (which holds the focus's realizations when the focus is one of the sampled soundings). Two posterior
+  families in one plot would be ambiguous. Clearing the region shows them again.
+- The focus is drawn whether or not it lies in the region.
+- Axes as single mode: y log (values ≤ 0 or NaN are gaps, no interpolation), x "data number" (0-based) or "gate position".
+  The `log` flag of `/data/region` is not used: one plot, one axis rule. Steady axis: `rangeKey` gains the region `version`
+  in region mode (`{path}|{prior}|{dataId}|region:{version}`); within one region the axis only grows as the focus moves, and
+  it covers layers 1 (when shown) to 5.
+- One sounding in the region: the same layers (one observed curve, up to 200 posterior realizations of it).
+
+### Single-value data (one value per sounding, histogram mode)
+
+Region mode keeps the histogram panel and its 30 shared bins (`HISTOGRAM_BINS`) over one range that covers every layer:
+
+| # | Layer | Style |
+|---|---|---|
+| 1 | Prior: density histogram of the ≤ 200 prior values | filled bars `--color-kind-prior`, alpha 0.5 (as single mode) |
+| 2 | Posterior: density histogram of the ≤ 200 `post_curves` values | filled bars `--color-text`, alpha 0.4 (as single mode) |
+| 3 | Observed: density histogram of the ≤ 200 `curves` values | step outline, 1.5 px solid `--color-kind-data`, no fill (outline vs fill: not colour only) |
+| 4 | Focus | as single mode: vertical 2.5 px `--color-kind-data` line, dashed ±2σ lines, over a 6 px `--color-surface` halo |
+
+Histograms are a binning of the drawn values, the same Tier-2 drawing single mode already does (no new statistic). No hover
+or click in histogram mode (there are no curves to pick); the focus is chosen on the map. The legend uses the same words as
+§Legend with "histogram" (`observed values of 200 soundings (outline histogram)`).
+
+### Title (`p.viz-sounding__title`)
+
+- Region mode: `Data of {n_selected} soundings in the region (D{id}); focus: {focus label}` and, when the focus is not in
+  the region, ` (outside the region)`. One sounding: `Data of 1 sounding in the region (D{id}); focus: …`. Numbers with
+  thousands separators. Before the region answer arrives `{n_selected}` is the request's count (`indices.length`).
+- Example: `Data of 1,234 soundings in the region (D1); focus: Sounding #1250, line 100201`.
+
+### Legend and controls (replace the five layer toggles)
+
+The region panel's toggle group is gone. Region mode uses the plot's existing static `Legend` list (`viz-legend`, swatches in
+each layer's style; viz-dev adds a swatch kind for the thin line with markers), in this order, an item only when its layer
+exists:
+
+- `observed data of {n_curves} soundings` (all: `observed data of all {n_curves} soundings`)
+- `focus: Sounding #{i} observed data` and `+- 2 standard deviations` (as single mode)
+- `posterior: predicted data of {n_post_curves} accepted realizations from {m} soundings`
+- `prior data (random sample of {nrPrior})` (only while shown)
+
+The one control stays `Show prior data` (checkbox, as single mode; its state is shared by both modes for the session). No
+other toggle: with ≤ 200 curves per family the plot stays readable and fast, which is the owner's point.
+
+### Table (kept, compact) and Copy as Python (dropped)
+
+- **Kept:** region mode shows a collapsed `<details>` `Show as table` under the legend: data number · soundings with a value
+  (`n_valid`, "of {n_stats}") · observed p5 · p50 · p95 (`obs_pct`, all `n_stats` soundings) · median d_std (`std_pct[1]`,
+  only with noise) · focus d_obs. Every number is a backend array; the browser computes none. It is the text alternative to
+  the curves and the only place the all-soundings percentiles appear besides the tooltip. Its `<caption>`:
+  `Observed data of the region by data number: percentiles over {n_stats} soundings.` Single mode has no table (unchanged).
+- **Dropped:** `Copy as Python`. It was kept for the region data panel on 2026-11-04, but the owner removed it from Decision
+  and 3D (2026-10-22) and from the Explore region panel (2026-11-10, `explore-region.md` §6); the data browser's single mode
+  never had it. **Flagged for the owner** (one-line confirmation); if the owner wants it back, the 2026-11-04 snippet in git
+  history is the template, with the posterior lines replaced by the sampling of §Backend. Provenance stays in the caption.
+
+### Caption (the `data-plot__caption` paragraph, also the plot's `aria-label`; AGENT.md §9)
+
+Single mode: today's `dataCaption` (now `200 accepted realizations`, `random sample of 200`), plus one closing sentence:
+- POST file: `Library figure: integrate.plot_data_prior_post(f_post_h5, i_plot={i}, nr=200, id={id}); its prior sample is
+  random on each call, here a seeded sample of 200 distinct realizations.`
+- DATA file: `No posterior. Observed data as integrate.plot_data(f_data_h5, i_plot={i}, Dkey='D{id}').` (prior sentence as
+  today when a PRIOR is chosen).
+
+Region mode, sentences in this order, each only when its layer exists:
+1. `Region of {n_selected} soundings, D{id}{ of quantity}.`
+2. `Observed data of {n_curves} of them (a random sample, seed {seed}) as thin lines with dots.` or, when
+   `n_curves = n_selected`, `Observed data of all of them as thin lines with dots.`
+3. `Posterior predicted data: {n_post_curves} accepted realizations from {m} of these soundings ({per_sounding_min} to
+   {per_sounding_max} each, the first of each one's i_use).` (equal counts: `({q} each, …)`) or `None of the region's
+   soundings has posterior predicted data.`
+4. Prior: `A random sample of {nrPrior} prior realizations behind.` / `A prior sample of {nrPrior} is hidden.`
+5. `Focus: Sounding #{i}{ on line L}{, outside the region}, observed data with +-2 standard deviations; T {t}, log(EV) {ev},
+   CHI2 {chi2}.` (scalars only with a POST, as today).
+6. POST: `No exact library figure; the closest is integrate.plot_data_prior_post(f_post_h5, i_plot=-1, nr=200, id={id}),
+   which draws the prior and the observed data of 200 random soundings of the whole file, without posterior.`
+   DATA: `No exact library figure; observed data as integrate.plot_data(f_data_h5, i_plot=ii, Dkey='D{id}', plType='plot').`
+7. With `stats_subsampled`: `Table statistics over a random {n_stats} of the {n_selected} soundings (seed {seed}): more
+   than 20 million values.`
 
 ### Hover and click (one selection model, AGENT.md rule 6)
 
-- Hover picks the nearest curve within 6 px (screen distance to its segments); it is drawn as layer 8 and a tooltip names it:
-  `Sounding #{i}, line {L}` + `data number {g}: {value} {unit}`. Off the curves, the tooltip gives the statistics at the
-  nearest data number: `data number {g}: p5 {..}, p50 {..}, p95 {..} ({n_valid[g]} of {n_selected} with a value)`.
-- Click on a hovered curve = `setFocus(i, line)`: the map ring, the focus plot and every other view follow. The region stays.
-- No hover or click on a stale drawing: while the panel shows an older answer (dimmed, see below) there is no highlight, no
-  tooltip and a click does nothing, so a click can never focus a sounding outside the current region.
-- Keyboard: per-curve keyboard picking is out of scope (1000 curves); the keyboard path to a sounding is the map's arrows.
+Region mode with curves only (not histogram mode, not on a stale drawing):
+- Hover picks the nearest curve within 6 px (screen distance to its segments) among the observed curves (layer 3) and, when
+  none is that close, the posterior realizations (layer 2). Prior curves are never picked (they belong to no sounding). The
+  picked curve is drawn as layer 6 and a tooltip names it:
+  - observed: `Sounding #{i}, line {L}: observed` + `data number {g}: {value} {unit}`
+  - posterior: `Sounding #{i}, line {L}: posterior predicted` + `data number {g}: {value} {unit}`
+  - off the curves, at the nearest data number: `data number {g}: observed p5 {..}, p50 {..}, p95 {..} ({n_valid[g]} of
+    {n_stats} with a value)` (`obs_pct`, all soundings).
+- Click on a hovered curve = `setFocus(i, line)` with `i` from `curve_index` (observed) or `post_curve_index` (posterior):
+  the map ring, the readout, the focus layers and every other view follow. The region stays.
+- No highlight, tooltip or click while the drawing is stale (§Loading), so a click never focuses a sounding of an old region.
+- Keyboard: no per-curve picking (400 curves); the keyboard path to a sounding is the map's arrows. The pick and tooltip code
+  moves from `RegionDataPlot`/`regionData.ts` into the `DataPlot` region mode (viz-dev).
 
-### Loading, changes, errors
+### Under the map (what replaces the 2026-11-10 discoverability items)
 
-- Request 150 ms after the region `version` settles (lasso drags publish once, but a box redrawn quickly must not queue
-  requests). The observed route first; the posterior route starts when the observed answer arrives, so curves and envelope
-  never wait for the posterior.
-- Observed loading: the panel frame with title `Data of {count} soundings in the region (D{id})` and a spinner `Loading the
-  data of the region…`. Posterior loading: its own small spinner inside the posterior toggle plus
-  `Computing posterior predicted data of {m} soundings…` in the caption; the rest is already interactive.
-- Region, data type or PRIOR changes while loading: abort the in-flight requests (AbortController), keep the old drawing at
-  opacity 0.4 under a spinner until the new answer; the answer of an older region `version` is never drawn.
-- Errors: the backend message in a `role=alert` line inside the panel; a posterior error leaves the observed layers drawn.
+| Region state | Line directly under the map (left column, after the focus readout), `hint` style |
+|---|---|
+| none | `Draw a lasso (L) or a box (B) on the map to plot the data of the soundings inside.` (stays; "all" dropped: ≤ 200 are drawn) |
+| 0 soundings | `The region holds no soundings of this map.` (unchanged) |
+| ≥ 1 sounding | `Region: {n} soundings, shown in the data plot.` (one: `Region: 1 sounding, shown in the data plot.`) |
+
+- Plain text, not a button, not `aria-live` (the caption announces the region). The stride hint `The map shows every {k}th
+  sounding; the region holds the drawn ones.` stays under it when the map is strided.
+- **Removed (obsolete, there is no lower panel):** the dashed placeholder (`REGION_PLACEHOLDER`, `.region-placeholder`); the
+  jump button (`regionJumpText`, `regionJumpLabel`, `REGION_JUMP_ARROW`, `.region-jump`, the `titleRef`/`frameRef` focus
+  target); scroll on draw (`regionScroll.ts`: `jumpToPanel`, `revealPanel`; `pendingScroll` and the browser's
+  `onRegionDrawn` handler). `MapView` keeps its `onRegionDrawn` prop (viz-dev; other views may use it); the browser stops
+  passing it. No automatic scroll in either layout: in two columns the plot sits beside the map; in one column (< 900 px) it
+  follows the readout directly.
 
 ### Map tool hints in the data browser
 
-`MapView` takes a per-view override of `MAP_TOOL_PURPOSE` (a prop; viz-dev). The data browser has no Profile tool yet
-(slice 3) and uses:
+`MapView` takes a per-view override of `MAP_TOOL_PURPOSE` (`DATA_BROWSER_MAP_PURPOSE`). From 2026-11-10:
 
 | Tool | Purpose line in the data browser |
 |---|---|
-| Pan | `Pan: drag to move, wheel to zoom. Click a dot to see its data.` |
-| Lasso | `Lasso (L): select soundings to plot all their data. Drag a free shape; the plot opens below the map and scrolls into view.` |
-| Box | `Box (B): select soundings to plot all their data. Drag a rectangle; the plot opens below the map and scrolls into view.` |
+| Pan | `Pan: drag to move, wheel to zoom. Click a dot to see its data.` (unchanged) |
+| Lasso | `Lasso (L): select soundings to plot their data together. Drag a free shape; the data plot shows the region.` |
+| Box | `Box (B): select soundings to plot their data together. Drag a rectangle; the data plot shows the region.` |
 
-Changed 2026-11-10 (owner feedback, §Finding the region data): the lines name the key and say the plot scrolls into view
-(was `the data appear below the map`, easy to miss). These purpose lines tell what a tool does once chosen; the hint line
-under the map (same section) tells, before any tool is chosen, that the tools exist.
+### Loading, changes, errors
 
-### A11y
+- Requests 150 ms after the region `version` settles: `/data/region` (`n_curves: 200`) and, for a POST,
+  `/data/region/posterior` (`n_post_curves: 200, percentiles: false`) **in parallel** (the posterior no longer needs the
+  observed answer; the server runs at most two region reads at a time). The prior sample and the focus's sounding are not
+  refetched (neither depends on the region).
+- While a new region loads, the plot at once switches to region mode with what it has: title with the request's count, prior
+  (layer 1) and focus (layers 4–5). A `LoadingBadge` says `Loading the data of {n} soundings…` until the observed answer,
+  then `Loading posterior predicted data of the region…` until the posterior answer; each layer draws when its answer
+  arrives. The badge is a status, not an alert.
+- Region edit (Shift-add, Alt-remove, a new draw), data type or PRIOR change while loaded or loading: abort the in-flight
+  requests (AbortController); the previous region's layers 2 and 3 stay at single mode's stale opacity (`STALE_FACTOR` 0.35)
+  under the badge until the new answers; the answer of an older `version` is never drawn.
+- Errors: the backend message in the plot's `role=alert` notice (`viz-notice`); an observed error leaves prior and focus
+  drawn; a posterior error leaves the observed layers drawn.
 
-- The canvas has `role=img` and an `aria-describedby` summary, updated with the data: `{n_selected} soundings in the region,
-  D{id}, {G} data numbers. Observed p50 from {min} to {max} {unit}. Shown: {list of visible layers}.` The title is
-  `aria-live=polite` so a new region is announced.
-- `Show as table` (a `<details>`): data number · n with a value · observed p5/p50/p95 · median d_std · posterior p50 (POST).
-- Contrast: the translucent curves are context; the carriers (p50 lines, band edges, error bars) are opaque. Against the
-  light `bg`/`surface`/`surface-raised` and the dark `surface`: `--color-text` ≥ 16:1; `--color-kind-data` light `#0284c7`
-  3.7–4.1:1 (was `#0ea5e9`, 2.5–2.8:1, below the 3:1 for graphics; changed 2026-11-04, a token change only: every use is a
-  line, border or tinted fill, never text on it), dark 8.3:1. Still below 3:1 in light, for a later token pass:
-  `kind-prior` (2.0–2.2:1; here a translucent fill, not a carrier) and `kind-post` (2.3–2.5:1).
+### States of the prior and posterior layers in region mode
 
-### Caption and Copy as Python (AGENT.md §9, rule 10)
+| Situation | Behaviour |
+|---|---|
+| DATA file, no PRIOR chosen | no layer 1, no checkbox; the controls hint `Choose a PRIOR file above…` stays |
+| PRIOR that does not fit `/D{id}` | no layer 1; the existing hint |
+| Merged POST (`f5_post_bin`) | no layer 1 (each interval has its own prior); under the plot, `hint`: `This posterior is merged from flight-height intervals, each with its own prior: a region has no single prior sample, so no prior data are drawn.` Layer 2 is read through each sounding's interval |
+| DATA file | no layer 2, no posterior request |
+| No sampled sounding has predicted data | no layer 2; caption sentence 3's alternative |
 
-No library figure draws this (the closest, `plot_data(..., plType='plot')`, plots against sounding index, not data number).
-Caption: `No exact library figure. Raw data: integrate.plot_data(f_data_h5, i_plot=ii, Dkey='D{id}', plType='plot');
-statistics: numpy nanpercentile over the region's rows of /D{id}/d_obs.` Provenance clauses, when the layer exists:
-`Prior band: p5–p95 of the first {n_prior_quantile_rows} realizations of PRIOR /D{id_prior}.` and `Posterior band: p5/p50/p95
-across {m} soundings (seed {seed}) of each one's median over its first {nr} accepted realizations.`, plus the subsample
-sentence of §Where. Copy as Python (`ii` written as `np.r_` runs of the region's file indices, short because regions follow
-flight lines; `jj` is `post_index` as a literal):
+### Accessibility
 
-```python
-import h5py
-import numpy as np
-import integrate as ig
+- The plot wrapper keeps `role=img`, `tabIndex=0` and the caption as `aria-label`; the caption paragraph stays
+  `aria-live=polite`, so a new region and each arriving layer are announced once (no second live region).
+- `Show prior data` and `Show as table` are reachable by Tab in DOM order: map → readout → region line → plot → legend →
+  checkbox → table.
+- Contrast (unchanged tokens): the carriers are the focus line and markers (`--color-kind-data`, light 3.7–4.1:1, dark
+  8.3:1 against `bg`/`surface`/`surface-raised`), the hovered curve (`--color-text` halo ≥ 16:1) and the text. The curve
+  clouds are translucent context, as single mode's prior and posterior; the `--color-surface` halo keeps the focus legible
+  over them. Known gaps for a later token pass, unchanged: `kind-prior` 2.0–2.2:1 in light (a translucent context layer).
+- Colourblind: observed curves carry markers, the focus is thick with a halo, the posterior is plain thin lines and the prior
+  is faint; the histogram's observed layer is an outline. No layer depends on hue alone.
+- Drawing a region still needs a pointer (keyboard region drawing is out of scope, as in Explore).
 
-f_data_h5, f_prior_h5, f_post_h5 = "DATA.h5", "PRIOR.h5", "POST.h5"
-ii = np.r_[1200:1650, 2310:2394]  # the region: 534 soundings (file indices)
-# raw data of the region
-ig.plot_data(f_data_h5, i_plot=ii, Dkey="D1", plType="plot", hardcopy=False)
-D = ig.load_data(f_data_h5, id_arr=[1], ii=ii)
-d_obs, d_std = D["d_obs"][0], D["d_std"][0]
-pct = [5, 50, 95]
-obs_pct = np.nanpercentile(d_obs, pct, axis=0)  # envelope and p50, by data number
-std_pct = np.nanpercentile(d_std, pct, axis=0)
-noise_band = obs_pct[1] + np.outer([-2, 2], std_pct[1])  # error bars at the p50
-with h5py.File(f_prior_h5, "r") as f:
-    # first 5,000 realizations of /D{id_prior}
-    prior_pct = np.nanpercentile(f["/D1"][:5000], pct, axis=0)
-jj = np.array([1203, 1219, 2350])  # post_index: the soundings drawn (seed 123456789)
-with h5py.File(f_post_h5, "r") as fp, h5py.File(f_prior_h5, "r") as fr:
-    med = []
-    for r in fp["/i_use"][jj, :100]:  # first nr accepted realizations of each sounding
-        u, inv = np.unique(r, return_inverse=True)
-        med.append(np.median(fr["/D1"][u][inv], axis=0))
-post_pct = np.nanpercentile(np.array(med), pct, axis=0)
-```
+### Backend (core-dev): extend, do not duplicate
 
-Variants: without `d_std` the `plot_data` line is left out (it raises when the file has only `Cd`) and `d_std` is the square
-root of the `Cd` diagonal, as the route reads it; no noise at all drops `std_pct` and `noise_band`. The prior lines need a
-fitting PRIOR, the posterior lines a POST that is not merged; otherwise they are left out with a `#` comment saying why. With
-`stats_subsampled`, a comment gives `n_stats` and the seed (the statistics come from that subsample).
+- `/data/sounding`, `/data/prior`, `/data/region`: **no change.** The browser sends `nr=200` / `nr_prior=200`, `nr=200` and
+  `n_curves: 200` (all within today's limits). `/data/region` keeps every block; the browser uses `curves`, `curve_index`,
+  `obs_pct`, `n_valid`, `std_pct` and ignores `prior_pct` and `noise_band`. Its defaults may stay (the 2026-11-04 golden
+  test relies on them).
+- `POST /data/region/posterior` (`RegionPosteriorRequest`, `data_region_posterior`) gains two request fields:
+  - `n_post_curves: StrictInt`, 0 … `MAX_REGION_POSTERIOR` (500), **default 0**: at most this many posterior predicted
+    realizations, returned as blocks `post_curves [n, G]` and `post_curve_index [n]` (float32, the file index of each row).
+  - `percentiles: StrictBool`, **default true**: false skips the medians, `post_pct` and `post_index` (and `max_soundings`,
+    `nr` then play no part; `n_sampled`, `n_post_soundings` are 0). Both off (`n_post_curves = 0`, `percentiles` false):
+    the constant `422`.
+  - With the defaults the body (blocks and values) is today's. Meta (`RegionPosteriorMeta`) gains `n_post_curves` (rows
+    returned, 0 by default), `n_post_curve_soundings` (soundings with rows), `per_sounding_min`, `per_sounding_max`,
+    `percentiles`; nothing existing changes meaning.
+- **Sampling (seeded, deterministic; N = `n_post_curves`):**
+  1. `unique` = the sorted distinct indices; `seed = region_seed(sample_key, data_id, unique)` (as today).
+  2. Soundings: exactly the draw `data_region` makes for `curve_index`, with count N: `stats_rows` = `unique`, or
+     `region_subsample(np, seed, unique, REGION_STATS_ELEMENTS // G)` when `unique.size × G > REGION_STATS_ELEMENTS`; then
+     `chosen = region_subsample(np, seed, stats_rows, min(N, stats_rows.size))`, sorted. Factor it into one helper used by
+     both functions, so that **with `n_curves == n_post_curves` the posterior's soundings are the observed curves'
+     soundings** (the browser sends 200 for both).
+  3. Realizations: `m = chosen.size`, `q, r = divmod(N, m)`; the k-th sounding of `chosen` (k = 0 … m−1) takes its first
+     `q + 1` (k < r) or `q` accepted realizations, `i_use[j, :q_k]`, duplicates kept, as `/data/sounding` and the library
+     take "the first nr". `i_use` holds independent draws (`np.random.choice` in `integrate_rejection`), so its first
+     columns are an unbiased sample. Fewer columns than `q_k`: all of them.
+  4. Rows read as `_predicted` / `_accepted_rows` read them (a merged posterior through the sounding's interval, its own
+     prior), batched per PRIOR file as `_region_medians` does: refactor its row reader into a shared generator, the medians
+     on top of it. Soundings without predicted data give no rows and are not refilled.
+  5. Row order: by sounding index, then by `i_use` column.
+  Examples: 1 sounding → its `i_use[j, :200]`, identical to `/data/sounding?nr=200` `d_pred`; 50 → 4 each; 300 → 200
+  soundings, 1 each. At most 200 rows are read (today's medians read 200 × 100), so the request is faster than today's.
+- DATA files stay the constant `409`. Regenerate `openapi.json` and the TS client (core-dev owns both). The Explore region
+  route (`/explore/region`) is unaffected.
 
-### Golden test (qa, `tests/golden/`)
+### Tests (qa)
 
-On the example DATA/POST with a fixed region `ii` and seed: `obs_pct` equals `np.nanpercentile(d_obs[ii], [5, 50, 95],
-axis=0)` (NaN at the same places), `std_pct` the same of `d_std[ii]`, `n_valid` equals `np.isfinite(d_obs[ii]).sum(0)`,
-`curves` equals `d_obs[curve_index]` with `curve_index ⊂ ii` and the same seed giving the same `curve_index`; `post_pct`
-equals `np.nanpercentile` of the medians, and the median of each `j` in `post_index` equals the median predicted data the
-sounding route returns for `j`; `noise_band` equals `obs_pct[1] ∓ 2·std_pct[1]`; `prior_pct` equals the `/data/prior`
-percentiles (first 5,000 rows of `/D{id_prior}`); above 20M values, the `n_stats` rows drawn with the seed reproduce the
-statistics. The Copy as Python snippet, run on the example, reproduces the route's arrays (float32 tolerance). Browser side:
-the drawn y values of layers 1 and 3–7 equal the arrays (no transform but the log axis).
+- **Golden, single mode (Tier 1 = `plot_data_prior_post(f_post_h5, i_plot=i, nr=200, id=id)`)** on the example POST, a
+  multi-value type and the single-value type: from the library figure's `Line2D` objects, the black (posterior) lines'
+  y-data equal the route's `d_pred` rows in order (`i_use[i, :200]`), the red dots equal `d_obs`, the two red lines equal
+  `d_obs ∓ 2·d_std`. The library's prior sample is unseeded and with replacement: assert instead that the 200 prior rows of
+  `/data/prior` are distinct rows of PRIOR `/D{id_prior}` and that the seed reproduces them. Histogram mode: the arrays fed to
+  the bins equal the library's `d_prior` count and its `d_post` values; the bin layout differs on purpose (library 50 bins
+  over each sample's own range, here 30 over one shared range): document, do not compare bins. Browser side: the drawn y
+  values of each layer equal the arrays (no transform but the log axis).
+- **Golden, region route:** for a fixed `ii` and seed: `post_curves[row]` equals `PRIOR/D{id_prior}[i_use[j, c]]` for its
+  `j = post_curve_index[row]` and column `c` by rule 3; per-sounding counts follow `divmod`; with `n_curves =
+  n_post_curves = 200` the set of `post_curve_index` is a subset of (normally equal to) `curve_index`; a one-sounding region
+  gives exactly `/data/sounding?nr=200` `d_pred`; a merged POST reads each sounding's interval; `percentiles` false returns
+  no `post_pct`/`post_index`; the default request equals today's golden answer (`tests/golden/data_region/`, kept).
+  `region.golden.test.ts` (the `RegionDataPlot` drawing) is replaced by a `DataPlot` region-mode golden: layer order (the
+  focus pixel on top of every cloud), y values equal the arrays, alphas as §Layers.
+- **e2e:** no region: the hint text exactly; draw a box: within 1 s the plot title starts `Data of`, the line under the map
+  reads `Region: {n} soundings, shown in the data plot.`, `scrollY` unchanged and focus still on the map; no element below
+  the two columns (no `Region data` heading, no placeholder); hover a curve shows a tooltip with `Sounding #`; click it: the
+  readout and the title's focus change, the region stays; Shift-add: title count changes, stale opacity then the new answer;
+  Escape: single-mode title and the hint back. Merged POST: the merged hint, no prior layer.
+- **a11y:** axe zero serious in both modes and histogram mode; Tab order as §Accessibility. **Visual:** light and dark,
+  single, region (curves) and region (histogram). **Perf:** region mode hover highlight < 50 ms with 600 curves × 37
+  data numbers; plot complete < 1 s after the draw on the 155,820 × 37 example with a 5,000-sounding box.
+
+### Implementers and removals
+
+- **core-dev:** §Backend; backend tests in `tests/backend/test_data_region.py`; regenerated contract.
+- **viz-dev:** `DataPlot` gets a `region` prop (null = single mode) carrying the parsed `/data/region` and
+  `/data/region/posterior` answers, `nSelected`, `version`, `stale`, the per-layer loading flags, `focusInRegion` and
+  `lineOf`, plus an `onPickSounding(index)` callback; it draws §Layers (and §Single-value), the legend, the table, the
+  tooltip and the captions. Retire `viz/RegionDataPlot.tsx` (+ test) and the parts of `viz/regionData.ts` the plot no longer
+  needs; export changes in `viz/index.ts`. `DATA_BROWSER_MAP_PURPOSE` strings if they live on the viz side.
+- **web-dev:** `DataBrowser.tsx` passes the region to `DataPlot`; `useRegionData.ts` sends §Backend's bodies in parallel;
+  `NSHOWMAX`; remove `DataRegionPanel.tsx` (+ test), `regionScroll.ts`, the panel strings of `regionPanel.ts` (toggle
+  reasons, `regionPython`, placeholder, jump), and the `.region-placeholder`, `.region-jump`, panel CSS; the line under the
+  map per §Under the map; the merged hint.
+- **docs-writer:** rewrite "See all data of a region" in `docs/user/data-browser.md`: the region shows in the same plot (no
+  panel, no scroll, no jump line, no layer buttons, no Copy as Python), ≤ 200 curves per family, click a curve to focus,
+  `Show as table`.
+- **parity-scout:** the ledger row of `plot_data_prior_post` (single mode now matches `nr=200`; region mode has no Tier-1
+  figure, the `i_plot=-1` variant is the closest).
 
 ## Next slices
 
 2. Line: data along the selected line (curves per data number against distance, prior p5–p95 band, posterior median; image
-   mode with the normalized residual), optional "Follow mouse" preview. (The polygon part is the region data panel above.)
+   mode with the normalized residual), optional "Follow mouse" preview. (The polygon part is the region mode of the data plot.)
 3. Drawn profile: polyline with a corridor width.
 Also open: the Tier-1 figure `plot_data_prior_post(i_plot=focus)` under the Data tab (render worker needs the PRIOR linked).
