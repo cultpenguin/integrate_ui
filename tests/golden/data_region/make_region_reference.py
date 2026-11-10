@@ -1,13 +1,15 @@
-"""Golden reference for the data browser's region data panel (docs/design/data-browser.md, "Region data panel",
-its "Golden test" section; AGENT.md rule 2).
+"""Golden reference for the data browser's one data plot and its region routes (docs/design/data-browser.md, "One
+data plot: focus and region" §Tests (qa), and the 2026-11-04 region statistics it keeps; AGENT.md rule 2).
 
 Run from the project root:
 
     uv run python tests/golden/data_region/make_region_reference.py
 
-It writes `region_reference.json` next to this file. `test_region_reference.py` (pytest) compares the two routes
-with the library; `region.golden.test.ts` (vitest, `tests/golden/vitest.config.mjs`) sends the stored wire bytes
-through the browser's parsers and layout and compares them with the library numbers.
+It writes `region_reference.json` next to this file: `cases` (the region routes' default requests) and `plot` (the
+browser's own requests with Nshowmax 200, `build_plot`). `test_region_reference.py` and
+`test_data_plot_reference.py` (pytest) compare the routes with the library; `region.golden.test.ts` (vitest,
+`tests/golden/vitest.config.mjs`) sends the stored wire bytes through the browser's parsers and the plot's drawing
+and compares the drawn layers with the arrays and the library numbers. README.md beside it says what is compared.
 
 Steps, in a temporary project folder (all files written by the library's own writers and inversion):
 
@@ -27,8 +29,15 @@ Steps, in a temporary project folder (all files written by the library's own wri
   `ig.plot_data_prior_post(f_post, i_plot=j, nr=nr, id=1)`: the black lines of that figure, read back from its
   axes, and their median. A merged posterior is read as its docstring says: through the posterior of the
   sounding's interval (`f5_post_bin[k]`, `k` from `ig.em_height_bins` on the same heights).
+- The one data plot (`build_plot`), written after the two inversions above so that their answers do not change:
+  `/D3` (one value per sounding) in DATA and PRIOR, and POST_N250.h5 = `ig.integrate_rejection(PRIOR, DATA,
+  id_use=[1, 3], nr=250)`. The browser's requests (`/data/sounding?nr=200`, `/data/prior?nr=200`, `/data/region`
+  with `n_curves` 200, `/data/region/posterior` with `n_post_curves` 200 and `percentiles` false); the library side
+  is `ig.plot_data_prior_post(POST_N250, i_plot=73, nr=200, id=id)` (its lines, and a spy on `plt.hist` for the
+  single-value type) and the PRIOR rows `i_use` points at, read from the files.
 
-All random draws are seeded (`np.random.seed` before every library call that draws), so the file is deterministic.
+All random draws are seeded (`np.random.seed` before every library call that draws), so the file is deterministic,
+except the `/data/prior` sample: the route seeds it with the PRIOR file's mtime (the fresh-run test allows that).
 """
 
 from __future__ import annotations
@@ -48,6 +57,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import h5py
 import numpy as np
@@ -87,6 +97,18 @@ CASES = [
     ("merged_d1", "POST_EMH.h5", None, 1, REGION, N_CURVES, True),
 ]
 
+# -- the one data plot (data-browser.md, "One data plot: focus and region", 2026-11-10) -----------------
+# A third data type and a third posterior, added after the two inversions above (their answers do not change):
+# `/D3` holds ONE value per sounding (the histogram mode), in DATA and PRIOR; `POST_N250.h5` stores 250 accepted
+# realizations per sounding (more than Nshowmax), so `i_use[i, :200]` is a real cap.
+G3 = 1
+PLOT_POST = "POST_N250.h5"
+NR_PLOT_STORED = 250
+NSHOWMAX = 200  # the web's NSHOWMAX: nr, n_curves, n_post_curves of every family
+FOCUS = 73  # in REGION, and 73 % 7 == 3: no value in the last two data numbers of /D1
+# more soundings than Nshowmax: the curve and posterior soundings are a subsample
+BIG = list(range(N))
+
 
 # -- the synthetic project --------------------------------------------------------------------------------
 
@@ -119,6 +141,11 @@ def forward(m: np.ndarray, height: np.ndarray | float) -> np.ndarray:
     log_rho = (1.0 - s) * m[:, 0:1] + s * m[:, 1:2]
     h = np.reshape(np.asarray(height, dtype=float), (-1, 1))
     return 10.0 ** (-3.0 - 4.0 * late - 0.5 * log_rho) * np.exp(-(h - 45.0) / 40.0)
+
+
+def forward3(m: np.ndarray) -> np.ndarray:
+    """Toy single-value data [n, 1] (an altitude-like reading), linear in the third model parameter."""
+    return 30.0 + 20.0 * m[:, 2:3]
 
 
 def prior_models() -> np.ndarray:
@@ -188,6 +215,18 @@ def write_project(root: Path) -> dict[str, Any]:
             "PRIOR.h5", "DATA.h5", f_post_h5="POST_EMH.h5", id_use=[1], nr=NR_STORED,
             parallel=False, prior_data_fn=interval_prior_data, height=geo["height"],
             updatePostStat=False, showInfo=-1, console_progress=False, seed=SEED, **EM_BINS,
+        )  # fmt: skip
+        # the one data plot: a single-value type and a posterior with more than Nshowmax realizations
+        d3 = forward3(geo["model"]) + rng.standard_normal((N, G3))
+        ig.save_data_gaussian(
+            d3, D_std=np.ones((N, G3)), id=3, f_data_h5="DATA.h5", label="Altitude", unit="m",
+            showInfo=-1, **geometry,
+        )  # fmt: skip
+        ig.save_prior_data("PRIOR.h5", forward3(models), id=3, showInfo=-1)
+        np.random.seed(SEED + 3)
+        ig.integrate_rejection(
+            "PRIOR.h5", "DATA.h5", f_post_h5=PLOT_POST, id_use=[1, 3], nr=NR_PLOT_STORED,
+            parallel=False, updatePostStat=False, showInfo=-1, console_progress=False,
         )  # fmt: skip
     return geo
 
@@ -260,6 +299,84 @@ def library_posterior_curves(root: Path, f_post: str, index: int, nr: int) -> np
     if len(black) != nr:
         raise AssertionError(f"{f_post} #{index}: {len(black)} posterior curves, expected {nr}")
     return np.asarray([line.get_ydata() for line in black], dtype=np.float64)
+
+
+def library_figure(
+    root: Path, f_post: str, index: int, data_id: int, nr: int
+) -> dict[str, np.ndarray]:
+    """What `ig.plot_data_prior_post(f_post, i_plot=index, nr=nr, id=data_id)` draws, read back from the figure.
+
+    More than one data number: the lines of its axes by colour, in drawing order: `prior` (wheat, its random rows),
+    `post` (black, the posterior predicted data), `obs` (the red '.' line) and `band` (the two red '-' lines,
+    d_obs - 2 d_std first). One data number: the arrays it gives `plt.hist` (`hist_prior`, `hist_post`, recorded by
+    a spy that then calls the real `hist`) and the x of the red observed line (`obs`)."""
+    import integrate as ig
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import to_rgba
+
+    hists: list[np.ndarray] = []
+    real_hist = plt.hist
+
+    def spy(x: Any, *args: Any, **kwargs: Any) -> Any:
+        hists.append(np.array(x, dtype=np.float64, copy=True))
+        return real_hist(x, *args, **kwargs)
+
+    plt.close("all")
+    with (
+        contextlib.chdir(root),
+        contextlib.redirect_stdout(io.StringIO()),
+        warnings.catch_warnings(),
+        mock.patch.object(plt, "hist", spy),
+    ):
+        warnings.filterwarnings(
+            "ignore", message="FigureCanvasAgg is non-interactive", category=UserWarning
+        )
+        # the figure's prior rows are random (compared as rows of the PRIOR only)
+        np.random.seed(SEED + 7 + index)
+        ig.plot_data_prior_post(f_post, i_plot=index, nr=nr, id=data_id)
+    fig = plt.gcf()
+    lines = fig.axes[0].get_lines()
+    red = [line for line in lines if to_rgba(line.get_color()) == to_rgba("red")]
+    out: dict[str, np.ndarray] = {}
+    if hists:
+        if len(hists) != 2 or len(red) != 1:
+            raise AssertionError(
+                f"{f_post} #{index}: {len(hists)} histograms, {len(red)} red lines"
+            )
+        out["hist_prior"], out["hist_post"] = hists
+        out["obs"] = np.ravel(np.asarray(red[0].get_xdata(), dtype=np.float64))[:1]
+    else:
+
+        def ydata(colour: str) -> np.ndarray:
+            chosen = [line for line in lines if to_rgba(line.get_color()) == to_rgba(colour)]
+            return np.asarray([line.get_ydata() for line in chosen], dtype=np.float64)
+
+        out["prior"], out["post"] = ydata("wheat"), ydata("black")
+        dots = [line for line in red if line.get_marker() == "."]
+        edges = [line for line in red if line.get_linestyle() == "-"]
+        if len(dots) != 1 or len(edges) != 2:
+            raise AssertionError(
+                f"{f_post} #{index}: {len(dots)} observed lines, {len(edges)} band lines"
+            )
+        out["obs"] = np.asarray(dots[0].get_ydata(), dtype=np.float64)
+        out["band"] = np.asarray([line.get_ydata() for line in edges], dtype=np.float64)
+    plt.close(fig)
+    return out
+
+
+def library_predicted(
+    root: Path, f_post: str, index: int, columns: int, data_id: int
+) -> np.ndarray:
+    """`[k, G]`: PRIOR `/D{id}[i_use[index, :columns]]` of the posterior `f_post`, its prior the file its `f5_prior`
+    names (for an interval posterior of a merged file, that interval's prior), in `i_use` order, duplicates kept:
+    what `plot_data_prior_post` draws as black lines."""
+    with h5py.File(root / f_post, "r") as f:
+        name = f.attrs["f5_prior"]
+        i_use = np.asarray(f["i_use"][index, :columns], dtype=np.int64).ravel()
+    name = name.decode() if isinstance(name, bytes) else str(name)
+    with h5py.File(root / name, "r") as fp:
+        rows = np.asarray(fp[f"D{data_id}"][:], dtype=np.float64)
+    return rows[i_use]
 
 
 def library_intervals(root: Path, height: np.ndarray) -> tuple[list[str], np.ndarray]:
@@ -343,6 +460,21 @@ def sounding_median(client: Any, path: str, index: int, nr: int) -> np.ndarray:
         return np.nanmedian(blocks["d_pred"], axis=0)
 
 
+def fetch(client: Any, route: str, params: dict[str, Any]) -> tuple[str, bytes]:
+    """`(X-Array-Meta, body)` of one GET array route."""
+    response = client.get(f"/api/project/data/{route}", params=params)
+    if response.status_code != 200:
+        raise AssertionError(f"{route} {params}: {response.status_code} {response.text}")
+    return response.headers["x-array-meta"], response.content
+
+
+def decode_prior(header: str, body: bytes) -> dict[str, Any]:
+    """`/data/prior`: one `[3 + k, G]` array, p5/p50/p95 then the k sample rows."""
+    meta = json.loads(header)
+    flat = np.frombuffer(body, dtype="<f4").astype(np.float64).reshape(meta["shape"])
+    return {"meta": meta, "pct": flat[:3], "sample": flat[3:]}
+
+
 # -- the documented subsample (`region_seed`, `region_subsample` in the route's docstrings) ----------------
 
 
@@ -357,6 +489,18 @@ def documented_subsample(seed: int, unique: np.ndarray, count: int) -> np.ndarra
         return unique
     picks = np.random.default_rng(seed).choice(unique.size, size=count, replace=False)
     return unique[np.sort(picks)]
+
+
+def documented_prior_rows(seed: int, n_prior: int, count: int) -> np.ndarray:
+    """The rows of `/data/prior`'s sample in draw order (`prior_sample_indices` in the adapter's docstring)."""
+    return np.random.default_rng(seed).choice(n_prior, size=count, replace=False)
+
+
+def documented_split(count: int, m: int) -> list[int]:
+    """Rows per sounding of `post_curves` (data-browser.md §Backend, rule 3): `q, r = divmod(count, m)`, the first
+    `r` soundings take `q + 1`."""
+    q, r = divmod(count, m)
+    return [q + 1 if k < r else q for k in range(m)]
 
 
 # -- the reference ----------------------------------------------------------------------------------------
@@ -384,12 +528,30 @@ class Case:
 
 
 @dataclass
+class Plot:
+    """The one data plot's requests (the browser's: `nr`, `n_curves`, `n_post_curves` = Nshowmax) and the library
+    side.
+
+    `single[name]`: `/data/sounding` and `/data/prior` of the focus (decoded, raw), `figure` (`library_figure`) and
+    `observed` (`library_observed` of the focus). `region[name]`: `/data/region` and `/data/region/posterior`
+    (decoded, raw), the documented draw (`seed`, `chosen`, `split`), `expected_post` / `expected_index` (the rows
+    rule 3 reads, `library_predicted`) and the library's observed numbers. Only `STORED_REGION` go to the JSON (the
+    browser draws them); the others are checked by pytest on each run."""
+
+    single: dict[str, dict[str, Any]]
+    region: dict[str, dict[str, Any]]
+    prior_rows: dict[int, np.ndarray]  # every realization of PRIOR /D{id}
+    reference: dict[str, Any]
+
+
+@dataclass
 class Build:
     reference: dict[str, Any]
     cases: dict[str, Case]
     height: np.ndarray
     interval: np.ndarray  # the library's interval of each sounding (merged posterior)
     post_bin: list[str]
+    plot: Plot
 
 
 def _floats(values: Any) -> Any:
@@ -527,6 +689,160 @@ def _case_json(case: Case) -> dict[str, Any]:
     return out
 
 
+# The browser's requests of the one data plot. Single mode: `/data/sounding?nr=200` and `/data/prior?nr=200` of the
+# focus, per data type. Region mode: `/data/region` (`n_curves` 200) and `/data/region/posterior` (`n_post_curves`
+# 200, `percentiles` false) per (name, path, data id, region). `STORED_REGION` go to the JSON for the browser test;
+# the others are checked by pytest on each run (their wire is not needed by the browser).
+PLOT_SINGLE = [("d1", 1), ("d3", 3)]
+PLOT_REGION = [
+    ("d1", PLOT_POST, 1, REGION),
+    ("d3", PLOT_POST, 3, REGION),
+    ("one", PLOT_POST, 1, [FOCUS]),
+    ("post_d1", "POST.h5", 1, REGION),
+    ("merged_d1", "POST_EMH.h5", 1, REGION),
+    ("big", "POST.h5", 1, BIG),
+]
+STORED_REGION = ("d1", "d3", "one")
+
+
+def _posterior_file(path: str, index: int, post_bin: list[str], interval: np.ndarray) -> str:
+    """The posterior a sounding's predicted data come from: its interval's for the merged file."""
+    return post_bin[int(interval[index])] if path == "POST_EMH.h5" else path
+
+
+def _plot_single(root: Path, client: Any, data_id: int) -> dict[str, Any]:
+    params = {"path": PLOT_POST, "data": data_id, "index": FOCUS, "nr": NSHOWMAX}
+    sounding_raw = fetch(client, "sounding", params)
+    prior_raw = fetch(client, "prior", {"path": PLOT_POST, "data": data_id, "nr": NSHOWMAX})
+    return {
+        "request": params,
+        "sounding_raw": sounding_raw,
+        "sounding": decode(*sounding_raw),
+        "prior_raw": prior_raw,
+        "prior": decode_prior(*prior_raw),
+        "figure": library_figure(root, PLOT_POST, FOCUS, data_id, NSHOWMAX),
+        "observed": library_observed(root, data_id, np.asarray([FOCUS])),
+    }
+
+
+def _plot_region(
+    root: Path,
+    client: Any,
+    spec: tuple[str, str, int, list[int]],
+    post_bin: list[str],
+    interval: np.ndarray,
+) -> dict[str, Any]:
+    _, path, data_id, indices = spec
+    sent = [int(i) for i in np.random.default_rng(3).permutation(indices)]
+    body = {"path": path, "data": data_id, "indices": sent, "n_curves": NSHOWMAX}
+    pbody = {
+        "path": path, "data": data_id, "indices": sent, "n_post_curves": NSHOWMAX,
+        "percentiles": False,
+    }  # fmt: skip
+    region_raw = call(client, "region", body)
+    posterior_raw = call(client, "region/posterior", pbody)
+    decoded = decode(*region_raw)
+    unique = np.unique(np.asarray(indices, dtype=np.int64))
+    seed = documented_seed(path, data_id, unique)
+    chosen = documented_subsample(seed, unique, NSHOWMAX)
+    split = documented_split(NSHOWMAX, chosen.size)
+    expected = [
+        library_predicted(
+            root, _posterior_file(path, int(j), post_bin, interval), int(j), q, data_id
+        )
+        for j, q in zip(chosen, split, strict=True)
+    ]
+    obs = library_observed(root, data_id, unique)
+    curve_index = decoded["curve_index"].astype(np.int64)
+    # merged only: the rows read through the merged file's own `f5_prior` (the first interval's prior data, as
+    # `integrate_rejection_em_height` documents); they must differ from the right rows (the check is not vacuous)
+    shortcut = (
+        np.concatenate(
+            [
+                library_predicted(root, path, int(j), q, data_id)
+                for j, q in zip(chosen, split, strict=True)
+            ]
+        )
+        if path == "POST_EMH.h5"
+        else None
+    )
+    return {
+        "request": body,
+        "posterior_request": pbody,
+        "unique": unique,
+        "seed": seed,
+        "chosen": chosen,
+        "split": split,
+        "region_raw": region_raw,
+        "region": decoded,
+        "posterior_raw": posterior_raw,
+        "posterior": decode(*posterior_raw),
+        "expected_post": np.concatenate(expected),
+        "expected_index": np.repeat(chosen, [e.shape[0] for e in expected]),
+        "shortcut_post": shortcut,
+        "interval": None if path != "POST_EMH.h5" else interval[chosen],
+        "files": sorted({_posterior_file(path, int(j), post_bin, interval) for j in chosen}),
+        "obs_pct": _pct(obs["d_obs"]),
+        "n_valid": np.isfinite(obs["d_obs"]).sum(axis=0),
+        "curves": library_observed(root, data_id, curve_index)["d_obs"],
+    }
+
+
+def _no_indices(body: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in body.items() if k != "indices"}
+
+
+def build_plot(root: Path, client: Any, post_bin: list[str], interval: np.ndarray) -> Plot:
+    single = {name: _plot_single(root, client, data_id) for name, data_id in PLOT_SINGLE}
+    region = {spec[0]: _plot_region(root, client, spec, post_bin, interval) for spec in PLOT_REGION}
+    prior_rows = {data_id: library_all_prior(root, data_id) for _, data_id in PLOT_SINGLE}
+    reference = {
+        "meta": {
+            "post": PLOT_POST,
+            "nshowmax": NSHOWMAX,
+            "nr_stored": NR_PLOT_STORED,
+            "focus": FOCUS,
+            "n_prior": N_PRIOR,
+            "upstream_calls": [
+                "ig.save_data_gaussian(d3, D_std=1, id=3, ...)  # one value per sounding",
+                "ig.save_prior_data('PRIOR.h5', D3, id=3)",
+                (
+                    f"ig.integrate_rejection('PRIOR.h5', 'DATA.h5', f_post_h5='{PLOT_POST}', "
+                    f"id_use=[1, 3], nr={NR_PLOT_STORED})"
+                ),
+                (
+                    f"ig.plot_data_prior_post('{PLOT_POST}', i_plot={FOCUS}, nr={NSHOWMAX}, id=id)"
+                    "  # its lines (id 1) and plt.hist inputs (id 3), compared by pytest"
+                ),
+            ],
+        },
+        "single": {
+            name: {
+                "request": case["request"],
+                "sounding": _wire(case["sounding_raw"]),
+                "prior": _wire(case["prior_raw"]),
+            }
+            for name, case in single.items()
+        },
+        "region": {
+            name: {
+                "request": _no_indices(region[name]["request"]),
+                "posterior_request": _no_indices(region[name]["posterior_request"]),
+                "focus": "d3" if region[name]["request"]["data"] == 3 else "d1",
+                "region": _wire(region[name]["region_raw"]),
+                "posterior": _wire(region[name]["posterior_raw"]),
+                "library": {
+                    "n_selected": int(region[name]["unique"].size),
+                    "obs_pct": _floats(region[name]["obs_pct"]),
+                    "n_valid": [int(v) for v in region[name]["n_valid"]],
+                },
+            }
+            for name in STORED_REGION
+        },
+    }
+    return Plot(single=single, region=region, prior_rows=prior_rows, reference=reference)
+
+
 def build() -> Build:
     import integrate as ig
     import matplotlib
@@ -542,6 +858,7 @@ def build() -> Build:
         client = client_for(root)
         for spec in CASES:
             cases[spec[0]] = build_case(root, client, spec, post_bin, interval)
+        plot = build_plot(root, client, post_bin, interval)
         client.close()
     reference = {
         "meta": {
@@ -580,6 +897,7 @@ def build() -> Build:
             "interval_sizes": [int(np.sum(interval == k)) for k in range(len(post_bin))],
         },
         "cases": {name: _case_json(case) for name, case in cases.items()},
+        "plot": plot.reference,
     }
     return Build(
         reference=reference,
@@ -587,6 +905,7 @@ def build() -> Build:
         height=geo["height"],
         interval=interval,
         post_bin=post_bin,
+        plot=plot,
     )
 
 
