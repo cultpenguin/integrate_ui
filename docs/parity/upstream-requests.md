@@ -377,3 +377,19 @@ Every item below was checked by reading that code.
   Its p5 to p95 band is across soundings, a different quantity from the library's p2.5 to p97.5 of one sounding's
   realizations, and is labelled so. The golden test compares a one-sounding region with `stat=Median` against the
   figure's blue `Median` line and its `P_class` lines (tolerance 1/n_accepted).
+
+## Generic prior drafts (11)
+
+Found while writing the generic prior inventory for the Prior page (ROADMAP Phase 4). Written by `parity-scout`;
+not filed on GitHub.
+
+## 11. Generic prior generators: validation, docstrings and output layout
+
+The full text, items U1 to U23 with line numbers at upstream `df8eda6` and the reproductions, is section 8 of
+[`modules/prior-generic.md`](modules/prior-generic.md#8-upstream-notes-drafts-not-filed). In short: the documented
+choice `'lognormal'` crashes `prior_model_layered` and `prior_model_workbench_direct` (U1); choices and depth/RHO
+bounds are not validated (U2, U4, U22); `RHO_std` means two different things for log-normal draws (U3);
+`prior_model_workbench` writes zero resistivity above `z1 > 0` (U5) and has broken automatic names (U6); the `/M2`
+layout and the index of "Number of layers" differ between generators (U9, U10); no `seed` argument (U13), no
+provenance attributes (U15), and the wrappers `prior_model_blocky` / `prior_model_sharp` hide every option behind
+`**kwargs` (U20).
