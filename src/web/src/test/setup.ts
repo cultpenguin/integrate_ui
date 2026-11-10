@@ -1,4 +1,4 @@
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vitest";
 
 // Browsers resolve relative request URLs against the document; Node's Request (what jsdom tests
@@ -12,6 +12,9 @@ class DocumentRelativeRequest extends NodeRequest {
 }
 
 globalThis.Request = DocumentRelativeRequest;
+
+// findBy*/waitFor give up after 1 s by default, too short when many test files run in parallel.
+configure({ asyncUtilTimeout: 3000 });
 
 afterEach(() => {
   cleanup();
