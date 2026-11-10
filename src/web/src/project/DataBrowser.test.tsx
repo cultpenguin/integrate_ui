@@ -1,20 +1,36 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clear, clearRegion, getSelection, setRegion, type RegionDrawnEvent } from "../viz";
+import { clear, clearRegion, getSelection, setRegion, type DataPlotRegion, type RegionDrawnEvent } from "../viz";
 import { arrayResponse } from "../viz/testUtils";
 import DataBrowser from "./DataBrowser";
-import { DATA_BROWSER_MAP_PURPOSE, REGION_DRAW_HINT, REGION_EMPTY, REGION_PLACEHOLDER } from "./regionPanel";
-import { deferred, json, stubBackend, type Handler } from "./testBackend";
+import { DATA_BROWSER_MAP_PURPOSE, REGION_DRAW_HINT, REGION_EMPTY, REGION_MERGED_HINT } from "./regionPanel";
+import { deferred, json, stubBackend, type Handler, type Recorded } from "./testBackend";
+import { NSHOWMAX } from "./useDataBrowser";
 
 // Canvas and WebGL are not available in jsdom: the map and the plot are labelled stand-ins; fetchers and store are real.
-// The stand-in map keeps its props so a test can play a draw gesture (store first, then `onRegionDrawn`, as MapView).
+// The stand-in map keeps its props so a test can play a draw gesture (store first, then `onRegionDrawn`, as MapView);
+// the stand-in plot keeps its props so a test can read the region it is given.
 interface MapStandInProps {
   map: { meta: { label: string }; n: number };
   arrowKeys?: string;
   onRegionDrawn?: (e: RegionDrawnEvent) => void;
   toolPurpose?: Record<string, string>;
 }
-const { mapProps } = vi.hoisted(() => ({ mapProps: { current: null as MapStandInProps | null } }));
+interface PlotStandInProps {
+  data: { meta: { index: number }; dObs: Float32Array | null; nr: number; nrPrior: number } | null;
+  loading?: boolean;
+  title?: string;
+  quantity?: string;
+  dataId?: number;
+  fileKind?: "post" | "data";
+  rangeKey?: string | null;
+  region?: DataPlotRegion | null;
+  onPickSounding?: (index: number) => void;
+}
+const { mapProps, plotProps } = vi.hoisted(() => ({
+  mapProps: { current: null as MapStandInProps | null },
+  plotProps: { current: null as PlotStandInProps | null },
+}));
 vi.mock("../viz", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../viz")>();
   return {
@@ -24,13 +40,17 @@ vi.mock("../viz", async (importOriginal) => {
       return <div role="application" tabIndex={0} aria-label="map">{`map ${props.map.n} ${props.map.meta.label} keys ${props.arrowKeys}`}</div>;
     },
     Colorbar: ({ meta }: { meta: { label: string } }) => <div>{`colourbar ${meta.label}`}</div>,
-    DataPlot: ({ data, loading }: { data: { meta: { index: number }; dObs: Float32Array | null; nr: number; nrPrior: number } | null; loading?: boolean }) => (
-      <div role="group" aria-label="data plot">
-        {data === null
-          ? "no data"
-          : `data of #${data.meta.index}: obs ${Array.from(data.dObs ?? []).join(",")}; pred ${data.nr}; prior ${data.nrPrior}${loading ? " (updating)" : ""}`}
-      </div>
-    ),
+    DataPlot: (props: PlotStandInProps) => {
+      plotProps.current = props;
+      const { data, loading } = props;
+      return (
+        <div role="group" aria-label="data plot">
+          {data === null
+            ? "no data"
+            : `data of #${data.meta.index}: obs ${Array.from(data.dObs ?? []).join(",")}; pred ${data.nr}; prior ${data.nrPrior}${loading ? " (updating)" : ""}`}
+        </div>
+      );
+    },
   };
 });
 
@@ -239,155 +259,408 @@ describe("data browser", () => {
     await waitFor(() => expect(settled).toHaveBeenCalledWith(false));
   });
 
-  // docs/design/data-browser.md "Finding the region data (2026-11-10)"
-  describe("finding the region data", () => {
-    const mask = (...on: number[]) => {
-      const m = new Uint8Array(N);
-      for (const i of on) m[i] = 1;
-      return m;
-    };
-    // the store first, then the callback: what MapView does at the end of a lasso or box
-    const draw = (mode: RegionDrawnEvent["mode"], on: number[]) =>
-      act(() => {
-        if (on.length === 0) clearRegion();
-        else setRegion(mask(...on), on.length, "rect");
-        mapProps.current?.onRegionDrawn?.({ mode, tool: "box", count: on.length });
-      });
-    let scroll: ReturnType<typeof vi.fn>;
-    let top: number;
-    let reduced: boolean;
-
-    beforeEach(() => {
-      scroll = vi.fn();
-      top = 2000; // below the fold unless a test says otherwise
-      reduced = false;
-      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
-        () => ({ top, bottom: top + 100, left: 0, right: 100, width: 100, height: 100, x: 0, y: top, toJSON: () => ({}) }) as DOMRect,
-      );
-      Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, writable: true, value: scroll });
-      vi.stubGlobal("matchMedia", (q: string) => ({
-        matches: q.includes("prefers-reduced-motion") ? reduced : false,
-        media: q,
-        addEventListener: () => undefined,
-        removeEventListener: () => undefined,
-      }));
+  it("asks for Nshowmax = 200 prior and posterior realizations of the focus (the library's nr=200)", async () => {
+    expect(NSHOWMAX).toBe(200);
+    const { calls } = open({
+      "GET /api/project/data/summary": () =>
+        json(
+          summary({
+            source: "post",
+            has_post: true,
+            prior_found: true,
+            data_types: [
+              { id: 1, name: null, label: "dB/dt", unit: "V", n_data: G, noise_model: "gaussian", noise_source: "d_std", id_prior: 1, prior_compatible: true, used_in_inversion: null },
+            ],
+          }),
+        ),
+      "GET /api/project/data/sounding": (c) => soundingResponse(c),
+      "GET /api/project/data/prior": () => json({ detail: "x" }, 500),
     });
-    afterEach(() => {
-      vi.restoreAllMocks();
-      delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-    });
-
-    // the region's data never arrive: the panel frame stays in its loading state
-    const openWithRegionRoute = () => open({ "POST /api/project/data/region": () => new Promise<Response>(() => undefined) });
-    const panelTitle = () => screen.getByRole("heading", { name: /in the region/ });
-    const frame = () => panelTitle().closest("section") as HTMLElement;
-
-    it("with no region says under the map and where the panel opens how to get the region data", async () => {
-      openWithRegionRoute();
-      render(<DataBrowser path="d.h5" />);
-      await screen.findByText(/data of #0/);
-      expect(REGION_DRAW_HINT).toBe("Draw a lasso (L) or a box (B) on the map to plot all data of the soundings inside.");
-      expect(REGION_PLACEHOLDER).toBe("Region data appear here. Draw a lasso (L) or a box (B) on the map to plot all data of the soundings inside.");
-      expect(screen.getByText(REGION_DRAW_HINT).className).toBe("hint");
-      expect(screen.getByText(REGION_PLACEHOLDER).className).toBe("hint region-placeholder");
-      expect(screen.queryByRole("button", { name: /Region of/ })).toBeNull();
-      // the map takes the data browser's own purpose lines (the key, and "scrolls into view")
-      expect(mapProps.current?.toolPurpose).toBe(DATA_BROWSER_MAP_PURPOSE);
-      expect(DATA_BROWSER_MAP_PURPOSE.lasso).toBe(
-        "Lasso (L): select soundings to plot all their data. Drag a free shape; the plot opens below the map and scrolls into view.",
-      );
-      expect(DATA_BROWSER_MAP_PURPOSE.box).toBe(
-        "Box (B): select soundings to plot all their data. Drag a rectangle; the plot opens below the map and scrolls into view.",
-      );
-    });
-
-    it("keeps the placeholder and says why for a region without soundings", async () => {
-      openWithRegionRoute();
-      render(<DataBrowser path="d.h5" />);
-      await screen.findByText(/data of #0/);
-      act(() => setRegion(new Uint8Array(N), 0, "rect"));
-      expect(screen.getByText(REGION_EMPTY)).toBeTruthy();
-      expect(screen.getByText(REGION_PLACEHOLDER)).toBeTruthy();
-      expect(screen.queryByText(REGION_DRAW_HINT)).toBeNull();
-      expect(screen.queryByRole("button", { name: /Region of/ })).toBeNull();
-    });
-
-    it("offers a jump button with the region's count that scrolls to the panel and focuses its title", async () => {
-      openWithRegionRoute();
-      render(<DataBrowser path="d.h5" />);
-      await screen.findByText(/data of #0/);
-      act(() => setRegion(mask(0, 2), 2, "lasso")); // a region from elsewhere: no automatic scroll
-      const jump = screen.getByRole("button", { name: "Region of 2 soundings: go to its data plot" });
-      expect(jump.textContent).toBe("Region: 2 soundings — data below ↓");
-      expect(jump.querySelector('[aria-hidden="true"]')?.textContent).toBe("↓");
-      expect(jump.getAttribute("type")).toBe("button");
-      expect(screen.queryByText(REGION_PLACEHOLDER)).toBeNull();
-      expect(screen.queryByText(REGION_DRAW_HINT)).toBeNull();
-      expect(scroll).not.toHaveBeenCalled();
-      fireEvent.click(jump);
-      expect(scroll).toHaveBeenCalledTimes(1);
-      expect(scroll.mock.contexts[0]).toBe(frame());
-      expect(scroll).toHaveBeenCalledWith({ block: "start", behavior: "smooth" });
-      expect(document.activeElement).toBe(panelTitle());
-      expect(panelTitle().getAttribute("tabindex")).toBe("-1");
-      act(() => setRegion(mask(3), 1, "lasso"));
-      const one = screen.getByRole("button", { name: "Region of 1 sounding: go to its data plot" });
-      expect(one.textContent).toBe("Region: 1 sounding — data below ↓");
-    });
-
-    it("scrolls the panel into view after a plain draw on this map, keeping keyboard focus on the map", async () => {
-      openWithRegionRoute();
-      render(<DataBrowser path="d.h5" />);
-      await screen.findByText(/data of #0/);
-      const map = screen.getByLabelText("map");
-      map.focus();
-      draw("replace", [0, 1]);
-      expect(scroll).toHaveBeenCalledTimes(1);
-      expect(scroll.mock.contexts[0]).toBe(frame());
-      expect(scroll).toHaveBeenCalledWith({ block: "nearest", behavior: "smooth" });
-      expect(document.activeElement).toBe(map);
-      draw("replace", [2, 3]); // a new plain draw replaces the region: scroll again
-      expect(scroll).toHaveBeenCalledTimes(2);
-      expect(document.activeElement).toBe(map);
-    });
-
-    it("does not scroll on Shift-add, Alt-remove, an empty replace, a clear or a region from elsewhere", async () => {
-      openWithRegionRoute();
-      render(<DataBrowser path="d.h5" />);
-      await screen.findByText(/data of #0/);
-      act(() => setRegion(mask(0), 1, "rect")); // from Explore or Decision
-      draw("add", [0, 1]);
-      expect(screen.getByRole("button", { name: "Region of 2 soundings: go to its data plot" })).toBeTruthy();
-      draw("subtract", [1]);
-      expect(screen.getByRole("button", { name: "Region of 1 sounding: go to its data plot" })).toBeTruthy();
-      act(() => clearRegion()); // Clear region or Escape: no draw event
-      expect(screen.getByText(REGION_DRAW_HINT)).toBeTruthy();
-      expect(screen.getByText(REGION_PLACEHOLDER)).toBeTruthy();
-      draw("replace", []); // nothing inside: no panel, no scroll
-      act(() => setRegion(mask(2), 1, "rect"));
-      expect(screen.getByRole("heading", { name: /in the region/ })).toBeTruthy();
-      expect(scroll).not.toHaveBeenCalled();
-    });
-
-    it("does not scroll when the panel's top is already in view", async () => {
-      openWithRegionRoute();
-      render(<DataBrowser path="d.h5" />);
-      await screen.findByText(/data of #0/);
-      top = 300;
-      draw("replace", [0]);
-      expect(frame()).toBeTruthy();
-      expect(scroll).not.toHaveBeenCalled();
-    });
-
-    it("scrolls without animation when the user prefers reduced motion", async () => {
-      openWithRegionRoute();
-      reduced = true;
-      render(<DataBrowser path="d.h5" />);
-      await screen.findByText(/data of #0/);
-      draw("replace", [1, 2]);
-      expect(scroll).toHaveBeenCalledWith({ block: "nearest", behavior: "auto" });
-      fireEvent.click(screen.getByRole("button", { name: "Region of 2 soundings: go to its data plot" }));
-      expect(scroll).toHaveBeenLastCalledWith({ block: "start", behavior: "auto" });
-    });
+    render(<DataBrowser path="post.h5" />);
+    await screen.findByText(/data of #0: obs 100,200; pred 3/);
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/project/data/prior")).toBe(true));
+    const sounding = calls.find((c) => c.path === "/api/project/data/sounding");
+    const prior = calls.find((c) => c.path === "/api/project/data/prior");
+    expect(sounding?.query.get("nr")).toBe("200");
+    expect(sounding?.query.has("nr_prior")).toBe(false); // not merged: the prior sample comes from /data/prior
+    expect(prior?.query.get("nr")).toBe("200");
   });
 });
+
+// docs/design/data-browser.md "One data plot: focus and region (2026-11-10)"
+describe("one data plot: focus and region", () => {
+  const mask = (...on: number[]) => {
+    const m = new Uint8Array(N);
+    for (const i of on) m[i] = 1;
+    return m;
+  };
+  // the store first, then the callback: what MapView does at the end of a lasso or box (the browser passes none)
+  const draw = (mode: RegionDrawnEvent["mode"], on: number[]) =>
+    act(() => {
+      if (on.length === 0) clearRegion();
+      else setRegion(mask(...on), on.length, "rect");
+      mapProps.current?.onRegionDrawn?.({ mode, tool: "box", count: on.length });
+    });
+  const lasso = (on: number[]) => act(() => setRegion(mask(...on), on.length, "lasso"));
+  const plotRegion = () => plotProps.current?.region ?? null;
+  const regionCalls = (calls: Recorded[]) => calls.filter((c) => c.path === "/api/project/data/region");
+  const posteriorCalls = (calls: Recorded[]) => calls.filter((c) => c.path === "/api/project/data/region/posterior");
+  const bodyOf = (c: Recorded | undefined) => JSON.parse(c?.body ?? "{}") as Record<string, unknown>;
+  const postSummary = (extra: Record<string, unknown> = {}) => json(summary({ source: "post", has_post: true, ...extra }));
+  let scroll: ReturnType<typeof vi.fn>;
+  let scrollTo: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    scroll = vi.fn();
+    scrollTo = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, writable: true, value: scroll });
+    vi.stubGlobal("scrollTo", scrollTo);
+  });
+  afterEach(() => {
+    act(() => clear());
+    delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    plotProps.current = null;
+  });
+
+  it("without a region: single mode, the hint under the map, the browser's tool lines and nothing below the two columns", async () => {
+    open();
+    const { container } = render(<DataBrowser path="d.h5" />);
+    await screen.findByText(/data of #0/);
+    expect(REGION_DRAW_HINT).toBe("Draw a lasso (L) or a box (B) on the map to plot the data of the soundings inside.");
+    expect(screen.getByText(REGION_DRAW_HINT).className).toBe("hint");
+    const p = plotProps.current;
+    expect(p?.region).toBeNull();
+    expect(p).toMatchObject({ title: "Sounding 0, line 7, D1 dB/dt (V)", quantity: "dB/dt (V)", dataId: 1, fileKind: "data", rangeKey: "d.h5||1|7" });
+    expect(p?.onPickSounding).toBeUndefined(); // the plot's default: setFocus(index, lineOf(index))
+    expect(mapProps.current?.toolPurpose).toBe(DATA_BROWSER_MAP_PURPOSE);
+    expect(mapProps.current?.onRegionDrawn).toBeUndefined(); // no scroll on draw
+    // no lower panel, placeholder or jump button: the two columns are the last thing in the browser
+    const views = container.querySelector(".data-browser__views") as HTMLElement;
+    expect(views.nextElementSibling).toBeNull();
+    expect(container.querySelector(".region-data, .region-placeholder, .region-jump")).toBeNull();
+    expect(screen.queryByText(/Region data appear here/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Region/ })).toBeNull();
+  });
+
+  it("passes a drawn region to the one plot and names it under the map; the focus, keyboard focus and page stay", async () => {
+    open({ "POST /api/project/data/region": () => new Promise<Response>(() => undefined) });
+    const { container } = render(<DataBrowser path="d.h5" />);
+    await screen.findByText(/data of #0/);
+    const map = screen.getByLabelText("map");
+    map.focus();
+    expect(getSelection()).toMatchObject({ focus: 0, line: 7 });
+    draw("replace", [2, 3]); // the focus (#0) is outside the region
+    expect(screen.getByText("Region: 2 soundings, shown in the data plot.").className).toBe("hint");
+    expect(screen.queryByText(REGION_DRAW_HINT)).toBeNull();
+    const r = plotRegion();
+    expect(r).toMatchObject({
+      nSelected: 2,
+      version: getSelection().region?.version,
+      data: null,
+      stale: false,
+      loading: true,
+      posterior: null,
+      posteriorLoading: false,
+      focusInRegion: false,
+      merged: false,
+    });
+    expect(r?.lineOf?.(2)).toBe(7);
+    expect(plotProps.current?.rangeKey).toBe("d.h5||1"); // the plot adds the region's version itself
+    // drawing never moves the focus, the keyboard focus or the page
+    expect(getSelection()).toMatchObject({ focus: 0, line: 7 });
+    expect(document.activeElement).toBe(map);
+    expect(scroll).not.toHaveBeenCalled();
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(screen.getByText(/data of #0/)).toBeTruthy();
+    expect(container.querySelector(".data-browser__views")?.nextElementSibling).toBeNull();
+    draw("add", [0, 2, 3]); // Shift-add: the focus is now inside
+    expect(screen.getByText("Region: 3 soundings, shown in the data plot.")).toBeTruthy();
+    expect(plotRegion()).toMatchObject({ nSelected: 3, focusInRegion: true });
+    draw("replace", [1]);
+    expect(screen.getByText("Region: 1 sounding, shown in the data plot.")).toBeTruthy();
+    expect(getSelection().focus).toBe(0);
+    act(() => clearRegion()); // Clear region, Escape: single mode at once
+    expect(plotRegion()).toBeNull();
+    expect(plotProps.current?.rangeKey).toBe("d.h5||1|7");
+    expect(screen.getByText(REGION_DRAW_HINT)).toBeTruthy();
+    expect(scroll).not.toHaveBeenCalled();
+  });
+
+  it("stays in single mode for a region without soundings and says so", async () => {
+    const { calls } = open();
+    render(<DataBrowser path="d.h5" />);
+    await screen.findByText(/data of #0/);
+    act(() => setRegion(new Uint8Array(N), 0, "rect"));
+    expect(screen.getByText(REGION_EMPTY).className).toBe("hint");
+    expect(screen.queryByText(REGION_DRAW_HINT)).toBeNull();
+    expect(screen.queryByText(/shown in the data plot/)).toBeNull();
+    expect(plotRegion()).toBeNull();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(regionCalls(calls)).toHaveLength(0);
+  });
+
+  it("asks a DATA file once the region settles, for Nshowmax curves and no posterior", async () => {
+    const { calls } = open({ "POST /api/project/data/region": (c) => regionResponse(c) });
+    render(<DataBrowser path="d.h5" />);
+    await screen.findByText(/data of #0/);
+    lasso([0, 1]);
+    lasso([1, 2, 3]);
+    expect(regionCalls(calls)).toHaveLength(0); // not before 150 ms
+    expect(plotRegion()).toMatchObject({ nSelected: 3, loading: true });
+    await waitFor(() => expect(plotRegion()?.data?.meta.n_selected).toBe(3));
+    expect(regionCalls(calls)).toHaveLength(1);
+    expect(bodyOf(regionCalls(calls)[0])).toEqual({ path: "d.h5", data: 1, indices: [1, 2, 3], n_curves: NSHOWMAX });
+    expect(posteriorCalls(calls)).toHaveLength(0);
+    expect(plotRegion()).toMatchObject({ loading: false, stale: false, posterior: null, posteriorLoading: false });
+  });
+
+  it("sends the chosen PRIOR with the region and asks again when the data type changes", async () => {
+    const twoTypes = summary({
+      prior_found: true,
+      data_types: [
+        { id: 1, name: null, label: "dB/dt", unit: "V", n_data: G, noise_model: "gaussian", noise_source: "d_std", id_prior: 1, prior_compatible: true, used_in_inversion: null },
+        { id: 2, name: null, label: "HM", unit: "V", n_data: G, noise_model: "gaussian", noise_source: "d_std", id_prior: 2, prior_compatible: true, used_in_inversion: null },
+      ],
+    });
+    const { calls } = open({
+      "GET /api/project/data/summary": () => json(twoTypes),
+      "GET /api/project/data/prior": () => json({}, 500),
+      "POST /api/project/data/region": (c) => regionResponse(c),
+    });
+    render(<DataBrowser path="d.h5" priors={{ files: ["p.h5"], chosen: "p.h5", onChoose: () => undefined }} />);
+    await screen.findByText(/data of #0/);
+    lasso([0, 1]);
+    await waitFor(() => expect(regionCalls(calls)).toHaveLength(1));
+    expect(bodyOf(regionCalls(calls)[0])).toEqual({ path: "d.h5", data: 1, indices: [0, 1], n_curves: NSHOWMAX, prior: "p.h5" });
+    expect(plotProps.current?.rangeKey).toBe("d.h5|p.h5|1");
+    fireEvent.change(screen.getByLabelText("Data type"), { target: { value: "2" } });
+    await waitFor(() => expect(regionCalls(calls)).toHaveLength(2));
+    expect(bodyOf(regionCalls(calls)[1])).toMatchObject({ prior: "p.h5", data: 2, n_curves: NSHOWMAX });
+  });
+
+  it("sends both requests of a POST file in parallel and passes each answer as it arrives", async () => {
+    const obs = deferred<Response>();
+    const post = deferred<Response>();
+    const { calls } = open({
+      "GET /api/project/data/summary": () => postSummary(),
+      "GET /api/project/data/sounding": (c) => soundingResponse(c),
+      "POST /api/project/data/region": () => obs.promise,
+      "POST /api/project/data/region/posterior": () => post.promise,
+    });
+    render(<DataBrowser path="post.h5" />);
+    await screen.findByText(/data of #0/);
+    lasso([0, 1, 2]);
+    // both asked before either answers
+    await waitFor(() => expect(posteriorCalls(calls)).toHaveLength(1));
+    expect(regionCalls(calls)).toHaveLength(1);
+    expect(bodyOf(regionCalls(calls)[0])).toEqual({ path: "post.h5", data: 1, indices: [0, 1, 2], n_curves: NSHOWMAX });
+    expect(bodyOf(posteriorCalls(calls)[0])).toEqual({ path: "post.h5", data: 1, indices: [0, 1, 2], n_post_curves: NSHOWMAX, percentiles: false });
+    expect(plotRegion()).toMatchObject({ loading: true, posteriorLoading: true, data: null, posterior: null, focusInRegion: true, merged: false });
+    expect(plotProps.current?.fileKind).toBe("post");
+    // the posterior may answer first: it is passed at once, the observed answer is still on its way
+    post.resolve(posteriorResponse(posteriorCalls(calls)[0] as Recorded));
+    await waitFor(() => expect(plotRegion()?.posterior).not.toBeNull());
+    expect(plotRegion()).toMatchObject({ data: null, loading: true, posteriorLoading: false, posteriorStale: false });
+    expect(plotRegion()?.posterior?.meta.n_post_curves).toBe(3);
+    obs.resolve(regionResponse(regionCalls(calls)[0] as Recorded));
+    await waitFor(() => expect(plotRegion()?.data).not.toBeNull());
+    expect(plotRegion()).toMatchObject({ loading: false, stale: false, posteriorStale: false });
+    expect(screen.queryByText(REGION_MERGED_HINT)).toBeNull();
+  });
+
+  it("aborts an older region's requests, keeps its answers as stale and never passes them on", async () => {
+    const obsB = deferred<Response>();
+    const obsC = deferred<Response>();
+    const postB = deferred<Response>();
+    const postC = deferred<Response>();
+    let nObs = 0;
+    let nPost = 0;
+    const { calls, fetchMock } = open({
+      "GET /api/project/data/summary": () => postSummary(),
+      "GET /api/project/data/sounding": (c) => soundingResponse(c),
+      "POST /api/project/data/region": (c) => {
+        nObs++;
+        return nObs === 2 ? obsB.promise : nObs === 3 ? obsC.promise : regionResponse(c);
+      },
+      "POST /api/project/data/region/posterior": (c) => {
+        nPost++;
+        return nPost === 2 ? postB.promise : nPost === 3 ? postC.promise : posteriorResponse(c);
+      },
+    });
+    render(<DataBrowser path="post.h5" />);
+    await screen.findByText(/data of #0/);
+    lasso([0]); // A
+    await waitFor(() => expect(plotRegion()?.data?.meta.n_selected).toBe(1));
+    await waitFor(() => expect(plotRegion()?.posterior?.meta.n_selected).toBe(1));
+    lasso([0, 1]); // B
+    expect(plotRegion()).toMatchObject({ nSelected: 2, stale: true, posteriorStale: true, loading: true, posteriorLoading: true });
+    expect(plotRegion()?.data?.meta.n_selected).toBe(1); // A's answer stays, faded
+    await waitFor(() => expect(posteriorCalls(calls)).toHaveLength(2));
+    lasso([1, 2, 3]); // C, while B is in flight
+    await waitFor(() => expect(posteriorCalls(calls)).toHaveLength(3));
+    expect(regionCalls(calls)).toHaveLength(3);
+    const init = (url: string, i: number) => fetchMock.mock.calls.filter((c) => String(c[0]).endsWith(url))[i]?.[1] as RequestInit;
+    for (const url of ["/api/project/data/region", "/api/project/data/region/posterior"]) {
+      expect(init(url, 1).signal?.aborted).toBe(true);
+      expect(init(url, 2).signal?.aborted).toBe(false);
+    }
+    postC.resolve(posteriorResponse(posteriorCalls(calls)[2] as Recorded));
+    obsC.resolve(regionResponse(regionCalls(calls)[2] as Recorded));
+    await waitFor(() => expect(plotRegion()).toMatchObject({ stale: false, posteriorStale: false, loading: false, posteriorLoading: false }));
+    expect(plotRegion()?.data?.meta.n_selected).toBe(3);
+    expect(plotRegion()?.posterior?.meta.n_selected).toBe(3);
+    // B answers late: never passed on
+    obsB.resolve(regionResponse(regionCalls(calls)[1] as Recorded));
+    postB.resolve(posteriorResponse(posteriorCalls(calls)[1] as Recorded));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(plotRegion()?.data?.meta.n_selected).toBe(3);
+    expect(plotRegion()?.posterior?.meta.n_selected).toBe(3);
+    expect(plotRegion()?.version).toBe(getSelection().region?.version);
+  });
+
+  it("keeps the observed answer on a posterior error, and the posterior on an observed error", async () => {
+    let failPost = true;
+    let failObs = false;
+    open({
+      "GET /api/project/data/summary": () => postSummary(),
+      "GET /api/project/data/sounding": (c) => soundingResponse(c),
+      "POST /api/project/data/region": (c) => (failObs ? json({ detail: "observed broke" }, 500) : regionResponse(c)),
+      "POST /api/project/data/region/posterior": (c) => (failPost ? json({ detail: "posterior broke" }, 500) : posteriorResponse(c)),
+    });
+    render(<DataBrowser path="post.h5" />);
+    await screen.findByText(/data of #0/);
+    lasso([0, 1]);
+    await waitFor(() => expect(plotRegion()?.posteriorError).toBeTruthy());
+    await waitFor(() => expect(plotRegion()?.data).not.toBeNull());
+    expect(plotRegion()).toMatchObject({ error: null, posterior: null, posteriorLoading: false });
+    failPost = false;
+    failObs = true;
+    lasso([2, 3]);
+    await waitFor(() => expect(plotRegion()?.error).toBeTruthy());
+    await waitFor(() => expect(plotRegion()?.posterior?.meta.n_selected).toBe(2));
+    expect(plotRegion()).toMatchObject({ data: null, loading: false, posteriorError: null, posteriorStale: false });
+  });
+
+  it("passes merged for a merged POST and says under the plot why a region has no prior data", async () => {
+    const { calls } = open({
+      "GET /api/project/data/summary": () => postSummary({ n_bins: 2 }),
+      "GET /api/project/data/sounding": (c) => soundingResponse(c),
+      "POST /api/project/data/region": () => new Promise<Response>(() => undefined),
+      "POST /api/project/data/region/posterior": () => new Promise<Response>(() => undefined),
+    });
+    render(<DataBrowser path="post.h5" />);
+    await screen.findByText(/data of #0/);
+    await waitFor(() => expect(calls.find((c) => c.path === "/api/project/data/sounding")?.query.get("nr_prior")).toBe("200"));
+    expect(screen.queryByText(REGION_MERGED_HINT)).toBeNull(); // single mode: each sounding brings its own prior
+    lasso([0, 1]);
+    expect(plotRegion()?.merged).toBe(true);
+    expect(screen.getByText(REGION_MERGED_HINT).className).toBe("hint");
+    act(() => clearRegion());
+    expect(screen.queryByText(REGION_MERGED_HINT)).toBeNull();
+  });
+});
+
+const soundingResponse: Handler = (c) => {
+  const index = Number(c.query.get("index"));
+  return arrayResponse(
+    {
+      dtype: "float32",
+      endianness: "little",
+      order: "C",
+      blocks: [
+        { name: "d_obs", offset: 0, shape: [G] },
+        { name: "d_pred", offset: G, shape: [3, G] },
+      ],
+      index,
+      label: "",
+      data_found: true,
+      prior_found: true,
+      has_stats: false,
+      has_log_stats: false,
+      log_base: "unknown",
+      noise_source: "none",
+      nr_returned: 3,
+      n_gates: G,
+      n_layers: 0,
+    },
+    new Float32Array([100 + index, 200 + index, 1, 1, 1, 1, 1, 1]).buffer,
+  );
+};
+
+/** The `/data/region` answer for the indices of the request: every selected sounding is a curve. */
+function regionResponse(call: Recorded): Response {
+  const indices = (JSON.parse(call.body) as { indices: number[] }).indices;
+  const k = indices.length;
+  const values: number[] = [];
+  const blocks: { name: string; offset: number; shape: number[] }[] = [];
+  const add = (name: string, shape: number[], v: number[]) => {
+    blocks.push({ name, offset: values.length, shape });
+    values.push(...v);
+  };
+  add("curves", [k, G], indices.flatMap((i) => [100 + i, 200 + i]));
+  add("curve_index", [k], indices);
+  add("obs_pct", [3, G], [1, 2, 10, 20, 100, 200]);
+  add("n_valid", [G], [k, k - 1]);
+  return arrayResponse(
+    {
+      dtype: "float32",
+      endianness: "little",
+      order: "C",
+      byteAlignment: 4,
+      blocks,
+      data: 1,
+      label: `${k} soundings, D1 dB/dt (V)`,
+      unit: "V",
+      n_selected: k,
+      n_curves: k,
+      n_gates: G,
+      log: true,
+      seed: 7,
+      quantiles: [5, 50, 95],
+      noise_source: "none",
+      prior_source: "none",
+      n_prior_quantile_rows: 0,
+      id_prior: 1,
+      gates: null,
+      n_stats: k,
+      stats_subsampled: false,
+    },
+    new Float32Array(values).buffer,
+  );
+}
+
+/** The `/data/region/posterior` answer with `percentiles: false`: one predicted realization per selected sounding. */
+function posteriorResponse(call: Recorded): Response {
+  const indices = (JSON.parse(call.body) as { indices: number[] }).indices;
+  const k = indices.length;
+  return arrayResponse(
+    {
+      dtype: "float32",
+      endianness: "little",
+      order: "C",
+      byteAlignment: 4,
+      blocks: [
+        { name: "post_curves", offset: 0, shape: [k, G] },
+        { name: "post_curve_index", offset: k * G, shape: [k] },
+      ],
+      data: 1,
+      label: "",
+      n_selected: k,
+      n_sampled: 0,
+      n_post_soundings: 0,
+      n_gates: G,
+      nr: 100,
+      seed: 7,
+      quantiles: [5, 50, 95],
+      n_bins: null,
+      n_post_curves: k,
+      n_post_curve_soundings: k,
+      per_sounding_min: 1,
+      per_sounding_max: 1,
+      percentiles: false,
+    },
+    new Float32Array([...indices.flatMap((i) => [110 + i, 210 + i]), ...indices]).buffer,
+  );
+}
