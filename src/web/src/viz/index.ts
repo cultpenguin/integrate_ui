@@ -42,7 +42,7 @@ export type { ClassLegendProps } from "./ClassLegend";
 export { Colorbar } from "./Colorbar";
 export { classOf, describeValue } from "./lut";
 export type { ColourbarProps } from "./Colorbar";
-export { DATA_BROWSER_TOOL_PURPOSE, DATA_BROWSER_TOOLS, MAP_TOOL_PURPOSE, MAP_TOOLS, MapView, PROFILE_TOO_FEW } from "./MapView";
+export { DATA_BROWSER_TOOLS, MAP_TOOL_PURPOSE, MAP_TOOLS, MapView, PROFILE_TOO_FEW } from "./MapView";
 export type { MapTool, MapViewProps, RegionDrawnEvent } from "./MapView";
 export type { CombineMode } from "./regionSelect";
 export { RegionPanel } from "./RegionPanel";
@@ -134,3 +134,30 @@ export { DEFAULT_REGION_LAYERS, formatCount, regionFocusNote, regionSummary, sta
 export type { RegionLayers } from "./regionDataLayout";
 export { RegionDataPlot } from "./RegionDataPlot";
 export type { RegionDataPlotProps } from "./RegionDataPlot";
+// ---- the Explore region posterior (docs/design/explore-region.md) ----
+export {
+  DEFAULT_REGION_STAT,
+  EXPLORE_REGION_URL,
+  exploreRegionText,
+  fetchExploreRegion,
+  NoPosteriorStatsError,
+  parseExploreRegion,
+  REGION_STATS,
+} from "./exploreRegion";
+export type {
+  ExploreRegion,
+  ExploreRegionCategorical,
+  ExploreRegionContinuous,
+  ExploreRegionMeta,
+  ExploreRegionRequest,
+  ExploreRegionRequestBody,
+  RegionStat,
+} from "./exploreRegion";
+export { createMapToolControl, useMapToolControl, useMapToolState } from "./mapTool";
+export type { MapToolControl, MapToolState } from "./mapTool";
+export { PosteriorWithDepth, posteriorTitle } from "./PosteriorWithDepth";
+export type { PosteriorWithDepthProps } from "./PosteriorWithDepth";
+export { RegionPosteriorPlot } from "./RegionPosteriorPlot";
+export type { RegionPosteriorPlotProps } from "./RegionPosteriorPlot";
+export { useExploreRegion } from "./useExploreRegion";
+export type { ExploreRegionApi, ExploreRegionInput } from "./useExploreRegion";

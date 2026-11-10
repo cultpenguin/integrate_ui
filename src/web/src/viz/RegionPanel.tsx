@@ -1,11 +1,15 @@
-// The region chosen on the map: how many soundings on how many lines, where, and the distribution of the
-// coloured quantity inside it (histogram of the region against all points, with a table of the same numbers),
-// plus a form that selects by value range. Reads the shared selection; writes only `setRegion` / `clearRegion`.
+// The Region block of Explore (docs/design/explore-region.md §1): how many soundings on how many lines and where, then
+// two columns (one under 900 px): LEFT (2/3) the posterior with depth of the region's soundings (`PosteriorWithDepth`,
+// when the page gives the POST file and the model), RIGHT (1/3) the distribution of the coloured quantity (histogram of
+// the region against all points, with a table of the same numbers) and a form that selects by value range. Reads the
+// shared selection; writes only `setRegion` / `clearRegion` (and `setFocus` from the plot).
 import { useId, useMemo, useState, type FormEvent } from "react";
 import type { MapArray } from "./arrays";
 import { classOf } from "./lut";
 import { regionExtent, summariseRegion, type RegionSummary } from "./regionStats";
 import { valueRangeMask } from "./regionSelect";
+import type { MapToolControl } from "./mapTool";
+import { PosteriorWithDepth } from "./PosteriorWithDepth";
 import { clearRegion, regionSourceLabel, setRegion, useSelection } from "./selection";
 import { PlotCanvas, type Draw } from "./SoundingView";
 import { formatTick, niceTicks } from "./ticks";
@@ -15,6 +19,22 @@ export interface RegionPanelProps {
   map: MapArray;
   /** CSS height of the histogram. Default 140. */
   height?: number;
+  /**
+   * The POST file of the map (project-relative). With `model`, the block shows the posterior with depth of the region
+   * (left column); without either, only the distribution and the value-range form.
+   */
+  path?: string | null;
+  /**
+   * The model summarised (`M{model}`, 1-based): the Explore model control's, kept when the map is coloured by a
+   * scalar (the last model chosen, initially the first).
+   */
+  model?: number | null;
+  /** The layer the map shows (0-based) when the map is coloured by a statistic of `model`, else null. */
+  mapLayer?: number | null;
+  /** The map's tool control (`useMapToolControl`, also passed to that `MapView`): the draw buttons switch its tool. */
+  toolControl?: MapToolControl | null;
+  /** Test seam: the settle delay before the posterior request. */
+  posteriorDelayMs?: number;
 }
 
 const BINS = 20;
@@ -71,7 +91,7 @@ export function drawHistogram(summary: RegionSummary): Draw {
   };
 }
 
-export function RegionPanel({ map, height = 140 }: RegionPanelProps) {
+export function RegionPanel({ map, height = 140, path = null, model = null, mapLayer = null, toolControl = null, posteriorDelayMs }: RegionPanelProps) {
   const selection = useSelection();
   const ids = useId();
   const [lo, setLo] = useState("");
@@ -134,11 +154,9 @@ export function RegionPanel({ map, height = 140 }: RegionPanelProps) {
   };
 
   const hist = histogramOf.histogram;
-  return (
-    <section className="viz-region" aria-label="Region">
-      <p className="viz-summary" aria-live="polite">
-        {text}
-      </p>
+  const posterior = path !== null && path !== "" && model !== null;
+  const distribution = (
+    <div className="viz-region__distribution">
       {hist !== null && (
         <figure className="viz-region__figure">
           <div role="img" aria-label={`Histogram of ${map.meta.label}: all points (filled) and the region (outlined)`}>
@@ -197,6 +215,22 @@ export function RegionPanel({ map, height = 140 }: RegionPanelProps) {
         <p className="viz-notice" role="alert">
           {message}
         </p>
+      )}
+    </div>
+  );
+  return (
+    <section className="viz-region" aria-label="Region">
+      <h4 className="viz-region__title">Region</h4>
+      <p className="viz-summary" aria-live="polite">
+        {text}
+      </p>
+      {posterior ? (
+        <div className="viz-region__columns">
+          <PosteriorWithDepth map={map} path={path} model={model} mapLayer={mapLayer} toolControl={toolControl} delayMs={posteriorDelayMs} />
+          {distribution}
+        </div>
+      ) : (
+        distribution
       )}
     </section>
   );

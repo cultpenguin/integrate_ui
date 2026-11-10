@@ -266,6 +266,14 @@ function parseCommon(m: Json, shape: readonly number[]): ColourMeta {
   if (m.byteAlignment !== undefined && m.byteAlignment !== 4) fail();
   const dims = m.shape;
   if (!Array.isArray(dims) || dims.length !== shape.length) fail();
+  return parseColourFields(m);
+}
+
+/**
+ * The colour fields of a header (`clim`, `log`, `lut`, `kind`, `classes`, `label`, `cmap`, `colour_source` and the
+ * PRIOR flags), checked as every array header checks them; anything malformed is `ArrayError("meta")`.
+ */
+export function parseColourFields(m: Record<string, unknown>): ColourMeta {
   const { clim, log, lut, label, cmap } = m;
   if (!Array.isArray(clim) || clim.length !== 2) fail();
   const lo = clim[0];
@@ -328,7 +336,7 @@ export function parseSectionMeta(header: string | null): SectionMeta {
 const MAX_PATH_CHARS = 4096;
 
 /** `prior_file` and `prior_found_by`; absent (an older server) reads as null, anything malformed is an error. */
-function parsePriorRef(m: Json): PriorRef {
+export function parsePriorRef(m: Record<string, unknown>): PriorRef {
   const file = m.prior_file;
   const by = m.prior_found_by;
   if (file !== undefined && file !== null && (typeof file !== "string" || file.length > MAX_PATH_CHARS)) fail();
@@ -336,8 +344,8 @@ function parsePriorRef(m: Json): PriorRef {
   return { priorFile: typeof file === "string" ? plainText(file) : null, priorFoundBy: by === "reference" || by === "name" ? by : null };
 }
 
-/** Layer depths `z` and their source, shared by the section and the profile headers. */
-function parseDepths(m: Json, nLayers: number): { z: number[] | null; zSource: "prior" | "none" } {
+/** Layer depths `z` and their source, shared by the section, the profile and the explore region headers. */
+export function parseDepths(m: Record<string, unknown>, nLayers: number): { z: number[] | null; zSource: "prior" | "none" } {
   let z: number[] | null = null;
   if (m.z !== null && m.z !== undefined) {
     if (!Array.isArray(m.z) || m.z.length !== nLayers) fail();

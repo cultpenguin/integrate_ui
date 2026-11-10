@@ -10,6 +10,10 @@ export interface VizTokens {
   surface: string;
   surfaceRaised: string;
   accent: string;
+  /** Text on an accent (or a strong) fill: `--color-accent-text`. */
+  accentText: string;
+  /** The POST type colour: a translucent fill only (below 3:1 in light, it must not carry information). */
+  post: string;
   /** The data/model series colour of the sounding view: legible on both themes (the accent is not on dark). */
   series: string;
   /** The PRIOR type colour (the library draws prior data in wheat). */
@@ -32,6 +36,8 @@ export function readTokens(): VizTokens {
     surface: get("--color-surface", "Canvas"),
     surfaceRaised: get("--color-surface-raised", "Canvas"),
     accent: get("--color-accent", "Highlight"),
+    accentText: get("--color-accent-text", "HighlightText"),
+    post: get("--color-kind-post", "Highlight"),
     series: get("--color-kind-data", "Highlight"),
     prior: get("--color-kind-prior", "Mark"),
     font: get("--font-sans", "sans-serif"),
