@@ -222,7 +222,7 @@ export function createWebglPoints(host: HTMLElement, hooks: RendererHooks): Poin
 
 /**
  * Writes the points into `out` (RGBA, `w` x `h` device pixels, assumed cleared). Visible points are
- * thinned to about `budget`; bright points go on top of dimmed ones. Returns the stride used.
+ * thinned to about `budget`; bright points go on top of dimmed ones, alpha 0 is not drawn. Returns the stride used.
  */
 export function rasterPoints(
   pos: Float32Array,
@@ -256,7 +256,7 @@ export function rasterPoints(
       if (!visible(x, y)) continue;
       if (seen++ % stride !== 0) continue;
       const a = rgba[4 * i + 3] as number;
-      if ((a === 255) !== bright) continue;
+      if (a === 0 || (a === 255) !== bright) continue; // alpha 0: not drawn (a not-inverted sounding: a ring below)
       const cx = Math.round(px0 + x * sx) - half;
       const cy = Math.round(py0 - y * sx) - half;
       for (let yy = Math.max(cy, 0); yy < Math.min(cy + size, h); yy++) {

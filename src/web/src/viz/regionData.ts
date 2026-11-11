@@ -299,6 +299,9 @@ export function parseRegionPosteriorMeta(header: string | null): { meta: ParsedR
   if (!isInt(perMin, 0, nCurves) || !isInt(perMax, perMin, nCurves)) fail();
   if (nCurves > 0 && (nCurveSoundings < 1 || perMax < 1 || perMin * nCurveSoundings > nCurves || perMax * nCurveSoundings < nCurves)) fail();
   if (!pct && (nSampled !== 0 || nPost !== 0)) fail();
+  // Soundings of the region not inverted in the run of this POST (left out; present only when > 0).
+  const skipped = opt(m.n_not_inverted);
+  if (!isInt(skipped, 0, nSel)) fail();
   const { blocks, total } = readBlocks(m.blocks, {
     post_pct: pct ? [3, g] : null,
     post_index: pct ? [nPost] : null,
@@ -330,6 +333,7 @@ export function parseRegionPosteriorMeta(header: string | null): { meta: ParsedR
     per_sounding_min: perMin,
     per_sounding_max: perMax,
     percentiles: pct,
+    ...(skipped > 0 ? { n_not_inverted: skipped } : {}),
   };
   return { meta, blocks, total };
 }

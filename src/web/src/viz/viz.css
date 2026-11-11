@@ -589,3 +589,36 @@
   border: 2px solid var(--color-kind-data);
   border-bottom: 0;
 }
+
+/* "Not inverted in this run" (docs/design/inversion-rejection.md §8): tokens only; the text carries the meaning. */
+.viz-swatch--not-inverted-ring {
+  width: var(--space-2);
+  height: var(--space-2);
+  border: 1.5px solid var(--color-text-muted);
+  border-radius: 50%;
+  background: transparent;
+}
+
+.viz-swatch--not-inverted-hatch {
+  width: var(--space-4);
+  height: var(--space-3);
+  border: 1px solid var(--color-text-muted);
+  background: repeating-linear-gradient(45deg, var(--color-text-muted) 0 1px, var(--color-surface) 1px 6px);
+}
+
+.viz-not-inverted-legend {
+  padding: 0 var(--space-4);
+}
+
+.viz-map-tooltip {
+  position: absolute;
+  z-index: 2;
+  max-width: 28em;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font-size: var(--size-text-sm);
+  pointer-events: none;
+}

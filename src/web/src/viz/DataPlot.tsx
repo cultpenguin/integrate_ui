@@ -51,6 +51,7 @@ import {
 } from "./SoundingView";
 import { makeScale, padRange, valueRange, type Range } from "./soundingLayout";
 import { formatTick } from "./ticks";
+import { noPosteriorDataSentence } from "./notInverted";
 import type { VizTokens } from "./tokens";
 import { LoadingBadge } from "../ui/loading";
 import "./viz.css";
@@ -222,10 +223,11 @@ export function dataCaption(d: SoundingData, showPrior: boolean, quantity?: stri
   if (d.dObs === null) parts.push("No observed data.");
   else if (d.dStd === null) parts.push(single ? "Observed value as a vertical line; no noise estimate." : "Observed data; no noise estimate, so no band.");
   else parts.push(single ? "Observed value as a vertical line with dashed lines at +-2 standard deviations." : "Observed data with a band of +-2 standard deviations.");
-  if (d.nr > 0 && m.staleCurves === true) parts.push("The predicted and prior data of the previous sounding are shown faded while this sounding's load.");
+  if (m.notInverted === true) parts.push(noPosteriorDataSentence(m.index));
+  else if (d.nr > 0 && m.staleCurves === true) parts.push("The predicted and prior data of the previous sounding are shown faded while this sounding's load.");
   else if (d.nr > 0) parts.push(`${d.nr} accepted realizations of the posterior drawn as predicted data${single ? " (dark histogram)" : ""}.`);
   if (d.nrPrior > 0) parts.push(showPrior ? `A random sample of ${d.nrPrior} prior realizations behind${single ? " (light histogram)" : ""}.` : `A prior sample of ${d.nrPrior} is hidden.`);
-  if (m.t !== null || m.ev !== null || m.chi2 !== null) parts.push(`T ${fmt(m.t)}, log(EV) ${fmt(m.ev)}, CHI2 ${fmt(m.chi2)}.`);
+  if (m.notInverted !== true && (m.t !== null || m.ev !== null || m.chi2 !== null)) parts.push(`T ${fmt(m.t)}, log(EV) ${fmt(m.ev)}, CHI2 ${fmt(m.chi2)}.`);
   const library = librarySentence(d, fileKind, dataId);
   if (library !== null) parts.push(library);
   return parts.join(" ");

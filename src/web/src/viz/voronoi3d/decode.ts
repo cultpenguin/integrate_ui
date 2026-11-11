@@ -95,6 +95,9 @@ export function parseVoronoi3dMeta(header: string | null): Voronoi3dMeta {
     return { name: want.name, dtype: want.dtype, shape: [...shape], offset_bytes: at - nbytes, nbytes };
   });
   if (at > MAX_BODY_BYTES) fail();
+  // selected soundings left out because the run of this POST did not invert them (ADR-0015; sent only when > 0)
+  const skipped = m.n_not_inverted;
+  if (skipped !== undefined && skipped !== null && !isInt(skipped, 0, 2e9)) fail();
   return {
     endianness: "little",
     order: "C",
@@ -120,6 +123,7 @@ export function parseVoronoi3dMeta(header: string | null): Voronoi3dMeta {
     bounds,
     blocks: cleanBlocks,
     library_call: shortText(m.library_call, MAX_CALL_CHARS),
+    ...(typeof skipped === "number" && skipped > 0 ? { n_not_inverted: skipped } : {}),
   };
 }
 

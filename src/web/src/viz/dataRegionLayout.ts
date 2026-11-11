@@ -22,6 +22,7 @@ import {
 } from "./SoundingView";
 import { lineBandRings, lineVertices, makeScale, padRange, valueRange, type Range, type Scale } from "./soundingLayout";
 import { formatTick } from "./ticks";
+import { NOT_INVERTED_READOUT, regionPosteriorDataSentence } from "./notInverted";
 import type { VizTokens } from "./tokens";
 
 // ---- shared helpers (also used by the region posterior plots) -------------------------------------------
@@ -736,10 +737,14 @@ export function regionCaption(c: RegionCaptionInput): string {
   }
   if (p !== null && c.posteriorAnswered) {
     const pc = postCurvesOf(p);
+    // soundings of the region not inverted in this run: left out by the route, said here (design inversion-rejection §8)
+    const skipped = p.meta.n_not_inverted ?? 0;
     if (pc.n > 0) {
       const each = pc.perMin === pc.perMax ? `${formatCount(pc.perMin)} each` : `${formatCount(pc.perMin)} to ${formatCount(pc.perMax)} each`;
       parts.push(`Posterior predicted data: ${formatCount(pc.n)} accepted realizations from ${formatCount(pc.soundings)} of these soundings (${each}, the first of each one's i_use).`);
-    } else parts.push("None of the region's soundings has posterior predicted data.");
+      if (skipped > 0) parts.push(regionPosteriorDataSentence(pc.soundings, skipped));
+    } else if (skipped > 0) parts.push(regionPosteriorDataSentence(0, skipped));
+    else parts.push("None of the region's soundings has posterior predicted data.");
   }
   if (f !== null && f.nrPrior > 0 && !input.noPrior) {
     parts.push(input.showPrior ? `A random sample of ${formatCount(f.nrPrior)} prior realizations behind.` : `A prior sample of ${formatCount(f.nrPrior)} is hidden.`);
@@ -747,7 +752,12 @@ export function regionCaption(c: RegionCaptionInput): string {
   if (f !== null) {
     const m = f.meta;
     const what = f.dObs === null ? "no observed data" : bandEdges(f) !== null ? "observed data with +-2 standard deviations" : "observed data";
-    const scalars = m.t !== null || m.ev !== null || m.chi2 !== null ? `; T ${fmt(m.t)}, log(EV) ${fmt(m.ev)}, CHI2 ${fmt(m.chi2)}` : "";
+    const scalars =
+      m.notInverted === true
+        ? `; ${NOT_INVERTED_READOUT}`
+        : m.t !== null || m.ev !== null || m.chi2 !== null
+          ? `; T ${fmt(m.t)}, log(EV) ${fmt(m.ev)}, CHI2 ${fmt(m.chi2)}`
+          : "";
     parts.push(`Focus: Sounding #${m.index}${c.focusLine === null ? "" : ` on line ${c.focusLine}`}${c.focusInRegion ? "" : ", outside the region"}, ${what}${scalars}.`);
   }
   if (c.fileKind === "post") {

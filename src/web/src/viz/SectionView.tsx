@@ -21,7 +21,9 @@ import {
 import { soundingsInRegion } from "./regionSelect";
 import { clear, setFocus, useSelection } from "./selection";
 import { formatTick, niceTicks } from "./ticks";
-import { noDataRgb, readTokens, useThemeVersion } from "./tokens";
+import { noDataRgb, parseCssColour, readTokens, useThemeVersion } from "./tokens";
+import { notInvertedAt, notInvertedSectionSentence, notInvertedTooltip, type NotInverted } from "./notInverted";
+import { NotInvertedLegend } from "./NotInvertedNote";
 import "./viz.css";
 
 export const SECTION_MARGIN = { left: 64, right: 12, top: 26, bottom: 38 } as const;
@@ -59,6 +61,25 @@ export interface SectionViewProps {
    * (design §3). Absent: the readout is rendered under the canvas.
    */
   onReadout?: (text: string) => void;
+  /**
+   * The soundings of the POST not inverted in this run (`notInvertedOf` of the summary; docs/design/inversion-rejection.md
+   * §8): their columns are hatched, the summary counts them, the readout explains them. Absent or null: none.
+   */
+  notInverted?: NotInverted | null;
+}
+
+/** One byte per row of `section` (1: the sounding was not inverted in this run), and how many. */
+export function notInvertedRows(section: SectionSource, ni: NotInverted | null): { rows: Uint8Array; count: number } {
+  const rows = new Uint8Array(section.n);
+  let count = 0;
+  if (ni === null) return { rows, count };
+  for (let i = 0; i < section.n; i++) {
+    if (notInvertedAt(ni, section.soundingIndex[i] as number) === true) {
+      rows[i] = 1;
+      count++;
+    }
+  }
+  return { rows, count };
 }
 
 /** Whether the source carries the soundings' easting and northing (the X / Y axes). */
@@ -121,7 +142,16 @@ function axisName(section: SectionSource, axis: SectionXAxis): string {
   return isProfileArray(section) ? "distance along the profile" : "distance along the line";
 }
 
-export function SectionView({ section, height = 320, mapStride = 1, xAxis = "distance", gapThreshold = DEFAULT_GAP_THRESHOLD, lineOf, onReadout }: SectionViewProps) {
+export function SectionView({
+  section,
+  height = 320,
+  mapStride = 1,
+  xAxis = "distance",
+  gapThreshold = DEFAULT_GAP_THRESHOLD,
+  lineOf,
+  onReadout,
+  notInverted = null,
+}: SectionViewProps) {
   const selection = useSelection();
   const theme = useThemeVersion();
   const summaryId = useId();
@@ -136,6 +166,7 @@ export function SectionView({ section, height = 320, mapStride = 1, xAxis = "dis
   const geom = useMemo(() => geometryOf(section, axis, gapThreshold), [section, axis, gapThreshold]);
   const indices = useMemo(() => sectionIndices(section), [section]);
   const lut = useMemo(() => lutToRgba(section.meta.lut, section.meta.kind === "categorical"), [section]);
+  const skipped = useMemo(() => notInvertedRows(section, notInverted), [section, notInverted]);
   const focusRow = useMemo(() => sectionColumnOf(section, selection.focus), [section, selection.focus]);
   const column = focusRow >= 0 ? (geom.rank[focusRow] as number) : -1;
 
@@ -183,7 +214,9 @@ export function SectionView({ section, height = 320, mapStride = 1, xAxis = "dis
     const wd = Math.round(plotW * dpr);
     const hd = Math.round(plotH * dpr);
     const image = ctx.createImageData(wd, hd);
-    rasterGeometry(geom, indices, NO_DATA, lut, noDataRgb(tokens), wd, hd, image.data);
+    const muted = noDataRgb(tokens);
+    const hatch = skipped.count === 0 ? null : { rows: skipped.rows, surface: parseCssColour(tokens.surface) ?? muted, line: muted, dpr };
+    rasterGeometry(geom, indices, NO_DATA, lut, muted, wd, hd, image.data, hatch);
     ctx.putImageData(image, Math.round(SECTION_MARGIN.left * dpr), Math.round(SECTION_MARGIN.top * dpr));
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -300,7 +333,7 @@ export function SectionView({ section, height = 320, mapStride = 1, xAxis = "dis
       ctx.fillStyle = tokens.text;
       ctx.fill();
     }
-  }, [size, plotW, plotH, section, axis, geom, indices, lut, column, marks, theme]);
+  }, [size, plotW, plotH, section, axis, geom, indices, lut, column, marks, theme, skipped]);
 
   /** The LINE of a row: the line's own id; for a profile its `line_id`, else the `lineOf` prop; null when unknown. */
   const lineOfRow = (row: number): number | null => {
@@ -381,7 +414,9 @@ export function SectionView({ section, height = 320, mapStride = 1, xAxis = "dis
     const row = geom.order[readoutColumn] as number;
     const along = profile !== null ? `${metres(section.distance[row] as number)} m along the profile, ${metres(profile.offset[row] as number)} m off it` : `${metres(section.distance[row] as number)} m along line ${lineId}`;
     readout = `Sounding #${section.soundingIndex[row]}, ${along}, elevation ${metres(section.elevation[row] as number)} m`;
-    if (hover !== null && hover.layer < section.nLayers) {
+    if (skipped.rows[row] === 1 && notInverted !== null) {
+      readout += `. ${notInvertedTooltip(section.soundingIndex[row] as number, notInverted.postName)}`;
+    } else if (hover !== null && hover.layer < section.nLayers) {
       const v = section.layerValue(row, hover.layer);
       readout += `, ${label} ${Number.isNaN(v) ? "no data" : describeValue(section.meta, v, formatTick)}`;
     }
@@ -434,7 +469,8 @@ export function SectionView({ section, height = 320, mapStride = 1, xAxis = "dis
       ? ""
       : ` ${marks.inside} of ${n} soundings ${where} are in the region (marked at the top edge)` +
         (marks.tested < n ? `; ${marks.tested} of them are on the map and could be tested` : "") +
-        ".");
+        ".") +
+    (skipped.count > 0 ? ` ${notInvertedSectionSentence(skipped.count, n)}` : "");
 
   const notice =
     geom.mode === "depth"
@@ -469,6 +505,7 @@ export function SectionView({ section, height = 320, mapStride = 1, xAxis = "dis
           <canvas ref={canvasRef} className="viz-canvas" aria-hidden="true" />
         </div>
       </div>
+      <NotInvertedLegend count={skipped.count} swatch="hatch" />
       {onReadout === undefined && readout !== "" && <p className="viz-readout">{readout}</p>}
       <p id={summaryId} className="viz-summary" aria-live="polite">
         {summary}

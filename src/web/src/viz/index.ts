@@ -138,3 +138,29 @@ export { RegionPosteriorPlot } from "./RegionPosteriorPlot";
 export type { RegionPosteriorPlotProps } from "./RegionPosteriorPlot";
 export { useExploreRegion } from "./useExploreRegion";
 export type { ExploreRegionApi, ExploreRegionInput } from "./useExploreRegion";
+// ---- "not inverted in this run" (docs/design/inversion-rejection.md §8, ADR-0015) ----
+// Build once per POST with `notInvertedOf(summary, postName)` and pass the result as `notInverted` to MapView,
+// SectionView, RegionPanel and Colorbar (`{ count, swatch: "ring" }`); SoundingView takes `postName`.
+export {
+  countNotInverted,
+  NO_REGION_SOUNDING_INVERTED,
+  NOT_INVERTED_READOUT,
+  NOT_INVERTED_T_FALLBACK,
+  noPosteriorDataSentence,
+  notInvertedAt,
+  notInvertedFileLine,
+  notInvertedFocus,
+  notInvertedJobSentence,
+  notInvertedLegend,
+  notInvertedOf,
+  notInvertedPointMask,
+  notInvertedRegionSentence,
+  notInvertedSectionSentence,
+  notInvertedTooltip,
+  notInvertedTruncatedText,
+  notInvertedVolumeSentence,
+  regionPosteriorDataSentence,
+} from "./notInverted";
+export type { InvertedSource, NotInverted, NotInvertedFields } from "./notInverted";
+export { NotInvertedLegend, NotInvertedStatus } from "./NotInvertedNote";
+export type { NotInvertedLegendProps, NotInvertedStatusProps, NotInvertedSwatch } from "./NotInvertedNote";
