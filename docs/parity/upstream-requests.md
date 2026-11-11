@@ -393,3 +393,69 @@ bounds are not validated (U2, U4, U22); `RHO_std` means two different things for
 layout and the index of "Number of layers" differ between generators (U9, U10); no `seed` argument (U13), no
 provenance attributes (U15), and the wrappers `prior_model_blocky` / `prior_model_sharp` hide every option behind
 `**kwargs` (U20).
+
+## Rejection sampler drafts (12 to 15)
+
+Found while writing the rejection sampler inventory (ROADMAP Phase 4), and three findings of `qa` (golden tests,
+2026-11-10) that parity-scout verified at the pin `df8eda6`. Written by `parity-scout`; not filed on GitHub.
+
+## 12. `integrate_rejection`: reproducibility, progress, outputs and docstrings
+
+The full text, items R-U1 to R-U22 with line numbers and reproductions, is section 8 of
+[`modules/inversion-rejection.md`](modules/inversion-rejection.md#8-upstream-notes-drafts-not-filed). In short: no
+`seed` argument (R-U1); fork-started pool workers share one random stream, so posterior samples of different
+soundings are correlated and a run with a progress callback is not repeatable (R-U2); no cancel hook, and a killed
+parallel run leaves its `/dev/shm` segments (R-U3); the jax backend calls the documented three-argument callback with
+two arguments and fails (R-U5); all `**kwargs` go on to `integrate_posterior_stats`, including `usePrior` and a
+second meaning of `Nbatch` (R-U6); output at `showInfo` 0 and -1 (R-U7); soundings outside `ip_range` get random
+`i_use` rows (R-U9); `/EV_post` is always NaN (R-U10); no run provenance (R-U11); unchecked choices (R-U20); CLI
+defaults and the `--ip-range` parsing (R-U19).
+
+## 13. Importing jax shifts numpy's global random stream (qa finding)
+
+- Now: `jax/_src/clusters/k8s_cluster.py:36` (jax 0.12.0.1, the version the library resolves) has a default argument
+  `wait=np.logspace(-1, 1, 5) * np.random.rand(5)`, evaluated when jax is imported. `np.random.seed(0); import jax;
+  np.random.rand()` returns the 6th number of the seed-0 stream (verified). `integrate_rejection` imports the jax
+  backend lazily (`integrate/integrate_rejection.py:424`), after it drew the `N_use` subset and the initial `i_use`,
+  so with `REJECTION_BACKEND=jax` (or `backend='jax'`) a run seeded with `np.random.seed` gives a different posterior
+  when jax was not yet imported in the process than when it was (verified: two seeded calls in one process differ;
+  with `import jax` before the seed they agree).
+- Why: integrate-ui records a seed with every run (ADR-0014) and its golden tests rebuild posteriors from a seed; qa
+  had to build each golden project in a fresh interpreter with `backend="numpy"` (commit `31154a0`).
+- Ask: import `integrate_rejection_jax` before the first draw (or at module import when the backend is jax), or
+  better, the `seed` / `rng` argument of R-U1; and report the import-time draw to jax (a library should not consume
+  the global numpy stream at import).
+- What integrate-ui does meanwhile: every inversion runs in a fresh interpreter; the worker imports jax before
+  seeding when the backend is jax and passes `backend` explicitly.
+
+## 14. Entry points silently do nothing outside the main process (qa finding)
+
+- Now: `if multiprocessing.current_process().name != 'MainProcess': return None` guards `integrate_rejection`
+  (`integrate_rejection.py:201`), `integrate_rejection_em_height` (`:849`), `prior_data_gaaem`
+  (`gaaem_forward.py:460`), `prior_data_simpeg` (`simpeg_forward.py:513`), `prior_data_anemone`
+  (`anemone_forward.py:1200`) and the generic prior generators `prior_model_layered`, `prior_model_workbench_direct`,
+  `prior_model_workbench`, `prior_model_smooth` (`integrate.py:1486`, `:1723`, `:1870`, `:2153`; so also
+  `prior_model_blocky` and `prior_model_sharp`). Called from a `multiprocessing.Process` (fork or spawn) they return
+  `None`, write no file and print nothing (verified for `integrate_rejection` and `prior_model_layered`).
+  `integrate_posterior_stats` is not guarded and works in a child (verified). Not every entry point is guarded:
+  qa's wording "the library's entry points" holds for these nine.
+- Why: a caller that runs the library in a worker process (a GUI, a test harness, a job queue) gets a silent no-op;
+  upstream's own frontend renames its child process to `"MainProcess"` to get past the guard.
+- Ask: raise a `RuntimeError` that names the function, or do what `forward_simpeg` does (`simpeg_forward.py:415`):
+  skip only the process pool in a child and run serially. (Also item U14 of request 11.)
+- What integrate-ui does meanwhile: every library call runs in a fresh interpreter (`subprocess`), never in a
+  `multiprocessing` child (ADR-0014 "Worker").
+
+## 15. `plot_data_prior_post` draws no ±2σ lines for a data type with a 3-D `Cd` (qa finding)
+
+- Now (`integrate/integrate_plot.py`, P): when `/D{id}/d_std` is missing, `d_std = np.sqrt(np.diag(Cd[i_plot]))` for
+  a 3-D `Cd` (P:3787, P:3788) is a 1-D vector, and the ±2σ lines index it as `d_std[i_plot, :]` (P:3826, P:3827 and
+  P:3839, P:3840) inside a bare `except: pass`, so the lines are silently missing (verified). For a 2-D `Cd`, `d_std =
+  np.sqrt(Cd)` (P:3790) takes the square root of every matrix element and the lines then use row `i_plot` of it (wrong
+  values; none when `i_plot >= nd`). The figure reads `d_std` before `Cd` (P:3782), the sampler `Cd` before `d_std`
+  (`integrate_rejection.py:1516`), so a file with both is plotted with a different noise than it was inverted with.
+- Ask: one row `s = np.sqrt(np.diag(Cd[i_plot] if Cd.ndim == 3 else Cd))`, used as `d_obs[i_plot, :] ± 2 * s`; the
+  sampler's precedence; no bare `except`.
+- What integrate-ui does meanwhile: the Data tab draws ±2σ from `sqrt(diag(Cd[i]))` for such a type (labelled as our
+  addition, `docs/design/data-browser.md`, `adapter/data_arrays.py`), so it shows lines where the library figure has
+  none; the ledger row of `plot_data_prior_post` records the difference.
