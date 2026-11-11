@@ -20,7 +20,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from integrate_ui.adapter.library_calls import voronoi_call
-from integrate_ui.jobs.models import Voronoi3dParams
+from integrate_ui.adapter.query_job import estimate_seconds
+from integrate_ui.jobs.models import QuerySpec, Voronoi3dParams
 from inversion_fixtures import (
     SUB_HIGH,
     SUB_INVERTED,
@@ -121,6 +122,21 @@ def test_the_query_leaves_the_not_inverted_soundings_out(
     assert meta["stride"] == 1
     assert np.isnan(values[SUB_NOT_INVERTED]).all()
     np.testing.assert_array_equal(values[INVERTED], p)
+
+
+def test_the_estimate_counts_the_inverted_soundings_and_times_the_whole_file(opened: TestClient):
+    estimate = opened.post("/api/jobs/estimate", json=query_body())
+    assert estimate.status_code == 200, estimate.text
+    e = estimate.json()
+    # the soundings that get a P; the file has n_soundings + n_not_inverted
+    assert e["n_soundings"] == len(SUB_INVERTED) == SUB_N - K and e["n_not_inverted"] == K
+    # the library's `query` still evaluates every `/i_use` row: the seconds are those of the whole file
+    spec = QuerySpec.model_validate(SUB_QUERY)
+    nbytes = e["prior_bytes"] + e["post_bytes"]
+    seconds = estimate_seconds(SUB_N, e["n_post"], e["n_layers"], spec, nbytes)
+    assert (e["seconds_min"], e["seconds_max"]) == pytest.approx(seconds)
+    voronoi = opened.post("/api/jobs/estimate", json=voronoi_body(stride=1)).json()
+    assert voronoi["n_soundings"] == SUB_N - K and voronoi["n_not_inverted"] == K
 
 
 # -- the coherent area ---------------------------------------------------------------------------------------------

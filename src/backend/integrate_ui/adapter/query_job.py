@@ -189,6 +189,11 @@ class QueryPlan:
     def n_not_inverted(self) -> int:
         return 0 if self.inverted is None else int(self.inverted.size - self.inverted.sum())
 
+    @property
+    def n_inverted(self) -> int:
+        """The soundings the run inverted (`n_soundings` when all were): those a job gives a result for."""
+        return self.n_soundings - self.n_not_inverted
+
     def is_inverted(self, index: int) -> bool:
         return self.inverted is None or bool(self.inverted[index])
 

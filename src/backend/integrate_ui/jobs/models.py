@@ -456,8 +456,13 @@ class JobEstimate(BaseModel):
 
     model_config = ConfigDict(json_schema_extra=optional_in_contract(_NOT_INVERTED))
 
-    n_soundings: int
-    n_post: int
+    n_soundings: int = Field(
+        description="Soundings the job gives a result for: those inverted in the run of the POST (the file's "
+        "soundings minus `n_not_inverted`; 0 for `module` jobs). The seconds of `query`, `region` and `volume` "
+        "jobs still cover every sounding of the file: the library's `query` evaluates all `/i_use` rows and "
+        "`find_coherent_area` builds its Voronoi scaffold over all of them."
+    )
+    n_post: int = Field(description="Realizations per sounding (`/i_use` columns).")
     n_layers: int = Field(description="Layers of the largest model the job loads (0: none).")
     prior_bytes: int = Field(description="Bytes of the PRIOR model arrays the library loads whole.")
     post_bytes: int = Field(description="Bytes of the posterior `i_use` the library loads whole.")
@@ -479,7 +484,8 @@ class JobEstimate(BaseModel):
     )
     n_not_inverted: int = Field(
         default=0,
-        description="Soundings of the POST not inverted in its run (ADR-0015): the job leaves them out.",
+        description="Soundings of the POST not inverted in its run (ADR-0015): the job leaves them out; the "
+        "file has `n_soundings + n_not_inverted` soundings.",
     )
 
 
@@ -665,9 +671,12 @@ class QueryResult(BaseModel):
 
     model_config = ConfigDict(json_schema_extra=optional_in_contract(_NOT_INVERTED))
 
-    n: int
+    n: int = Field(
+        description="Soundings of the POST file: the length of P (`GET /api/jobs/{id}/map`, the saved array), "
+        "including the `n_not_inverted` ones whose P is NaN."
+    )
     mean: float
-    n_above_half: int = Field(description="Soundings with P > 0.5.")
+    n_above_half: int = Field(description="Inverted soundings with P > 0.5.")
     min: float
     max: float
     histogram: list[int] = Field(description=f"{HISTOGRAM_BINS} equal bins of P over [0, 1].")
