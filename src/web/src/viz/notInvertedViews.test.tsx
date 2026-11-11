@@ -129,6 +129,32 @@ describe("map", () => {
   });
 });
 
+describe("Decision probability map", () => {
+  // the job map of a probability query: P per point (every 2nd sounding), NaN where the run did not invert the sounding
+  const P_MAP = makeMap({
+    x: [612_000, 612_100, 612_200, 612_300],
+    y: [6_234_000, 6_234_050, 6_234_100, 6_234_050],
+    value: [0.9, Number.NaN, Number.NaN, 0],
+    line: [1, 1, 2, 2],
+    clim: [0, 1],
+    stride: 2,
+    nTotal: 8,
+    label: "P(resistivity > 100)",
+  });
+
+  it("draws not-inverted soundings as hollow rings, never as P = 0", async () => {
+    const r = makeRenderer();
+    render(<MapView map={P_MAP} createRenderer={r.factory} notInverted={NI} />);
+    await flush();
+    const rgba = r.colours.at(-1) as Uint8Array;
+    const colour = (p: number): number[] => Array.from(rgba.slice(4 * p, 4 * p + 4));
+    expect([1, 2].map((p) => colour(p)[3])).toEqual([0, 0]); // no disk at all
+    expect(colour(1).slice(0, 3)).not.toEqual(colour(3).slice(0, 3)); // and not the colour of P = 0 (point 3)
+    expect(colour(3)[3]).toBe(255);
+    expect(ctxFn("arc").mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
 describe("section", () => {
   const SECTION = makeSection({
     distance: [0, 10, 20, 30],
