@@ -385,9 +385,19 @@ def test_example_rows_equal_the_librarys_load_data(examples: TestClient):
     DATA = integrate.load_data(str(EXAMPLE_DATA), id_arr=[1], ii=rows, showInfo=0)
     np.testing.assert_array_equal(body[:, 3 : 3 + 37], DATA["d_obs"][0].astype("<f4"))
     np.testing.assert_array_equal(body[:, 3 + 37 :], DATA["d_std"][0].astype("<f4"))
-    # the predicted data are the PRIOR rows plot_data_prior_post draws: PRIOR/D1[i_use[i, :nr]]
-    index = int(rows[5])
-    _, b = blocks(get(examples, "sounding", path="POST.h5", data=1, index=index, nr=50))
+    # the predicted data are the PRIOR rows plot_data_prior_post draws: PRIOR/D1[i_use[i, :nr]]; the example POST
+    # inverted only some soundings (finite /T): the others are "not inverted in this run" (no d_pred, ADR-0015)
+    with h5py.File(EXAMPLE_POST) as fp:
+        finite = np.isfinite(np.asarray(fp["T"][:], dtype=float).ravel())
+    inverted = [int(r) for r in rows if finite[r]] or [int(np.flatnonzero(finite)[0])]
+    index = inverted[0]
+    outside = int(np.flatnonzero(~finite)[0])
+    meta_out, b_out = blocks(
+        get(examples, "sounding", path="POST.h5", data=1, index=outside, nr=50)
+    )
+    assert meta_out["inverted"] is False and meta_out["nr_returned"] == 0 and "d_pred" not in b_out
+    meta_in, b = blocks(get(examples, "sounding", path="POST.h5", data=1, index=index, nr=50))
+    assert "inverted" not in meta_in
     with h5py.File(EXAMPLE_POST) as fp:
         i_use = fp["i_use"][index, :50]
         prior_name = fp.attrs["f5_prior"]

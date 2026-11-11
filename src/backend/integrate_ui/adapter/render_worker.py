@@ -13,8 +13,11 @@ a private `MPLCONFIGDIR`) and a private working directory; this process never op
   name of a symlink in the private working directory, never the real path: the PNG shows no folder names.
 - Size stays small: `dpi` is 100 unless the figure is bigger than `MAX_PIXELS` on its long side.
 - POST: `plot_T_EV` (temperature map; read-only, needs the DATA file's geometry). `plot_post_stats` and
-  `plot_profile` are not used: they need the posterior statistics groups and otherwise make the library compute and
-  WRITE them into the POST file, which a figure route must never do.
+  `plot_profile` are not used for project files: they need the posterior statistics groups and otherwise make the
+  library compute and WRITE them into the POST file, which a figure route must never do.
+- POST_FIT / POST_STATS (an `integrate_rejection` preview file only, which has its statistics):
+  `plot_data_prior_post(f_post_h5, i_plot=<sounding>, id=<data id>)` and `plot_post_stats(f_post_h5,
+  i_plot=<sounding>, im=<model>)`, both with `hardcopy=False`; the DATA and the PRIOR the file names are linked.
 - A POST file names its DATA (and PRIOR) file in the root attribute `f5_data` (`f5_prior`), as a path relative to the
   working directory of whoever made it. Here a relative reference is read relative to the POST file's folder: a
   symlink is laid at the same relative spot below the (nested) private working directory, so the library finds the
@@ -37,7 +40,7 @@ DPI = 100
 # Up to this many `..` in a relative reference stay inside the private directory.
 WORK_DEPTH = 4
 
-KINDS = ("PRIOR", "DATA", "POST")
+KINDS = ("PRIOR", "DATA", "POST", "POST_FIT", "POST_STATS")
 # Optional selectors: the only values that ever reach the library call. They arrive as ONE argv value, `name=value`
 # pairs joined by commas. `im` is the library's own 1-based model number (`Mkey = 'M%d' % im`), so im=1 is /M1;
 # `Dkey` names the data group; `sounding` is a 0-based index into the sounding axis N of /D{i}/d_obs.
@@ -45,11 +48,21 @@ KINDS = ("PRIOR", "DATA", "POST")
 # `sounding` becomes a window of soundings around it: `i_plot=range(max(0, s-HALF_WINDOW), min(N, s+HALF_WINDOW+1))`.
 HALF_WINDOW = 25
 MAX_SOUNDING = 10_000_000
+_SOUNDING = re.compile(r"(0|[1-9][0-9]{0,7})")
+_IM = re.compile(r"[1-9][0-9]?")
 SELECTORS: dict[str, dict[str, re.Pattern[str]]] = {
-    "PRIOR": {"im": re.compile(r"[1-9][0-9]?")},
-    "DATA": {"Dkey": re.compile(r"D[0-9]{1,3}"), "sounding": re.compile(r"(0|[1-9][0-9]{0,7})")},
+    "PRIOR": {"im": _IM},
+    "DATA": {"Dkey": re.compile(r"D[0-9]{1,3}"), "sounding": _SOUNDING},
+    "POST_FIT": {"id": re.compile(r"[1-9][0-9]{0,2}"), "sounding": _SOUNDING},
+    "POST_STATS": {"im": _IM, "sounding": _SOUNDING},
 }
-_ORDER = ("im", "Dkey", "sounding")
+_ORDER = ("im", "Dkey", "id", "sounding")
+# which attributes of a POST file name files the figure reads
+REFERENCES = {
+    "POST": ("f5_data",),
+    "POST_FIT": ("f5_data", "f5_prior"),
+    "POST_STATS": ("f5_prior",),
+}
 
 
 @dataclass(frozen=True)
@@ -97,6 +110,8 @@ _FUNCTIONS = {
     "PRIOR": ("plot_prior_stats", "f_prior_h5"),
     "DATA": ("plot_data", "f_data_h5"),
     "POST": ("plot_T_EV", "f_post_h5"),
+    "POST_FIT": ("plot_data_prior_post", "f_post_h5"),
+    "POST_STATS": ("plot_post_stats", "f_post_h5"),
 }
 
 
@@ -107,6 +122,16 @@ def call_spec(kind: str, selector: str | None) -> CallSpec:
     function, argument = _FUNCTIONS[kind]
     chosen = parse_selector(kind, selector)
     kwargs: list[tuple[str, int | str | bool | SoundingWindow]] = []
+    if kind in ("POST_FIT", "POST_STATS"):
+        if "sounding" not in chosen:
+            raise RenderError("a sounding is required")
+        kwargs.append(("i_plot", int(chosen["sounding"])))
+        if "id" in chosen:
+            kwargs.append(("id", int(chosen["id"])))
+        if "im" in chosen:
+            kwargs.append(("im", int(chosen["im"])))
+        kwargs.append(("hardcopy", False))
+        return CallSpec(function, argument, tuple(kwargs))
     if "im" in chosen:
         kwargs.append(("im", int(chosen["im"])))
     if "Dkey" in chosen:
@@ -155,14 +180,15 @@ def _attribute_text(value: Any) -> str:
     return value
 
 
-def link_references(post: Path, root: Path, cwd: Path) -> None:
-    """Lay the symlinks that make the references of a POST file resolve from `cwd` (see the module docstring)."""
+def link_references(
+    post: Path, root: Path, cwd: Path, names: tuple[str, ...] = ("f5_data",)
+) -> None:
+    """Lay the symlinks that make the references of a POST file resolve from `cwd` (see the module docstring);
+    `names`: the attributes the figure reads (`plot_T_EV`: only the DATA file)."""
     import h5py
 
     with h5py.File(post, "r") as handle:
-        references = [
-            _attribute_text(handle.attrs["f5_data"])
-        ]  # `plot_T_EV` reads only the DATA file
+        references = [_attribute_text(handle.attrs[name]) for name in names]
     real_root = Path(os.path.realpath(root))
     for reference in references:
         absolute = os.path.isabs(reference)
@@ -198,7 +224,7 @@ def _draw(kind: str, file: str, selector: dict[str, str] | None = None) -> None:
     getattr(integrate_plot, spec.function)(file, **kwargs)
 
 
-CALLS: dict[str, str] = {kind: call_text(kind, None) for kind in KINDS}
+CALLS: dict[str, str] = {kind: call_text(kind, None) for kind in ("PRIOR", "DATA", "POST")}
 
 
 def main(argv: list[str]) -> int:
@@ -216,8 +242,8 @@ def main(argv: list[str]) -> int:
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
 
-        if kind == "POST":
-            link_references(Path(file), Path(root), Path.cwd())
+        if kind in REFERENCES:
+            link_references(Path(file), Path(root), Path.cwd(), REFERENCES[kind])
         name = Path(file).name
         os.symlink(file, Path.cwd() / name)
         _draw(kind, name, selector)

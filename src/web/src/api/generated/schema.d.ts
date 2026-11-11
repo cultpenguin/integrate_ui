@@ -65,6 +65,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inversion/inputs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Inversion Inputs
+         * @description The cross-file facts of a DATA file and (optionally) a PRIOR for `integrate_rejection`.
+         *
+         *     `forward`: `ok`; `no_forward_data` (the PRIOR has no `/D{k}`: show the notice, Run off); `no_match` (none of its
+         *     `/D{k}` fits a data type); `no_prior`. Rows with `usable` false carry the constant `reason`.
+         */
+        get: operations["inversion_inputs_api_inversion_inputs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs": {
         parameters: {
             query?: never;
@@ -103,6 +126,14 @@ export interface paths {
          *       never an overwrite) with the root attribute `integrate_ui_provenance`. `module.python` in the status is the
          *       Copy-as-Python text, identical to the provenance's `call`. Cancel, failure or a closed project leave nothing.
          *       `403` with `--read-only` or an unwritable folder; `409` when the estimate refuses (disk, memory).
+         *     - `module: integrate_rejection` (ADR-0015): the same write path for a POST file. The worker runs in
+         *       `.integrate-ui-staging/<job id>/work/`, where the project-relative names of `f_data_h5` and `f_prior_h5` are
+         *       symlinks to the project files, with an explicit `backend` (jax when importable, else numpy; never
+         *       `REJECTION_BACKEND`), `np.random.seed(seed)` (jax imported before it) and the posterior statistics inside the
+         *       call; the provenance adds `run` (backend, parallel, Ncpu, Nchunks, the subset, the notes). `module_preview`
+         *       runs it on up to 5 of the chosen soundings (`focus` replaces the nearest) in a private folder; its figures:
+         *       `GET /api/jobs/{id}/preview-figure?figure=data_fit|post_stats&sounding=<i>`. Cancel stops the worker
+         *       politely, kills its process group 5 s later and unlinks the shared memory it left.
          *
          *     At most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted); module jobs
          *     have their own 2 and 8. Only a `module` job writes into the project. Poll `GET /api/jobs/{id}`.
@@ -234,11 +265,14 @@ export interface paths {
         };
         /**
          * Job Preview Figure
-         * @description The library's own `plot_prior_stats` of a done preview (the figure of the PRIOR file view, Tier 1).
+         * @description The library's own figure of a done preview (Tier 1), rendered by the figure worker (cached); the preview
+         *     file lives in the job's private temp folder, never in the project.
          *
-         *     `model` is the library's `im` (`/M{model}`, see `preview_result.models`); without it the library's default.
-         *     Rendered by the figure worker (cached); the preview file lives in the job's private temp folder, never in the
-         *     project.
+         *     - Prior previews: `plot_prior_stats` (the figure of the PRIOR file view); `model` is the library's `im`.
+         *     - `integrate_rejection` previews: `figure=data_fit` (default) is `plot_data_prior_post(f_post_h5, i_plot=sounding,
+         *       id=data_id)`, `figure=post_stats` is `plot_post_stats(f_post_h5, i_plot=sounding, im=model)`, both with
+         *       `hardcopy=False`; `sounding` is required and must be one of the preview's soundings. The figure reads the
+         *       project's DATA and PRIOR through the preview's links (the project must still be open).
          */
         get: operations["job_preview_figure_api_jobs__job_id__preview_figure_get"];
         put?: never;
@@ -1112,6 +1146,8 @@ export interface components {
             has_geometry: boolean;
             /** Has Post */
             has_post: boolean;
+            /** Inverted Source */
+            inverted_source?: ("provenance" | "T") | null;
             /** Lines */
             lines: components["schemas"]["LineCount"][];
             /** Lines Truncated */
@@ -1121,8 +1157,14 @@ export interface components {
              * @default 0
              */
             n_bins: number;
+            /** N Not Inverted */
+            n_not_inverted?: number;
             /** N Soundings */
             n_soundings: number;
+            /** Not Inverted */
+            not_inverted?: number[][];
+            /** Not Inverted Truncated */
+            not_inverted_truncated?: boolean;
             /** Prior Found */
             prior_found: boolean;
             /** Scalars */
@@ -1476,14 +1518,22 @@ export interface components {
             f5_prior_found: boolean;
             /** Has Geometry */
             has_geometry: boolean;
+            /** Inverted Source */
+            inverted_source?: ("provenance" | "T") | null;
             /** Lines */
             lines: components["schemas"]["LineCount"][];
             /** Lines Truncated */
             lines_truncated: boolean;
             /** Models */
             models: components["schemas"]["ExploreModel"][];
+            /** N Not Inverted */
+            n_not_inverted?: number;
             /** N Soundings */
             n_soundings: number;
+            /** Not Inverted */
+            not_inverted?: number[][];
+            /** Not Inverted Truncated */
+            not_inverted_truncated?: boolean;
             /** Scalars */
             scalars: string[];
         };
@@ -1586,6 +1636,176 @@ export interface components {
             status: "ok";
         };
         /**
+         * InversionDataType
+         * @description One `/D{id}` of the DATA file and whether the PRIOR can be compared with it.
+         */
+        InversionDataType: {
+            /**
+             * D Std Unused
+             * @description `d_std` is present but `Cd` wins (R:1516).
+             */
+            d_std_unused: boolean;
+            /**
+             * Id
+             * @description The data id (`/D{id}`).
+             */
+            id: number;
+            /**
+             * Id Prior
+             * @description The PRIOR data it is compared with: `/D{id}/id_prior`, else `id`.
+             */
+            id_prior: number;
+            /**
+             * Key
+             * @description `D1`, `D2`, ...
+             */
+            key: string;
+            /**
+             * N Soundings Used
+             * @description Soundings where `/D{id}/i_use` switches the type on (None: no `i_use`, all).
+             */
+            n_soundings_used: number | null;
+            /**
+             * N Values
+             * @description Columns of `d_obs`.
+             */
+            n_values: number;
+            /**
+             * Name
+             * @description The group's `name` attribute.
+             */
+            name: string | null;
+            /**
+             * Noise
+             * @description What the likelihood uses (inventory §3): `d_std` per value, a 3-D `Cd` per sounding, a 2-D `Cd` shared by all soundings (`Cd` wins over `d_std`), multinomial class probabilities, or nothing.
+             * @enum {string}
+             */
+            noise: "d_std" | "Cd_per_sounding" | "Cd_shared" | "multinomial" | "none";
+            /**
+             * Noise Model
+             * @description The group's `noise_model` attribute as stored.
+             */
+            noise_model: string | null;
+            /**
+             * Noise Text
+             * @description Constant text for the table: `gaussian, d_std per value`, `gaussian, Cd per sounding`, ...
+             */
+            noise_text: string;
+            /**
+             * Prior Key
+             * @description `D{id_prior}`.
+             */
+            prior_key: string;
+            /**
+             * Prior Values
+             * @description Columns of the PRIOR's `/D{id_prior}` (None: missing).
+             */
+            prior_values: number | null;
+            /**
+             * Reason
+             * @description Why not (constant text), e.g. `PRIOR has no /D2.` or `PRIOR /D1 has 38 values, DATA /D1 has 40.`
+             */
+            reason: string | null;
+            /**
+             * Usable
+             * @description The row can be checked (`Use`).
+             */
+            usable: boolean;
+        };
+        /**
+         * InversionInputs
+         * @description The cross-file facts of a DATA and a PRIOR file for the inversion page (shapes and attributes only).
+         */
+        InversionInputs: {
+            /**
+             * Backend
+             * @description The backend a run uses: jax when importable here, else numpy (ADR-0015).
+             * @enum {string}
+             */
+            backend: "jax" | "numpy";
+            /**
+             * Cores
+             * @description CPU cores of this computer.
+             */
+            cores: number;
+            /**
+             * Data
+             * @description The DATA file (project-relative).
+             */
+            data: string;
+            /** Data Types */
+            data_types: components["schemas"]["InversionDataType"][];
+            /**
+             * Default Id Use
+             * @description The usable data ids (what `id_use` null means).
+             */
+            default_id_use: number[];
+            /**
+             * Default Ncpu
+             * @description min(cores, 8): `Ncpu` when not given.
+             */
+            default_ncpu: number;
+            /**
+             * Forward
+             * @description `no_forward_data`: the PRIOR has no `/D{k}` (the notice of design §2.2); `no_match`: none of its `/D{k}` fits a data type; `no_prior`: no PRIOR given.
+             * @enum {string}
+             */
+            forward: "ok" | "no_forward_data" | "no_match" | "no_prior";
+            /** Jax Installed */
+            jax_installed: boolean;
+            /**
+             * N Soundings
+             * @description Soundings of the DATA file (`Ndp`).
+             */
+            n_soundings: number;
+            /**
+             * Preview Soundings
+             * @description Soundings of a preview (5).
+             */
+            preview_soundings: number;
+            /**
+             * Prior
+             * @description The PRIOR file (project-relative), None when not given.
+             */
+            prior: string | null;
+            /**
+             * Prior Data Bytes
+             * @description Bytes of the PRIOR data of the usable types, all rows (the library reads them whole).
+             */
+            prior_data_bytes: number;
+            /**
+             * Prior Data Keys
+             * @description The forward-modelled data `/D{k}` of the PRIOR.
+             */
+            prior_data_keys: string[];
+            /**
+             * Prior Model Bytes
+             * @description Bytes of the largest PRIOR model (the statistics step reads each whole).
+             */
+            prior_model_bytes: number;
+            /**
+             * Prior Model Width
+             * @description Values per realization of the widest PRIOR model (`nm`).
+             */
+            prior_model_width: number;
+            /**
+             * Prior Models
+             * @description The models `/M{k}` of the PRIOR.
+             */
+            prior_models: string[];
+            /**
+             * Prior N
+             * @description Realizations of the PRIOR (rows of its `/D` or `/M1`).
+             */
+            prior_n: number | null;
+            /**
+             * Start Method
+             * @description How the library starts parallel numpy workers here (spawn: not repeatable).
+             * @enum {string}
+             */
+            start_method: "fork" | "spawn";
+        };
+        /**
          * JobEstimate
          * @description What a job costs, from array shapes only (nothing is read): the UI confirms above 10 s (AGENT.md rule 9).
          */
@@ -1639,16 +1859,16 @@ export interface components {
             indeterminate: boolean;
             /**
              * Phase
-             * @description Module jobs: the phase of the library's last progress report.
+             * @description Module jobs: the phase of the library's last progress report (`integrate_rejection`: `initializing` (loading the prior data), `sampling`, `saving`, `post_processing` (posterior statistics), `completed`; the ones without steps set `indeterminate`).
              */
-            phase?: ("generating" | "saving" | "completed") | null;
+            phase?: ("generating" | "initializing" | "sampling" | "saving" | "post_processing" | "completed") | null;
             /** Total */
             total: number;
             /**
              * Unit
-             * @description Module jobs: the unit of the library's last progress report (`total` is N or 100; the scale can change during a run).
+             * @description Module jobs: the unit of the library's last progress report (`total` is N or 100; the scale can change during a run; `integrate_rejection`: soundings).
              */
-            unit?: ("realizations" | "percent") | null;
+            unit?: ("realizations" | "percent" | "soundings") | null;
         };
         /** JobStatus */
         JobStatus: {
@@ -1811,6 +2031,11 @@ export interface components {
         /** ModuleCallText */
         ModuleCallText: {
             /**
+             * Backend
+             * @description `integrate_rejection`: the backend the call passes.
+             */
+            backend?: ("jax" | "numpy") | null;
+            /**
              * Call Line
              * @description `integrate.<fn>(..., f_prior_h5='<free_output or output>')`.
              */
@@ -1826,8 +2051,18 @@ export interface components {
              */
             free_output: string | null;
             /**
+             * N Soundings
+             * @description `integrate_rejection`: soundings the run inverts.
+             */
+            n_soundings?: number | null;
+            /**
+             * Notes
+             * @description `integrate_rejection`: run-bar notes (the correlation note).
+             */
+            notes?: string[];
+            /**
              * Output
-             * @description The output file name (`.h5` added; the default `PRIOR_<generator>_N<N>.h5` when none is given); None when the values are not valid.
+             * @description The output file name (`.h5` added; the default `PRIOR_<generator>_N<N>.h5` or `POST_<prior>_Nu<N_use>_aT<autoT>[_sub<n>].h5` when none is given); None when the values are not valid.
              */
             output: string | null;
             /**
@@ -1848,6 +2083,11 @@ export interface components {
              */
             python: string | null;
             /**
+             * Repeatable
+             * @description `integrate_rejection`: whether the seed repeats the run.
+             */
+            repeatable?: boolean | null;
+            /**
              * Seed
              * @description The seed (None: drawn when the run starts).
              */
@@ -1866,8 +2106,13 @@ export interface components {
              */
             available_memory_bytes?: number | null;
             /**
+             * Backend
+             * @description `integrate_rejection`: the backend of the run.
+             */
+            backend?: ("jax" | "numpy") | null;
+            /**
              * Basis
-             * @description `model`: the per-realization costs measured for the parity inventory (time and memory always come from them); `preview`: the file size is extrapolated from the `preview` job named in the request.
+             * @description `model`: the per-realization costs measured for the parity inventory (time and memory always come from them); `preview`: the file size is extrapolated from the `preview` job named in the request (`integrate_rejection`: also the load time and the per-sounding rate).
              * @enum {string}
              */
             basis: "model" | "preview";
@@ -1876,6 +2121,11 @@ export interface components {
              * @description Above 10 s or 1 GB the UI asks before it runs.
              */
             confirm: boolean;
+            /**
+             * Device
+             * @description `integrate_rejection` with jax: the device measured by the preview (`cpu`, `gpu`); None: not known yet (the estimate assumes cpu).
+             */
+            device?: string | null;
             /**
              * File Bytes
              * @description About the size of the new file.
@@ -1893,12 +2143,17 @@ export interface components {
             memory_bytes: number;
             /**
              * N
-             * @description Realizations (`N`).
+             * @description Realizations (`N`, prior) or soundings inverted (`integrate_rejection`).
              */
             n: number;
             /**
+             * Ncpu
+             * @description `integrate_rejection`, parallel numpy: the cores (`Ncpu`).
+             */
+            ncpu?: number | null;
+            /**
              * Preview N
-             * @description Realizations of that preview.
+             * @description Realizations (prior) or soundings (inversion) of that preview.
              */
             preview_n?: number | null;
             /**
@@ -1906,10 +2161,21 @@ export interface components {
              * @description `disk`: the file needs more than the free space; `memory`: the run more than the available memory. Starting it answers the constant 409 then.
              */
             refused?: ("disk" | "memory") | null;
+            /**
+             * Repeatable
+             * @description `integrate_rejection`: the same seed gives the same result (numpy one core, numpy parallel with fork and the same Ncpu, jax).
+             */
+            repeatable?: boolean | null;
             /** Seconds Max */
             seconds_max: number;
             /** Seconds Min */
             seconds_min: number;
+            /**
+             * Unit
+             * @description What `n` counts.
+             * @enum {string}
+             */
+            unit?: "realizations" | "soundings";
         };
         /**
          * ModuleJobInfo
@@ -1917,25 +2183,55 @@ export interface components {
          */
         ModuleJobInfo: {
             /**
+             * Backend
+             * @description `integrate_rejection`: the backend passed (`backend=`).
+             */
+            backend?: ("jax" | "numpy") | null;
+            /**
              * Call Line
-             * @description The library call (`f_prior_h5=<temp>` for a preview, else the output name).
+             * @description The library call (`f_prior_h5=<temp>` / `f_post_h5=<temp>` for a preview, else the output name). A long `ip_range` is shortened (`np.r_[0:120, …] (5,120 soundings)`); `python` has all of it.
              */
             call_line: string;
             /** Module */
             module: string;
             /**
              * N
-             * @description Realizations of this job (the preview's N for a preview).
+             * @description Realizations of this job (the preview's N for a preview); `integrate_rejection`: soundings inverted.
              */
             n: number;
+            /**
+             * N Total
+             * @description `integrate_rejection`: soundings of the DATA file (`Ndp`).
+             */
+            n_total?: number | null;
+            /**
+             * Nchunks
+             * @description `Nchunks` sent (= Ncpu).
+             */
+            nchunks?: number | null;
+            /**
+             * Ncpu
+             * @description `Ncpu` sent (numpy parallel).
+             */
+            ncpu?: number | null;
+            /**
+             * Notes
+             * @description `integrate_rejection`: constant notes for the run bar (the correlation note of a parallel numpy run); also stored in the provenance.
+             */
+            notes?: string[];
             /**
              * Output
              * @description Runs: the file name written in the project root once done (`_2`, ... when the asked name was taken by then).
              */
             output?: string | null;
             /**
+             * Parallel
+             * @description `integrate_rejection`, numpy: `parallel` sent (None with jax).
+             */
+            parallel?: boolean | null;
+            /**
              * Params
-             * @description The library arguments sent (output name aside).
+             * @description The library arguments sent (output name aside; `ip_range` as a list of indices).
              */
             params: {
                 [key: string]: unknown;
@@ -1946,6 +2242,11 @@ export interface components {
              */
             python?: string | null;
             /**
+             * Repeatable
+             * @description `integrate_rejection`: whether the seed repeats this run.
+             */
+            repeatable?: boolean | null;
+            /**
              * Requested Output
              * @description Runs: the file name asked for (with `.h5`).
              */
@@ -1955,6 +2256,16 @@ export interface components {
              * @description Applied with `np.random.seed(seed)` right before the call.
              */
             seed: number;
+            /**
+             * Soundings
+             * @description `integrate_rejection` previews: the preview's file soundings.
+             */
+            soundings?: number[] | null;
+            /**
+             * Unit
+             * @enum {string}
+             */
+            unit?: "realizations" | "soundings";
         };
         /**
          * ModuleJobRequest
@@ -1974,7 +2285,7 @@ export interface components {
             module: string;
             /**
              * Output
-             * @description The new file's name (`.h5` added when missing); default `PRIOR_<generator>_N<N>.h5`.
+             * @description The new file's name (`.h5` added when missing); default `PRIOR_<generator>_N<N>.h5` (prior) or `POST_<prior>_Nu<N_use>_aT<autoT>[_sub<n>].h5` (`integrate_rejection`).
              */
             output?: string | null;
             /**
@@ -2004,6 +2315,11 @@ export interface components {
          */
         ModulePreviewJobRequest: {
             /**
+             * Focus
+             * @description `integrate_rejection` only: the focused file sounding; it replaces the nearest of the 5 preview soundings when it is in the chosen subset (design §5).
+             */
+            focus?: number | null;
+            /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
@@ -2025,10 +2341,30 @@ export interface components {
         /**
          * ModulePreviewResult
          * @description A done preview: its models (the figure: `GET /api/jobs/{id}/preview-figure?model=<index>`) and costs.
+         *
+         *     `integrate_rejection`: `models` is empty, `soundings` holds the preview rows, the figures are
+         *     `preview-figure?figure=data_fit&sounding=<i>` and `?figure=post_stats&sounding=<i>&model=<k>`.
          */
         ModulePreviewResult: {
+            /** Backend */
+            backend?: ("jax" | "numpy") | null;
+            /**
+             * Device
+             * @description jax: the device (`cpu`, `gpu`).
+             */
+            device?: string | null;
+            /**
+             * Fallback Soundings
+             * @description Soundings whose acceptance probabilities were all zero: the library used random prior samples (its warning).
+             */
+            fallback_soundings?: number;
             /** File Bytes */
             file_bytes: number;
+            /**
+             * Id Use
+             * @description `integrate_rejection`: the data ids used (the `data_id` of the data_fit figure).
+             */
+            id_use?: number[] | null;
             /**
              * Library Seconds
              * @description Time of the library call alone.
@@ -2043,6 +2379,23 @@ export interface components {
              * @description Peak memory of the worker (None: unknown).
              */
             peak_memory_bytes: number | null;
+            /**
+             * Phase Seconds
+             * @description Seconds from the call start to the first progress report of each phase.
+             */
+            phase_seconds?: {
+                [key: string]: number;
+            };
+            /**
+             * Post Models
+             * @description `integrate_rejection`: the models `/M{k}` of the PRIOR (the `model` of the post_stats figure).
+             */
+            post_models?: number[] | null;
+            /**
+             * Soundings
+             * @description `integrate_rejection`: one row per preview sounding.
+             */
+            soundings?: components["schemas"]["PreviewSounding"][] | null;
         };
         /**
          * ModuleRule
@@ -2067,10 +2420,33 @@ export interface components {
          * @description A done run: the new file in the project root.
          */
         ModuleRunResult: {
+            /**
+             * Fallback Soundings
+             * @description `integrate_rejection`: soundings that fell back to random prior samples (library warning).
+             */
+            fallback_soundings?: number;
             /** File Bytes */
             file_bytes: number;
-            /** Models */
+            /**
+             * Models
+             * @description Prior runs: the models written (else empty).
+             */
             models: components["schemas"]["PriorModelFact"][];
+            /**
+             * N Inverted
+             * @description `integrate_rejection`: soundings with a finite `/T`.
+             */
+            n_inverted?: number | null;
+            /**
+             * N Soundings
+             * @description `integrate_rejection`: soundings of the POST (all of the DATA file).
+             */
+            n_soundings?: number | null;
+            /**
+             * Nr
+             * @description `integrate_rejection`: posterior samples per sounding.
+             */
+            nr?: number | null;
             /**
              * Path
              * @description Project-relative name of the new file.
@@ -2100,9 +2476,9 @@ export interface components {
             /**
              * Group
              * @description The product module (`AGENT.md` section 2).
-             * @constant
+             * @enum {string}
              */
-            group: "prior";
+            group: "prior" | "inversion";
             /**
              * Id
              * @description The library function name, e.g. `prior_model_layered`.
@@ -2111,12 +2487,12 @@ export interface components {
             /**
              * Output Role
              * @description The kind of file a run writes.
-             * @constant
+             * @enum {string}
              */
-            output_role: "PRIOR";
+            output_role: "PRIOR" | "POST";
             /**
              * Params Schema
-             * @description JSON Schema of the parameters with the ADR-0006 `x-*` vocabulary (`x-source`, `x-unit`, `x-advanced`, `x-visible-if`, `x-nullable`, `x-group`, `x-via-kwargs`, `x-app`, `x-widget`, `x-file`; root: `x-source`, `x-presets`, `x-preview`).
+             * @description JSON Schema of the parameters with the ADR-0006 `x-*` vocabulary (`x-source`, `x-unit`, `x-advanced`, `x-visible-if`, `x-nullable`, `x-group`, `x-via-kwargs`, `x-app`, `x-widget`, `x-file`, `x-per-type`, `x-argument`; root: `x-source`, `x-presets`, `x-preview`).
              */
             params_schema: {
                 [key: string]: unknown;
@@ -2143,9 +2519,9 @@ export interface components {
             description: string;
             /**
              * Group
-             * @constant
+             * @enum {string}
              */
-            group: "prior";
+            group: "prior" | "inversion";
             /** Id */
             id: string;
             /** Source */
@@ -2167,7 +2543,7 @@ export interface components {
             free_output: string | null;
             /**
              * Output
-             * @description The output file name (`.h5` added; the default `PRIOR_<generator>_N<N>.h5` when none is given); None when the values are not valid.
+             * @description The output file name (`.h5` added; the default `PRIOR_<generator>_N<N>.h5` or `POST_<prior>_Nu<N_use>_aT<autoT>[_sub<n>].h5` when none is given); None when the values are not valid.
              */
             output: string | null;
             /**
@@ -2208,6 +2584,42 @@ export interface components {
             name: string;
             /** Path */
             path: string;
+        };
+        /**
+         * PreviewSounding
+         * @description One sounding of an `integrate_rejection` preview, as the preview POST holds it (None: not finite).
+         */
+        PreviewSounding: {
+            /**
+             * Chi2
+             * @description Reduced chi-squared of the posterior samples; about 1 for a good fit.
+             */
+            CHI2: number | null;
+            /**
+             * Ev
+             * @description Log-evidence.
+             */
+            EV: number | null;
+            /**
+             * N Unique
+             * @description Distinct prior realizations among the `nr` samples.
+             */
+            N_UNIQUE: number | null;
+            /**
+             * T
+             * @description Annealing temperature (several data types: the largest T).
+             */
+            T: number | null;
+            /**
+             * Index
+             * @description File sounding index.
+             */
+            index: number;
+            /**
+             * Line
+             * @description `/LINE` of the sounding.
+             */
+            line: number | null;
         };
         /**
          * PriorModel
@@ -2719,6 +3131,8 @@ export interface components {
             n_bins: number | null;
             /** N Gates */
             n_gates: number;
+            /** N Not Inverted */
+            n_not_inverted?: number;
             /** N Post Curve Soundings */
             n_post_curve_soundings?: number;
             /** N Post Curves */
@@ -3659,6 +4073,102 @@ export interface operations {
             };
         };
     };
+    inversion_inputs_api_inversion_inputs_get: {
+        parameters: {
+            query: {
+                /** @description A file of the project, relative to its root. */
+                data: string;
+                prior?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InversionInputs"];
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The DATA file has no observed data, or a file cannot be read. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The file is not an HDF5 file. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The INTEGRATE library cannot be imported. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
     start_job_api_jobs_post: {
         parameters: {
             query?: never;
@@ -4139,6 +4649,12 @@ export interface operations {
             query?: {
                 /** @description PRIOR only: the model `/M{model}` to plot (the library's 1-based `im`). */
                 model?: number | null;
+                /** @description `integrate_rejection` previews: `data_fit` (`plot_data_prior_post`) or `post_stats` (`plot_post_stats`). Not with a prior preview. */
+                figure?: ("data_fit" | "post_stats") | null;
+                /** @description `integrate_rejection` previews: a file sounding of the preview (`i_plot`; one of `module.soundings`). */
+                sounding?: number | null;
+                /** @description `data_fit`: the data id (`id=`; one of `preview_result.id_use`, default the first). */
+                data_id?: number | null;
             };
             header?: never;
             path: {
@@ -4187,7 +4703,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description The job is not a done module_preview job, or the figure could not be rendered. */
+            /** @description The job is not a done module_preview job, the sounding is not one of the preview, or the figure could not be rendered. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4196,7 +4712,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description Malformed job id or model. */
+            /** @description Malformed job id, model, figure, sounding or data id. */
             422: {
                 headers: {
                     [name: string]: unknown;

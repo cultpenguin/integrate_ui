@@ -97,6 +97,21 @@
             "title": "Has Post",
             "type": "boolean"
           },
+          "inverted_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "provenance",
+                  "T"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inverted Source"
+          },
           "lines": {
             "items": {
               "$ref": "#/components/schemas/LineCount"
@@ -113,9 +128,27 @@
             "title": "N Bins",
             "type": "integer"
           },
+          "n_not_inverted": {
+            "title": "N Not Inverted",
+            "type": "integer"
+          },
           "n_soundings": {
             "title": "N Soundings",
             "type": "integer"
+          },
+          "not_inverted": {
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": "Not Inverted",
+            "type": "array"
+          },
+          "not_inverted_truncated": {
+            "title": "Not Inverted Truncated",
+            "type": "boolean"
           },
           "prior_found": {
             "title": "Prior Found",
@@ -1039,6 +1072,21 @@
             "title": "Has Geometry",
             "type": "boolean"
           },
+          "inverted_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "provenance",
+                  "T"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inverted Source"
+          },
           "lines": {
             "items": {
               "$ref": "#/components/schemas/LineCount"
@@ -1057,9 +1105,27 @@
             "title": "Models",
             "type": "array"
           },
+          "n_not_inverted": {
+            "title": "N Not Inverted",
+            "type": "integer"
+          },
           "n_soundings": {
             "title": "N Soundings",
             "type": "integer"
+          },
+          "not_inverted": {
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": "Not Inverted",
+            "type": "array"
+          },
+          "not_inverted_truncated": {
+            "title": "Not Inverted Truncated",
+            "type": "boolean"
           },
           "scalars": {
             "items": {
@@ -1349,6 +1415,296 @@
         "title": "HealthResponse",
         "type": "object"
       },
+      "InversionDataType": {
+        "description": "One `/D{id}` of the DATA file and whether the PRIOR can be compared with it.",
+        "properties": {
+          "d_std_unused": {
+            "description": "`d_std` is present but `Cd` wins (R:1516).",
+            "title": "D Std Unused",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The data id (`/D{id}`).",
+            "title": "Id",
+            "type": "integer"
+          },
+          "id_prior": {
+            "description": "The PRIOR data it is compared with: `/D{id}/id_prior`, else `id`.",
+            "title": "Id Prior",
+            "type": "integer"
+          },
+          "key": {
+            "description": "`D1`, `D2`, ...",
+            "title": "Key",
+            "type": "string"
+          },
+          "n_soundings_used": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Soundings where `/D{id}/i_use` switches the type on (None: no `i_use`, all).",
+            "title": "N Soundings Used"
+          },
+          "n_values": {
+            "description": "Columns of `d_obs`.",
+            "title": "N Values",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The group's `name` attribute.",
+            "title": "Name"
+          },
+          "noise": {
+            "description": "What the likelihood uses (inventory \u00a73): `d_std` per value, a 3-D `Cd` per sounding, a 2-D `Cd` shared by all soundings (`Cd` wins over `d_std`), multinomial class probabilities, or nothing.",
+            "enum": [
+              "d_std",
+              "Cd_per_sounding",
+              "Cd_shared",
+              "multinomial",
+              "none"
+            ],
+            "title": "Noise",
+            "type": "string"
+          },
+          "noise_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The group's `noise_model` attribute as stored.",
+            "title": "Noise Model"
+          },
+          "noise_text": {
+            "description": "Constant text for the table: `gaussian, d_std per value`, `gaussian, Cd per sounding`, ...",
+            "title": "Noise Text",
+            "type": "string"
+          },
+          "prior_key": {
+            "description": "`D{id_prior}`.",
+            "title": "Prior Key",
+            "type": "string"
+          },
+          "prior_values": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Columns of the PRIOR's `/D{id_prior}` (None: missing).",
+            "title": "Prior Values"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why not (constant text), e.g. `PRIOR has no /D2.` or `PRIOR /D1 has 38 values, DATA /D1 has 40.`",
+            "title": "Reason"
+          },
+          "usable": {
+            "description": "The row can be checked (`Use`).",
+            "title": "Usable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "name",
+          "noise_model",
+          "noise",
+          "noise_text",
+          "d_std_unused",
+          "n_values",
+          "n_soundings_used",
+          "id_prior",
+          "prior_key",
+          "prior_values",
+          "usable",
+          "reason"
+        ],
+        "title": "InversionDataType",
+        "type": "object"
+      },
+      "InversionInputs": {
+        "description": "The cross-file facts of a DATA and a PRIOR file for the inversion page (shapes and attributes only).",
+        "properties": {
+          "backend": {
+            "description": "The backend a run uses: jax when importable here, else numpy (ADR-0015).",
+            "enum": [
+              "jax",
+              "numpy"
+            ],
+            "title": "Backend",
+            "type": "string"
+          },
+          "cores": {
+            "description": "CPU cores of this computer.",
+            "title": "Cores",
+            "type": "integer"
+          },
+          "data": {
+            "description": "The DATA file (project-relative).",
+            "title": "Data",
+            "type": "string"
+          },
+          "data_types": {
+            "items": {
+              "$ref": "#/components/schemas/InversionDataType"
+            },
+            "title": "Data Types",
+            "type": "array"
+          },
+          "default_id_use": {
+            "description": "The usable data ids (what `id_use` null means).",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Default Id Use",
+            "type": "array"
+          },
+          "default_ncpu": {
+            "description": "min(cores, 8): `Ncpu` when not given.",
+            "title": "Default Ncpu",
+            "type": "integer"
+          },
+          "forward": {
+            "description": "`no_forward_data`: the PRIOR has no `/D{k}` (the notice of design \u00a72.2); `no_match`: none of its `/D{k}` fits a data type; `no_prior`: no PRIOR given.",
+            "enum": [
+              "ok",
+              "no_forward_data",
+              "no_match",
+              "no_prior"
+            ],
+            "title": "Forward",
+            "type": "string"
+          },
+          "jax_installed": {
+            "title": "Jax Installed",
+            "type": "boolean"
+          },
+          "n_soundings": {
+            "description": "Soundings of the DATA file (`Ndp`).",
+            "title": "N Soundings",
+            "type": "integer"
+          },
+          "preview_soundings": {
+            "description": "Soundings of a preview (5).",
+            "title": "Preview Soundings",
+            "type": "integer"
+          },
+          "prior": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The PRIOR file (project-relative), None when not given.",
+            "title": "Prior"
+          },
+          "prior_data_bytes": {
+            "description": "Bytes of the PRIOR data of the usable types, all rows (the library reads them whole).",
+            "title": "Prior Data Bytes",
+            "type": "integer"
+          },
+          "prior_data_keys": {
+            "description": "The forward-modelled data `/D{k}` of the PRIOR.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Prior Data Keys",
+            "type": "array"
+          },
+          "prior_model_bytes": {
+            "description": "Bytes of the largest PRIOR model (the statistics step reads each whole).",
+            "title": "Prior Model Bytes",
+            "type": "integer"
+          },
+          "prior_model_width": {
+            "description": "Values per realization of the widest PRIOR model (`nm`).",
+            "title": "Prior Model Width",
+            "type": "integer"
+          },
+          "prior_models": {
+            "description": "The models `/M{k}` of the PRIOR.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Prior Models",
+            "type": "array"
+          },
+          "prior_n": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Realizations of the PRIOR (rows of its `/D` or `/M1`).",
+            "title": "Prior N"
+          },
+          "start_method": {
+            "description": "How the library starts parallel numpy workers here (spawn: not repeatable).",
+            "enum": [
+              "fork",
+              "spawn"
+            ],
+            "title": "Start Method",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data",
+          "prior",
+          "n_soundings",
+          "data_types",
+          "prior_n",
+          "prior_data_keys",
+          "prior_models",
+          "prior_data_bytes",
+          "prior_model_bytes",
+          "prior_model_width",
+          "forward",
+          "default_id_use",
+          "backend",
+          "jax_installed",
+          "cores",
+          "default_ncpu",
+          "start_method",
+          "preview_soundings"
+        ],
+        "title": "InversionInputs",
+        "type": "object"
+      },
       "JobEstimate": {
         "description": "What a job costs, from array shapes only (nothing is read): the UI confirms above 10 s (AGENT.md rule 9).",
         "properties": {
@@ -1456,7 +1812,10 @@
               {
                 "enum": [
                   "generating",
+                  "initializing",
+                  "sampling",
                   "saving",
+                  "post_processing",
                   "completed"
                 ],
                 "type": "string"
@@ -1465,7 +1824,7 @@
                 "type": "null"
               }
             ],
-            "description": "Module jobs: the phase of the library's last progress report.",
+            "description": "Module jobs: the phase of the library's last progress report (`integrate_rejection`: `initializing` (loading the prior data), `sampling`, `saving`, `post_processing` (posterior statistics), `completed`; the ones without steps set `indeterminate`).",
             "title": "Phase"
           },
           "total": {
@@ -1477,7 +1836,8 @@
               {
                 "enum": [
                   "realizations",
-                  "percent"
+                  "percent",
+                  "soundings"
                 ],
                 "type": "string"
               },
@@ -1485,7 +1845,7 @@
                 "type": "null"
               }
             ],
-            "description": "Module jobs: the unit of the library's last progress report (`total` is N or 100; the scale can change during a run).",
+            "description": "Module jobs: the unit of the library's last progress report (`total` is N or 100; the scale can change during a run; `integrate_rejection`: soundings).",
             "title": "Unit"
           }
         },
@@ -2071,6 +2431,22 @@
       },
       "ModuleCallText": {
         "properties": {
+          "backend": {
+            "anyOf": [
+              {
+                "enum": [
+                  "jax",
+                  "numpy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`integrate_rejection`: the backend the call passes.",
+            "title": "Backend"
+          },
           "call_line": {
             "anyOf": [
               {
@@ -2103,6 +2479,26 @@
             "description": "The name a run started now would write: `output`, or the first free `_2`, `_3`, ... (None without a project or valid values).",
             "title": "Free Output"
           },
+          "n_soundings": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`integrate_rejection`: soundings the run inverts.",
+            "title": "N Soundings"
+          },
+          "notes": {
+            "description": "`integrate_rejection`: run-bar notes (the correlation note).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
           "output": {
             "anyOf": [
               {
@@ -2112,7 +2508,7 @@
                 "type": "null"
               }
             ],
-            "description": "The output file name (`.h5` added; the default `PRIOR_<generator>_N<N>.h5` when none is given); None when the values are not valid.",
+            "description": "The output file name (`.h5` added; the default `PRIOR_<generator>_N<N>.h5` or `POST_<prior>_Nu<N_use>_aT<autoT>[_sub<n>].h5` when none is given); None when the values are not valid.",
             "title": "Output"
           },
           "output_taken": {
@@ -2137,6 +2533,18 @@
             ],
             "description": "The Copy-as-Python text: imports, `np.random.seed(<seed>)`, the call line.",
             "title": "Python"
+          },
+          "repeatable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`integrate_rejection`: whether the seed repeats the run.",
+            "title": "Repeatable"
           },
           "seed": {
             "anyOf": [
@@ -2184,8 +2592,24 @@
             "description": "Memory available on this computer (None: not known here).",
             "title": "Available Memory Bytes"
           },
+          "backend": {
+            "anyOf": [
+              {
+                "enum": [
+                  "jax",
+                  "numpy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`integrate_rejection`: the backend of the run.",
+            "title": "Backend"
+          },
           "basis": {
-            "description": "`model`: the per-realization costs measured for the parity inventory (time and memory always come from them); `preview`: the file size is extrapolated from the `preview` job named in the request.",
+            "description": "`model`: the per-realization costs measured for the parity inventory (time and memory always come from them); `preview`: the file size is extrapolated from the `preview` job named in the request (`integrate_rejection`: also the load time and the per-sounding rate).",
             "enum": [
               "model",
               "preview"
@@ -2197,6 +2621,18 @@
             "description": "Above 10 s or 1 GB the UI asks before it runs.",
             "title": "Confirm",
             "type": "boolean"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`integrate_rejection` with jax: the device measured by the preview (`cpu`, `gpu`); None: not known yet (the estimate assumes cpu).",
+            "title": "Device"
           },
           "file_bytes": {
             "description": "About the size of the new file.",
@@ -2221,9 +2657,21 @@
             "type": "integer"
           },
           "n": {
-            "description": "Realizations (`N`).",
+            "description": "Realizations (`N`, prior) or soundings inverted (`integrate_rejection`).",
             "title": "N",
             "type": "integer"
+          },
+          "ncpu": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`integrate_rejection`, parallel numpy: the cores (`Ncpu`).",
+            "title": "Ncpu"
           },
           "preview_n": {
             "anyOf": [
@@ -2234,7 +2682,7 @@
                 "type": "null"
               }
             ],
-            "description": "Realizations of that preview.",
+            "description": "Realizations (prior) or soundings (inversion) of that preview.",
             "title": "Preview N"
           },
           "refused": {
@@ -2253,6 +2701,18 @@
             "description": "`disk`: the file needs more than the free space; `memory`: the run more than the available memory. Starting it answers the constant 409 then.",
             "title": "Refused"
           },
+          "repeatable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`integrate_rejection`: the same seed gives the same result (numpy one core, numpy parallel with fork and the same Ncpu, jax).",
+            "title": "Repeatable"
+          },
           "seconds_max": {
             "title": "Seconds Max",
             "type": "number"
@@ -2260,6 +2720,15 @@
           "seconds_min": {
             "title": "Seconds Min",
             "type": "number"
+          },
+          "unit": {
+            "description": "What `n` counts.",
+            "enum": [
+              "realizations",
+              "soundings"
+            ],
+            "title": "Unit",
+            "type": "string"
           }
         },
         "required": [
@@ -2277,8 +2746,24 @@
       "ModuleJobInfo": {
         "description": "What a module job runs (the values at the start; no path).",
         "properties": {
+          "backend": {
+            "anyOf": [
+              {
+                "enum": [
+                  "jax",
+                  "numpy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`integrate_rejection`: the backend passed (`backend=`).",
+            "title": "Backend"
+          },
           "call_line": {
-            "description": "The library call (`f_prior_h5=<temp>` for a preview, else the output name).",
+            "description": "The library call (`f_prior_h5=<temp>` / `f_post_h5=<temp>` for a preview, else the output name). A long `ip_range` is shortened (`np.r_[0:120, \u2026] (5,120 soundings)`); `python` has all of it.",
             "title": "Call Line",
             "type": "string"
           },
@@ -2287,9 +2772,53 @@
             "type": "string"
           },
           "n": {
-            "description": "Realizations of this job (the preview's N for a preview).",
+            "description": "Realizations of this job (the preview's N for a preview); `integrate_rejection`: soundings inverted.",
             "title": "N",
             "type": "integer"
+          },
+          "n_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`integrate_rejection`: soundings of the DATA file (`Ndp`).",
+            "title": "N Total"
+          },
+          "nchunks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`Nchunks` sent (= Ncpu).",
+            "title": "Nchunks"
+          },
+          "ncpu": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`Ncpu` sent (numpy parallel).",
+            "title": "Ncpu"
+          },
+          "notes": {
+            "description": "`integrate_rejection`: constant notes for the run bar (the correlation note of a parallel numpy run); also stored in the provenance.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
           },
           "output": {
             "anyOf": [
@@ -2303,9 +2832,21 @@
             "description": "Runs: the file name written in the project root once done (`_2`, ... when the asked name was taken by then).",
             "title": "Output"
           },
+          "parallel": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`integrate_rejection`, numpy: `parallel` sent (None with jax).",
+            "title": "Parallel"
+          },
           "params": {
             "additionalProperties": true,
-            "description": "The library arguments sent (output name aside).",
+            "description": "The library arguments sent (output name aside; `ip_range` as a list of indices).",
             "title": "Params",
             "type": "object"
           },
@@ -2320,6 +2861,18 @@
             ],
             "description": "Runs: the Copy as Python text, identical to the `call` of the file's provenance.",
             "title": "Python"
+          },
+          "repeatable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`integrate_rejection`: whether the seed repeats this run.",
+            "title": "Repeatable"
           },
           "requested_output": {
             "anyOf": [
@@ -2337,6 +2890,29 @@
             "description": "Applied with `np.random.seed(seed)` right before the call.",
             "title": "Seed",
             "type": "integer"
+          },
+          "soundings": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`integrate_rejection` previews: the preview's file soundings.",
+            "title": "Soundings"
+          },
+          "unit": {
+            "enum": [
+              "realizations",
+              "soundings"
+            ],
+            "title": "Unit",
+            "type": "string"
           }
         },
         "required": [
@@ -2374,7 +2950,7 @@
                 "type": "null"
               }
             ],
-            "description": "The new file's name (`.h5` added when missing); default `PRIOR_<generator>_N<N>.h5`.",
+            "description": "The new file's name (`.h5` added when missing); default `PRIOR_<generator>_N<N>.h5` (prior) or `POST_<prior>_Nu<N_use>_aT<autoT>[_sub<n>].h5` (`integrate_rejection`).",
             "title": "Output"
           },
           "params": {
@@ -2427,6 +3003,20 @@
         "additionalProperties": false,
         "description": "Run the module's library call at the preview size (`x-preview.params`, N = 1000) into a private temp file\n(never the project), then serve the library figure of it (`GET /api/jobs/{id}/preview-figure`). The same\nmodule, values and seed as a kept, done preview give that job back (a cache).",
         "properties": {
+          "focus": {
+            "anyOf": [
+              {
+                "maximum": 100000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`integrate_rejection` only: the focused file sounding; it replaces the nearest of the 5 preview soundings when it is in the chosen subset (design \u00a75).",
+            "title": "Focus"
+          },
           "kind": {
             "const": "module_preview",
             "title": "Kind",
@@ -2455,11 +3045,58 @@
         "type": "object"
       },
       "ModulePreviewResult": {
-        "description": "A done preview: its models (the figure: `GET /api/jobs/{id}/preview-figure?model=<index>`) and costs.",
+        "description": "A done preview: its models (the figure: `GET /api/jobs/{id}/preview-figure?model=<index>`) and costs.\n\n`integrate_rejection`: `models` is empty, `soundings` holds the preview rows, the figures are\n`preview-figure?figure=data_fit&sounding=<i>` and `?figure=post_stats&sounding=<i>&model=<k>`.",
         "properties": {
+          "backend": {
+            "anyOf": [
+              {
+                "enum": [
+                  "jax",
+                  "numpy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backend"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "jax: the device (`cpu`, `gpu`).",
+            "title": "Device"
+          },
+          "fallback_soundings": {
+            "description": "Soundings whose acceptance probabilities were all zero: the library used random prior samples (its warning).",
+            "title": "Fallback Soundings",
+            "type": "integer"
+          },
           "file_bytes": {
             "title": "File Bytes",
             "type": "integer"
+          },
+          "id_use": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`integrate_rejection`: the data ids used (the `data_id` of the data_fit figure).",
+            "title": "Id Use"
           },
           "library_seconds": {
             "description": "Time of the library call alone.",
@@ -2488,6 +3125,44 @@
             ],
             "description": "Peak memory of the worker (None: unknown).",
             "title": "Peak Memory Bytes"
+          },
+          "phase_seconds": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "Seconds from the call start to the first progress report of each phase.",
+            "title": "Phase Seconds",
+            "type": "object"
+          },
+          "post_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`integrate_rejection`: the models `/M{k}` of the PRIOR (the `model` of the post_stats figure).",
+            "title": "Post Models"
+          },
+          "soundings": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PreviewSounding"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`integrate_rejection`: one row per preview sounding.",
+            "title": "Soundings"
           }
         },
         "required": [
@@ -2541,16 +3216,58 @@
       "ModuleRunResult": {
         "description": "A done run: the new file in the project root.",
         "properties": {
+          "fallback_soundings": {
+            "description": "`integrate_rejection`: soundings that fell back to random prior samples (library warning).",
+            "title": "Fallback Soundings",
+            "type": "integer"
+          },
           "file_bytes": {
             "title": "File Bytes",
             "type": "integer"
           },
           "models": {
+            "description": "Prior runs: the models written (else empty).",
             "items": {
               "$ref": "#/components/schemas/PriorModelFact"
             },
             "title": "Models",
             "type": "array"
+          },
+          "n_inverted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`integrate_rejection`: soundings with a finite `/T`.",
+            "title": "N Inverted"
+          },
+          "n_soundings": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`integrate_rejection`: soundings of the POST (all of the DATA file).",
+            "title": "N Soundings"
+          },
+          "nr": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`integrate_rejection`: posterior samples per sounding.",
+            "title": "Nr"
           },
           "path": {
             "description": "Project-relative name of the new file.",
@@ -2587,8 +3304,11 @@
             "type": "string"
           },
           "group": {
-            "const": "prior",
             "description": "The product module (`AGENT.md` section 2).",
+            "enum": [
+              "prior",
+              "inversion"
+            ],
             "title": "Group",
             "type": "string"
           },
@@ -2598,14 +3318,17 @@
             "type": "string"
           },
           "output_role": {
-            "const": "PRIOR",
             "description": "The kind of file a run writes.",
+            "enum": [
+              "PRIOR",
+              "POST"
+            ],
             "title": "Output Role",
             "type": "string"
           },
           "params_schema": {
             "additionalProperties": true,
-            "description": "JSON Schema of the parameters with the ADR-0006 `x-*` vocabulary (`x-source`, `x-unit`, `x-advanced`, `x-visible-if`, `x-nullable`, `x-group`, `x-via-kwargs`, `x-app`, `x-widget`, `x-file`; root: `x-source`, `x-presets`, `x-preview`).",
+            "description": "JSON Schema of the parameters with the ADR-0006 `x-*` vocabulary (`x-source`, `x-unit`, `x-advanced`, `x-visible-if`, `x-nullable`, `x-group`, `x-via-kwargs`, `x-app`, `x-widget`, `x-file`, `x-per-type`, `x-argument`; root: `x-source`, `x-presets`, `x-preview`).",
             "title": "Params Schema",
             "type": "object"
           },
@@ -2648,7 +3371,10 @@
             "type": "string"
           },
           "group": {
-            "const": "prior",
+            "enum": [
+              "prior",
+              "inversion"
+            ],
             "title": "Group",
             "type": "string"
           },
@@ -2706,7 +3432,7 @@
                 "type": "null"
               }
             ],
-            "description": "The output file name (`.h5` added; the default `PRIOR_<generator>_N<N>.h5` when none is given); None when the values are not valid.",
+            "description": "The output file name (`.h5` added; the default `PRIOR_<generator>_N<N>.h5` or `POST_<prior>_Nu<N_use>_aT<autoT>[_sub<n>].h5` when none is given); None when the values are not valid.",
             "title": "Output"
           },
           "output_taken": {
@@ -2788,6 +3514,86 @@
           "path"
         ],
         "title": "Place",
+        "type": "object"
+      },
+      "PreviewSounding": {
+        "description": "One sounding of an `integrate_rejection` preview, as the preview POST holds it (None: not finite).",
+        "properties": {
+          "CHI2": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reduced chi-squared of the posterior samples; about 1 for a good fit.",
+            "title": "Chi2"
+          },
+          "EV": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Log-evidence.",
+            "title": "Ev"
+          },
+          "N_UNIQUE": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Distinct prior realizations among the `nr` samples.",
+            "title": "N Unique"
+          },
+          "T": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Annealing temperature (several data types: the largest T).",
+            "title": "T"
+          },
+          "index": {
+            "description": "File sounding index.",
+            "title": "Index",
+            "type": "integer"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`/LINE` of the sounding.",
+            "title": "Line"
+          }
+        },
+        "required": [
+          "index",
+          "line",
+          "T",
+          "EV",
+          "CHI2",
+          "N_UNIQUE"
+        ],
+        "title": "PreviewSounding",
         "type": "object"
       },
       "PriorModel": {
@@ -3964,6 +4770,10 @@
           },
           "n_gates": {
             "title": "N Gates",
+            "type": "integer"
+          },
+          "n_not_inverted": {
+            "title": "N Not Inverted",
             "type": "integer"
           },
           "n_post_curve_soundings": {
@@ -5654,9 +6464,143 @@
         "summary": "Health"
       }
     },
+    "/api/inversion/inputs": {
+      "get": {
+        "description": "The cross-file facts of a DATA file and (optionally) a PRIOR for `integrate_rejection`.\n\n`forward`: `ok`; `no_forward_data` (the PRIOR has no `/D{k}`: show the notice, Run off); `no_match` (none of its\n`/D{k}` fits a data type); `no_prior`. Rows with `usable` false carry the constant `reason`.",
+        "operationId": "inversion_inputs_api_inversion_inputs_get",
+        "parameters": [
+          {
+            "description": "A file of the project, relative to its root.",
+            "in": "query",
+            "name": "data",
+            "required": true,
+            "schema": {
+              "description": "A file of the project, relative to its root.",
+              "maxLength": 4096,
+              "title": "Data",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "prior",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "description": "A file of the project, relative to its root.",
+                  "maxLength": 4096,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Prior"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InversionInputs"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The DATA file has no observed data, or a file cannot be read."
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The file is not an HDF5 file."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed request."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The INTEGRATE library cannot be imported."
+          }
+        },
+        "summary": "Inversion Inputs",
+        "tags": [
+          "inversion"
+        ]
+      }
+    },
     "/api/jobs": {
       "post": {
-        "description": "Start a job in a worker process.\n\n- `kind: query`: the probability query `query` on the POST file `path` (project-relative).\n- `kind: region`: `find_coherent_area` on the probability of the finished query job `parent`, from `seed_index`\n  (default: the sounding of maximum P) while the best neighbour has P >= `p_min`; the seed is always in the\n  region, so it has at least one sounding. A seed the library's edge filter dropped fails the job with `seed is\n  not usable`. Needs no PRIOR.\n- `kind: volume`: the percentiles of the `metric` per sounding (the library's percentile `query`) summed over\n  the region (`from_region_job` of a finished region job, or `indices`, file sounding indices of a lasso; the\n  cell areas come from the library's Voronoi scaffold) with `region_volumes`. `parent` is a finished query or\n  region job on the same POST file.\n- `kind: voronoi3d`: `post_to_voronoi_columns` of the statistic `stat` of `/M{model}` of the POST file `path`\n  on every `stride`-th sounding (`iz_step`, `z_max`, `r_max` as the library's), with the DATA and PRIOR files\n  the POST file names, found inside the project. Result: `GET /api/jobs/{id}/voronoi3d`. Refused (`409`)\n  above the cap of layer cells (see the estimate).\n- `kind: voronoi3d_vtu`: `voronoi_columns_to_grid` of the columns of the finished voronoi3d job `parent`,\n  saved as `.vtu` by a worker (the file stays with the job). Download: `GET /api/jobs/{id}/vtu`. Refused\n  (`409`) above the wedge cap (see the estimate, `Voronoi3dResult.max_vtu_wedges`).\n\n- `kind: module_preview`: the module's library call (`module`, `params` as in its spec, the seed `params.seed`\n  or a random one) with `N` = 1000 into a private temp file; `preview_result` lists the models, the figure is\n  `GET /api/jobs/{id}/preview-figure`. A kept done preview of the same values and seed is answered again.\n- `kind: module`: the run (ADR-0014): the library writes into `.integrate-ui-staging/<job id>/`, then the file\n  gets its name in the project root (`output`, default `PRIOR_<generator>_N<N>.h5`; `_2`, `_3`, ... when taken,\n  never an overwrite) with the root attribute `integrate_ui_provenance`. `module.python` in the status is the\n  Copy-as-Python text, identical to the provenance's `call`. Cancel, failure or a closed project leave nothing.\n  `403` with `--read-only` or an unwritable folder; `409` when the estimate refuses (disk, memory).\n\nAt most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted); module jobs\nhave their own 2 and 8. Only a `module` job writes into the project. Poll `GET /api/jobs/{id}`.",
+        "description": "Start a job in a worker process.\n\n- `kind: query`: the probability query `query` on the POST file `path` (project-relative).\n- `kind: region`: `find_coherent_area` on the probability of the finished query job `parent`, from `seed_index`\n  (default: the sounding of maximum P) while the best neighbour has P >= `p_min`; the seed is always in the\n  region, so it has at least one sounding. A seed the library's edge filter dropped fails the job with `seed is\n  not usable`. Needs no PRIOR.\n- `kind: volume`: the percentiles of the `metric` per sounding (the library's percentile `query`) summed over\n  the region (`from_region_job` of a finished region job, or `indices`, file sounding indices of a lasso; the\n  cell areas come from the library's Voronoi scaffold) with `region_volumes`. `parent` is a finished query or\n  region job on the same POST file.\n- `kind: voronoi3d`: `post_to_voronoi_columns` of the statistic `stat` of `/M{model}` of the POST file `path`\n  on every `stride`-th sounding (`iz_step`, `z_max`, `r_max` as the library's), with the DATA and PRIOR files\n  the POST file names, found inside the project. Result: `GET /api/jobs/{id}/voronoi3d`. Refused (`409`)\n  above the cap of layer cells (see the estimate).\n- `kind: voronoi3d_vtu`: `voronoi_columns_to_grid` of the columns of the finished voronoi3d job `parent`,\n  saved as `.vtu` by a worker (the file stays with the job). Download: `GET /api/jobs/{id}/vtu`. Refused\n  (`409`) above the wedge cap (see the estimate, `Voronoi3dResult.max_vtu_wedges`).\n\n- `kind: module_preview`: the module's library call (`module`, `params` as in its spec, the seed `params.seed`\n  or a random one) with `N` = 1000 into a private temp file; `preview_result` lists the models, the figure is\n  `GET /api/jobs/{id}/preview-figure`. A kept done preview of the same values and seed is answered again.\n- `kind: module`: the run (ADR-0014): the library writes into `.integrate-ui-staging/<job id>/`, then the file\n  gets its name in the project root (`output`, default `PRIOR_<generator>_N<N>.h5`; `_2`, `_3`, ... when taken,\n  never an overwrite) with the root attribute `integrate_ui_provenance`. `module.python` in the status is the\n  Copy-as-Python text, identical to the provenance's `call`. Cancel, failure or a closed project leave nothing.\n  `403` with `--read-only` or an unwritable folder; `409` when the estimate refuses (disk, memory).\n- `module: integrate_rejection` (ADR-0015): the same write path for a POST file. The worker runs in\n  `.integrate-ui-staging/<job id>/work/`, where the project-relative names of `f_data_h5` and `f_prior_h5` are\n  symlinks to the project files, with an explicit `backend` (jax when importable, else numpy; never\n  `REJECTION_BACKEND`), `np.random.seed(seed)` (jax imported before it) and the posterior statistics inside the\n  call; the provenance adds `run` (backend, parallel, Ncpu, Nchunks, the subset, the notes). `module_preview`\n  runs it on up to 5 of the chosen soundings (`focus` replaces the nearest) in a private folder; its figures:\n  `GET /api/jobs/{id}/preview-figure?figure=data_fit|post_stats&sounding=<i>`. Cancel stops the worker\n  politely, kills its process group 5 s later and unlinks the shared memory it left.\n\nAt most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted); module jobs\nhave their own 2 and 8. Only a `module` job writes into the project. Poll `GET /api/jobs/{id}`.",
         "operationId": "start_job_api_jobs_post",
         "requestBody": {
           "content": {
@@ -6311,7 +7255,7 @@
     },
     "/api/jobs/{job_id}/preview-figure": {
       "get": {
-        "description": "The library's own `plot_prior_stats` of a done preview (the figure of the PRIOR file view, Tier 1).\n\n`model` is the library's `im` (`/M{model}`, see `preview_result.models`); without it the library's default.\nRendered by the figure worker (cached); the preview file lives in the job's private temp folder, never in the\nproject.",
+        "description": "The library's own figure of a done preview (Tier 1), rendered by the figure worker (cached); the preview\nfile lives in the job's private temp folder, never in the project.\n\n- Prior previews: `plot_prior_stats` (the figure of the PRIOR file view); `model` is the library's `im`.\n- `integrate_rejection` previews: `figure=data_fit` (default) is `plot_data_prior_post(f_post_h5, i_plot=sounding,\n  id=data_id)`, `figure=post_stats` is `plot_post_stats(f_post_h5, i_plot=sounding, im=model)`, both with\n  `hardcopy=False`; `sounding` is required and must be one of the preview's soundings. The figure reads the\n  project's DATA and PRIOR through the preview's links (the project must still be open).",
         "operationId": "job_preview_figure_api_jobs__job_id__preview_figure_get",
         "parameters": [
           {
@@ -6344,6 +7288,68 @@
               ],
               "description": "PRIOR only: the model `/M{model}` to plot (the library's 1-based `im`).",
               "title": "Model"
+            }
+          },
+          {
+            "description": "`integrate_rejection` previews: `data_fit` (`plot_data_prior_post`) or `post_stats` (`plot_post_stats`). Not with a prior preview.",
+            "in": "query",
+            "name": "figure",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "data_fit",
+                    "post_stats"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`integrate_rejection` previews: `data_fit` (`plot_data_prior_post`) or `post_stats` (`plot_post_stats`). Not with a prior preview.",
+              "title": "Figure"
+            }
+          },
+          {
+            "description": "`integrate_rejection` previews: a file sounding of the preview (`i_plot`; one of `module.soundings`).",
+            "in": "query",
+            "name": "sounding",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 10000000,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`integrate_rejection` previews: a file sounding of the preview (`i_plot`; one of `module.soundings`).",
+              "title": "Sounding"
+            }
+          },
+          {
+            "description": "`data_fit`: the data id (`id=`; one of `preview_result.id_use`, default the first).",
+            "in": "query",
+            "name": "data_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 999,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`data_fit`: the data id (`id=`; one of `preview_result.id_use`, default the first).",
+              "title": "Data Id"
             }
           }
         ],
@@ -6405,7 +7411,7 @@
                 }
               }
             },
-            "description": "The job is not a done module_preview job, or the figure could not be rendered."
+            "description": "The job is not a done module_preview job, the sounding is not one of the preview, or the figure could not be rendered."
           },
           "422": {
             "content": {
@@ -6415,7 +7421,7 @@
                 }
               }
             },
-            "description": "Malformed job id or model."
+            "description": "Malformed job id, model, figure, sounding or data id."
           },
           "500": {
             "content": {

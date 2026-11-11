@@ -1,27 +1,40 @@
-"""Module jobs (ADR-0014): `module_preview` (the call at the preview size into a private temp file) and `module` (the
-run that adds a new file to the project root). Same mechanics as `jobs/registry.py`: a worker subprocess per job
-(`adapter/module_worker.py`, a fresh interpreter in its own process group), a monitor thread that polls progress,
-cancel and the timeout, constant error codes, `error_detail` only for an exception the library raised.
+"""Module jobs (ADR-0014, ADR-0015): `module_preview` (the call at the preview size into a private temp folder) and
+`module` (the run that adds a new file to the project root). Same mechanics as `jobs/registry.py`: a worker subprocess
+per job (`adapter/module_worker.py`, a fresh interpreter in its own process group), a monitor thread that polls
+progress, cancel and the timeout, constant error codes, `error_detail` only for an exception the library raised.
 
-- A run: the server checks the values (`modules.calls.prepare`), takes the free name (`_2`, ... when the asked one is
-  taken), draws a seed when none is given, builds the Copy-as-Python text ONCE, creates the staging folder
-  `.integrate-ui-staging/<job id>/` (`project/module_outputs.py`) and starts the worker with `f_prior_h5` = the staging
-  file. On success the final name is reserved (`O_EXCL`; if it was taken meanwhile, the next `_n` and the
-  provenance's call text is updated to it) and the staged file is `os.replace`d onto it. On cancel, failure, timeout,
-  project change or shutdown the staging folder is removed; no file of the job is left at a final name.
-- A preview never touches the project. A done preview with the same module, values and seed is returned again
-  instead of a new job (a cache of the kept jobs).
+Two families share it: the generic prior generators (`modules.calls.ModuleCall`) and `integrate_rejection`
+(`modules.inversion_rejection.RejectionCall`).
+
+- A run: the server checks the values, takes the free name (`_2`, ... when the asked one is taken), draws a seed when
+  none is given, builds the Copy-as-Python text ONCE, creates the staging folder `.integrate-ui-staging/<job id>/`
+  (`project/module_outputs.py`) and starts the worker with the output = the staging file. An inversion runs with
+  the working directory `.integrate-ui-staging/<job id>/work/`, where the project-relative names of its DATA and PRIOR
+  are symlinks to the project files (the library stores the names as passed and its statistics step opens them
+  relative to the working directory; R-B6). On success the final name is reserved (`O_EXCL`; if it was taken
+  meanwhile, the next `_n` and the provenance's call text is updated to it) and the staged file is `os.replace`d onto
+  it, where the relative names resolve again. On cancel, failure, timeout, project change or shutdown the staging
+  folder is removed; no file of the job is left at a final name.
+- A preview never touches the project (an inversion preview: the same links in its private `work/` folder). A done
+  preview with the same module, values and seed is returned again instead of a new job (a cache of the kept jobs).
+- Cancel (ADR-0015): a polite stop first (SIGTERM: the worker raises `KeyboardInterrupt`, so the library's `finally`
+  frees its shared memory), then a kill of the process group after `STOP_GRACE` seconds; after the worker is gone the
+  server unlinks every shared-memory segment it recorded (`shm.txt`; the library's pool leaves them in `/dev/shm` on a
+  kill, R-B7) and removes the staging folder. Windows: no polite stop (the process is killed).
 - At most `MAX_RUNNING` workers at once (others queue), at most `MAX_JOBS` kept (the least recently used finished
   one is evicted). Removing a finished run from the list never touches its written file.
 
 This module never imports `integrate`.
 """
 
+import contextlib
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -49,11 +62,15 @@ from integrate_ui.jobs.models import (
     ModulePreviewJobRequest,
     ModulePreviewResult,
     ModuleRunResult,
+    PreviewSounding,
     PriorModelFact,
 )
 from integrate_ui.modules.calls import TEMP, ModuleCall, free_name
+from integrate_ui.modules.inversion_rejection import OUTPUT_ARGUMENT as POST_ARGUMENT
+from integrate_ui.modules.inversion_rejection import RejectionCall
 from integrate_ui.modules.prior_generic import MAX_SEED
 from integrate_ui.project import module_outputs
+from integrate_ui.project.paths import validate_relative_path
 
 logger = logging.getLogger("integrate_ui.jobs")
 
@@ -63,7 +80,13 @@ POLL_SECONDS = 0.1
 PREVIEW_FILE = "preview.h5"
 DEFAULT_RUN_TIMEOUT = 3600.0
 DEFAULT_PREVIEW_TIMEOUT = 120.0
+STOP_GRACE = 5.0  # seconds between the polite stop and the kill (ADR-0015)
 FINISHED: tuple[JobState, ...] = ("done", "failed", "cancelled")
+_SEGMENT = re.compile(r"[A-Za-z0-9_.-]{1,200}")
+INDETERMINATE = ("initializing", "saving", "post_processing")
+
+Call = ModuleCall | RejectionCall
+Links = list[tuple[str, Path]]  # (project-relative name, absolute target)
 
 
 def worker_argv(private: Path) -> list[str]:
@@ -85,12 +108,50 @@ def new_seed() -> int:
     return secrets.randbelow(MAX_SEED + 1)
 
 
+def lay_links(cwd: Path, links: Links) -> None:
+    """Symlinks at the project-relative names below `cwd` to the (absolute, resolved) project files."""
+    for relative, target in links:
+        segments = validate_relative_path(relative)
+        if not segments or not target.is_absolute():
+            raise ValueError("bad link")
+        link = cwd.joinpath(*segments)
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if not os.path.lexists(link):
+            os.symlink(target, link)
+
+
+def unlink_segments(names_file: Path) -> int:
+    """Unlink the shared-memory segments named in `names_file` that still exist; the number removed."""
+    try:
+        names = names_file.read_text(encoding="ascii").split()
+    except (OSError, UnicodeDecodeError):
+        return 0
+    from multiprocessing import shared_memory
+
+    removed = 0
+    for name in dict.fromkeys(names):
+        if not _SEGMENT.fullmatch(name.lstrip("/")):
+            continue
+        extra: dict[str, Any] = {"track": False} if sys.version_info >= (3, 13) else {}
+        try:
+            segment = shared_memory.SharedMemory(name=name.lstrip("/"), create=False, **extra)
+        except (OSError, ValueError):
+            continue  # gone already (the library's `finally` ran)
+        with contextlib.suppress(OSError):
+            segment.close()
+            segment.unlink()
+            removed += 1
+    return removed
+
+
 @dataclass
 class ModuleJob:
     id: str
     request: ModuleJobRequest | ModulePreviewJobRequest
-    call: ModuleCall  # with the seed and (runs) the output name of the text
+    call: Call  # with the seed and (runs) the output name of the text
     private: Path
+    out: Path  # where the library writes
+    cwd: Path  # the worker's working directory
     root: Path | None = None  # runs: the project root
     requested: str | None = None  # runs: the name asked for (or the default)
     staged: Path | None = None  # runs: the staging file
@@ -107,14 +168,48 @@ class ModuleJob:
     run_result: ModuleRunResult | None = None
     preview_result: ModulePreviewResult | None = None
     cancel_requested: bool = False
+    kill_at: float | None = None  # monotonic time of the kill after a polite stop
     process: subprocess.Popen[bytes] | None = field(default=None, repr=False)
 
     @property
     def is_preview(self) -> bool:
         return self.request.kind == "module_preview"
 
+    @property
+    def is_inversion(self) -> bool:
+        return isinstance(self.call, RejectionCall)
+
     def info(self) -> ModuleJobInfo:
         call = self.call
+        shown = call if self.is_preview or not self.output else call.with_output(self.output)
+        if isinstance(shown, RejectionCall):
+            params = {
+                k: (list(v) if k == "ip_range" else v) for k, v in shown.library_kwargs().items()
+            }
+            line = (
+                shown.call_line(TEMP, short=True)
+                if self.is_preview
+                else shown.call_line(short=True)
+            )
+            return ModuleJobInfo(
+                module=shown.module_id,
+                params=params,
+                seed=shown.seed or 0,
+                n=shown.n,
+                unit="soundings",
+                n_total=shown.n_total,
+                soundings=list(shown.subset) if self.is_preview and shown.subset else None,
+                backend=shown.backend,
+                parallel=shown.parallel,
+                ncpu=shown.ncpu,
+                nchunks=shown.nchunks,
+                repeatable=shown.repeatable,
+                notes=list(shown.notes),
+                requested_output=None if self.is_preview else self.requested,
+                output=None if self.is_preview else self.output,
+                call_line=line,
+                python=None if self.is_preview else shown.python(),
+            )
         if self.is_preview:
             return ModuleJobInfo(
                 module=call.module_id,
@@ -123,7 +218,6 @@ class ModuleJob:
                 n=call.n,
                 call_line=call.call_line(TEMP),
             )
-        shown = call.with_output(self.output) if self.output else call
         return ModuleJobInfo(
             module=call.module_id,
             params=call.library_kwargs(),
@@ -141,8 +235,18 @@ class ModuleJob:
         total = self.total or n
         done = total if self.state == "done" else min(self.done, total)
         unit = None
-        if self.total:
+        indeterminate = False
+        if self.is_inversion:
+            unit = "soundings"
+            indeterminate = self.state == "running" and self.phase in (None, *INDETERMINATE)
+            if self.phase != "sampling" and self.state != "done":
+                done, total = (0, n) if self.phase in (None, "initializing") else (n, n)
+        elif self.total:
             unit = "percent" if self.total == 100 and n != 100 else "realizations"
+        if isinstance(self.call, RejectionCall):
+            text = f"{self.call.function}, {n:,} of {self.call.n_total:,} soundings"
+        else:
+            text = f"{self.call.function}, N={n:,}"
         return JobStatus(
             id=self.id,
             kind=self.request.kind,
@@ -154,15 +258,15 @@ class ModuleJob:
                 done=done,
                 total=total,
                 fraction=done / total if total else 1.0,
+                indeterminate=indeterminate,
                 unit=unit,  # type: ignore[arg-type]
                 phase=self.phase,  # type: ignore[arg-type]
             ),
             started=self.started,
             finished=self.finished,
-            question_text=f"{self.call.function}, N={n:,}"
-            + (" (preview)" if self.is_preview else ""),
+            question_text=text + (" (preview)" if self.is_preview else ""),
             library_calls=[info.call_line],
-            n_soundings=0,
+            n_soundings=n if self.is_inversion else 0,
             module=info,
             module_result=self.run_result,
             preview_result=self.preview_result,
@@ -172,11 +276,22 @@ class ModuleJob:
 def _kill(process: subprocess.Popen[bytes]) -> None:
     try:
         if hasattr(os, "killpg"):
-            os.killpg(process.pid, 9)
+            os.killpg(process.pid, signal.SIGKILL)
         else:
             process.kill()
     except (ProcessLookupError, PermissionError):
         pass
+
+
+def _stop(process: subprocess.Popen[bytes]) -> bool:
+    """The polite stop: SIGTERM to the worker itself (POSIX). False when there is none (then kill)."""
+    if not hasattr(os, "killpg") or process.poll() is not None:
+        return False
+    try:
+        os.kill(process.pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
 
 
 def _discard(job: ModuleJob) -> None:
@@ -184,16 +299,38 @@ def _discard(job: ModuleJob) -> None:
         module_outputs.discard(job.root, job.id)
 
 
+def _after_worker(job: ModuleJob) -> None:
+    """The worker is gone: kill what is left of its group, free its shared memory, remove its staging folder."""
+    if job.process is not None and job.state != "done":
+        _kill(job.process)  # pool children or a resource tracker that outlived it
+    removed = unlink_segments(job.private / module_worker.SHM)
+    if removed:
+        logger.warning("removed %d shared-memory segment(s) left by a stopped module job", removed)
+    if job.state != "done":
+        _discard(job)
+
+
 def _release(jobs: "OrderedDict[str, ModuleJob]") -> None:
+    live = []
     for job in list(jobs.values()):
         job.cancel_requested = True
         if job.process is not None and job.process.poll() is None:
+            if not _stop(job.process):
+                _kill(job.process)
+            live.append(job)
+    deadline = time.monotonic() + STOP_GRACE
+    for job in live:
+        assert job.process is not None
+        try:
+            job.process.wait(max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
             _kill(job.process)
-            try:
+            with contextlib.suppress(subprocess.TimeoutExpired):
                 job.process.wait(5)
-            except subprocess.TimeoutExpired:
-                pass
-        _discard(job)  # only `.integrate-ui-staging/<id>/`; a placed file is never touched
+    for job in list(jobs.values()):
+        if job.state != "done":
+            job.state = "cancelled"
+        _after_worker(job)  # only `.integrate-ui-staging/<id>/`; a placed file is never touched
         shutil.rmtree(job.private, ignore_errors=True)
     jobs.clear()
 
@@ -218,11 +355,15 @@ class ModuleJobs:
 
     # -- submit -------------------------------------------------------------------------------------
 
-    def submit_preview(self, request: ModulePreviewJobRequest, call: ModuleCall) -> JobStatus:
-        """Queue a preview of `call` (N already the preview's); a kept done preview of the same key is reused."""
+    def submit_preview(
+        self, request: ModulePreviewJobRequest, call: Call, links: Links | None = None
+    ) -> JobStatus:
+        """Queue a preview of `call` (already at the preview's size); a kept done preview of the same key is
+        reused. An inversion preview gets `links` (its two input files) in its private working folder."""
         seed = call.seed if call.seed is not None else new_seed()
         call = call.with_seed(seed)
-        key = json.dumps([call.module_id, call.kwargs, seed], default=str)
+        targets = sorted((name, str(path)) for name, path in links or [])
+        key = json.dumps([call.module_id, call.kwargs, seed, targets], default=str)
         with self._lock:
             for job in self._jobs.values():
                 if job.cache_key == key and job.state == "done":
@@ -231,13 +372,25 @@ class ModuleJobs:
             self._make_room()
             job_id = secrets.token_hex(8)
             private = self._private()
-            out = private / PREVIEW_FILE
-            spec = self._spec("preview", request.params, None, call, out, None)
-            spec["overrides"] = {"N": call.n}
-            job = ModuleJob(job_id, request, call, private, cache_key=key)
+            work = private / module_worker.WORK
+            try:
+                if isinstance(call, RejectionCall):
+                    lay_links(work, links or [])
+                    out = work / f"integrate-ui-preview-{job_id}.h5"
+                    spec = self._inversion_spec("preview", call, out, None)
+                else:
+                    out = private / PREVIEW_FILE
+                    spec = self._spec("preview", request.params, None, call, out, None)
+                    spec["overrides"] = {"N": call.n}
+            except BaseException:
+                shutil.rmtree(private, ignore_errors=True)
+                raise
+            job = ModuleJob(job_id, request, call, private, out, work, cache_key=key)
             return self._start(job, spec)
 
-    def submit_run(self, request: ModuleJobRequest, call: ModuleCall, root: Path) -> JobStatus:
+    def submit_run(
+        self, request: ModuleJobRequest, call: Call, root: Path, links: Links | None = None
+    ) -> JobStatus:
         """Queue a run of `call` (its output is the asked or default name) writing into `root`."""
         seed = call.seed if call.seed is not None else new_seed()
         call = call.with_seed(seed)
@@ -255,15 +408,33 @@ class ModuleJobs:
             except BaseException:
                 shutil.rmtree(private, ignore_errors=True)
                 raise
-            spec = self._spec("run", request.params, request.output, call, staged, call.python())
-            spec["output_final"] = free
-            job = ModuleJob(
-                job_id, request, call, private, root=root, requested=requested, staged=staged
-            )
             try:
+                if isinstance(call, RejectionCall):
+                    cwd = staged.parent / module_worker.WORK
+                    cwd.mkdir(mode=0o700)
+                    lay_links(cwd, links or [])
+                    spec = self._inversion_spec("run", call, staged, call.python())
+                else:
+                    cwd = private / module_worker.WORK
+                    spec = self._spec(
+                        "run", request.params, request.output, call, staged, call.python()
+                    )
+                    spec["output_final"] = free
+                job = ModuleJob(
+                    job_id,
+                    request,
+                    call,
+                    private,
+                    staged,
+                    cwd,
+                    root=root,
+                    requested=requested,
+                    staged=staged,
+                )
                 return self._start(job, spec)
             except BaseException:
                 module_outputs.discard(root, job_id)
+                shutil.rmtree(private, ignore_errors=True)
                 raise
 
     # -- the routes' operations ---------------------------------------------------------------------
@@ -277,8 +448,8 @@ class ModuleJobs:
             return self._get(job_id).status()
 
     def cancel(self, job_id: str) -> JobStatus:
-        """Stop a queued or running job (nothing of it stays in the project); a finished job is forgotten (a
-        written file stays)."""
+        """Stop a queued or running job (nothing of it stays in the project): a polite stop, the kill after
+        `STOP_GRACE` s (by the monitor); a finished job is forgotten (a written file stays)."""
         with self._lock:
             job = self._get(job_id)
             if job.state in FINISHED:
@@ -287,8 +458,11 @@ class ModuleJobs:
                 del self._jobs[job_id]
                 return status
             job.cancel_requested = True
-            if job.process is not None:
-                _kill(job.process)
+            if job.process is not None and job.process.poll() is None:
+                if _stop(job.process):
+                    job.kill_at = time.monotonic() + STOP_GRACE
+                else:
+                    _kill(job.process)
             self._finish(job, "cancelled", "cancelled")
             self._pump()
             return job.status()
@@ -299,7 +473,7 @@ class ModuleJobs:
             job = self._get(job_id)
             if job.state != "done" or not job.is_preview:
                 raise NoJobResult("the job has no result")
-            return job, job.private / PREVIEW_FILE
+            return job, job.out
 
     def preview_cost(self, job_id: str) -> tuple[ModuleJob, int]:
         """A done preview's job and file bytes (for the estimate)."""
@@ -308,7 +482,7 @@ class ModuleJobs:
         return job, job.preview_result.file_bytes
 
     def clear(self) -> None:
-        """Kill all workers, remove their staging folders and forget all jobs (project closed or replaced)."""
+        """Stop all workers, remove their staging folders and forget all jobs (project closed or replaced)."""
         with self._lock:
             _release(self._jobs)
 
@@ -344,6 +518,20 @@ class ModuleJobs:
             "app_version": __version__,
         }
 
+    @staticmethod
+    def _inversion_spec(
+        mode: str, call: RejectionCall, out: Path, python: str | None
+    ) -> dict[str, Any]:
+        return {
+            "mode": mode,
+            "module": call.module_id,
+            "call": call.to_json(),
+            "seed": call.seed,
+            "out": str(out),
+            "python": python,
+            "app_version": __version__,
+        }
+
     def _start(self, job: ModuleJob, spec: dict[str, Any]) -> JobStatus:
         try:
             (job.private / module_worker.SPEC).write_text(json.dumps(spec))
@@ -370,7 +558,11 @@ class ModuleJobs:
             del self._jobs[victim.id]
 
     def _pump(self) -> None:
-        running = sum(1 for j in self._jobs.values() if j.state == "running")
+        running = sum(
+            1
+            for j in self._jobs.values()
+            if j.state == "running" or (j.process is not None and j.process.poll() is None)
+        )
         for job in list(self._jobs.values()):
             if running >= self._max_running:
                 break
@@ -382,8 +574,8 @@ class ModuleJobs:
     def _finish(self, job: ModuleJob, state: JobState, code: JobErrorCode | None = None) -> None:
         job.state, job.error_code, job.finished = state, code, datetime.now(UTC)
         job.error_detail = None
-        if state != "done":
-            _discard(job)
+        if state != "done" and (job.process is None or job.process.poll() is not None):
+            _discard(job)  # a live worker: the monitor removes it once the worker is gone
 
     def _read_progress(self, job: ModuleJob) -> None:
         try:
@@ -414,13 +606,16 @@ class ModuleJobs:
                     stdout=sink,
                     stderr=sink,
                     env=query_job.worker_environment(job.private / "mpl"),
-                    cwd=job.private / module_worker.WORK,
+                    cwd=job.cwd,
                     start_new_session=hasattr(os, "killpg"),
                 )
                 with self._lock:
                     job.process = process
                     if job.cancel_requested:
-                        _kill(process)
+                        if _stop(process):
+                            job.kill_at = time.monotonic() + STOP_GRACE
+                        else:
+                            _kill(process)
                 timed_out = False
                 while True:
                     try:
@@ -430,9 +625,16 @@ class ModuleJobs:
                         pass
                     with self._lock:
                         self._read_progress(job)
+                        if job.kill_at is not None and time.monotonic() > job.kill_at:
+                            job.kill_at = None
+                            _kill(process)
                     if time.monotonic() > deadline and not timed_out:
                         timed_out = True
-                        _kill(process)
+                        if _stop(process):
+                            with self._lock:
+                                job.kill_at = time.monotonic() + STOP_GRACE
+                        else:
+                            _kill(process)
             with self._lock:
                 self._read_progress(job)
                 code = self._outcome(job, process.returncode, timed_out)
@@ -445,6 +647,7 @@ class ModuleJobs:
             with self._lock:
                 if job.state == "running":
                     self._finish(job, "failed", code or "library_error")
+                _after_worker(job)
                 self._pump()
 
     def _outcome(self, job: ModuleJob, returncode: int, timed_out: bool) -> JobErrorCode | None:
@@ -483,24 +686,34 @@ class ModuleJobs:
         """Read the worker's meta; a run's file is moved to its final name (call with the lock held)."""
         meta = json.loads((job.private / module_worker.META).read_text())
         models = [PriorModelFact(**m) for m in meta["models"]]
+        call = job.call
+        inversion = isinstance(call, RejectionCall)
         if job.is_preview:
             job.preview_result = ModulePreviewResult(
-                n=job.call.n,
+                n=call.n,
                 models=models,
                 file_bytes=int(meta["file_bytes"]),
                 library_seconds=float(meta["library_seconds"]),
                 peak_memory_bytes=meta.get("peak_memory_bytes"),
+                phase_seconds=meta.get("phase_seconds") or {},
+                soundings=[PreviewSounding(**row) for row in meta["soundings"]]
+                if inversion
+                else None,
+                post_models=list(meta.get("post_models") or []) if inversion else None,
+                id_use=list(call.id_use) if isinstance(call, RejectionCall) else None,
+                backend=call.backend if isinstance(call, RejectionCall) else None,
+                device=meta.get("device"),
+                fallback_soundings=int(meta.get("fallback_soundings") or 0),
             )
             return
         assert job.root is not None and job.staged is not None
         module_outputs.check_staged(job.staged)
-        name = module_outputs.reserve(job.root, job.call.output)
+        name = module_outputs.reserve(job.root, call.output)
         try:
-            if (
-                name != job.call.output
-            ):  # taken since the start: the provenance names the file it is in
-                renamed = job.call.with_output(name)
-                module_worker.rename_in_provenance(job.staged, renamed.python(), name)
+            if name != call.output:  # taken since the start: the provenance names the file it is in
+                renamed = call.with_output(name)
+                argument = POST_ARGUMENT if inversion else "f_prior_h5"
+                module_worker.rename_in_provenance(job.staged, renamed.python(), name, argument)
             size = job.staged.stat().st_size
             module_outputs.move_onto(job.root, job.staged, name)
         except BaseException:
@@ -515,4 +728,8 @@ class ModuleJobs:
             seconds=(datetime.now(UTC) - started).total_seconds(),
             renamed=name != job.requested,
             models=models,
+            n_soundings=call.n_total if isinstance(call, RejectionCall) else None,
+            n_inverted=meta.get("n_inverted") if inversion else None,
+            nr=meta.get("nr") if inversion else None,
+            fallback_soundings=int(meta.get("fallback_soundings") or 0),
         )

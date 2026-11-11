@@ -38,6 +38,7 @@ from integrate_ui.adapter.data_arrays import (
     optional_in_contract,
     summarize_data,
 )
+from integrate_ui.adapter.post_arrays import meta_json
 from integrate_ui.api.explore import _NAME, ARRAY_HEADER, _prior_finder
 from integrate_ui.api.project import (
     _INVALID_REQUEST,
@@ -106,7 +107,7 @@ def _array(result: Any) -> Response:
         content=result.body,
         media_type="application/octet-stream",
         headers={
-            ARRAY_HEADER: result.meta.model_dump_json(),
+            ARRAY_HEADER: meta_json(result.meta),
             "Access-Control-Expose-Headers": ARRAY_HEADER,
             "Cache-Control": "no-store",
         },

@@ -36,9 +36,9 @@ This module never imports `integrate`.
 
 import re
 from pathlib import PurePosixPath
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.responses import FileResponse
 
 from integrate_ui.adapter import query_job
@@ -53,6 +53,7 @@ from integrate_ui.adapter.query_job import (
 )
 from integrate_ui.adapter.query_worker import VORONOI_BODY, VORONOI_VTU
 from integrate_ui.adapter.render import FigureRenderer
+from integrate_ui.api import inversion
 from integrate_ui.api.explore import ARRAY_HEADER, _array, _binary, _prior_finder
 from integrate_ui.api.project import (
     _INVALID_REQUEST,
@@ -90,8 +91,10 @@ from integrate_ui.jobs.models import (
 )
 from integrate_ui.jobs.module_jobs import ModuleJobs
 from integrate_ui.jobs.registry import JobRegistry
-from integrate_ui.modules import cost
+from integrate_ui.modules import cost, inversion_cost
 from integrate_ui.modules.calls import ModuleCall, prepare
+from integrate_ui.modules.inversion_rejection import MODULE_ID as INVERSION
+from integrate_ui.modules.inversion_rejection import RejectionCall
 from integrate_ui.modules.prior_generic import PREVIEW_N
 from integrate_ui.project.service import NoProjectOpen, ProjectService
 
@@ -187,6 +190,53 @@ def _module_call(body: ModuleRequest) -> ModuleCall:
     return prepared.call
 
 
+def _inversion_call(
+    body: ModuleRequest, service: ProjectService
+) -> tuple[RejectionCall, inversion.InversionInputs, inversion.Links]:
+    preview = isinstance(body, ModulePreviewJobRequest)
+    return inversion.job_call(
+        service,
+        body.params,
+        None if preview else body.output,  # type: ignore[union-attr]
+        preview=preview,
+        focus=body.focus if preview else None,  # type: ignore[union-attr]
+    )
+
+
+_SAME_PREVIEW_IGNORES = ("ip_range", "parallel", "Ncpu", "Nchunks")
+
+
+def _inversion_estimate(
+    body: ModuleRequest, service: ProjectService, modules: ModuleJobs
+) -> tuple[RejectionCall, ModuleEstimate, inversion.Links]:
+    """`integrate_rejection`: the checked call, its cost (refined by a done preview of the same inputs), the links."""
+    call, inputs, links = _inversion_call(body, service)
+    try:
+        root = service.root().path
+    except NoProjectOpen:
+        root = None
+    timing = None
+    if isinstance(body, ModuleJobRequest) and body.preview is not None:
+        try:
+            job, _ = modules.preview(body.preview)
+        except (NoSuchJob, NoJobResult):
+            job = None
+        theirs = job.call if job is not None else None
+        if isinstance(theirs, RejectionCall) and theirs.backend == call.backend:
+            same = {k: v for k, v in call.kwargs if k not in _SAME_PREVIEW_IGNORES}
+            other = {k: v for k, v in theirs.kwargs if k not in _SAME_PREVIEW_IGNORES}
+            result = job.preview_result if job is not None else None
+            if same == other and result is not None:
+                timing = inversion_cost.PreviewTiming(
+                    n=theirs.n,
+                    library_seconds=result.library_seconds,
+                    phase_seconds=result.phase_seconds,
+                    file_bytes=result.file_bytes,
+                    device=result.device,
+                )
+    return call, inversion_cost.estimate(call, inputs, root, timing), links
+
+
 def _module_estimate(
     body: ModuleRequest, service: ProjectService, modules: ModuleJobs
 ) -> tuple[ModuleCall, ModuleEstimate]:
@@ -236,7 +286,10 @@ def estimate_job(
     """
     if isinstance(body, ModuleJobRequest | ModulePreviewJobRequest):
         with _mapped():
-            _, module = _module_estimate(body, service, modules)
+            if body.module == INVERSION:
+                _, module, _ = _inversion_estimate(body, service, modules)
+            else:
+                _, module = _module_estimate(body, service, modules)
         return JobEstimate(
             n_soundings=0,
             n_post=0,
@@ -315,13 +368,34 @@ def start_job(
       never an overwrite) with the root attribute `integrate_ui_provenance`. `module.python` in the status is the
       Copy-as-Python text, identical to the provenance's `call`. Cancel, failure or a closed project leave nothing.
       `403` with `--read-only` or an unwritable folder; `409` when the estimate refuses (disk, memory).
+    - `module: integrate_rejection` (ADR-0015): the same write path for a POST file. The worker runs in
+      `.integrate-ui-staging/<job id>/work/`, where the project-relative names of `f_data_h5` and `f_prior_h5` are
+      symlinks to the project files, with an explicit `backend` (jax when importable, else numpy; never
+      `REJECTION_BACKEND`), `np.random.seed(seed)` (jax imported before it) and the posterior statistics inside the
+      call; the provenance adds `run` (backend, parallel, Ncpu, Nchunks, the subset, the notes). `module_preview`
+      runs it on up to 5 of the chosen soundings (`focus` replaces the nearest) in a private folder; its figures:
+      `GET /api/jobs/{id}/preview-figure?figure=data_fit|post_stats&sounding=<i>`. Cancel stops the worker
+      politely, kills its process group 5 s later and unlinks the shared memory it left.
 
     At most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted); module jobs
     have their own 2 and 8. Only a `module` job writes into the project. Poll `GET /api/jobs/{id}`.
     """
     if isinstance(body, ModulePreviewJobRequest):
         with _mapped():
+            if body.module == INVERSION:
+                rejection, _, links = _inversion_call(body, service)
+                return modules.submit_preview(body, rejection, links)
             return modules.submit_preview(body, _module_call(body))
+    if isinstance(body, ModuleJobRequest) and body.module == INVERSION:
+        if not request.app.state.writes_enabled:
+            raise HTTPException(status_code=403, detail=WRITES_DISABLED)
+        with _mapped():
+            rejection, estimate, links = _inversion_estimate(body, service, modules)
+            if estimate.refused == "disk":
+                raise NotEnoughDisk("not enough free disk space")
+            if estimate.refused == "memory":
+                raise NotEnoughMemory("not enough memory")
+            return modules.submit_run(body, rejection, service.root().path, links)
     if isinstance(body, ModuleJobRequest):
         if not request.app.state.writes_enabled:
             raise HTTPException(status_code=403, detail=WRITES_DISABLED)
@@ -553,6 +627,32 @@ def job_vtu(job_id: JobPath, registry: Registry) -> Response:
     )
 
 
+FigureQuery = Annotated[
+    Literal["data_fit", "post_stats"] | None,
+    Query(
+        description="`integrate_rejection` previews: `data_fit` (`plot_data_prior_post`) or `post_stats` "
+        "(`plot_post_stats`). Not with a prior preview."
+    ),
+]
+SoundingQuery = Annotated[
+    int | None,
+    Query(
+        ge=0,
+        le=10_000_000,
+        description="`integrate_rejection` previews: a file sounding of the preview (`i_plot`; one of "
+        "`module.soundings`).",
+    ),
+]
+DataIdQuery = Annotated[
+    int | None,
+    Query(
+        ge=1,
+        le=999,
+        description="`data_fit`: the data id (`id=`; one of `preview_result.id_use`, default the first).",
+    ),
+]
+
+
 @router.get(
     "/{job_id}/preview-figure",
     response_class=Response,
@@ -569,31 +669,71 @@ def job_vtu(job_id: JobPath, registry: Registry) -> Response:
         },
         **_PATH_ERRORS,
         **_error(
-            409, "The job is not a done module_preview job, or the figure could not be rendered."
+            409,
+            "The job is not a done module_preview job, the sounding is not one of the preview, or the figure "
+            "could not be rendered.",
         ),
-        **_error(422, "Malformed job id or model."),
+        **_error(422, "Malformed job id, model, figure, sounding or data id."),
         **_error(504, "The figure took longer than 60 seconds."),
     },
 )
 async def job_preview_figure(
     job_id: JobPath,
     modules: Modules,
+    service: Service,
     renderer: Annotated[FigureRenderer, Depends(get_renderer)],
     model: ModelQuery = None,
+    figure: FigureQuery = None,
+    sounding: SoundingQuery = None,
+    data_id: DataIdQuery = None,
 ) -> Response:
-    """The library's own `plot_prior_stats` of a done preview (the figure of the PRIOR file view, Tier 1).
+    """The library's own figure of a done preview (Tier 1), rendered by the figure worker (cached); the preview
+    file lives in the job's private temp folder, never in the project.
 
-    `model` is the library's `im` (`/M{model}`, see `preview_result.models`); without it the library's default.
-    Rendered by the figure worker (cached); the preview file lives in the job's private temp folder, never in the
-    project.
+    - Prior previews: `plot_prior_stats` (the figure of the PRIOR file view); `model` is the library's `im`.
+    - `integrate_rejection` previews: `figure=data_fit` (default) is `plot_data_prior_post(f_post_h5, i_plot=sounding,
+      id=data_id)`, `figure=post_stats` is `plot_post_stats(f_post_h5, i_plot=sounding, im=model)`, both with
+      `hardcopy=False`; `sounding` is required and must be one of the preview's soundings. The figure reads the
+      project's DATA and PRIOR through the preview's links (the project must still be open).
     """
     with _mapped():
-        _, file = modules.preview(job_id)
-        figure = await renderer.figure(
-            file, file.parent, f"module-preview/{job_id}", "PRIOR", model
-        )
+        job, file = modules.preview(job_id)
+        call = job.call
+        if isinstance(call, RejectionCall):
+            if sounding is None or call.subset is None or sounding not in call.subset:
+                raise NoJobResult("not a sounding of the preview")
+            kind = "POST_STATS" if figure == "post_stats" else "POST_FIT"
+            if kind == "POST_FIT":
+                if model is not None or (data_id is not None and data_id not in call.id_use):
+                    raise NoJobResult("no such figure")
+                chosen = data_id if data_id is not None else call.id_use[0]
+                drawn = await renderer.figure(
+                    file,
+                    service.root().path,
+                    f"module-preview/{job_id}",
+                    kind,
+                    sounding=sounding,
+                    data_id=chosen,
+                )
+            else:
+                if data_id is not None:
+                    raise NoJobResult("no such figure")
+                drawn = await renderer.figure(
+                    file,
+                    service.root().path,
+                    f"module-preview/{job_id}",
+                    kind,
+                    model,
+                    sounding=sounding,
+                )
+        else:
+            if figure is not None or sounding is not None or data_id is not None:
+                raise NoJobResult("no such figure")
+            drawn = await renderer.figure(
+                file, file.parent, f"module-preview/{job_id}", "PRIOR", model
+            )
     return Response(
-        content=figure.png,
+        content=drawn.png,
         media_type="image/png",
-        headers={FIGURE_CALL_HEADER: figure.call, "Cache-Control": "no-store"},
+        headers={FIGURE_CALL_HEADER: drawn.call, "Cache-Control": "no-store"},
     )
