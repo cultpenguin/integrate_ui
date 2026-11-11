@@ -19,6 +19,13 @@ amends ADR-0006). Design: `docs/design/inversion-rejection.md`; verified invento
   `Temperature: Auto / Fixed` (default Auto = library `autoT=1`) and `T_base` (default 1, used when Fixed), with the
   hint "noise std × √T_base" (T_base = 9 is noise std × 3). `id_use`, `autoT` and `T_base` are sent per data type
   (inventory R-B2).
+- **One temperature by default (owner, 2026-11-11).** With several data types the default is ONE automatic
+  temperature for all of them (scalar `autoT=1`, `T_base=1`, as the gallery examples). A switch "Separate
+  temperature per data type" enables the per-row Auto/Fixed and `T_base` columns, sent as lists. The Copy as Python
+  text and the provenance show exactly what was sent (scalar or lists).
+- **Which soundings count as "not inverted".** For a POST written by integrate-ui, the subset recorded in its
+  provenance decides; for any other POST, a non-finite `/T` (the library also turns an infinite `T` into NaN, so this
+  is a fallback, not a guarantee).
 - **PRIOR without forward-modelled data (owner):** a notice that names the next step in text only (use
   `integrate.prior_data_gaaem` / `_anemone` / `_simpeg` in Python, then choose the new PRIOR). No Copy as Python
   outside run bars (ADR-0014).
