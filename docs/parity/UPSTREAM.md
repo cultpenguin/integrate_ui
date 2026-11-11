@@ -3,20 +3,46 @@
 The authoritative pin of the upstream library `integrate_module` (import name `integrate`). CI reads the three
 `KEY=value` lines below, so they must stay on their own lines, unquoted, outside any code fence.
 
-UPSTREAM_SHA=df8eda6f0745375d0f4d4e532fa34d0f1be927c7
+UPSTREAM_SHA=db571a7e7b8d140bb8446d7ea78485e694ae4f81
 
 UPSTREAM_REMOTE=https://github.com/AUProbGeo/integrate_module.git
 
 UPSTREAM_BRANCH=ui
 
 - Library version at the pin: 1.0.2 (unreleased; PyPI's latest is 1.0.0, see ADR-0002). The commit is on the
-  remote branches `ui` and `develop`.
-- Pinned on: 2026-11-10 (owner decision; previous pin `4d9c00b`, library 1.0.1, pinned 2026-11-02).
+  remote branch `ui`.
+- Pinned on: 2026-11-11 (owner decision; previous pins `df8eda6`, library 1.0.2, pinned 2026-11-10, and `4d9c00b`,
+  library 1.0.1, pinned 2026-11-02).
 - Baseline: `docs/parity/api_snapshot.json` was scanned at this SHA and records it as `library.git_sha`;
   `tests/tools/test_parity_scan.py` fails if the two disagree.
 - Ledger: `docs/parity/PARITY.md`, one row per canonical public symbol.
 
 ## Bump notes
+
+### 2026-11-11: `df8eda6` (1.0.2) to `db571a7` (1.0.2)
+
+One upstream commit, `db571a7` "feat(prior): deprecate workbench priors for smooth/blocky/sharp"; the version stays
+1.0.2. `parity_scan.py diff` reports no API change: the same 148 symbols and 150 exports, the same signatures and
+`**kwargs` keys, the same 28 gallery scripts and 4 console scripts (the scanner records neither deprecations nor
+docstrings past the first line). The commit changes behaviour of the generic prior generators only; full list with
+code lines and runs in [`modules/prior-generic.md`](modules/prior-generic.md) section 0:
+
+- `prior_model_workbench` and `prior_model_workbench_direct` are deprecated (`DeprecationWarning` on every call,
+  left out of the upstream API docs). The UI never offered them; ledger reason now "deprecated upstream".
+- `prior_model_layered`: `RHO_dist='lognormal'` (alias `'log-normal'`) works and means median `RHO_mean`, log-std
+  `RHO_std / RHO_mean` (inventory blocker B1 resolved); unknown `lay_dist` / `RHO_dist` raise `ValueError`.
+- `prior_model_blocky` (smooth L1): the top layer is log-uniform on `[RHO_min, RHO_max]`; `RHO_ref` is no longer
+  used. Seeded blocky output differs from `df8eda6`: the golden reference `tests/golden/prior_generic` fails for
+  blocky until qa regenerates it (run).
+- `prior_model_smooth` L2: `RHO_dist='normal'` (and any other unknown value) raises `ValueError` (was silently the
+  log-normal GP). The UI never offered it.
+- Workbench default file names fixed; `timing_compute` passes `RHO_min` / `RHO_max`.
+- Gallery `90_other/integrate_priors.py` rewritten (presets move to lines 76, 93, 110, 142, 159, 174); new doc page
+  `doc/prior.rst`; upstream frontend drops `'normal'` from the L2 list.
+
+Affects the adapter: no (it does not call the generators; the module specs do). Affects the prior specs
+(`src/backend/integrate_ui/modules/prior_generic.py`): yes, the field changes listed in the inventory, section 0.2.
+No ADR needed (no break of the adapter contract; the spec changes are additions and one removed field).
 
 ### 2026-11-10: `4d9c00b` (1.0.1) to `df8eda6` (1.0.2)
 

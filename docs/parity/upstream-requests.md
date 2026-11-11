@@ -394,6 +394,14 @@ layout and the index of "Number of layers" differ between generators (U9, U10); 
 provenance attributes (U15), and the wrappers `prior_model_blocky` / `prior_model_sharp` hide every option behind
 `**kwargs` (U20).
 
+Update 2026-11-11 (pin `db571a7`, library 1.0.2): upstream commit `db571a7` resolves U1, U2 and U6, partly U3, U4,
+U9, U19, U21 and U23, and deprecates `prior_model_workbench` / `prior_model_workbench_direct`. Still open: U5, U7, U8,
+U10 to U18, U20, U22; U10 is now contradicted by the new docs (`doc/prior.rst` and the smooth docstring claim one
+`/M2` layout with interface depths first; smooth/blocky still write layer tops starting at `z1`). New drafts: U24
+(blocky changed meaning silently: top layer log-uniform, `RHO_ref` dropped, seeded output differs), U25
+(`RHO_mean <= 0` with `'lognormal'` gives `ZeroDivisionError` / numpy's `sigma < 0`), U26 (stale `_draw_rho`
+docstring). Status table and texts: [`modules/prior-generic.md`](modules/prior-generic.md) sections 0 and 8.
+
 ## Rejection sampler drafts (12 to 15)
 
 Found while writing the rejection sampler inventory (ROADMAP Phase 4), and three findings of `qa` (golden tests,
@@ -434,7 +442,8 @@ defaults and the `--ip-range` parsing (R-U19).
   (`integrate_rejection.py:201`), `integrate_rejection_em_height` (`:849`), `prior_data_gaaem`
   (`gaaem_forward.py:460`), `prior_data_simpeg` (`simpeg_forward.py:513`), `prior_data_anemone`
   (`anemone_forward.py:1200`) and the generic prior generators `prior_model_layered`, `prior_model_workbench_direct`,
-  `prior_model_workbench`, `prior_model_smooth` (`integrate.py:1486`, `:1723`, `:1870`, `:2153`; so also
+  `prior_model_workbench`, `prior_model_smooth` (`integrate.py:1486`, `:1723`, `:1870`, `:2153` at `df8eda6`;
+  `:1487`, `:1717`, `:1866`, `:2158` at `db571a7`; so also
   `prior_model_blocky` and `prior_model_sharp`). Called from a `multiprocessing.Process` (fork or spawn) they return
   `None`, write no file and print nothing (verified for `integrate_rejection` and `prior_model_layered`).
   `integrate_posterior_stats` is not guarded and works in a child (verified). Not every entry point is guarded:
