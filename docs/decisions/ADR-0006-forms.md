@@ -205,3 +205,14 @@ Settled by the orchestrator from `docs/design/module-form.md` and the parity inv
   (named value sets with their example file and line), `x-preview` on the root (which preview the module offers and
   the small-N override), `x-app` on a field that is the app's own and not a library argument (`seed`, output name).
   `x-source` uses the module-path form whenever the function is not a top-level `integrate` export.
+
+## Amendment 2026-11-11 (inversion page, ADR-0015)
+
+- **Per-data-type fields.** A spec may declare a field as `x-per-type: {source: "data_types"}`: the value is a list
+  with one entry per selected `/D{i}`, rendered as a column of the data-type table widget (`x-widget:
+  "data_types"`), which also carries the use checkbox (`id_use`), the read-only noise and the PRIOR match. Rules
+  apply row by row.
+- **Soundings chooser** (`x-widget: "soundings"`): the value is taken from the shared selection model (all, region,
+  line, index range), never typed; the server receives file sounding indices.
+- **Cross-file facts** (a PRIOR's forward-modelled data matching a DATA file) are served by the backend and shown by
+  the widgets; they are not rules.
