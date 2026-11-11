@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import DataBrowser from "./DataBrowser";
 import DecisionPanel from "./decision/DecisionPanel";
 import { useRecords } from "./decision/useDecision";
@@ -8,6 +8,8 @@ import H5Browser from "./H5Browser";
 import FigureOptions from "./FigureOptions";
 import FigureSection from "./FigureSection";
 import H5Inspector from "./H5Inspector";
+import ModulePage from "../modules/ModulePage";
+import { CLOSE_WITH_RUN } from "../modules/texts";
 import OpenProjectForm from "./OpenProjectForm";
 import PostTabs from "./PostTabs";
 import Voronoi3dPanel from "./Voronoi3dPanel";
@@ -17,8 +19,35 @@ import { useExplore } from "./useExplore";
 import { useFigure } from "./useFigure";
 import { useProject } from "./useProject";
 
-export default function ProjectView() {
+export default function ProjectView({ libraryAvailable = true }: { libraryAvailable?: boolean }) {
   const p = useProject();
+  // The Prior page (docs/design/prior-generic.md §1): it replaces the file view while open and stays mounted for the
+  // rest of the project's session, so its values, preview and running job are kept.
+  const [priorOpen, setPriorOpen] = useState(false);
+  const [priorMounted, setPriorMounted] = useState(false);
+  const [runActive, setRunActive] = useState(false);
+  const [askClose, setAskClose] = useState(false);
+  const [newFiles, setNewFiles] = useState<ReadonlySet<string>>(new Set());
+  const openPrior = () => {
+    setPriorMounted(true);
+    setPriorOpen(true);
+  };
+  const rescan = p.rescan;
+  const onWritten = useCallback(
+    (path: string) => {
+      rescan();
+      setNewFiles((s) => new Set([...s, path]));
+    },
+    [rescan],
+  );
+  const selectFile = p.selectFile;
+  const onOpenFile = useCallback(
+    (path: string) => {
+      setPriorOpen(false);
+      selectFile(path);
+    },
+    [selectFile],
+  );
   const filesUi = useFileBrowserUi();
   const fileType = p.scan?.files.find((f) => f.path === p.selectedFile)?.file_type;
   const isPost = fileType === "POST";
@@ -36,6 +65,11 @@ export default function ProjectView() {
     if (!hasProject) {
       clearRecords();
       forgetVoronoi3dBuilds();
+      setPriorOpen(false);
+      setPriorMounted(false);
+      setRunActive(false);
+      setAskClose(false);
+      setNewFiles(new Set());
     }
   }, [hasProject, clearRecords]);
   // The library figure of a POST file is the Tier-1 reference below the Explore panel: it is rendered
@@ -136,24 +170,74 @@ export default function ProjectView() {
                 <p className="project-meta">Folder {safeText(p.project.folder_name)}</p>
               )}
             </div>
-            <button type="button" className="button" onClick={() => void p.closeProject()}>
-              Close project
-            </button>
+            <div className="button-row">
+              <button type="button" className="button" onClick={openPrior}>
+                New prior...
+              </button>
+              <button
+                type="button"
+                className="button"
+                onClick={() => {
+                  if (runActive) setAskClose(true);
+                  else void p.closeProject();
+                }}
+              >
+                Close project
+              </button>
+            </div>
+            {askClose && (
+              <div className="app-status" role="alertdialog" aria-label="Close project">
+                <p>{CLOSE_WITH_RUN}</p>
+                <div className="button-row">
+                  <button
+                    type="button"
+                    className="button button--primary"
+                    onClick={() => {
+                      setAskClose(false);
+                      void p.closeProject();
+                    }}
+                  >
+                    Cancel the run and close
+                  </button>
+                  <button type="button" className="button" onClick={() => setAskClose(false)}>
+                    Keep the project open
+                  </button>
+                </div>
+              </div>
+            )}
           </header>
-          <div className={`project-body${isPost || isData ? " project-body--wide" : ""}${filesUi.open ? "" : " project-body--folded"}`}>
+          <div className={`project-body${isPost || isData || priorOpen ? " project-body--wide" : ""}${filesUi.open ? "" : " project-body--folded"}`}>
             <H5Browser
               scan={p.scan}
               status={p.scanStatus}
               error={p.scanError}
-              selectedFile={p.selectedFile}
+              selectedFile={priorOpen ? null : p.selectedFile}
               onSelectFile={(path) => {
+                setPriorOpen(false);
                 p.selectFile(path);
                 filesUi.afterSelect();
               }}
               onRescan={p.rescan}
               ui={filesUi}
+              onNewPrior={openPrior}
+              newFiles={newFiles}
             />
-            {p.selectedFile !== null && (
+            {priorMounted && (
+              <ModulePage
+                group="prior"
+                title="New prior"
+                choiceLabel="Generator"
+                open={priorOpen}
+                files={p.scan?.files ?? []}
+                canSave={p.project.can_save !== false}
+                libraryAvailable={libraryAvailable}
+                onClose={() => setPriorOpen(false)}
+                onWritten={onWritten}
+                onOpenFile={onOpenFile}
+                onRunActive={setRunActive}
+              />
+            )}
+            {!priorOpen && p.selectedFile !== null && (
               <section className="inspection" aria-label="Selected file">
                 {p.inspection === null && figureSection}
                 {p.inspectionStatus === "loading" && (

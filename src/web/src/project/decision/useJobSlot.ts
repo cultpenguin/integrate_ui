@@ -17,7 +17,9 @@ export type JobBody =
   | components["schemas"]["RegionJobRequest"]
   | components["schemas"]["VolumeJobRequest"]
   | components["schemas"]["Voronoi3dJobRequest"]
-  | components["schemas"]["Voronoi3dVtuJobRequest"];
+  | components["schemas"]["Voronoi3dVtuJobRequest"]
+  | components["schemas"]["ModuleJobRequest"]
+  | components["schemas"]["ModulePreviewJobRequest"];
 
 /** Texts of one kind of job (defaults: the decision questions). */
 export interface SlotTexts {
@@ -34,6 +36,12 @@ export interface SlotTexts {
   notFound?: string;
   /** Whether an estimate waits for "Run anyway" (default: `seconds_max > AUTO_SECONDS`). */
   needsConfirm?: (estimate: JobEstimate) => boolean;
+  /**
+   * The text of a refused estimate or start from its HTTP status and the server's constant `detail` (module runs:
+   * 403 read-only or not writable, 409 disk, memory, name). `undefined` falls back to the texts above. The detail is
+   * only matched against known constants, never shown.
+   */
+  refusal?: (status: number | null, detail: string | null) => string | undefined;
 }
 
 export const POLL_MS = 500;
@@ -63,6 +71,8 @@ const IDLE: SlotState = { phase: "idle", estimate: null, status: null, message: 
 export interface JobSlot extends SlotState {
   /** Estimate the cost, then start (or ask first). */
   begin: (body: JobBody) => void;
+  /** Start without an estimate (a cheap job such as a preview). */
+  startNow: (body: JobBody) => void;
   /** Start (or ask first) with an estimate the caller already has; no estimate request. */
   beginWith: (body: JobBody, estimate: JobEstimate) => void;
   /** Start the job that waits for confirmation ("Run anyway"). */
@@ -70,6 +80,13 @@ export interface JobSlot extends SlotState {
   cancel: () => void;
   /** Back to idle; a job that exists is deleted. */
   reset: () => void;
+}
+
+/** The constant `detail` of an error body (callers match it against known constants; it is never shown). */
+function detailOf(error: unknown): string | null {
+  if (typeof error !== "object" || error === null || !("detail" in error)) return null;
+  const detail = (error as { detail: unknown }).detail;
+  return typeof detail === "string" ? detail : null;
 }
 
 const TERMINAL = new Set(["done", "failed", "cancelled"]);
@@ -111,9 +128,11 @@ export function useJobSlot(texts: SlotTexts = {}): JobSlot & { jobId: string | n
   }, []);
 
   const refuse = useCallback(
-    (g: number, failure: number | null) => {
+    (g: number, failure: number | null, detail: string | null = null) => {
+      const custom = textsRef.current.refusal?.(failure, detail);
       const notFound = textsRef.current.notFound;
-      if (failure === 404 && notFound === undefined) set(g, { phase: "refused", disabled: true, message: JOBS_DISABLED });
+      if (custom !== undefined) set(g, { phase: "refused", message: custom });
+      else if (failure === 404 && notFound === undefined) set(g, { phase: "refused", disabled: true, message: JOBS_DISABLED });
       else if (failure === 404 && notFound !== undefined) set(g, { phase: "refused", message: notFound });
       else set(g, { phase: "refused", message: statusMessage(kindOf(), failure) });
     },
@@ -177,10 +196,14 @@ export function useJobSlot(texts: SlotTexts = {}): JobSlot & { jobId: string | n
       void (async () => {
         let status: JobStatus | undefined;
         let failure: number | null = null;
+        let detail: string | null = null;
         try {
           const r = await api.POST("/api/jobs", { body });
           if (r.response.ok && r.data !== undefined) status = r.data;
-          else failure = r.response.ok ? null : r.response.status;
+          else {
+            failure = r.response.ok ? null : r.response.status;
+            detail = detailOf(r.error);
+          }
         } catch {
           failure = null;
         }
@@ -190,7 +213,7 @@ export function useJobSlot(texts: SlotTexts = {}): JobSlot & { jobId: string | n
           return;
         }
         if (status === undefined) {
-          refuse(g, failure);
+          refuse(g, failure, detail);
           return;
         }
         jobRef.current = { id: status.id, terminal: false };
@@ -212,16 +235,20 @@ export function useJobSlot(texts: SlotTexts = {}): JobSlot & { jobId: string | n
       void (async () => {
         let estimate: JobEstimate | undefined;
         let failure: number | null = null;
+        let detail: string | null = null;
         try {
           const r = await api.POST("/api/jobs/estimate", { body });
           if (r.response.ok && r.data !== undefined) estimate = r.data;
-          else failure = r.response.ok ? null : r.response.status;
+          else {
+            failure = r.response.ok ? null : r.response.status;
+            detail = detailOf(r.error);
+          }
         } catch {
           failure = null;
         }
         if (!alive.current || generation.current !== g) return;
         if (estimate === undefined) {
-          refuse(g, failure);
+          refuse(g, failure, detail);
           return;
         }
         set(g, { estimate });
@@ -244,6 +271,19 @@ export function useJobSlot(texts: SlotTexts = {}): JobSlot & { jobId: string | n
       else start(body, g);
     },
     [removeJob, set, start, stopPolling],
+  );
+
+  const startNow = useCallback(
+    (body: JobBody) => {
+      stopPolling();
+      removeJob();
+      generation.current += 1;
+      const g = generation.current;
+      bodyRef.current = body;
+      setState(IDLE);
+      start(body, g);
+    },
+    [removeJob, start, stopPolling],
   );
 
   const confirm = useCallback(() => {
@@ -281,5 +321,5 @@ export function useJobSlot(texts: SlotTexts = {}): JobSlot & { jobId: string | n
     return () => dispose();
   }, [dispose]);
 
-  return { ...state, begin, beginWith, confirm, cancel, reset, dispose, jobId: state.status?.id ?? null };
+  return { ...state, begin, startNow, beginWith, confirm, cancel, reset, dispose, jobId: state.status?.id ?? null };
 }
