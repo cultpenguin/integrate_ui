@@ -1,5 +1,14 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Colorbar, MapView, RegionPanel, type ExploreSummary } from "../../viz";
+import {
+  Colorbar,
+  MapView,
+  notInvertedJobSentence,
+  notInvertedVolumeSentence,
+  RegionPanel,
+  type ExploreSummary,
+  type NotInverted,
+} from "../../viz";
+import { leftOut, useNotInverted } from "../notInverted";
 import { safeText } from "../format";
 import { JOBS_DISABLED } from "../errors";
 import Comparison from "./Comparison";
@@ -26,7 +35,21 @@ function StepHeading({ headingRef, children }: { headingRef: RefObject<HTMLHeadi
   );
 }
 
-function ProbabilityStep({ d, headingRef }: { d: DecisionApi; headingRef: RefObject<HTMLHeadingElement | null> }) {
+/** Under a step's result, only when the job left soundings out (design inversion-rejection §8). */
+function LeftOut({ text }: { text: string | null }) {
+  return text === null ? null : <p className="hint decision-not-inverted">{text}</p>;
+}
+
+function ProbabilityStep({
+  d,
+  headingRef,
+  notInverted,
+}: {
+  d: DecisionApi;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+  /** The POST's soundings not inverted in this run: hollow rings on the P map, never P = 0. */
+  notInverted: NotInverted | null;
+}) {
   const result = d.query.status?.result;
   const geometry = d.geometry;
   return (
@@ -45,14 +68,15 @@ function ProbabilityStep({ d, headingRef }: { d: DecisionApi; headingRef: RefObj
       {d.pMap !== null && (
         <>
           <p className="hint">Click a sounding on the map to focus it: it can be the seed of the coherent area. Lasso and Box work here as well.</p>
-          <MapView map={d.pMap} toolPurpose={DECISION_MAP_PURPOSE} outline={geometry === null ? null : { rings: geometry.rings }} marker={geometry?.marker ?? null} />
-          <Colorbar meta={d.pMap.meta} />
+          <MapView map={d.pMap} toolPurpose={DECISION_MAP_PURPOSE} outline={geometry === null ? null : { rings: geometry.rings }} marker={geometry?.marker ?? null} notInverted={notInverted} />
+          <Colorbar meta={d.pMap.meta} notInverted={notInverted && { count: notInverted.count, swatch: "ring" }} />
           {result !== null && result !== undefined && (
             <p className="decision-summary">
-              {`${d.asked === null ? "" : `${safeText(d.asked.sentence, 400)}: `}mean probability ${Number(result.mean.toPrecision(3))}, ${result.n_above_half} of ${result.n} soundings above 0.5, highest ${Number(result.max.toPrecision(3))}.`}
+              {`${d.asked === null ? "" : `${safeText(d.asked.sentence, 400)}: `}mean probability ${Number(result.mean.toPrecision(3))}, ${result.n_above_half} of ${result.n - (result.n_not_inverted ?? 0)} soundings above 0.5, highest ${Number(result.max.toPrecision(3))}.`}
             </p>
           )}
-          <RegionPanel map={d.pMap} />
+          {result !== null && result !== undefined && <LeftOut text={leftOut(result.n_not_inverted, notInvertedJobSentence)} />}
+          <RegionPanel map={d.pMap} notInverted={notInverted} />
         </>
       )}
     </section>
@@ -132,6 +156,7 @@ function RegionStep({ d, headingRef }: { d: DecisionApi; headingRef: RefObject<H
               <p>
                 {`Coherent area: ${rr.n} soundings, ${formatArea(rr.area_m2)}, seed sounding #${rr.seed}, cut-off ${rr.p_min}.${rr.n_edge_dropped > 0 ? ` ${rr.n_edge_dropped} soundings at the edge of the survey were left out by the library.` : ""}`}
               </p>
+              <LeftOut text={leftOut(rr.n_not_inverted, notInvertedJobSentence)} />
               {rr.n <= 1 && <p className="hint">No area reaches this probability: lower the cut-off.</p>}
             </div>
           )}
@@ -191,6 +216,7 @@ function VolumeStep({ d, headingRef }: { d: DecisionApi; headingRef: RefObject<H
             Soundings at the edge of the survey are excluded by the library.
             {v.n_nan > 0 ? ` ${v.n_nan} values in the region had no result and count as zero.` : ""}
           </p>
+          <LeftOut text={leftOut(v.n_not_inverted, notInvertedVolumeSentence)} />
         </div>
       )}
     </section>
@@ -228,6 +254,8 @@ function RecordStep({ d }: { d: DecisionApi }) {
 /** The decision view of a POST file: question, probability map, region, volume and comparison (R75-R80). */
 export default function DecisionPanel({ path, summary, recordsApi }: { path: string; summary: ExploreSummary | null; recordsApi: RecordsApi }) {
   const d = useDecision(path, summary, recordsApi);
+  // From explore/summary of the same POST (design inversion-rejection §8).
+  const ni = useNotInverted(summary, path);
   const pHeading = useRef<HTMLHeadingElement>(null);
   const rHeading = useRef<HTMLHeadingElement>(null);
   const vHeading = useRef<HTMLHeadingElement>(null);
@@ -289,7 +317,7 @@ export default function DecisionPanel({ path, summary, recordsApi }: { path: str
         <JobStatusView slot={d.query} label="probability" rerun="Change the question and run it again." />
       </section>
 
-      {d.query.phase === "done" && <ProbabilityStep d={d} headingRef={pHeading} />}
+      {d.query.phase === "done" && <ProbabilityStep d={d} headingRef={pHeading} notInverted={ni} />}
       {d.query.phase === "done" && d.pMap !== null && <RegionStep d={d} headingRef={rHeading} />}
       {d.query.phase === "done" && d.pMap !== null && <VolumeStep d={d} headingRef={vHeading} />}
       {d.query.phase === "done" && d.pMap !== null && <RecordStep d={d} />}

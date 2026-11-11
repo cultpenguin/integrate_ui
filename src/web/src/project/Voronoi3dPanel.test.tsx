@@ -535,6 +535,44 @@ describe("Voronoi3dPanel", () => {
     });
   });
 
+  describe("soundings not inverted in this run (inversion-rejection §8)", () => {
+    const NONE = "None of the chosen soundings was inverted in this run, so there is no model to build.";
+
+    it("says in the estimate how many will be left out, and under the caption how many were", async () => {
+      backend({ estimate: () => json({ ...estimateOf(), n_not_inverted: 3 }) });
+      fetchVoronoi3d.mockImplementation(async () => voronoiData({ n_not_inverted: 3 }));
+      renderPanel();
+      expect(await screen.findByText(/8 prisms at most.* 3 soundings were not inverted in this run and will be left out\./)).toBeTruthy();
+      await waitFor(() => expect(strideInput().value).toBe("3"));
+      fireEvent.click(buildButton());
+      await screen.findByText(/view columns 2/);
+      const line = screen.getByText("3 soundings were not inverted in this run and are left out.");
+      expect(line.className).toContain("hint");
+    });
+
+    it("has no such line for an ordinary posterior", async () => {
+      backend();
+      await built();
+      expect(screen.queryByText(/not inverted in this run/)).toBeNull();
+    });
+
+    it("shows its own text when none of the chosen soundings was inverted: on the estimate", async () => {
+      backend({ estimate: () => json({ detail: "no sounding was inverted in this run" }, 409) });
+      renderPanel();
+      expect(await screen.findByText(NONE)).toBeTruthy();
+      expect(screen.queryByText(/cannot be built from this file/)).toBeNull();
+    });
+
+    it("and on the start", async () => {
+      backend({ routes: { "POST /api/jobs": () => json({ detail: "no sounding was inverted in this run" }, 409) } });
+      renderPanel();
+      await waitFor(() => expect(strideInput().value).toBe("3"));
+      await screen.findByText(/2 columns × 4 layers \(8 prisms at most\)/);
+      fireEvent.click(buildButton());
+      expect((await screen.findByRole("alert")).textContent).toBe(NONE);
+    });
+  });
+
   describe("duplicate locations line (§2)", () => {
     it("is absent when no sounding shares a location", async () => {
       backend({ result: { n_duplicate: 0 } });

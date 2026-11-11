@@ -83,7 +83,7 @@ export interface JobSlot extends SlotState {
 }
 
 /** The constant `detail` of an error body (callers match it against known constants; it is never shown). */
-function detailOf(error: unknown): string | null {
+export function detailOf(error: unknown): string | null {
   if (typeof error !== "object" || error === null || !("detail" in error)) return null;
   const detail = (error as { detail: unknown }).detail;
   return typeof detail === "string" ? detail : null;

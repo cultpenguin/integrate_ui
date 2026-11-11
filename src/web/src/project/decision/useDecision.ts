@@ -17,6 +17,7 @@ import {
   type MapArray,
 } from "../../viz";
 import { RESULT_EXPIRED, statusMessage } from "../errors";
+import { decisionRefusal, postNameOf } from "../notInverted";
 import {
   areaToM2,
   blankConstraint,
@@ -129,9 +130,11 @@ export function useDecision(path: string, summary: ExploreSummary | null, record
   const valid = isValid(errors);
   const sentence = useMemo(() => questionSentence(form, models), [form, models]);
 
-  const query = useJobSlot();
-  const region = useJobSlot();
-  const volume = useJobSlot();
+  // Subset runs (design inversion-rejection §8): the 409s of a POST with no inverted sounding, or a seed outside the run.
+  const refusal = useMemo(() => decisionRefusal(postNameOf(path)), [path]);
+  const query = useJobSlot({ refusal });
+  const region = useJobSlot({ refusal });
+  const volume = useJobSlot({ refusal });
   const [asked, setAsked] = useState<{ sentence: string; metricSentence: string; form: QuestionForm } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 

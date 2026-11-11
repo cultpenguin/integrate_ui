@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { arrayResponse } from "../../viz/testUtils";
-import { clear, getSelection, setFocus, setRegion, type ExploreSummary } from "../../viz";
+import { clear, getSelection, setFocus, setRegion, type ExploreSummary, type NotInverted } from "../../viz";
 import { stubBackend, errorResponse, json, type Handler, type Recorded } from "../testBackend";
 import DecisionPanel from "./DecisionPanel";
 import { estimate, jobStatus, maskResponse, pMapResponse, queryResult, recordFor, regionResult, volumeResult } from "./fakeJobs";
@@ -10,7 +10,7 @@ import { useRecords } from "./useDecision";
 import { DECISION_MAP_PURPOSE } from "./mapPurpose";
 
 /** The tool props the map stand-in last received. */
-type MapToolProps = { toolPurpose?: Readonly<Record<string, string>>; tools?: readonly string[] };
+type MapToolProps = { toolPurpose?: Readonly<Record<string, string>>; tools?: readonly string[]; notInverted?: NotInverted | null };
 const mapProps: { current: MapToolProps | null } = { current: null };
 
 // Canvas and WebGL are not available in jsdom: the viz views are labelled stand-ins; the fetchers and the store are real.
@@ -24,20 +24,32 @@ vi.mock("../../viz", async (importOriginal) => {
       marker,
       toolPurpose,
       tools,
+      notInverted,
     }: {
       map: { n: number; meta: { label: string } };
       outline?: { rings: number[][][] } | null;
       marker?: { x: number; y: number } | null;
       toolPurpose?: Readonly<Record<string, string>>;
       tools?: readonly string[];
+      notInverted?: NotInverted | null;
     }) => {
-      mapProps.current = { toolPurpose, tools };
+      mapProps.current = { toolPurpose, tools, notInverted };
       return (
         <div role="img" aria-label="map of probability">{`map ${map.n} ${map.meta.label} outline ${outline ? outline.rings.length : "none"} marker ${marker ? `${marker.x},${marker.y}` : "none"}`}</div>
       );
     },
-    Colorbar: ({ meta }: { meta: { label: string } }) => <div>{`colourbar ${meta.label}`}</div>,
-    RegionPanel: ({ map }: { map: { n: number } }) => <div role="region" aria-label="Region statistics">{`region panel ${map.n}`}</div>,
+    Colorbar: ({ meta, notInverted }: { meta: { label: string }; notInverted?: { count: number; swatch: string } | null }) => (
+      <div>
+        {`colourbar ${meta.label}`}
+        {notInverted != null && <span data-testid="colourbar-not-inverted">{`${notInverted.count} ${notInverted.swatch}`}</span>}
+      </div>
+    ),
+    RegionPanel: ({ map, notInverted }: { map: { n: number }; notInverted?: NotInverted | null }) => (
+      <div role="region" aria-label="Region statistics">
+        {`region panel ${map.n}`}
+        {notInverted != null && <span data-testid="region-not-inverted">{notInverted.count}</span>}
+      </div>
+    ),
   };
 });
 
@@ -56,11 +68,20 @@ const summary = {
   ],
 } as unknown as ExploreSummary;
 
-function Host({ onRecords }: { onRecords?: (n: number) => void }) {
+function Host({ onRecords, fileSummary = summary }: { onRecords?: (n: number) => void; fileSummary?: ExploreSummary }) {
   const records = useRecords();
   onRecords?.(records.records.length);
-  return <DecisionPanel path="post.h5" summary={summary} recordsApi={records} />;
+  return <DecisionPanel path="post.h5" summary={fileSummary} recordsApi={records} />;
 }
+
+/** A subset run's POST (docs/design/inversion-rejection.md §8): soundings 0 and 1 of 5 were not inverted. */
+const subsetSummary = {
+  ...summary,
+  n_not_inverted: 2,
+  not_inverted: [[0, 2]],
+  not_inverted_truncated: false,
+  inverted_source: "provenance",
+} as unknown as ExploreSummary;
 
 interface Backend {
   calls: Recorded[];
@@ -591,6 +612,84 @@ describe("DecisionPanel", () => {
         URL.createObjectURL = originalCreate;
         URL.revokeObjectURL = originalRevoke;
       }
+    });
+  });
+
+  describe("soundings not inverted in this run (inversion-rejection §8)", () => {
+    it("draws them as rings on the P map and says under each result how many the job left out", async () => {
+      jobsBackend({
+        scripts: {
+          q1: [jobStatus({ id: "q1", kind: "query", state: "done", result: { ...queryResult, n_not_inverted: 2 } })],
+          r1: [jobStatus({ id: "r1", kind: "region", state: "done", region_result: { ...regionResult, n_not_inverted: 1 } })],
+          v1: [jobStatus({ id: "v1", kind: "volume", state: "done", volume_result: { ...volumeResult, n_not_inverted: 1 } })],
+        },
+      });
+      render(<Host fileSummary={subsetSummary} />);
+      run();
+      await done();
+      expect(mapProps.current?.notInverted?.count).toBe(2);
+      expect(mapProps.current?.notInverted?.postName).toBe("post.h5");
+      expect(screen.getByTestId("colourbar-not-inverted").textContent).toBe("2 ring");
+      expect(screen.getByTestId("region-not-inverted").textContent).toBe("2");
+      expect(screen.getByText("2 soundings were not inverted in this run and are left out.").className).toContain("hint");
+      // P is NaN for them: the summary counts the inverted soundings only (`n` is the file's count).
+      expect(screen.getByText(/2 of 3 soundings above 0\.5/)).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("radio", { name: "The sounding of highest probability" }));
+      fireEvent.click(screen.getByRole("button", { name: "Find the coherent area" }));
+      await screen.findByText(/Coherent area: 3 soundings/);
+      expect(screen.getByText("1 sounding was not inverted in this run and is left out.")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Run volume" }));
+      await screen.findByRole("table");
+      expect(screen.getByText("1 sounding of the region was not inverted in this run and is left out.")).toBeTruthy();
+    });
+
+    it("an ordinary posterior: no rings and no left-out sentence", async () => {
+      jobsBackend();
+      render(<Host />);
+      run();
+      await done();
+      expect(mapProps.current?.notInverted ?? null).toBeNull();
+      expect(screen.queryByTestId("colourbar-not-inverted")).toBeNull();
+      expect(screen.queryByText(/not inverted in this run/)).toBeNull();
+    });
+
+    it("says before the run how many soundings the job will leave out", async () => {
+      jobsBackend({ routes: { "POST /api/jobs/estimate": () => json({ ...estimate(120), n_not_inverted: 1200 }) } });
+      render(<Host fileSummary={subsetSummary} />);
+      run();
+      await screen.findByRole("button", { name: "Run anyway" });
+      expect(screen.getByText("1,200 soundings were not inverted in this run and will be left out.")).toBeTruthy();
+    });
+
+    it("shows its own text for a POST with no inverted sounding (409), never the server's", async () => {
+      jobsBackend({ routes: { "POST /api/jobs/estimate": () => json({ detail: "no sounding was inverted in this run" }, 409) } });
+      render(<Host fileSummary={subsetSummary} />);
+      run();
+      expect((await screen.findByRole("alert")).textContent).toBe("No sounding of post.h5 was inverted in this run, so there is no posterior to ask.");
+    });
+
+    it("shows its own text when the seed was not inverted (409 on the region start)", async () => {
+      let queries = 0;
+      jobsBackend({
+        routes: {
+          "POST /api/jobs": (c) => {
+            const kind = (JSON.parse(c.body) as { kind: JobStatus["kind"] }).kind;
+            if (kind === "region") return json({ detail: "the seed was not inverted in this run" }, 409);
+            queries += 1;
+            return json(jobStatus({ id: `q${queries}`, kind, state: "queued" }));
+          },
+        },
+      });
+      render(<Host fileSummary={subsetSummary} />);
+      run();
+      await done();
+      act(() => setFocus(0, 1));
+      fireEvent.click(screen.getByRole("button", { name: "Find the coherent area" }));
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        "The seed sounding was not inverted in this run: pick a seed among the inverted soundings (not the hollow rings).",
+      );
     });
   });
 

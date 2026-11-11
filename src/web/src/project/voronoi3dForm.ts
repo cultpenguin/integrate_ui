@@ -2,8 +2,9 @@
 // stale detection, the estimate texts, the threshold slider mapping and the text of the view state. No
 // science here: the values, the colour scale and the cells come from the library through the job.
 import type { components } from "../api/generated/schema";
-import type { ExploreSummary, Voronoi3dMeta, Voronoi3dViewState } from "../viz";
+import { notInvertedJobSentence, type ExploreSummary, type Voronoi3dMeta, type Voronoi3dViewState } from "../viz";
 import { formatSeconds } from "./decision/question";
+import { notInvertedEstimateSentence } from "./notInverted";
 import { AUTO_SECONDS, type JobEstimate } from "./decision/useJobSlot";
 
 export type Voronoi3dRequest = components["schemas"]["Voronoi3dJobRequest"];
@@ -179,7 +180,17 @@ export function megabytes(bytes: number): string {
 export function estimateText(e: JobEstimate): string | null {
   const v = e.voronoi3d;
   if (v === null || v === undefined) return null;
-  return `${count(v.n_columns)} columns × ${count(v.n_layers)} layers (${count(v.layer_cells)} prisms at most), about ${megabytes(v.transfer_bytes)} MB, about ${formatSeconds(e.seconds_max)}.`;
+  const skipped = notInvertedEstimateSentence(e.n_not_inverted);
+  return (
+    `${count(v.n_columns)} columns × ${count(v.n_layers)} layers (${count(v.layer_cells)} prisms at most), about ${megabytes(v.transfer_bytes)} MB, about ${formatSeconds(e.seconds_max)}.` +
+    (skipped === null ? "" : ` ${skipped}`)
+  );
+}
+
+/** Under the caption of a built model: the chosen soundings the run did not invert (design inversion-rejection §8). */
+export function notInverted3dText(meta: Voronoi3dMeta): string | null {
+  const k = meta.n_not_inverted;
+  return typeof k === "number" && k > 0 ? notInvertedJobSentence(k) : null;
 }
 
 export const slowHint = (suggested: number): string =>
@@ -307,6 +318,7 @@ export function summaryText({ label, meta, view, describe, focus, nDuplicate = 0
     `Opaque: ${describe(view.threshold[0])} to ${describe(view.threshold[1])}; outside ${outside}. ` +
     `Vertical exaggeration ${view.z_scale}×. Slices: ${slices.length === 0 ? "none" : slices.join(", ")}. ` +
     `Volume ${view.show_volume ? "shown" : "hidden"}. Focus: ${focusText}.` +
-    (duplicatesText(nDuplicate) === null ? "" : ` ${duplicatesText(nDuplicate)}`)
+    (duplicatesText(nDuplicate) === null ? "" : ` ${duplicatesText(nDuplicate)}`) +
+    (notInverted3dText(meta) === null ? "" : ` ${notInverted3dText(meta)}`)
   );
 }

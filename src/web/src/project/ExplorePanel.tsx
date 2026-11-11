@@ -1,8 +1,20 @@
 import { useId } from "react";
-import { Colorbar, MapView, RegionPanel, SoundingView, describeValue, setLine, useMapToolControl } from "../viz";
+import {
+  Colorbar,
+  MapView,
+  NotInvertedStatus,
+  RegionPanel,
+  SoundingView,
+  describeValue,
+  notInvertedFocus,
+  setLine,
+  useMapToolControl,
+  type NotInverted,
+} from "../viz";
 import { safeText } from "./format";
 import { LoadingBadge } from "../ui/loading";
 import { ExploreSection } from "./ExploreSection";
+import { postNameOf, useNotInverted } from "./notInverted";
 import { defaultClass, defaultStat, type Colour, type ExploreApi } from "./useExplore";
 
 const STAT_LABEL: Record<string, string> = {
@@ -25,9 +37,12 @@ export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
   // The Region block summarises the Explore model; Colour.model is kept while the map shows a scalar (§1).
   const regionModel = colour !== null && (data?.models.length ?? 0) > 0 ? colour.model : null;
   const mapLayer = mapLayerOf(data, colour);
+  // The POST's soundings not inverted in this run (design inversion-rejection §8), built once for every view here.
+  const ni = useNotInverted(data, explore.path);
 
   return (
     <section className="explore" aria-label="Explore the posterior">
+      <NotInvertedStatus notInverted={ni} />
       <h3 className="inspection-subheading">Explore</h3>
       {summary.status === "loading" && (
         <p role="status" aria-live="polite" className="app-status">
@@ -110,18 +125,18 @@ export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
               )}
               {map.data !== null && (
                 <>
-                  <MapView map={map.data} profilePoints={explore.profilePoints} toolControl={mapTool} />
-                  <Colorbar meta={map.data.meta} />
-                  <FocusLine explore={explore} />
+                  <MapView map={map.data} profilePoints={explore.profilePoints} toolControl={mapTool} notInverted={ni} />
+                  <Colorbar meta={map.data.meta} notInverted={ni && { count: ni.count, swatch: "ring" }} />
+                  <FocusLine explore={explore} notInverted={ni} />
                 </>
               )}
             </div>
             {data.models.length > 0 && (
-              <ExploreSection explore={explore} map={map.data} hasLines={data.lines.length > 0} />
+              <ExploreSection explore={explore} map={map.data} hasLines={data.lines.length > 0} notInverted={ni} />
             )}
           </div>
           {map.data !== null && (
-            <RegionPanel map={map.data} path={explore.path} model={regionModel} mapLayer={mapLayer} toolControl={mapTool} />
+            <RegionPanel map={map.data} path={explore.path} model={regionModel} mapLayer={mapLayer} toolControl={mapTool} notInverted={ni} />
           )}
           <SoundingBlock explore={explore} />
         </>
@@ -158,6 +173,7 @@ function SoundingBlock({ explore }: { explore: ExploreApi }) {
             error={sounding.error}
             log={log}
             title={`Sounding #${focus}`}
+            postName={explore.path === null ? null : postNameOf(explore.path)}
           />
           {meta !== undefined && !meta.dataFound && (
             <p className="hint">
@@ -272,7 +288,7 @@ function ModelControls({ explore, ids }: { explore: ExploreApi; ids: { model: st
 }
 
 /** The focus sounding: index, line, x, y and the value of the coloured quantity (from the map already loaded). */
-function FocusLine({ explore }: { explore: ExploreApi }) {
+function FocusLine({ explore, notInverted }: { explore: ExploreApi; notInverted: NotInverted | null }) {
   const map = explore.map.data;
   const focus = explore.focus;
   if (map === null || focus === null) return null;
@@ -280,9 +296,13 @@ function FocusLine({ explore }: { explore: ExploreApi }) {
   if (p >= map.n) return <p className="hint">{`Focus sounding #${focus} is not drawn (the map shows every ${map.meta.stride}th).`}</p>;
   const fmt = (v: number | undefined) => (v === undefined || !Number.isFinite(v) ? "-" : String(Number(v.toPrecision(6))));
   const value = map.value[p];
+  // A sounding the run did not invert (§8): the readout in place of a value it does not have; the tooltip is announced.
+  const skipped = notInvertedFocus(notInverted, focus);
+  const shown = skipped !== null ? skipped.readout : value === undefined ? "-" : describeValue(map.meta, value, fmt);
   return (
-    <p className="explore-focus" aria-live="polite">
-      {`Focus: sounding #${focus}, line ${explore.line ?? "-"}, x ${fmt(map.x[p])} m, y ${fmt(map.y[p])} m, ${safeText(map.meta.label, 80)}: ${value === undefined ? "-" : describeValue(map.meta, value, fmt)}`}
+    <p className="explore-focus" aria-live="polite" title={skipped?.tooltip}>
+      {`Focus: sounding #${focus}, line ${explore.line ?? "-"}, x ${fmt(map.x[p])} m, y ${fmt(map.y[p])} m, ${safeText(map.meta.label, 80)}: ${shown}`}
+      {skipped !== null && <span className="visually-hidden">{`. ${skipped.tooltip}`}</span>}
     </p>
   );
 }

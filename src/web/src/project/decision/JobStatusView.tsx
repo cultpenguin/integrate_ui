@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { notInvertedEstimateSentence } from "../notInverted";
 import { formatSeconds } from "./question";
 import type { JobEstimate, JobSlot } from "./useJobSlot";
 
@@ -86,6 +87,7 @@ export default function JobStatusView({
   cancelledText,
   done,
   onStopped,
+  showLeftOut = true,
 }: {
   slot: JobSlot;
   label: string;
@@ -98,6 +100,8 @@ export default function JobStatusView({
   done?: ReactNode;
   /** Called after "Do not run" and "Cancel" (to move the focus back). */
   onStopped?: () => void;
+  /** Say before the run how many soundings were not inverted and will be left out (false: the caller says it). */
+  showLeftOut?: boolean;
 }) {
   const ids = { detailLabel: `${useId()}-detail-label`, detail: useId() };
   const e = slot.estimate;
@@ -105,12 +109,17 @@ export default function JobStatusView({
   const state = slot.status?.state;
   const detail = failureDetail(slot);
   const showCancelled = cancelledText !== undefined && slot.phase === "failed" && slot.cancelled;
+  // Before the run: the soundings the job will leave out (`JobEstimate.n_not_inverted`, design inversion-rejection §8).
+  const leftOutText = notInvertedEstimateSentence(e?.n_not_inverted);
   return (
     <div className="job-status">
       {slot.phase === "estimating" && (
         <p role="status" aria-live="polite" className="hint">
           Estimating the cost...
         </p>
+      )}
+      {showLeftOut && leftOutText !== null && (slot.phase === "confirm" || slot.phase === "starting" || slot.phase === "active") && (
+        <p className="hint job-not-inverted">{leftOutText}</p>
       )}
       {slot.phase === "confirm" && e !== null && (
         <div className="app-status" role="group" aria-label="Cost estimate">

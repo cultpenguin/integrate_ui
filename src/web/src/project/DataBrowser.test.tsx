@@ -1,6 +1,15 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clear, clearRegion, getSelection, setRegion, type DataPlotRegion, type RegionDrawnEvent } from "../viz";
+import {
+  clear,
+  clearRegion,
+  getSelection,
+  notInvertedTooltip,
+  setRegion,
+  type DataPlotRegion,
+  type NotInverted,
+  type RegionDrawnEvent,
+} from "../viz";
 import { arrayResponse } from "../viz/testUtils";
 import DataBrowser from "./DataBrowser";
 import { DATA_BROWSER_MAP_PURPOSE, REGION_DRAW_HINT, REGION_EMPTY, REGION_MERGED_HINT } from "./regionPanel";
@@ -15,6 +24,7 @@ interface MapStandInProps {
   arrowKeys?: string;
   onRegionDrawn?: (e: RegionDrawnEvent) => void;
   toolPurpose?: Record<string, string>;
+  notInverted?: NotInverted | null;
 }
 interface PlotStandInProps {
   data: { meta: { index: number }; dObs: Float32Array | null; nr: number; nrPrior: number } | null;
@@ -39,7 +49,12 @@ vi.mock("../viz", async (importOriginal) => {
       mapProps.current = props;
       return <div role="application" tabIndex={0} aria-label="map">{`map ${props.map.n} ${props.map.meta.label} keys ${props.arrowKeys}`}</div>;
     },
-    Colorbar: ({ meta }: { meta: { label: string } }) => <div>{`colourbar ${meta.label}`}</div>,
+    Colorbar: ({ meta, notInverted }: { meta: { label: string }; notInverted?: { count: number; swatch: string } | null }) => (
+      <div>
+        {`colourbar ${meta.label}`}
+        {notInverted != null && <span data-testid="colourbar-not-inverted">{`${notInverted.count} ${notInverted.swatch}`}</span>}
+      </div>
+    ),
     DataPlot: (props: PlotStandInProps) => {
       plotProps.current = props;
       const { data, loading } = props;
@@ -238,6 +253,36 @@ describe("data browser", () => {
     expect(await screen.findByText("data of #3: obs 103,203; pred 3; prior 0")).toBeTruthy();
     const asked = calls.filter((c) => c.path === "/api/project/data/sounding").map((c) => c.query.get("index"));
     expect(asked).toEqual(["0", "3"]); // the soundings stepped over in between are never fetched
+  });
+
+  // docs/design/inversion-rejection.md §8: sounding 0 of 4 was not inverted in the POST's run (the /T fallback decided).
+  const subset = { n_not_inverted: 1, not_inverted: [[0, 1]], not_inverted_truncated: false, inverted_source: "T" };
+
+  it("draws a subset run's not-inverted soundings on the map, says so under the tab bar and in the focus readout", async () => {
+    open({ "GET /api/project/data/summary": () => json(summary({ source: "post", has_post: true, ...subset })) });
+    render(<DataBrowser path="runs/post.h5" />);
+    const status = await screen.findByTestId("not-inverted-status");
+    expect(status.textContent).toBe(
+      "This run inverted 3 of 4 soundings; the other 1 are shown as not inverted. Decided from non-finite T values (no integrate-ui record of the run's soundings).",
+    );
+    await screen.findByLabelText("map");
+    expect(mapProps.current?.notInverted?.count).toBe(1);
+    expect(mapProps.current?.notInverted?.postName).toBe("post.h5");
+    expect(screen.getByTestId("colourbar-not-inverted").textContent).toBe("1 ring");
+    // The first sounding has the focus: the readout where T, CHI2 go, the tooltip announced.
+    const line = await screen.findByText(/^Sounding #0, line 7, .*D1 dB\/dt, data #0: 1, not inverted in this run/);
+    expect(line.getAttribute("aria-live")).toBe("polite");
+    expect(line.textContent).toContain(`. ${notInvertedTooltip(0, "post.h5")}`);
+    expect(line.textContent).not.toContain("CHI2");
+  });
+
+  it("a DATA file never shows not-inverted soundings, whatever its summary carries", async () => {
+    open({ "GET /api/project/data/summary": () => json(summary(subset)) });
+    render(<DataBrowser path="data.h5" />);
+    await screen.findByLabelText("map");
+    expect(mapProps.current?.notInverted ?? null).toBeNull();
+    expect(screen.queryByTestId("not-inverted-status")).toBeNull();
+    expect(screen.queryByTestId("colourbar-not-inverted")).toBeNull();
   });
 
   it("offers the PRIOR files of the project and passes the chosen one", async () => {

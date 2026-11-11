@@ -17,7 +17,8 @@ import {
   type Voronoi3dData,
   type Voronoi3dViewState,
 } from "../viz";
-import { useJobSlot, type JobEstimate, type JobSlot } from "./decision/useJobSlot";
+import { detailOf, useJobSlot, type JobEstimate, type JobSlot } from "./decision/useJobSlot";
+import { voronoi3dRefusal } from "./notInverted";
 import {
   JOBS_DISABLED,
   VORONOI3D_BROWSER_MEMORY,
@@ -136,6 +137,8 @@ export function useVoronoi3d(path: string, summary: ExploreSummary | null): Voro
     kind: "voronoi3d",
     expired: VORONOI3D_EXPIRED,
     failures: { ...VORONOI3D_FAILURE, too_large: tooLargeText(suggested) },
+    // None of the stride's soundings was inverted in the POST's run (design inversion-rejection §8).
+    refusal: voronoi3dRefusal,
   });
 
   const [built, setBuilt] = useState<Built | null>(null);
@@ -180,10 +183,14 @@ export function useVoronoi3d(path: string, summary: ExploreSummary | null): Voro
       void (async () => {
         let data: JobEstimate | undefined;
         let failure: number | null = null;
+        let detail: string | null = null;
         try {
           const r = await api.POST("/api/jobs/estimate", { body: toRequest(params, path), signal: controller.signal });
           if (r.response.ok && r.data !== undefined) data = r.data;
-          else failure = r.response.ok ? null : r.response.status;
+          else {
+            failure = r.response.ok ? null : r.response.status;
+            detail = detailOf(r.error);
+          }
         } catch (error) {
           if (controller.signal.aborted || isAbort(error)) return;
           failure = null;
@@ -194,7 +201,12 @@ export function useVoronoi3d(path: string, summary: ExploreSummary | null): Voro
           setEstimate((s) => ({
             ...s,
             status: "error",
-            error: failure === 404 ? JOBS_DISABLED : failure === 409 ? VORONOI3D_CANNOT_BUILD : statusMessage("voronoi3d", failure),
+            error:
+              failure === 404
+                ? JOBS_DISABLED
+                : failure === 409
+                  ? (voronoi3dRefusal(failure, detail) ?? VORONOI3D_CANNOT_BUILD)
+                  : statusMessage("voronoi3d", failure),
           }));
           return;
         }
