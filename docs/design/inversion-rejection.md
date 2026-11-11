@@ -38,7 +38,8 @@ Group `Inputs`, first in the form:
 
 One row per `/D{i}` of the DATA file; a real `<table>`, caption `Data types in {data file}`. The use checkbox, the
 read-only noise and the PRIOR match are facts served by the backend (cross-file facts are not rules, ADR-0006); the
-temperature columns are `x-per-type: {source: "data_types"}` fields (one value per row). Columns:
+temperature columns are `x-per-type: {source: "data_types"}` fields (one value per row), shown only as §2.2 says.
+Columns:
 
 | Column | Content |
 |--------|---------|
@@ -47,8 +48,8 @@ temperature columns are `x-per-type: {source: "data_types"}` fields (one value p
 | `Noise` (read-only) | from the DATA file, as the library chooses the likelihood (inv §3): `gaussian, d_std per value` · `gaussian, Cd per sounding` (3-D `Cd`) · `gaussian, Cd shared` (2-D `Cd`) · `multinomial`. `Cd` wins over `d_std` when both exist (R:1516); the cell then says `gaussian, Cd (d_std also present, not used)` |
 | `Values` | number of `d_obs` columns; when `/D{i}/i_use` switches the type off at some soundings: `40 values, at 312 of 5,120 soundings` |
 | `PRIOR match` | the PRIOR has `/D{k}` with `k` = the DATA file's `/D{i}/id_prior`, else `i` (as `load_data` resolves it, R:313 to R:332), with the same number of columns: `/D1, 40 values ✓`, else the reason |
-| `Temperature` | select `Auto` (default) / `Fixed`; sent as `autoT` list in `id_use` order (`1` / `0`) |
-| `T_base` | number, default 1, `exclusiveMinimum: 0`; enabled only when the row is `Fixed` (with `Auto` the library does not read it); sent as `T_base` list in `id_use` order |
+| `Temperature` | select `Auto` (default) / `Fixed`; the row's `1` / `0` of `autoT` (how it is sent: §2.2) |
+| `T_base` | number, default 1, `exclusiveMinimum: 0`; enabled only when the row is `Fixed` (with `Auto` the library does not read it); the row's value of `T_base` (§2.2) |
 
 - **A row cannot be used** (checkbox unchecked and disabled, the reason is its `aria-describedby`, shown in the
   `PRIOR match` or `Noise` cell): `PRIOR has no /D2.` · `PRIOR /D1 has 38 values, DATA /D1 has 40.` · `No noise_model
@@ -58,19 +59,61 @@ temperature columns are `x-per-type: {source: "data_types"}` fields (one value p
 - **Noise is read-only here** (owner, ADR-0015). `integrate_rejection` has no noise argument. Group hint: `Noise comes
   from the DATA file. To make the noise larger for a data type, use a fixed temperature: T_base acts like noise std ×
   √T_base.`
-- **Temperature per row** (owner, ADR-0015). Hints, constant texts:
+- **Temperature per row** (when the columns are shown, §2.2). Hints, constant texts:
   - `Auto`: `T is estimated for each sounding (T ≥ 1), so that the T_N_above best prior samples are accepted with at least
     T_P_acc_level.` (I:124 to I:158)
   - `Fixed`, Gaussian rows: `Like noise std × √T_base. T_base = 1: the noise as in the file.` plus the live value when
     `T_base ≠ 1`: `T_base = 9: noise std × 3.` (`√T_base` with 3 significant digits).
   - `Fixed`, multinomial rows: `The likelihood is divided by T_base. T_base = 1: as in the file.` (there is no noise std
     to scale).
-  - Under the table, shown with 2 or more rows in use, the docstring's warning in our words: `Each data type gets its own
-    temperature (the library's per-type mode, autoT=[…]). This differs from one temperature for all types (autoT=1).`
 - `id_prior` override (compare DATA `/D1` with PRIOR `/D2` without editing the file): **not in slice 1** (inv R-B2 v1).
   The DATA file's own `/D{i}/id_prior` is honoured by the match column.
 
-### 2.2 PRIOR without forward-modelled data (owner: text only, ADR-0015)
+### 2.2 One temperature by default (owner, ADR-0015 "One temperature by default")
+
+The library has two temperature modes: a scalar `autoT` gives ONE temperature for the summed likelihood of all data
+types; a list gives each type its own temperature (`autoT=[1, 1]` differs from `autoT=1`, docstring). The page follows
+the gallery: one automatic temperature unless the user asks for more.
+
+**DATA file with 2 or more data types** (`/D{i}` rows in the table, checked or not):
+
+- **Switch** `Separate temperature per data type`: a native checkbox with `role="switch"`, **default off**,
+  `aria-controls` the table. **Place:** inside the data types widget, directly above the table (under the group hint,
+  before the caption), so the columns it reveals come after it on screen and in focus order.
+- **Off** (default): the `Temperature` and `T_base` columns are not rendered. Hint under the switch (`hint`,
+  `aria-describedby`): `One temperature for all data types, estimated for each sounding (T ≥ 1) from their summed
+  likelihood (autoT=1).` Sent: scalar `autoT=1`, `T_base=1`.
+- **On:** the two columns appear with the per-row texts of §2.1; values the user set are kept while the page is open
+  when the switch goes off and on again (not sent while off). Hint under the switch: `Each data type gets its own
+  temperature (the library's per-type mode, autoT=[…]). This differs from one temperature for all types (autoT=1).`
+  Sent: `autoT` and `T_base` as lists in `id_use` order (checked rows only), also when every row is `Auto`.
+- Equal fixed temperatures for all types are reached with the switch on, every row `Fixed` and the same `T_base` (the
+  per-type sum of `L_i / T` equals `L_sum / T`); there is no separate "one fixed temperature" control.
+- Turning the switch changes no other field; focus stays on the switch; the table's caption (its accessible name)
+  gains ` (temperature per data type)` while on.
+
+**DATA file with one data type:** no switch (nothing to separate). The single row shows the `Temperature` and `T_base`
+columns as in §2.1 (Fixed with `T_base` is the way to scale its noise). Sent as scalars: `autoT=1, T_base=1` (Auto) or
+`autoT=0, T_base=9` (Fixed 9); for one type a scalar and a one-element list mean the same, and the scalar keeps the
+library's file tag (`aT1`, `aT0`).
+
+**Keyboard order** in `Inputs`: DATA select → PRIOR select → switch (2+ types only) → per row, in table order: `Use`
+→ `Temperature` → `T_base` (the last two only when shown; `T_base` is skipped while disabled) → the next group.
+
+**Copy as Python and the call line** show exactly what is sent, always explicit (never the library defaults by
+omission):
+
+| Case | Call text |
+|------|-----------|
+| 2+ types, switch off | `autoT=1, T_base=1` |
+| 2+ types, switch on (row 1 Auto, row 2 Fixed 9) | `autoT=[1, 0], T_base=[1, 9]` |
+| one type, Auto / Fixed 9 | `autoT=1, T_base=1` / `autoT=0, T_base=9` |
+
+The output name's tag follows the sent value (§6: `aT1` for a scalar, `aT1-0` for a list). The library stores the
+`autoT` / `T_base` attributes as per-type arrays in both modes (R:548), so the POST alone cannot tell them apart; the
+provenance records `temperature: "one" | "per_type"` with the values as sent (§7).
+
+### 2.3 PRIOR without forward-modelled data (owner: text only, ADR-0015)
 
 No `/D{k}` at all, or no row matches: the form below `Inputs` is replaced by a notice (`<section>`, `role=status`,
 `--color-surface`, kind edge `--color-kind-forward`): heading `This PRIOR has no forward-modelled data`; body `{prior}
@@ -108,8 +151,8 @@ Advanced (one `More options` disclosure; groups keep their legends):
 | `dtype` | `float64` (default) · `float32` | backend numpy | `float32 halves the memory of the likelihoods; results change slightly.` |
 | `use_N_best` | `minimum: 0`, default 0 (off) | backend numpy | `Only the N samples with the smallest UNWEIGHTED squared residual get a likelihood (not weighted by the noise).` (R-U17) |
 | `Nbatch` | `x-nullable`, `minimum: 1`; default `Library default: chosen from free device memory, at most 64` (RJ:270) | backend jax | `Soundings per batch. On a GPU, set it to make a run repeatable.` |
-| `T_N_above` | `x-nullable`, `minimum: 1`, default `Library default (10)`; rule `lt` the realizations used, checked against `min(N_use, N)` | any row `Auto` | docstring: `Number of top samples used to estimate the annealing temperature.` Error: `Must be smaller than the realizations used ({n}).` |
-| `T_P_acc_level` | `x-nullable`, `exclusiveMinimum: 0`, `exclusiveMaximum: 1`, default `Library default (0.2)` | any row `Auto` | docstring: `Target acceptance probability level used to estimate the temperature.` |
+| `T_N_above` | `x-nullable`, `minimum: 1`, default `Library default (10)`; rule `lt` the realizations used, checked against `min(N_use, N)` | `autoT` 1 anywhere (switch off, or a shown row `Auto`) | docstring: `Number of top samples used to estimate the annealing temperature.` Error: `Must be smaller than the realizations used ({n}).` |
+| `T_P_acc_level` | `x-nullable`, `exclusiveMinimum: 0`, `exclusiveMaximum: 1`, default `Library default (0.2)` | `autoT` 1 anywhere (switch off, or a shown row `Auto`) | docstring: `Target acceptance probability level used to estimate the temperature.` |
 | `normalize_likelihood` | checkbox, default on | always | `Keep on to compare evidence (EV) between soundings and hypotheses; compute_hypothesis_probability needs it. No effect on T or the samples.` |
 | `computeKL` | checkbox, default off (statistics step, I:581) | always | `Also compute the KL divergence between prior and posterior for every model (/M{k}/KL).` |
 | `seed` | `x-app`, as prior-generic §4 | always | §7 |
@@ -125,16 +168,16 @@ Explore, §6), `useRandomData`, `usePrior`, `updateGeometryFromData`, the aliase
 ### 3.1 Presets (module-form §4; inv §7)
 
 A preset sets only Sampling, Temperature and Advanced fields; never the files, `Use`, the soundings, the seed or the
-output name; `N_use = N` in a source leaves `N_use` at `Library default`. A scalar `autoT` in the source sets every used
-row; a per-type list sets rows in table order. The hint under the select names the source (`From
+output name; `N_use = N` in a source leaves `N_use` at `Library default`. A scalar `autoT` in the source turns the switch of
+§2.2 off (with one type: sets the row); a per-type list turns it on and sets rows in table order. The hint under the select names the source (`From
 gallery/20_workflow/integrate_workflow.py:341.`).
 
 | Preset | Sets | Source |
 |--------|------|--------|
-| `Getting started` | all rows `Auto`, `T_base` 1 | `10_getting_started/integrate_getting_started.py:223` |
-| `Workflow (strict temperature)` | `nr` 1000, `T_N_above` 50, `T_P_acc_level` 0.2, all rows `Auto` | `20_workflow/integrate_workflow.py:341` |
-| `Raw material, joint tTEM + boreholes` | `N_use` 200,000, `nr` 1000, `T_N_above` 50, `T_P_acc_level` 0.2, all rows `Auto` | `85_rawmaterial/integrate_rawmaterial_sdrfelding.py:224` |
-| `Daugaard tTEM + boreholes, per-type T` | `nr` 1000, `T_N_above` 50, `T_P_acc_level` 0.2, row 1 `Auto`, other rows `Fixed` with `T_base` 1 | `85_rawmaterial/integrate_rawmaterial_daugaard.py:309` |
+| `Getting started` | one temperature (switch off) | `10_getting_started/integrate_getting_started.py:223` |
+| `Workflow (strict temperature)` | `nr` 1000, `T_N_above` 50, `T_P_acc_level` 0.2, one temperature (switch off) | `20_workflow/integrate_workflow.py:341` |
+| `Raw material, joint tTEM + boreholes` | `N_use` 200,000, `nr` 1000, `T_N_above` 50, `T_P_acc_level` 0.2, one temperature (switch off) | `85_rawmaterial/integrate_rawmaterial_sdrfelding.py:224` |
+| `Daugaard tTEM + boreholes, per-type T` | `nr` 1000, `T_N_above` 50, `T_P_acc_level` 0.2, switch on, row 1 `Auto`, other rows `Fixed` with `T_base` 1 | `85_rawmaterial/integrate_rawmaterial_daugaard.py:309` |
 | `Dual data` | `N_use` 100,000, `Ncpu` 8 | `30_data/integrate_dual_data.py:172` |
 | `Synthetic case` | `Ncpu` 8, `use_N_best` 0 | `70_synthetic/integrate_synthetic_case.py:121` |
 | `Esbjerg` | `Ncpu` 10 | `90_other/integrate_esbjerg.py:74` |
@@ -176,8 +219,8 @@ call line shortens it to `ip_range=np.r_[0:120, …] (5,120 soundings)`, Copy as
   run as in the real run.
 - **Results table** (Tier 2 = numbers read from the preview POST, no new science): one row per preview sounding:
   `sounding` · `LINE` · `T` · `EV` · `CHI2` · `N_UNIQUE` of `nr`. Column hints are the docstring's words (`CHI2`: `reduced
-  chi-squared of the posterior samples; about 1 for a good fit`; `T`: `with several data types: the largest T of the
-  types`). No colouring by thresholds the library does not define. Each row is a button `Show sounding {i}` that sets
+  chi-squared of the posterior samples; about 1 for a good fit`; `T`: `one temperature for all data types; with
+  Separate temperature per data type: the largest T of the types`). No colouring by thresholds the library does not define. Each row is a button `Show sounding {i}` that sets
   `focus`. `/EV_post` is not shown (always NaN, R-U10).
 - **Figures of the focused preview sounding** (Tier 1, render worker, two tabs): `Data fit` =
   `integrate.integrate_plot.plot_data_prior_post(f_post_h5, i_plot=i)` and `Posterior model` =
@@ -232,7 +275,8 @@ call line shortens it to `ip_range=np.r_[0:120, …] (5,120 soundings)`, Copy as
   process-group kill after 5 s; the server then removes the job's `/dev/shm` segments. Staging removed (a killed run
   writes no POST, R:529); `Cancelled. Nothing was written.`
 - **Output name** (`x-app`): the library's pattern `POST_{prior stem}_Nu{N_use}_{autoT tag}.h5` with the *effective*
-  `N_use` (not the library's `Nu100000000000`) and the tag of the per-type list (`aT1`, `aT1-0`, `_autoT_tag` R:1088),
+  `N_use` (not the library's `Nu100000000000`) and the tag of the `autoT` sent (§2.2: `aT1` scalar, `aT1-0` list,
+  `_autoT_tag` R:1088),
   plus `_sub{n}` for a subset run (`POST_PRIOR_N100000_Nu100000_aT1-0_sub120.h5`). Updated until the user edits it. The
   pattern names neither the DATA file nor `id_use`, so collisions are common: ADR-0014's `_2` suffix, never overwritten
   (the library opens `f_post_h5` with mode `'w'`; staging protects user files).
@@ -254,17 +298,21 @@ call line shortens it to `ip_range=np.r_[0:120, …] (5,120 soundings)`, Copy as
   `4 × Ncpu` chunks a seeded run is not repeatable, inv §2.5).
 - Provenance adds to module-form §5: `backend`, jax version and device (jax), `parallel`, effective `Ncpu`, `Nchunks`,
   `Nbatch`, the multiprocessing start method, `repeatable` (true/false, as the run bar said), the seed, the subset (as
-  index runs; the library does not record `ip_range`, R-U11), `id_use` with per-type `autoT` / `T_base`, the correlation
+  index runs; the library does not record `ip_range`, R-U11), `id_use`, `temperature` (`"one"` / `"per_type"`) with `autoT` / `T_base` as sent (scalars or lists, §2.2), the
+  correlation
   note when it applied, and per input file its project-relative name, size and mtime.
 
 ## 8. "Not inverted in this run" (Explore and the Data tab)
 
 A POST of a subset run has rows for every sounding; those outside the run must never look like posteriors.
 
-- **Derivation (one rule, backend):** `not_inverted = ~np.isfinite(/T)` over all `Ndp` rows (ADR-0015). The rule reads
-  only the library's file, so it also holds for subset POSTs made in Python. A POST without `/T` (or with every `/T`
-  finite) has no such soundings: nothing in this section is shown. The backend serves it once per POST with the file
-  facts: `not_inverted_count` and the indices as half-open runs (`[[0, 120], [512, 5120]]`), and every route that reads
+- **Derivation (backend, ADR-0015 "Which soundings count as not inverted"):** for a POST written by integrate-ui (it
+  carries `integrate_ui_provenance`), the subset recorded there decides: `not_inverted` = every row outside the recorded
+  index runs; no recorded subset = every sounding inverted. For any other POST (made in Python, or the provenance
+  missing or unreadable) the fallback is `not_inverted = ~np.isfinite(/T)` over all `Ndp` rows. The fallback is not a
+  guarantee: the library also turns an infinite `T` into NaN (R:508), so an inverted sounding can read as not inverted.
+  A POST with neither a recorded subset nor a non-finite `/T` has no such soundings: nothing in this section is shown. The backend serves it once per POST with the file
+  facts: `not_inverted_source` (`provenance` / `T`), `not_inverted_count` and the indices as half-open runs (`[[0, 120], [512, 5120]]`), and every route that reads
   `/i_use` (posterior data, region posterior, 3D, later Decision volumes) skips those rows and returns how many it
   skipped. The browser never reads `/i_use` rows itself to decide.
 - **Constant texts:**
@@ -273,6 +321,8 @@ A POST of a subset run has rows for every sounding; those outside the run must n
   - File-level line (`role=status`, `hint` style, under the POST view's tab bar, on Explore and Data): `This run
     inverted {n} of {Ndp} soundings; the other {k} are shown as not inverted.`
   - Legend entry: `Not inverted in this run ({k})`.
+  - With the `/T` fallback, the file-level line adds: ` Decided from non-finite T values (no integrate-ui record of the
+    run's soundings).`
 - **Style (tokens only, not colour alone):** three no-value states must stay apart:
   | State | Map point | Section column / cell |
   |-------|-----------|-----------------------|
@@ -304,7 +354,7 @@ A POST of a subset run has rows for every sounding; those outside the run must n
 | Situation | Where | Text |
 |-----------|-------|------|
 | No DATA / no PRIOR in the project | Inputs | `No DATA file in this project.` / `No PRIOR file in this project. Use New prior... first.` |
-| PRIOR without forward data / no usable type | form | the notice of §2.2; Run off |
+| PRIOR without forward data / no usable type | form | the notice of §2.3; Run off |
 | Width mismatch, missing `/D{k}`, unknown noise model, Gaussian without `d_std`/`Cd` | table row | the reasons of §2.1 (row disabled) |
 | No data type checked | table | `Choose at least one.` |
 | Region option without a region, empty range, `last < first`, index ≥ `Ndp` | Soundings | `Draw a lasso or box on the map.` · module-form §3 range texts |
@@ -318,7 +368,9 @@ A POST of a subset run has rows for every sounding; those outside the run must n
 
 Module-form §7 applies (focus on heading, Ctrl+Enter = Run, error summary). Additions: the data types table is a real
 `<table>` with `<th scope=col>`; each `Use` checkbox is labelled `Use /D{i} {name}`, each `Temperature` select `Temperature
-for /D{i}`, each `T_base` input `T_base for /D{i}`, with its hint as `aria-describedby`. The subset radios form one
+for /D{i}`, each `T_base` input `T_base for /D{i}`, with its hint as `aria-describedby`. The `Separate temperature per
+data type` switch (2+ types) is a native checkbox with `role="switch"`, before the table in focus order, its hint as
+`aria-describedby` (§2.2). The subset radios form one
 `<fieldset>` (`Soundings`); every subset is reachable without a pointer (All, Line, Index range); Region needs the map
 (pointer), which its hint states. Preview rows are buttons; the tabs are `role=tablist`. Progress, estimate and the
 repeatability line `role=status`; the no-forward-data notice is a `<section>` with its heading in the page outline, and
@@ -328,13 +380,15 @@ Tokens only.
 ## 11. Implementer split
 
 - **core-dev:** `ModuleSpec` `integrate_rejection` from the inventory (fields of §3, presets of §3.1, `x-per-type`
-  temperatures, `x-widget: "data_types"` / `"soundings"`); input facts route (data types, noise per type, `/D{i}/i_use`
+  temperatures and the one/per-type switch with scalar vs list sending of §2.2, `x-widget: "data_types"` /
+  `"soundings"`); input facts route (data types, noise per type, `/D{i}/i_use`
   coverage, widths, `id_prior`, `N`, `Ndp`, LINE ids, match table, backend and device the worker will use); worker
   (staging cwd with symlinks, relative inputs, explicit `backend`, `import jax` before the seed, `Nchunks=Ncpu`,
   `showInfo=-1`, callback `(current, total, info=None)`, polite cancel then kill and `/dev/shm` cleanup, phase texts,
-  warning capture); preview job; estimate; call text with `np.r_[…]`; output name; provenance; the `not_inverted` facts
-  and the `/i_use` skipping in every route (§8).
-- **web-dev:** page via the module shell; `DataTypesTable` (with Temperature/T_base cells) and `SoundingsChooser`
+  warning capture); preview job; estimate; call text with `np.r_[…]` and scalar/list temperatures; output name;
+  provenance (with `temperature`); the `not_inverted` facts (provenance first, `/T` fallback) and the `/i_use` skipping
+  in every route (§8).
+- **web-dev:** page via the module shell; `DataTypesTable` (with the switch and Temperature/T_base cells) and `SoundingsChooser`
   widgets; backend line; Repeatable field; no-forward-data notice; preview table and figure tabs; run bar repeatability
   and correlation lines; entry points; auto-preview switch-off; the file-level line of §8.
 - **viz-dev:** the DATA map inside the page (subset highlight, preview rings, lasso/box/click through the store); the
@@ -353,14 +407,12 @@ Decided 2026-11-11, ADR-0015:
 1. Default cores: parallel; `Repeatable (one core, slower)` under Advanced; the run bar says whether a run is repeatable
    (§6, §7).
 2. Noise: read-only per data type; varied through per-row `Temperature` Auto/Fixed and `T_base` (§2.1).
-3. PRIOR without forward data: text only (§2.2).
+3. PRIOR without forward data: text only (§2.3).
 4. Subset runs: allowed, `_sub{n}`, "not inverted in this run" in Explore and the Data tab (§4, §6, §8).
 5. Backend: jax when installed, else numpy; shown on the page and recorded (§3, §7).
+6. One temperature by default: with 2+ data types scalar `autoT=1, T_base=1`; the switch `Separate temperature per
+   data type` (default off, hidden with one type) reveals the per-row columns, sent as lists (§2.2).
+7. Not inverted: the provenance's recorded subset decides for POSTs integrate-ui wrote; a non-finite `/T` otherwise,
+   as a fallback (§8).
 
-Open (new, ux-architect):
-
-6. Several gallery calls use one temperature for all types (`autoT=1` with 2+ types, e.g. the Raw-material preset);
-   the page always sends per-type lists, which differs for 2+ types (§2.1). Offer an Advanced `One temperature for all
-   data types` switch, or accept the difference?
-7. The library also sets an infinite `T` to NaN (R:508), so an inverted sounding whose `T` was infinite would read as
-   "not inverted". Use the provenance's recorded subset as the authority for files we wrote (and `/T` only for others)?
+No open owner questions on this page.
