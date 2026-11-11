@@ -1262,7 +1262,17 @@ a.button {
 .form-advanced > summary,
 .module-preview-title {
   font-weight: 600;
+}
+
+.form-advanced > summary,
+summary.module-preview-title {
   cursor: pointer;
+}
+
+/* The heading of the preview from 900 px (a section, not a collapsible; module-form §1). */
+h3.module-preview-title {
+  margin: 0;
+  font-size: inherit;
 }
 
 .form-advanced[open] > summary {
@@ -1277,7 +1287,9 @@ summary:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
 .error-summary-heading:focus-visible,
-.module-heading:focus-visible {
+.module-heading:focus-visible,
+.run-bar:focus-visible,
+.run-confirm:focus-visible {
   outline: var(--space-1) solid var(--color-text);
   outline-offset: 0;
 }
@@ -1298,6 +1310,11 @@ textarea:focus-visible,
 .error-summary ul {
   margin: 0;
   padding-left: var(--space-4);
+}
+
+/* WCAG 2.2 target size (2.5.8): each stacked link at least 24 px high. */
+.error-summary .link-button {
+  min-height: var(--space-5);
 }
 
 .run-bar {
