@@ -6,7 +6,7 @@ module-form pattern (`module-form.md`; everything there holds and is not repeate
 prior (`prior-generic.md`, `src/web/src/modules/`). Follows [ADR-0014](../decisions/ADR-0014-module-outputs-into-the-project.md)
 (project root, never overwrite, staging, `integrate_ui_provenance`, seed, Copy as Python on run bars only), extended to
 POST output by ADR-0015, and [ADR-0006](../decisions/ADR-0006-forms.md) with its 2026-11-10 and 2026-11-11 amendments.
-Library: `integrate.integrate_rejection` (pin `df8eda6`, library 1.0.2). **Fields, ranges, defaults, Advanced membership,
+Library: `integrate.integrate_rejection` (pin `db571a7`, library 1.0.2). **Fields, ranges, defaults, Advanced membership,
 presets, backend facts, progress phases and cost come from parity-scout's verified inventory
 `docs/parity/modules/inversion-rejection.md` (cited as "inv §n", code as R:/RJ:/I:/IO: lines there). The inventory wins
 on any difference.** Tokens: `docs/design/tokens.json` only; no new token.
