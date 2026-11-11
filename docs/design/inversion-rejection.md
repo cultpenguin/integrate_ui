@@ -312,9 +312,15 @@ A POST of a subset run has rows for every sounding; those outside the run must n
   missing or unreadable) the fallback is `not_inverted = ~np.isfinite(/T)` over all `Ndp` rows. The fallback is not a
   guarantee: the library also turns an infinite `T` into NaN (R:508), so an inverted sounding can read as not inverted.
   A POST with neither a recorded subset nor a non-finite `/T` has no such soundings: nothing in this section is shown. The backend serves it once per POST with the file
-  facts: `not_inverted_source` (`provenance` / `T`), `not_inverted_count` and the indices as half-open runs (`[[0, 120], [512, 5120]]`), and every route that reads
-  `/i_use` (posterior data, region posterior, 3D, later Decision volumes) skips those rows and returns how many it
-  skipped. The browser never reads `/i_use` rows itself to decide.
+  facts (`ExploreSummary`, `DataSummary`): `inverted_source` (`provenance` / `T`; null when nothing is not inverted),
+  `n_not_inverted` (the file's count), `not_inverted` (the indices as ascending, disjoint, merged half-open runs
+  `[start, stop)`, e.g. `[[0, 120], [512, 5120]]`) and `not_inverted_truncated` (true when there are more than 10,000
+  runs: only the first 10,000 are sent; `n_not_inverted` stays the full count). Every route and job that reads `/i_use`
+  or the statistics (posterior data, region posterior, 3D, Decision probability, region and volume) skips those rows
+  and returns how many it skipped (`n_not_inverted` on its result). The browser never reads `/i_use` rows itself to
+  decide. Runs that do not hold together (out of range, unsorted, overlapping, a count that disagrees) draw nothing as
+  not inverted: those soundings are NaN and show as missing values.
+- **Counts** in every text below use thousands separators (`1,234`).
 - **Constant texts:**
   - Tooltip / readout: `Not inverted in this run. Sounding {i} was outside the soundings chosen for {POST name}, so it has
     no posterior: T, EV and the statistics are empty, and its stored samples are random prior samples, not shown.`
@@ -323,6 +329,10 @@ A POST of a subset run has rows for every sounding; those outside the run must n
   - Legend entry: `Not inverted in this run ({k})`.
   - With the `/T` fallback, the file-level line adds: ` Decided from non-finite T values (no integrate-ui record of the
     run's soundings).`
+  - With `not_inverted_truncated`, the file-level line adds (`{j}` = the stop of the last run sent): ` Only the
+    not-inverted soundings before sounding {j} are marked (they form more than 10,000 runs); later ones show as missing
+    values.` Soundings from `{j}` on are drawn as values (whether they were inverted cannot be told; a NaN shows as the
+    missing colour), and region counts that cannot tell say `At least {k}` (below).
 - **Style (tokens only, not colour alone):** three no-value states must stay apart:
   | State | Map point | Section column / cell |
   |-------|-----------|-----------------------|
@@ -339,13 +349,33 @@ A POST of a subset run has rows for every sounding; those outside the run must n
 - **Explore sounding (focus on a not-inverted sounding):** the posterior panels draw nothing and show a `viz-notice`
   (`role=status`) with the tooltip text; the focus readout shows `not inverted in this run` where it shows `T, CHI2`.
 - **Explore region** (explore-region): statistics already skip NaN rows; the region summary adds `{k} of the region's
-  soundings were not inverted in this run and are left out.`; with none inverted the panel says `No sounding of this
-  region was inverted in this run.` instead of plots.
+  soundings were not inverted in this run and are left out.` (prefixed `At least ` when the truncated runs cannot tell
+  for some of the region); with none inverted the panel says `No sounding of this region was inverted in this run.`
+  instead of plots.
 - **Data tab** (data-browser): the map as Explore's; the focus readout as above. One data plot: for a not-inverted focus,
   no layer 3 (posterior predicted data) and the caption's posterior sentence becomes `No posterior data: sounding {i}
   was not inverted in this run.`; prior sample and observed data stay. Region mode: layer 3 from inverted soundings only,
-  caption `Posterior data from {m} soundings; {k} of the region's soundings were not inverted in this run.`; none
-  inverted: no layer 3 (the table row "No sampled sounding has predicted data" applies with this sentence).
+  caption `Posterior data from {m} soundings; {k} of the region's soundings were not inverted in this run.` (`m` ≥ 1).
+  When no layer 3 is left (`m` = 0), it replaces `None of the region's soundings has posterior predicted data.` with:
+  every region sounding not inverted (`k` = region size): `No posterior data: no sounding of this region was inverted
+  in this run.`; else `No posterior data: {k} of the region's soundings were not inverted in this run, and none of the
+  others has posterior predicted data.`
+- **Decision** (probability and region: `QueryResult.n_not_inverted`, `RegionResult.n_not_inverted`; volume:
+  `VolumeResult.n_not_inverted`), shown under the step's result summary as `hint` text, only when `k` > 0:
+  - probability and region: `{k} soundings were not inverted in this run and are left out.` (`k` = 1: `1 sounding was
+    not inverted in this run and is left out.`)
+  - volume: `{k} soundings of the region were not inverted in this run and are left out.` (`k` = 1: `1 sounding of the
+    region was not inverted in this run and is left out.`). The plural form is also the report's line (`jobs/record.py`).
+  - The probability map draws these soundings as hollow rings (as Explore), never as P = 0.
+- **3D view** (view-3d, `Voronoi3dMeta.n_not_inverted`): under the caption, `hint` text, only when `k` > 0: the
+  probability/region sentence above. They are left out of the prisms (no cell is built for them).
+- **409s of subset runs** (the backend's `detail`, constant; the UI keys on it and shows its own text, `role=alert`, in
+  place of the step's generic 409 text):
+  | `detail` | Where | UI text |
+  |----------|-------|---------|
+  | `no sounding was inverted in this run` | Decision probability / region / volume | `No sounding of {POST name} was inverted in this run, so there is no posterior to ask.` |
+  | `no sounding was inverted in this run` | 3D build (estimate or start; of the chosen soundings, after `Every Nth`) | `None of the chosen soundings was inverted in this run, so there is no model to build.` |
+  | `the seed was not inverted in this run` | Decision region (coherent area) | `The seed sounding was not inverted in this run: pick a seed among the inverted soundings (not the hollow rings).` |
 - **Keyboard and screen readers:** the map's arrow keys still reach these soundings; the readout (`aria-live`) announces
   the tooltip text. The hatch and ring are decorative; the text carries the meaning.
 
