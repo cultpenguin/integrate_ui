@@ -141,7 +141,6 @@ test.describe("New prior, keyboard only", () => {
   // module-form §7.3: "Escape in the confirm group = Do not run". Not implemented yet (RunBar has no Escape handler);
   // reported to web-dev. Remove `test.fail` when it is fixed: the test then has to pass.
   test("Escape in the confirm group is Do not run", async ({ page }) => {
-    test.fail(!process.env.QA_SHOW_KNOWN_BUGS, "module-form §7.3 Escape in the confirm group is not implemented (qa report, 2026-11-11)");
     await tabTo(page, "button:New prior...", 10);
     await page.keyboard.press("Enter");
     await tabTo(page, "input:N");
@@ -161,7 +160,6 @@ test.describe("New prior, keyboard only", () => {
   // focus falls back to <body> and a keyboard user starts again at the top of the page (WCAG 2.4.3). module-form §7.4
   // names no target; anything inside the run bar would do. Reported to web-dev (qa report, 2026-11-11).
   test("Run and Run anyway keep the focus in the run bar", async ({ page }) => {
-    test.fail(!process.env.QA_SHOW_KNOWN_BUGS, "focus falls to <body> when Run / Run anyway unmount (qa report, 2026-11-11)");
     await tabTo(page, "button:New prior...", 10);
     await page.keyboard.press("Enter");
     await tabTo(page, "input:N");

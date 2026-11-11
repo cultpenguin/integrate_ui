@@ -325,6 +325,62 @@ describe("estimate and run", () => {
     await waitFor(() => expect(posts(calls, "module")).toHaveLength(1));
   });
 
+  it("Escape in the confirm group is Do not run: no run, the focus returns to Run (§7.3)", async () => {
+    const { calls } = stubBackend(
+      runRoutes([moduleJob({ id: "run-1", kind: "module", state: "running", module: info() })], {
+        "POST /api/jobs/estimate": () => json(jobEstimate({ seconds_min: 20, seconds_max: 60, confirm: true })),
+      }),
+    );
+    page();
+    await screen.findByText(/^About 20–60 s/);
+    fireEvent.click(screen.getByRole("button", { name: "Run" }));
+    const group = await screen.findByRole("group", { name: "Cost estimate" });
+    const anyway = within(group).getByRole("button", { name: "Run anyway" });
+    anyway.focus();
+    fireEvent.keyDown(anyway, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Cost estimate" })).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Run" }));
+    expect(posts(calls, "module")).toHaveLength(0);
+  });
+
+  it("Run and Run anyway keep the focus in the run bar: the confirm group, then Cancel; Cancel returns it to Run", async () => {
+    stubBackend(
+      runRoutes([moduleJob({ id: "run-1", kind: "module", state: "running", module: info() })], {
+        "POST /api/jobs/estimate": () => json(jobEstimate({ seconds_min: 20, seconds_max: 60, confirm: true })),
+      }),
+    );
+    page();
+    await screen.findByText(/^About 20–60 s/);
+    const run = screen.getByRole("button", { name: "Run" });
+    run.focus();
+    fireEvent.click(run);
+    const group = await screen.findByRole("group", { name: "Cost estimate" });
+    expect(document.activeElement).toBe(group);
+    const anyway = within(group).getByRole("button", { name: "Run anyway" });
+    anyway.focus();
+    fireEvent.click(anyway);
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.click(cancel);
+    expect(await screen.findByText("Cancelled. Nothing was written.")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Run" }));
+  });
+
+  it("Ctrl+Enter in a field opens the confirm without taking the focus from the field (§7.4)", async () => {
+    stubBackend(
+      runRoutes([moduleJob({ id: "run-1", kind: "module", state: "running", module: info() })], {
+        "POST /api/jobs/estimate": () => json(jobEstimate({ seconds_min: 20, seconds_max: 60, confirm: true })),
+      }),
+    );
+    page();
+    await screen.findByText(/^About 20–60 s/);
+    const n = screen.getByLabelText("N");
+    n.focus();
+    fireEvent.keyDown(n, { key: "Enter", ctrlKey: true });
+    await screen.findByRole("group", { name: "Cost estimate" });
+    expect(document.activeElement).toBe(n);
+  });
+
   it("refused by the estimate (disk): Run is replaced by the text", async () => {
     stubBackend(moduleRoutes({ "POST /api/jobs/estimate": () => json(jobEstimate({ refused: "disk", file_bytes: 5e9, free_disk_bytes: 1e9 })) }));
     page();
@@ -467,6 +523,34 @@ describe("Copy as Python", () => {
     await screen.findByText("RUN LINE");
     fireEvent.click(screen.getByRole("button", { name: "Copy as Python" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("RUN PYTHON"));
+  });
+});
+
+describe("the preview frame (module-form §1)", () => {
+  function mockWidth(narrow: boolean) {
+    const mql = { matches: narrow, media: "(max-width: 900px)", addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    vi.stubGlobal("matchMedia", vi.fn(() => mql));
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("from 900 px: a section with a Preview heading, no Tab stop of its own", async () => {
+    mockWidth(false);
+    stubBackend(moduleRoutes());
+    const { container } = page();
+    await ready();
+    expect(screen.getByRole("region", { name: "Preview" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Preview", level: 3 })).toBeTruthy();
+    expect(container.querySelector(".module-preview summary")).toBeNull();
+  });
+
+  it("below 900 px: a details Preview, open by default", async () => {
+    mockWidth(true);
+    stubBackend(moduleRoutes());
+    const { container } = page();
+    await ready();
+    const details = container.querySelector("details.module-preview") as HTMLDetailsElement;
+    expect(details.open).toBe(true);
+    expect(details.querySelector("summary")?.textContent).toBe("Preview");
   });
 });
 
