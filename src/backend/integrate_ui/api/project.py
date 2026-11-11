@@ -38,6 +38,7 @@ from integrate_ui.adapter.h5 import (
     inspect_h5,
     prepare_classification,
 )
+from integrate_ui.adapter.inversion_inputs import PriorNotReadable
 from integrate_ui.adapter.post_arrays import NotPosterior
 from integrate_ui.adapter.post_region import NoPosteriorStats
 from integrate_ui.adapter.query_job import QueryTooLarge, Voronoi3dTooLarge, VtuTooLarge
@@ -81,6 +82,7 @@ _ERRORS: tuple[tuple[type[BaseException], int, str], ...] = (
     (PermissionError, 403, "permission denied"),
     (NoProjectOpen, 404, "no project is open"),
     (NotHdf5, 415, "not an HDF5 file"),
+    (PriorNotReadable, 409, "the PRIOR file cannot be read"),
     (QueryTooLarge, 409, "prior model too large for a query on this machine"),
     (Voronoi3dTooLarge, 409, "too many cells for the 3D view"),
     (VtuTooLarge, 409, "too many cells for a .vtu export"),

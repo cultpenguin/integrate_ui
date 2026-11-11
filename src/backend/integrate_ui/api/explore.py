@@ -39,6 +39,7 @@ from integrate_ui.adapter.post_arrays import (
     explore_profile,
     explore_section,
     explore_sounding,
+    meta_json,
     summarize,
 )
 from integrate_ui.api.project import (
@@ -256,7 +257,7 @@ def _array(result: Any) -> Response:
         content=result.body,
         media_type="application/octet-stream",
         headers={
-            ARRAY_HEADER: result.meta.model_dump_json(),
+            ARRAY_HEADER: meta_json(result.meta),
             "Access-Control-Expose-Headers": ARRAY_HEADER,
             "Cache-Control": "no-store",
         },

@@ -15,6 +15,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
+from integrate_ui.contract import optional_in_contract
+
 MAX_CONSTRAINTS = 3
 MAX_CLASSES = 64
 MAX_CLASS_ID = 1000
@@ -315,6 +317,11 @@ class ModulePreviewJobRequest(BaseModel):
     kind: Literal["module_preview"]
     module: ModuleId
     params: ModuleParams = {}
+    focus: Annotated[StrictInt, Field(ge=0, le=100_000_000)] | None = Field(
+        default=None,
+        description="`integrate_rejection` only: the focused file sounding; it replaces the nearest of the 5 preview "
+        "soundings when it is in the chosen subset (design §5).",
+    )
 
 
 class ModuleJobRequest(BaseModel):
@@ -328,7 +335,8 @@ class ModuleJobRequest(BaseModel):
     params: ModuleParams = {}
     output: Annotated[str, Field(max_length=255)] | None = Field(
         default=None,
-        description="The new file's name (`.h5` added when missing); default `PRIOR_<generator>_N<N>.h5`.",
+        description="The new file's name (`.h5` added when missing); default `PRIOR_<generator>_N<N>.h5` (prior) or "
+        "`POST_<prior>_Nu<N_use>_aT<autoT>[_sub<n>].h5` (`integrate_rejection`).",
     )
     preview: JobId | None = Field(
         default=None,
@@ -391,7 +399,30 @@ class VtuEstimate(BaseModel):
 class ModuleEstimate(BaseModel):
     """The cost of a module run (`kind: module`; also answered for `module_preview`): a range, not a promise."""
 
-    n: int = Field(description="Realizations (`N`).")
+    model_config = ConfigDict(json_schema_extra=optional_in_contract("unit"))
+
+    n: int = Field(
+        description="Realizations (`N`, prior) or soundings inverted (`integrate_rejection`)."
+    )
+    unit: Literal["realizations", "soundings"] = Field(
+        default="realizations", description="What `n` counts."
+    )
+    backend: Literal["jax", "numpy"] | None = Field(
+        default=None, description="`integrate_rejection`: the backend of the run."
+    )
+    device: str | None = Field(
+        default=None,
+        description="`integrate_rejection` with jax: the device measured by the preview (`cpu`, `gpu`); None: not "
+        "known yet (the estimate assumes cpu).",
+    )
+    ncpu: int | None = Field(
+        default=None, description="`integrate_rejection`, parallel numpy: the cores (`Ncpu`)."
+    )
+    repeatable: bool | None = Field(
+        default=None,
+        description="`integrate_rejection`: the same seed gives the same result (numpy one core, numpy parallel "
+        "with fork and the same Ncpu, jax).",
+    )
     seconds_min: float
     seconds_max: float
     file_bytes: int = Field(description="About the size of the new file.")
@@ -410,9 +441,12 @@ class ModuleEstimate(BaseModel):
     confirm: bool = Field(description="Above 10 s or 1 GB the UI asks before it runs.")
     basis: Literal["model", "preview"] = Field(
         description="`model`: the per-realization costs measured for the parity inventory (time and memory always "
-        "come from them); `preview`: the file size is extrapolated from the `preview` job named in the request."
+        "come from them); `preview`: the file size is extrapolated from the `preview` job named in the request "
+        "(`integrate_rejection`: also the load time and the per-sounding rate)."
     )
-    preview_n: int | None = Field(default=None, description="Realizations of that preview.")
+    preview_n: int | None = Field(
+        default=None, description="Realizations (prior) or soundings (inversion) of that preview."
+    )
 
 
 class JobEstimate(BaseModel):
@@ -449,13 +483,19 @@ class JobProgress(BaseModel):
         default=False,
         description="A job without steps (region, voronoi3d, voronoi3d_vtu): total 1, done 0 until it ends.",
     )
-    unit: Literal["realizations", "percent"] | None = Field(
+    unit: Literal["realizations", "percent", "soundings"] | None = Field(
         default=None,
         description="Module jobs: the unit of the library's last progress report (`total` is N or 100; the scale "
-        "can change during a run).",
+        "can change during a run; `integrate_rejection`: soundings).",
     )
-    phase: Literal["generating", "saving", "completed"] | None = Field(
-        default=None, description="Module jobs: the phase of the library's last progress report."
+    phase: (
+        Literal["generating", "initializing", "sampling", "saving", "post_processing", "completed"]
+        | None
+    ) = Field(
+        default=None,
+        description="Module jobs: the phase of the library's last progress report (`integrate_rejection`: "
+        "`initializing` (loading the prior data), `sampling`, `saving`, `post_processing` (posterior statistics), "
+        "`completed`; the ones without steps set `indeterminate`).",
     )
 
 
@@ -476,10 +516,40 @@ class PriorModelFact(BaseModel):
 class ModuleJobInfo(BaseModel):
     """What a module job runs (the values at the start; no path)."""
 
+    model_config = ConfigDict(json_schema_extra=optional_in_contract("unit", "notes"))
+
     module: str
-    params: dict[str, Any] = Field(description="The library arguments sent (output name aside).")
+    params: dict[str, Any] = Field(
+        description="The library arguments sent (output name aside; `ip_range` as a list of indices)."
+    )
     seed: int = Field(description="Applied with `np.random.seed(seed)` right before the call.")
-    n: int = Field(description="Realizations of this job (the preview's N for a preview).")
+    n: int = Field(
+        description="Realizations of this job (the preview's N for a preview); `integrate_rejection`: soundings "
+        "inverted."
+    )
+    unit: Literal["realizations", "soundings"] = "realizations"
+    n_total: int | None = Field(
+        default=None, description="`integrate_rejection`: soundings of the DATA file (`Ndp`)."
+    )
+    soundings: list[int] | None = Field(
+        default=None, description="`integrate_rejection` previews: the preview's file soundings."
+    )
+    backend: Literal["jax", "numpy"] | None = Field(
+        default=None, description="`integrate_rejection`: the backend passed (`backend=`)."
+    )
+    parallel: bool | None = Field(
+        default=None, description="`integrate_rejection`, numpy: `parallel` sent (None with jax)."
+    )
+    ncpu: int | None = Field(default=None, description="`Ncpu` sent (numpy parallel).")
+    nchunks: int | None = Field(default=None, description="`Nchunks` sent (= Ncpu).")
+    repeatable: bool | None = Field(
+        default=None, description="`integrate_rejection`: whether the seed repeats this run."
+    )
+    notes: list[str] = Field(
+        default=[],
+        description="`integrate_rejection`: constant notes for the run bar (the correlation note of a parallel "
+        "numpy run); also stored in the provenance.",
+    )
     requested_output: str | None = Field(
         default=None, description="Runs: the file name asked for (with `.h5`)."
     )
@@ -489,7 +559,8 @@ class ModuleJobInfo(BaseModel):
         "was taken by then).",
     )
     call_line: str = Field(
-        description="The library call (`f_prior_h5=<temp>` for a preview, else the output name)."
+        description="The library call (`f_prior_h5=<temp>` / `f_post_h5=<temp>` for a preview, else the output "
+        "name). A long `ip_range` is shortened (`np.r_[0:120, …] (5,120 soundings)`); `python` has all of it."
     )
     python: str | None = Field(
         default=None,
@@ -497,24 +568,86 @@ class ModuleJobInfo(BaseModel):
     )
 
 
+class PreviewSounding(BaseModel):
+    """One sounding of an `integrate_rejection` preview, as the preview POST holds it (None: not finite)."""
+
+    index: int = Field(description="File sounding index.")
+    line: float | None = Field(description="`/LINE` of the sounding.")
+    T: float | None = Field(
+        description="Annealing temperature (several data types: the largest T)."
+    )
+    EV: float | None = Field(description="Log-evidence.")
+    CHI2: float | None = Field(
+        description="Reduced chi-squared of the posterior samples; about 1 for a good fit."
+    )
+    N_UNIQUE: float | None = Field(
+        description="Distinct prior realizations among the `nr` samples."
+    )
+
+
 class ModulePreviewResult(BaseModel):
-    """A done preview: its models (the figure: `GET /api/jobs/{id}/preview-figure?model=<index>`) and costs."""
+    """A done preview: its models (the figure: `GET /api/jobs/{id}/preview-figure?model=<index>`) and costs.
+
+    `integrate_rejection`: `models` is empty, `soundings` holds the preview rows, the figures are
+    `preview-figure?figure=data_fit&sounding=<i>` and `?figure=post_stats&sounding=<i>&model=<k>`."""
+
+    model_config = ConfigDict(
+        json_schema_extra=optional_in_contract("phase_seconds", "fallback_soundings")
+    )
 
     n: int
     models: list[PriorModelFact]
     file_bytes: int
     library_seconds: float = Field(description="Time of the library call alone.")
     peak_memory_bytes: int | None = Field(description="Peak memory of the worker (None: unknown).")
+    soundings: list[PreviewSounding] | None = Field(
+        default=None, description="`integrate_rejection`: one row per preview sounding."
+    )
+    post_models: list[int] | None = Field(
+        default=None,
+        description="`integrate_rejection`: the models `/M{k}` of the PRIOR (the `model` of the post_stats figure).",
+    )
+    id_use: list[int] | None = Field(
+        default=None,
+        description="`integrate_rejection`: the data ids used (the `data_id` of the data_fit figure).",
+    )
+    phase_seconds: dict[str, float] = Field(
+        default={},
+        description="Seconds from the call start to the first progress report of each phase.",
+    )
+    backend: Literal["jax", "numpy"] | None = None
+    device: str | None = Field(default=None, description="jax: the device (`cpu`, `gpu`).")
+    fallback_soundings: int = Field(
+        default=0,
+        description="Soundings whose acceptance probabilities were all zero: the library used random prior samples "
+        "(its warning).",
+    )
 
 
 class ModuleRunResult(BaseModel):
     """A done run: the new file in the project root."""
 
+    model_config = ConfigDict(json_schema_extra=optional_in_contract("fallback_soundings"))
+
     path: str = Field(description="Project-relative name of the new file.")
     file_bytes: int
     seconds: float = Field(description="Wall time of the job.")
     renamed: bool = Field(description="The asked name was taken: `path` has `_2`, `_3`, ...")
-    models: list[PriorModelFact]
+    models: list[PriorModelFact] = Field(description="Prior runs: the models written (else empty).")
+    n_soundings: int | None = Field(
+        default=None,
+        description="`integrate_rejection`: soundings of the POST (all of the DATA file).",
+    )
+    n_inverted: int | None = Field(
+        default=None, description="`integrate_rejection`: soundings with a finite `/T`."
+    )
+    nr: int | None = Field(
+        default=None, description="`integrate_rejection`: posterior samples per sounding."
+    )
+    fallback_soundings: int = Field(
+        default=0,
+        description="`integrate_rejection`: soundings that fell back to random prior samples (library warning).",
+    )
 
 
 class QueryResult(BaseModel):

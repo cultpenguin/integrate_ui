@@ -78,10 +78,14 @@ from integrate_ui.adapter.post_arrays import (
     _usable_file,
     _vector,
     accepted,
+    inverted_at,
+    inverted_soundings,
+    not_inverted_fields,
     prior_sample_indices,
     prior_sample_seed,
     row_source,
 )
+from integrate_ui.contract import optional_in_contract
 
 MAX_DATA_TYPES = 99
 PRIOR_QUANTILE_ROWS = (
@@ -134,6 +138,12 @@ class DataType(BaseModel):
 
 
 class DataSummary(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra=optional_in_contract(
+            "n_not_inverted", "not_inverted", "not_inverted_truncated"
+        )
+    )
+
     source: Literal["data", "post"]
     n_soundings: int
     has_geometry: bool
@@ -148,6 +158,11 @@ class DataSummary(BaseModel):
     # a merged posterior (`f5_post_bin`): number of flight-height intervals, each with its own posterior and prior
     # (the prior curves then come with each sounding, `/data/sounding?nr_prior=`); 0 otherwise
     n_bins: int = 0
+    # a POST of a subset run: the soundings "not inverted in this run" (as `post_arrays.ExploreSummary`)
+    n_not_inverted: int = 0
+    not_inverted: list[list[int]] = []
+    not_inverted_truncated: bool = False
+    inverted_source: Literal["provenance", "T"] | None = None
 
 
 class LineMeta(BaseModel):
@@ -218,25 +233,10 @@ class RegionDataMeta(BaseModel):
     id_prior: int
 
 
-def optional_in_contract(*names: str) -> Callable[[dict[str, Any]], None]:
-    """A `json_schema_extra` that makes the fields `names` optional, without a default, in the generated contract
-    (the TS type is `name?`): openapi-typescript makes every field with a default required, which would break web
-    code written before the field existed. The server always sends (a meta) or defaults (a request) them. Remove a
-    name once the web code that builds or sends the model sets it."""
-
-    def extra(schema: dict[str, Any]) -> None:
-        schema["required"] = [name for name in schema.get("required", []) if name not in names]
-        if not schema["required"]:
-            del schema["required"]
-        for name in names:
-            schema["properties"][name].pop("default", None)
-
-    return extra
-
-
 # added 2026-11-10 (docs/design/data-browser.md, "One data plot: focus and region"); optional in the contract until
 # `viz/regionData.ts` parses them
 _POSTERIOR_CURVE_FIELDS = (
+    "n_not_inverted",
     "n_post_curves",
     "n_post_curve_soundings",
     "per_sounding_min",
@@ -274,6 +274,8 @@ class RegionPosteriorMeta(BaseModel):
     per_sounding_min: int = 0
     per_sounding_max: int = 0
     percentiles: bool = True
+    # soundings of the region that were not inverted in the run of this POST (left out: no predicted data)
+    n_not_inverted: int = 0
 
 
 @dataclass(frozen=True)
@@ -331,6 +333,14 @@ def _id_prior(h5py: Any, group: Any, data_id: int) -> int:
     return data_id
 
 
+def _cd_fits(shape: tuple[int, ...], n: int, width: int) -> bool:
+    """A `Cd` the sampler uses (R:1518 to R:1521): 3-D `(N, G, G)`, one matrix per sounding, or 2-D `(G, G)`,
+    shared by all soundings."""
+    if len(shape) == 3:
+        return shape[0] == n and shape[1] == shape[2] == width
+    return len(shape) == 2 and shape[0] == shape[1] == width
+
+
 def _read_data_info(h5py: Any, path: Path) -> _DataInfo:
     with h5py.File(str(path), "r") as f:
         types: dict[int, _DataType] = {}
@@ -351,7 +361,7 @@ def _read_data_info(h5py: Any, path: Path) -> _DataInfo:
             cd = _dataset(h5py, f, key, "Cd")
             if std is not None and _numeric(std) and tuple(std.shape) == tuple(obs.shape):
                 noise = "d_std"
-            elif cd is not None and _numeric(cd) and cd.shape and cd.shape[0] == n:
+            elif cd is not None and _numeric(cd) and _cd_fits(cd.shape, n, width):
                 noise = "Cd"
             else:
                 noise = "none"
@@ -533,7 +543,14 @@ def summarize_data(path: Path, find: FindPrior, prior: Path | None = None) -> Da
         scalars = (["ELEVATION"] if info is not None and info.has_elevation else []) + list(
             src.post_scalars
         )
+        not_inverted: dict[str, Any] = {}
+        if src.post is not None:
+            with h5py.File(str(src.post), "r") as f:
+                post_n = _info(h5py, src.post).n
+                inverted = inverted_soundings(h5py, np, src.post, f, post_n)
+            not_inverted = not_inverted_fields(np, inverted, post_n)
         return DataSummary(
+            **not_inverted,
             source=src.source,
             n_soundings=n,
             has_geometry=geometry,
@@ -725,8 +742,9 @@ def _read_rows32(
 def _obs_rows(h5py: Any, np: Any, f: Any, t: _DataType, rows: Any) -> tuple[Any, Any]:
     """`(d_obs [n, G], d_std [n, G] or None)` float32 of the sorted unique file rows `rows` (`_read_rows32`).
 
-    `d_std` as `plot_data_prior_post` takes it: the stored `d_std`, else the square root of the diagonal of a 3-D
-    `Cd[i]` or of a 2-D `Cd[i, :]`; else none."""
+    `d_std` as `plot_data_prior_post` takes it: the stored `d_std`, else the square root of the diagonal of the
+    sounding's 3-D `Cd[i]` or of the shared 2-D `Cd` (the matrix the sampler uses for every sounding; the library
+    figure reads `sqrt(Cd)[i, :]` there, inventory R-U13, which is wrong); else none."""
     key = f"D{t.id}"
     obs = _dataset(h5py, f, key, "d_obs")
     if obs is None:
@@ -741,8 +759,11 @@ def _obs_rows(h5py: Any, np: Any, f: Any, t: _DataType, rows: Any) -> tuple[Any,
             d_std = _read_rows32(
                 np, cd, rows, t.n_data, lambda b: np.sqrt(np.diagonal(b, axis1=1, axis2=2))
             )
-        elif len(cd.shape) == 2 and cd.shape[1] == t.n_data:
-            d_std = _read_rows32(np, cd, rows, t.n_data, np.sqrt)
+        elif len(cd.shape) == 2 and cd.shape[0] == cd.shape[1] == t.n_data:
+            diagonal = np.sqrt(np.diagonal(np.asarray(cd[()], dtype=np.float64)))
+            d_std = np.ascontiguousarray(
+                np.broadcast_to(_finite32(np, diagonal), (rows.size, t.n_data))
+            )
     return d_obs, d_std
 
 
@@ -892,9 +913,13 @@ def data_sounding(
                 _scalar_at(h5py, np, f, "ELEVATION", index) if src.info.has_elevation else None
             )
         scalars: dict[str, float | None] = {"EV": None, "CHI2": None, "T": None, "N_UNIQUE": None}
+        inverted = None
         if src.post is not None:
             post_info = _info(h5py, src.post)
             with h5py.File(str(src.post), "r") as f:
+                n_post = post_info.n
+                if index < n_post and inverted_at(h5py, np, src.post, f, n_post, index) is False:
+                    inverted = False
                 for name in scalars:
                     if name in post_info.scalars:
                         scalars[name] = _scalar_at(h5py, np, f, name, index)
@@ -970,6 +995,7 @@ def data_sounding(
             nr_prior_returned=int(sample[0].shape[0]) if sample is not None else 0,
             prior_sample_seed=sample[1] if sample is not None else None,
             prior_sample_source="random" if sample is not None else None,
+            inverted=inverted,
             **_bin_fields(rows),
         )
         return ArrayResult(body, meta)
@@ -1374,6 +1400,12 @@ def data_region_posterior(
         blocks: list[tuple[str, Any]] = []
         n_bins = None
         n_sampled = n_post = 0
+        n_not_inverted = 0
+        with h5py.File(str(src.post), "r") as f:
+            post_n = _info(h5py, src.post).n
+            inverted = inverted_soundings(h5py, np, src.post, f, post_n)
+        if inverted.mask is not None and unique.size and int(unique.max()) < post_n:
+            n_not_inverted = int(np.count_nonzero(~inverted.mask[unique.astype(np.int64)]))
         if percentiles:
             chosen = region_subsample(np, seed, unique, max_soundings)
             medians, n_bins = _region_medians(h5py, np, src, t, find, chosen, nr)
@@ -1409,6 +1441,7 @@ def data_region_posterior(
             per_sounding_min=min(counts, default=0),
             per_sounding_max=max(counts, default=0),
             percentiles=percentiles,
+            n_not_inverted=n_not_inverted,
         )
         return ArrayResult(body, meta)  # type: ignore[arg-type]
 

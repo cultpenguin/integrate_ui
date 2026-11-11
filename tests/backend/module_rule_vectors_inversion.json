@@ -1,0 +1,588 @@
+{
+  "description": "Shared test vectors of the ModuleSpec checks for integrate_rejection (ADR-0006 amendment 2026-11-11: arrays, x-per-type, visibility chains): the Python evaluator (integrate_ui.modules.spec.check_params) and the web evaluator must both give `sent` (schema order; app fields included) and `errors` (a multiset of field and message) for `values` with the spec `module` (GET /api/modules/{module}). Cross-file checks (the files, id_use against the DATA file, ip_range against the soundings) are the server's (POST /api/modules/integrate_rejection/validate), not part of these.",
+  "vectors": [
+    {
+      "name": "defaults: one temperature for all, hidden and null fields not sent",
+      "module": "integrate_rejection",
+      "values": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5"
+      },
+      "sent": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "nr": 1000,
+        "per_type_T": false,
+        "autoT": 1,
+        "repeatable": false,
+        "use_N_best": 0,
+        "normalize_likelihood": true,
+        "computeKL": false
+      },
+      "errors": []
+    },
+    {
+      "name": "the input files are required",
+      "module": "integrate_rejection",
+      "values": {},
+      "sent": {
+        "nr": 1000,
+        "per_type_T": false,
+        "autoT": 1,
+        "repeatable": false,
+        "use_N_best": 0,
+        "normalize_likelihood": true,
+        "computeKL": false
+      },
+      "errors": [
+        {
+          "field": "f_data_h5",
+          "message": "Required."
+        },
+        {
+          "field": "f_prior_h5",
+          "message": "Required."
+        }
+      ]
+    },
+    {
+      "name": "fixed temperature shows T_base",
+      "module": "integrate_rejection",
+      "values": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "autoT": 0,
+        "T_base": 9
+      },
+      "sent": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "nr": 1000,
+        "per_type_T": false,
+        "autoT": 0,
+        "T_base": 9,
+        "repeatable": false,
+        "use_N_best": 0,
+        "normalize_likelihood": true,
+        "computeKL": false
+      },
+      "errors": []
+    },
+    {
+      "name": "per-type switch: autoT and T_base (a chain) hidden, lists sent",
+      "module": "integrate_rejection",
+      "values": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "per_type_T": true,
+        "autoT": 0,
+        "T_base": 4,
+        "id_use": [
+          1,
+          2
+        ],
+        "autoT_types": [
+          1,
+          0
+        ],
+        "T_base_types": [
+          1,
+          9
+        ]
+      },
+      "sent": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "id_use": [
+          1,
+          2
+        ],
+        "nr": 1000,
+        "per_type_T": true,
+        "autoT_types": [
+          1,
+          0
+        ],
+        "T_base_types": [
+          1,
+          9
+        ],
+        "repeatable": false,
+        "use_N_best": 0,
+        "normalize_likelihood": true,
+        "computeKL": false
+      },
+      "errors": []
+    },
+    {
+      "name": "per-type lists left null",
+      "module": "integrate_rejection",
+      "values": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "per_type_T": true
+      },
+      "sent": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "nr": 1000,
+        "per_type_T": true,
+        "repeatable": false,
+        "use_N_best": 0,
+        "normalize_likelihood": true,
+        "computeKL": false
+      },
+      "errors": []
+    },
+    {
+      "name": "per-type list of the wrong length",
+      "module": "integrate_rejection",
+      "values": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "per_type_T": true,
+        "id_use": [
+          1,
+          2,
+          3
+        ],
+        "autoT_types": [
+          1,
+          0
+        ]
+      },
+      "sent": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "id_use": [
+          1,
+          2,
+          3
+        ],
+        "nr": 1000,
+        "per_type_T": true,
+        "autoT_types": [
+          1,
+          0
+        ],
+        "repeatable": false,
+        "use_N_best": 0,
+        "normalize_likelihood": true,
+        "computeKL": false
+      },
+      "errors": [
+        {
+          "field": "autoT_types",
+          "message": "One value per data type in use (3)."
+        }
+      ]
+    },
+    {
+      "name": "per-type item out of range",
+      "module": "integrate_rejection",
+      "values": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "per_type_T": true,
+        "T_base_types": [
+          1,
+          -2
+        ]
+      },
+      "sent": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "nr": 1000,
+        "per_type_T": true,
+        "repeatable": false,
+        "use_N_best": 0,
+        "normalize_likelihood": true,
+        "computeKL": false
+      },
+      "errors": [
+        {
+          "field": "T_base_types",
+          "message": "Value 2: Must be greater than 0."
+        }
+      ]
+    },
+    {
+      "name": "per-type lists hidden without the switch",
+      "module": "integrate_rejection",
+      "values": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "autoT_types": [
+          7
+        ],
+        "T_base_types": "x"
+      },
+      "sent": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "nr": 1000,
+        "per_type_T": false,
+        "autoT": 1,
+        "repeatable": false,
+        "use_N_best": 0,
+        "normalize_likelihood": true,
+        "computeKL": false
+      },
+      "errors": []
+    },
+    {
+      "name": "no data type chosen",
+      "module": "integrate_rejection",
+      "values": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "id_use": []
+      },
+      "sent": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "nr": 1000,
+        "per_type_T": false,
+        "autoT": 1,
+        "repeatable": false,
+        "use_N_best": 0,
+        "normalize_likelihood": true,
+        "computeKL": false
+      },
+      "errors": [
+        {
+          "field": "id_use",
+          "message": "Choose at least one."
+        }
+      ]
+    },
+    {
+      "name": "a data type twice",
+      "module": "integrate_rejection",
+      "values": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "id_use": [
+          1,
+          1
+        ]
+      },
+      "sent": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "nr": 1000,
+        "per_type_T": false,
+        "autoT": 1,
+        "repeatable": false,
+        "use_N_best": 0,
+        "normalize_likelihood": true,
+        "computeKL": false
+      },
+      "errors": [
+        {
+          "field": "id_use",
+          "message": "Each value only once."
+        }
+      ]
+    },
+    {
+      "name": "a data id below 1",
+      "module": "integrate_rejection",
+      "values": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "id_use": [
+          0,
+          2
+        ]
+      },
+      "sent": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "nr": 1000,
+        "per_type_T": false,
+        "autoT": 1,
+        "repeatable": false,
+        "use_N_best": 0,
+        "normalize_likelihood": true,
+        "computeKL": false
+      },
+      "errors": [
+        {
+          "field": "id_use",
+          "message": "Value 1: Must be at least 1."
+        }
+      ]
+    },
+    {
+      "name": "soundings must be a list",
+      "module": "integrate_rejection",
+      "values": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "ip_range": 5
+      },
+      "sent": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "nr": 1000,
+        "per_type_T": false,
+        "autoT": 1,
+        "repeatable": false,
+        "use_N_best": 0,
+        "normalize_likelihood": true,
+        "computeKL": false
+      },
+      "errors": [
+        {
+          "field": "ip_range",
+          "message": "Enter a list."
+        }
+      ]
+    },
+    {
+      "name": "soundings are whole numbers",
+      "module": "integrate_rejection",
+      "values": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "ip_range": [
+          1,
+          2.5
+        ]
+      },
+      "sent": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "nr": 1000,
+        "per_type_T": false,
+        "autoT": 1,
+        "repeatable": false,
+        "use_N_best": 0,
+        "normalize_likelihood": true,
+        "computeKL": false
+      },
+      "errors": [
+        {
+          "field": "ip_range",
+          "message": "Value 2: Enter a whole number."
+        }
+      ]
+    },
+    {
+      "name": "whole floats become integers",
+      "module": "integrate_rejection",
+      "values": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "ip_range": [
+          1.0,
+          2
+        ],
+        "N_use": 1000.0
+      },
+      "sent": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "ip_range": [
+          1,
+          2
+        ],
+        "N_use": 1000,
+        "nr": 1000,
+        "per_type_T": false,
+        "autoT": 1,
+        "repeatable": false,
+        "use_N_best": 0,
+        "normalize_likelihood": true,
+        "computeKL": false
+      },
+      "errors": []
+    },
+    {
+      "name": "T_N_above must be below N_use",
+      "module": "integrate_rejection",
+      "values": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "N_use": 50,
+        "T_N_above": 50
+      },
+      "sent": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "N_use": 50,
+        "nr": 1000,
+        "per_type_T": false,
+        "autoT": 1,
+        "T_N_above": 50,
+        "repeatable": false,
+        "use_N_best": 0,
+        "normalize_likelihood": true,
+        "computeKL": false
+      },
+      "errors": [
+        {
+          "field": "N_use",
+          "message": "N_use must be greater than T_N_above (50)."
+        }
+      ]
+    },
+    {
+      "name": "T_P_acc_level is a probability",
+      "module": "integrate_rejection",
+      "values": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "T_P_acc_level": 1
+      },
+      "sent": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "nr": 1000,
+        "per_type_T": false,
+        "autoT": 1,
+        "repeatable": false,
+        "use_N_best": 0,
+        "normalize_likelihood": true,
+        "computeKL": false
+      },
+      "errors": [
+        {
+          "field": "T_P_acc_level",
+          "message": "Must be less than 1."
+        }
+      ]
+    },
+    {
+      "name": "autoT is 1 or 0",
+      "module": "integrate_rejection",
+      "values": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "autoT": 2
+      },
+      "sent": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "nr": 1000,
+        "per_type_T": false,
+        "repeatable": false,
+        "use_N_best": 0,
+        "normalize_likelihood": true,
+        "computeKL": false
+      },
+      "errors": [
+        {
+          "field": "autoT",
+          "message": "Choose one of the listed values."
+        }
+      ]
+    },
+    {
+      "name": "repeatable hides Ncpu",
+      "module": "integrate_rejection",
+      "values": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "repeatable": true,
+        "Ncpu": 4
+      },
+      "sent": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "nr": 1000,
+        "per_type_T": false,
+        "autoT": 1,
+        "repeatable": true,
+        "use_N_best": 0,
+        "normalize_likelihood": true,
+        "computeKL": false
+      },
+      "errors": []
+    },
+    {
+      "name": "Ncpu range",
+      "module": "integrate_rejection",
+      "values": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "Ncpu": 0
+      },
+      "sent": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "nr": 1000,
+        "per_type_T": false,
+        "autoT": 1,
+        "repeatable": false,
+        "use_N_best": 0,
+        "normalize_likelihood": true,
+        "computeKL": false
+      },
+      "errors": [
+        {
+          "field": "Ncpu",
+          "message": "Must be at least 1."
+        }
+      ]
+    },
+    {
+      "name": "unknown key",
+      "module": "integrate_rejection",
+      "values": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "backend": "jax"
+      },
+      "sent": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "nr": 1000,
+        "per_type_T": false,
+        "autoT": 1,
+        "repeatable": false,
+        "use_N_best": 0,
+        "normalize_likelihood": true,
+        "computeKL": false
+      },
+      "errors": [
+        {
+          "field": "backend",
+          "message": "Unknown parameter."
+        }
+      ]
+    },
+    {
+      "name": "advanced values",
+      "module": "integrate_rejection",
+      "values": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "dtype": "float32",
+        "use_N_best": 100,
+        "Nbatch": 32,
+        "normalize_likelihood": false,
+        "computeKL": true,
+        "seed": 7,
+        "output": "my_post"
+      },
+      "sent": {
+        "f_data_h5": "DATA.h5",
+        "f_prior_h5": "PRIOR.h5",
+        "nr": 1000,
+        "per_type_T": false,
+        "autoT": 1,
+        "repeatable": false,
+        "dtype": "float32",
+        "use_N_best": 100,
+        "Nbatch": 32,
+        "normalize_likelihood": false,
+        "computeKL": true,
+        "seed": 7,
+        "output": "my_post"
+      },
+      "errors": []
+    }
+  ]
+}

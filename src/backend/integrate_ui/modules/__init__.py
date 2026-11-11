@@ -6,6 +6,7 @@ No `integrate` import anywhere in this package: the specs come from the parity i
 
 import functools
 
+from integrate_ui.modules import inversion_rejection
 from integrate_ui.modules.prior_generic import DEFINITIONS
 from integrate_ui.modules.spec import Definition, ModuleSpec, build_spec
 
@@ -16,7 +17,7 @@ class UnknownModule(Exception):
 
 @functools.cache
 def _specs() -> dict[str, tuple[Definition, ModuleSpec]]:
-    return {d.id: (d, build_spec(d)) for d in DEFINITIONS}
+    return {d.id: (d, build_spec(d)) for d in (*DEFINITIONS, inversion_rejection.DEFINITION)}
 
 
 def module_ids() -> list[str]:

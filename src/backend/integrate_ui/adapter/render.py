@@ -99,19 +99,25 @@ def _log_last_line(log: Path) -> None:
 
 
 def figure_selector(
-    kind: str, model: int | None, data_key: str | None, sounding: int | None
+    kind: str,
+    model: int | None,
+    data_key: str | None,
+    sounding: int | None,
+    data_id: int | None = None,
 ) -> str | None:
     """The worker's selector argument (`name=value`, comma-joined) from the validated query values.
 
-    One the type lacks is a failure: `model` only for PRIOR, `data_key` and `sounding` only for DATA.
+    One the type lacks is a failure: `model` for PRIOR and POST_STATS, `data_key` for DATA, `sounding` for DATA,
+    POST_FIT and POST_STATS, `data_id` for POST_FIT.
     """
     chosen = [
-        ("PRIOR", "im", model),
-        ("DATA", "Dkey", data_key),
-        ("DATA", "sounding", sounding),
+        (("PRIOR", "POST_STATS"), "im", model),
+        (("DATA",), "Dkey", data_key),
+        (("POST_FIT",), "id", data_id),
+        (("DATA", "POST_FIT", "POST_STATS"), "sounding", sounding),
     ]
-    given = [(needs, name, value) for needs, name, value in chosen if value is not None]
-    if any(needs != kind for needs, _, _ in given):
+    given = [(kinds, name, value) for kinds, name, value in chosen if value is not None]
+    if any(kind not in kinds for kinds, _, _ in given):
         raise FigureFailed("figure could not be rendered")
     return ",".join(f"{name}={value}" for _, name, value in given) or None
 
@@ -139,6 +145,7 @@ class FigureRenderer:
         model: int | None = None,
         data_key: str | None = None,
         sounding: int | None = None,
+        data_id: int | None = None,
     ) -> Figure:
         """The figure of `file` (a regular file of `kind` inside `root`); `relative` only keys the cache.
 
@@ -147,7 +154,7 @@ class FigureRenderer:
         """
         if kind not in KINDS:
             raise NoFigure("no figure for this file type")
-        selector = figure_selector(kind, model, data_key, sounding)
+        selector = figure_selector(kind, model, data_key, sounding, data_id)
         info = os.stat(file)
         key = (relative, info.st_size, info.st_mtime_ns, kind, selector or "")
         cached = self._cache.get(key)

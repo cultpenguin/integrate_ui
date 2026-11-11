@@ -169,8 +169,9 @@ def test_rules_per_generator():
         assert rules(module) == common | {("lt", "z1", "z_max")}
 
 
-def test_only_the_four_offered_generators():
-    assert module_ids() == GENERATORS  # workbench and workbench_direct are left out (ADR-0014)
+def test_only_the_four_offered_generators_and_the_rejection_sampler():
+    # workbench and workbench_direct are left out (ADR-0014); integrate_rejection (ADR-0015) comes last
+    assert module_ids() == [*GENERATORS, "integrate_rejection"]
 
 
 @pytest.mark.parametrize("module", GENERATORS)
@@ -223,8 +224,10 @@ def client(make_app: Callable[..., FastAPI], make_client: Callable[..., TestClie
 def test_list_and_get_the_specs(client: TestClient):
     listed = client.get("/api/modules")
     assert listed.status_code == 200 and listed.headers["cache-control"] == "no-store"
-    assert [m["id"] for m in listed.json()["modules"]] == GENERATORS
-    for module in GENERATORS:
+    listed_ids = [m["id"] for m in listed.json()["modules"]]
+    assert listed_ids == [*GENERATORS, "integrate_rejection"]
+    assert [m["group"] for m in listed.json()["modules"]] == ["prior"] * 4 + ["inversion"]
+    for module in listed_ids:
         response = client.get(f"/api/modules/{module}")
         assert response.status_code == 200
         assert response.json() == json.loads(get_module(module)[1].model_dump_json())

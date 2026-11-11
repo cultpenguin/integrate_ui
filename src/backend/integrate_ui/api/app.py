@@ -21,6 +21,7 @@ from integrate_ui.api.explore import router as explore_router
 from integrate_ui.api.explore_region import router as explore_region_router
 from integrate_ui.api.fs import router as fs_router
 from integrate_ui.api.headers import SecurityHeadersMiddleware, server_error_handler
+from integrate_ui.api.inversion import router as inversion_router
 from integrate_ui.api.jobs import router as jobs_router
 from integrate_ui.api.modules import router as modules_router
 from integrate_ui.api.project import invalid_request_handler
@@ -91,6 +92,7 @@ router.include_router(data_router)
 router.include_router(fs_router)
 router.include_router(jobs_router)
 router.include_router(modules_router)
+router.include_router(inversion_router)
 router.include_router(decision_router)
 router.include_router(results_router)
 

@@ -55,6 +55,7 @@ import functools
 import hashlib
 import importlib
 import io
+import json
 import logging
 import math
 import os
@@ -64,7 +65,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from integrate_ui.adapter.h5 import (
     _LOCK,
@@ -77,6 +78,7 @@ from integrate_ui.adapter.h5 import (
     _has_external_link,
 )
 from integrate_ui.adapter.library import library_info, sanitize_error_text
+from integrate_ui.contract import optional_in_contract
 
 logger = logging.getLogger("integrate_ui.adapter")
 _T = TypeVar("_T")
@@ -92,6 +94,8 @@ MAX_SOUNDING_ELEMENTS = 500_000  # float32 elements of d_pred + models: about 2 
 MAX_SOUNDING_WIDTH = 1000  # gates, or layers
 MAX_PRIOR_SAMPLE = 500
 INFO_CACHE_ENTRIES = 4
+MAX_INVERTED_RUNS = 10_000
+PROVENANCE = "integrate_ui_provenance"
 LUT_SIZE = 256
 
 CONTINUOUS_STATS = ("Median", "Mean", "LogMean", "HarmonicMean", "Std", "LogStd")
@@ -155,6 +159,12 @@ class ExploreModel(BaseModel):
 
 
 class ExploreSummary(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra=optional_in_contract(
+            "n_not_inverted", "not_inverted", "not_inverted_truncated"
+        )
+    )
+
     n_soundings: int
     has_geometry: bool
     extent: Extent | None
@@ -163,6 +173,15 @@ class ExploreSummary(BaseModel):
     scalars: list[str]
     models: list[ExploreModel]
     f5_prior_found: bool
+    # "not inverted in this run" (ADR-0015, design §8): soundings of a subset run that have no posterior (their
+    # `/i_use` rows are random prior rows). `inverted_source`: `provenance` (the subset an integrate-ui run recorded),
+    # `T` (no such record: a non-finite `/T`, a fallback), None (nothing to tell: no such soundings).
+    n_not_inverted: int = 0
+    not_inverted: list[list[int]] = []  # half-open runs [start, stop) of file sounding indices
+    not_inverted_truncated: bool = (
+        False  # more than MAX_INVERTED_RUNS runs (the mask route has all)
+    )
+    inverted_source: Literal["provenance", "T"] | None = None
 
 
 class ClassInfo(BaseModel):
@@ -240,6 +259,8 @@ class ArrayBlock(BaseModel):
 class SoundingMeta(BaseModel):
     """The `X-Array-Meta` header of the sounding route (ADR-0007 fields plus the blocks and the scalars)."""
 
+    model_config = ConfigDict(json_schema_extra=optional_in_contract("inverted"))
+
     dtype: Literal["float32"] = "float32"
     endianness: Literal["little"] = "little"
     order: Literal["C"] = "C"
@@ -283,6 +304,9 @@ class SoundingMeta(BaseModel):
     y: float | None
     line: int | None
     elevation: float | None
+    # "not inverted in this run" (ADR-0015): `false` for a sounding outside the subset of the run that wrote the
+    # POST (no posterior blocks are returned for it, `nr_returned` 0); absent otherwise
+    inverted: Literal[False] | None = None
     # a merged posterior (`f5_post_bin`): the flight-height interval whose posterior and prior gave the realizations
     bin: int | None = None
     n_bins: int | None = None
@@ -293,6 +317,17 @@ class SoundingMeta(BaseModel):
 class ArrayResult:
     body: bytes
     meta: ArrayMeta | SoundingMeta
+
+
+def meta_json(meta: BaseModel) -> str:
+    """The `X-Array-Meta` text of `meta`. The "not inverted" fields appear only when they say something (`inverted`
+    false, `n_not_inverted` > 0), so metas of ordinary posteriors are unchanged (optional in the contract)."""
+    omit = set()
+    if getattr(meta, "inverted", False) is None:
+        omit.add("inverted")
+    if getattr(meta, "n_not_inverted", 1) == 0:
+        omit.add("n_not_inverted")
+    return meta.model_dump_json(exclude=omit or None)
 
 
 @dataclass(frozen=True)
@@ -698,9 +733,133 @@ def row_source(
     )
 
 
+@dataclass(frozen=True)
+class Inverted:
+    """Which soundings of a POST were inverted: `mask` (bool [n]) and where that comes from; `mask` None = all."""
+
+    mask: Any | None
+    source: Literal["provenance", "T"] | None
+
+    def at(self, index: int) -> bool | None:
+        if self.source is None:
+            return None
+        return True if self.mask is None else bool(self.mask[index])
+
+
+_INVERTED_CACHE: OrderedDict[tuple[str, int, int], Inverted] = OrderedDict()
+_RECORDED_CACHE: OrderedDict[tuple[str, int, int], Inverted | None] = OrderedDict()
+
+
+def _subset_from_provenance(np: Any, f: Any, n: int) -> Inverted | None:
+    """The subset an integrate-ui run recorded (`run.soundings` of `integrate_ui_provenance`), else None."""
+    try:
+        raw = f.attrs.get(PROVENANCE)
+        if raw is None:
+            return None
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8")
+        record = json.loads(raw)
+        soundings = record["run"]["soundings"]
+        if int(soundings["n_total"]) != n:
+            return None
+        runs = soundings["runs"]
+        if runs is None:
+            return Inverted(None, "provenance")
+        mask = np.zeros(n, dtype=bool)
+        for start, stop in runs:
+            start, stop = int(start), int(stop)
+            if not 0 <= start < stop <= n:
+                return None
+            mask[start:stop] = True
+        return Inverted(mask, "provenance")
+    except Exception:  # noqa: BLE001 - no usable record: the fallback decides
+        return None
+
+
+def _cached(cache: OrderedDict, key: tuple[str, int, int], make: Callable[[], Any]) -> Any:
+    if key in cache:
+        cache.move_to_end(key)
+        return cache[key]
+    value = make()
+    cache[key] = value
+    while len(cache) > INFO_CACHE_ENTRIES:
+        cache.popitem(last=False)
+    return value
+
+
+def _key(path: Path) -> tuple[str, int, int]:
+    stat = os.stat(path)
+    return (str(path), stat.st_mtime_ns, stat.st_size)
+
+
+def _recorded(np: Any, path: Path, f: Any, n: int) -> Inverted | None:
+    found = _cached(_RECORDED_CACHE, _key(path), lambda: _subset_from_provenance(np, f, n))
+    return found if found is None or found.mask is None or found.mask.shape == (n,) else None
+
+
+def inverted_soundings(h5py: Any, np: Any, path: Path, f: Any, n: int) -> Inverted:
+    """Which soundings of the open POST file `f` (at `path`, `n` soundings) were inverted (cached by path, mtime,
+    size): the subset its integrate-ui provenance records, else a finite `/T` (reads the whole `/T`), else nothing
+    to tell (no `/T`, or every `/T` finite: source None)."""
+    found = _recorded(np, path, f, n)
+    if found is not None:
+        return found
+
+    def from_t() -> Inverted:
+        t = _dataset(h5py, f, "T")
+        if t is None or not _numeric(t) or not t.shape or t.shape[0] != n:
+            return Inverted(None, None)
+        finite = np.isfinite(np.asarray(t[:], dtype=np.float64).reshape(n, -1)[:, 0])
+        return Inverted(None, None) if finite.all() else Inverted(finite, "T")
+
+    return _cached(_INVERTED_CACHE, _key(path), from_t)
+
+
+def inverted_at(h5py: Any, np: Any, path: Path, f: Any, n: int, index: int) -> bool | None:
+    """Was sounding `index` inverted? The recorded subset, else whether its `/T` is finite (a row read); None
+    when the file says nothing (no record, no `/T`)."""
+    found = _recorded(np, path, f, n)
+    if found is not None:
+        return found.at(index)
+    t = _dataset(h5py, f, "T")
+    if t is None or not _numeric(t) or not t.shape or t.shape[0] != n or not 0 <= index < n:
+        return None
+    return bool(np.isfinite(np.asarray(t[index], dtype=np.float64).ravel()[:1]).all())
+
+
+def inverted_mask(path: Path) -> Inverted:
+    """`inverted_soundings` of the POST file at `path` (opens it; constant errors as the other readers)."""
+
+    def work(h5py: Any, np: Any) -> Inverted:
+        info = _info(h5py, path)
+        with h5py.File(str(path), "r") as f:
+            return inverted_soundings(h5py, np, path, f, info.n)
+
+    return _run(path, work)
+
+
+def not_inverted_fields(np: Any, inverted: Inverted, n: int) -> dict[str, Any]:
+    """The `ExploreSummary` / `DataSummary` fields of `inverted`."""
+    if inverted.source is None or inverted.mask is None:
+        return {"inverted_source": inverted.source}
+    missing = np.flatnonzero(~inverted.mask)
+    if missing.size == 0:
+        return {"inverted_source": inverted.source}
+    starts = np.flatnonzero(np.diff(np.r_[-2, missing]) != 1)
+    stops = np.r_[starts[1:], missing.size]
+    runs = [[int(missing[a]), int(missing[b - 1]) + 1] for a, b in zip(starts, stops, strict=True)]
+    return {
+        "n_not_inverted": int(missing.size),
+        "not_inverted": runs[:MAX_INVERTED_RUNS],
+        "not_inverted_truncated": len(runs) > MAX_INVERTED_RUNS,
+        "inverted_source": inverted.source,
+    }
+
+
 def accepted(h5py: Any, np: Any, post: Path | None, index: int, nr: int) -> Any:
     """The first `nr` accepted realizations `i_use[index, :nr]` of the posterior `post` (stored order, duplicates
-    kept), else None."""
+    kept), else None. None also for a sounding that was not inverted in the run that wrote `post` (its `i_use` row
+    holds random prior rows; `inverted_soundings`)."""
     if post is None:
         return None
     with h5py.File(str(post), "r") as f:
@@ -709,6 +868,8 @@ def accepted(h5py: Any, np: Any, post: Path | None, index: int, nr: int) -> Any:
             return None
         width = min(nr, MAX_SOUNDING_REALIZATIONS, int(use_ds.shape[1]))
         if use_ds.shape[0] <= index or width <= 0:
+            return None
+        if inverted_at(h5py, np, post, f, int(use_ds.shape[0]), index) is False:
             return None
         return np.asarray(use_ds[index, :width], dtype=np.int64).ravel()
 
@@ -907,6 +1068,8 @@ def summarize(path: Path, find_prior: FindPrior) -> ExploreSummary:
                     class_source=(table.origin if table and table.ids else "none"),
                 )
             )
+        with h5py.File(str(path), "r") as f:
+            inverted = inverted_soundings(h5py, np, path, f, info.n)
         return ExploreSummary(
             n_soundings=info.n,
             has_geometry=info.geometry,
@@ -916,6 +1079,7 @@ def summarize(path: Path, find_prior: FindPrior) -> ExploreSummary:
             scalars=list(info.scalars),
             models=models,
             f5_prior_found=prior is not None,
+            **not_inverted_fields(np, inverted, info.n),
         )
 
     return _run(path, work)
@@ -1735,7 +1899,8 @@ def _read_data(
 ) -> tuple[Any, Any, str, str | None, list[str]]:
     """`(d_obs, d_std, noise_source, noise_model, label_parts)` of `/D1` in the DATA file as
     `plot_data_prior_post` reads them: `d_obs[index]`, `d_std[index]` or, when absent, the sqrt of the diagonal of
-    `Cd[index]` (3-D) or `Cd[index, :]` (2-D); no noise = no band. Row reads only."""
+    `Cd[index]` (3-D) or of the shared `Cd` (2-D, as the sampler uses it; the library figure's `sqrt(Cd)[index, :]`
+    is wrong, inventory R-U13); no noise = no band. Row reads only."""
     with h5py.File(str(path), "r") as f:
         group = _dataset(h5py, f, "D1", "d_obs")
         if group is None:
@@ -1748,11 +1913,15 @@ def _read_data(
         if d_std is None:
             source = "Cd"
             cd = _dataset(h5py, f, "D1", "Cd")
-            if cd is not None and _numeric(cd) and cd.shape and cd.shape[0] > index:
-                if len(cd.shape) == 3 and cd.shape[1] == cd.shape[2] == d_obs.size:
+            if cd is not None and _numeric(cd) and cd.shape:
+                if (
+                    len(cd.shape) == 3
+                    and cd.shape[0] > index
+                    and cd.shape[1] == cd.shape[2] == d_obs.size
+                ):
                     d_std = _finite32(np, np.sqrt(np.diag(np.asarray(cd[index], dtype=np.float64))))
-                elif len(cd.shape) == 2 and cd.shape[1] == d_obs.size:
-                    d_std = _finite32(np, np.sqrt(np.asarray(cd[index, :], dtype=np.float64)))
+                elif len(cd.shape) == 2 and cd.shape[0] == cd.shape[1] == d_obs.size:
+                    d_std = _finite32(np, np.sqrt(np.diag(np.asarray(cd[()], dtype=np.float64))))
         if d_std is None:
             source = "none"
         group_attrs = f["D1"].attrs
@@ -1869,6 +2038,7 @@ def explore_sounding(
             )
         stats, layers, n_classes, is_discrete = _kind_of(info, model)
         with h5py.File(str(path), "r") as f:
+            inverted = False if inverted_at(h5py, np, path, f, info.n, index) is False else None
             scalars = {
                 name: _scalar_at(h5py, np, f, name, index) if name in info.scalars else None
                 for name in ("EV", "CHI2", "T", "N_UNIQUE")
@@ -2063,6 +2233,7 @@ def explore_sounding(
             y=y,
             line=None if line is None or line != int(line) else int(line),
             elevation=elevation,
+            inverted=inverted,
             **_bin_fields(rows),
         )
         return ArrayResult(body, meta)
