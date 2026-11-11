@@ -1,5 +1,5 @@
-// Test helpers only (not imported by product code): the served specs of the four generic prior generators and the
-// shared rule vectors of the backend.
+// Test helpers only (not imported by product code): the served specs of the four generic prior generators and of
+// `integrate_rejection`, and the shared rule vectors of the backend.
 //
 // `testdata/moduleSpecs.json` is `GET /api/modules/{id}` of every module, keyed by id, as the backend builds it
 // (`integrate_ui.modules.get_module(id)[1].model_dump(mode="json")`). Regenerate it when the specs change; the vector
@@ -37,9 +37,10 @@ export interface RuleVector {
   errors: { field: string; message: string }[];
 }
 
-export function ruleVectors(): RuleVector[] {
-  const file = readJson("../../../../tests/backend/module_rule_vectors.json") as { vectors: RuleVector[] };
-  return file.vectors;
+/** The shared vectors: `module_rule_vectors.json` (the generic prior) or `module_rule_vectors_inversion.json`. */
+export function ruleVectors(file: "prior" | "inversion" = "prior"): RuleVector[] {
+  const name = file === "prior" ? "module_rule_vectors.json" : "module_rule_vectors_inversion.json";
+  return (readJson(`../../../../tests/backend/${name}`) as { vectors: RuleVector[] }).vectors;
 }
 
 export const MODULE_SUMMARIES = Object.values(MODULE_SPECS).map((s) => ({

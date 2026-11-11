@@ -26,6 +26,22 @@ export interface H5Ref {
   pattern: string;
 }
 
+/** `x-per-type: {source, field}` (ADR-0006 amendment 2026-11-11): one value per entry of the list field `field`. */
+export interface PerType {
+  source: string;
+  field: string;
+}
+
+/** The `items` of an array property: the scalar checks of one item. */
+export interface ItemSpec {
+  type: FieldType;
+  enum: readonly JsonPrimitive[] | null;
+  minimum: number | null;
+  exclusiveMinimum: number | null;
+  maximum: number | null;
+  exclusiveMaximum: number | null;
+}
+
 export interface FieldSpec {
   name: string;
   /** The library argument name (label text). */
@@ -34,8 +50,11 @@ export interface FieldSpec {
   enum: readonly JsonPrimitive[] | null;
   /** `items.enum` of an array (a checkbox group). */
   itemsEnum: readonly JsonPrimitive[] | null;
+  /** The item checks of an array (`null`: not an array). */
+  items: ItemSpec | null;
   uniqueItems: boolean;
   minItems: number | null;
+  maxItems: number | null;
   hasDefault: boolean;
   default: unknown;
   description: string;
@@ -54,6 +73,10 @@ export interface FieldSpec {
   widget: string | null;
   file: FileRef | null;
   h5: H5Ref | null;
+  /** Drawn as a column of the widget of `perType.field`, never on its own. */
+  perType: PerType | null;
+  /** `x-argument`: the library argument this field fills when it is not the field's own name. */
+  argument: string | null;
   source: string | null;
 }
 
@@ -96,9 +119,27 @@ const primitives = (v: unknown): JsonPrimitive[] | null => (Array.isArray(v) && 
 
 const TYPES: readonly FieldType[] = ["integer", "number", "boolean", "string", "array"];
 
-function parseField(name: string, raw: Obj): FieldSpec {
+function typeOf(raw: Obj): FieldType {
   const t = str(raw.type);
+  return t !== null && (TYPES as readonly string[]).includes(t) ? (t as FieldType) : "other";
+}
+
+function parseItems(raw: Obj): ItemSpec {
+  return {
+    type: typeOf(raw),
+    enum: primitives(raw.enum),
+    minimum: num(raw.minimum),
+    exclusiveMinimum: num(raw.exclusiveMinimum),
+    maximum: num(raw.maximum),
+    exclusiveMaximum: num(raw.exclusiveMaximum),
+  };
+}
+
+function parseField(name: string, raw: Obj): FieldSpec {
+  const type = typeOf(raw);
   const items = isObj(raw.items) ? raw.items : null;
+  const perType = isObj(raw["x-per-type"]) ? raw["x-per-type"] : null;
+  const perTypeField = perType === null ? null : str(perType.field);
   const visible = isObj(raw["x-visible-if"]) ? raw["x-visible-if"] : null;
   const visibleIn = visible === null ? null : primitives(visible.in);
   const visibleField = visible === null ? null : str(visible.field);
@@ -111,11 +152,13 @@ function parseField(name: string, raw: Obj): FieldSpec {
   return {
     name,
     title: str(raw.title) ?? name,
-    type: t !== null && (TYPES as readonly string[]).includes(t) ? (t as FieldType) : "other",
+    type,
     enum: primitives(raw.enum),
     itemsEnum: items === null ? null : primitives(items.enum),
+    items: type === "array" ? parseItems(items ?? {}) : null,
     uniqueItems: raw.uniqueItems === true,
     minItems: num(raw.minItems),
+    maxItems: num(raw.maxItems),
     hasDefault: "default" in raw,
     default: raw.default,
     description: str(raw.description) ?? "",
@@ -137,6 +180,8 @@ function parseField(name: string, raw: Obj): FieldSpec {
         ? { role: fileRole, direction: fileDirection }
         : null,
     h5: h5Field !== null && h5Pattern !== null ? { fileField: h5Field, pattern: h5Pattern } : null,
+    perType: perType !== null && perTypeField !== null ? { source: str(perType.source) ?? "", field: perTypeField } : null,
+    argument: str(raw["x-argument"]),
     source: str(raw["x-source"]),
   };
 }
