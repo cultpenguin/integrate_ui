@@ -27,8 +27,11 @@ colour, size and font below is a CSS variable generated from `docs/design/tokens
 - **Module choice.** One `ModuleSpec` per library function (ADR-0006 amendment). A module with several functions (the
   generic prior's generators) shows a select; changing it switches the spec and carries over the values of fields with
   the same name and type that are valid in the new spec; the others take the new spec's defaults.
-- **Width.** Form column `minmax(320px, 480px)`, preview takes the rest. Below 900 px one column: form, run bar (sticky at the
-  bottom of the viewport), preview (a `<details>` "Preview", open by default). Gaps `--space-4`; groups `--space-3` inside.
+- **Width.** Form column `minmax(320px, 480px)`, preview takes the rest. Narrow (one column, media query
+  `(max-width: 900px)`): form, run bar (sticky at the bottom of the viewport), preview as a collapsible `<details>`
+  with summary "Preview", open by default (the summary is its one Tab stop). Wider (two columns): the preview is a
+  `<section>` labelled by its `<h3>` "Preview", not collapsible and with no Tab stop of its own (its controls keep
+  theirs). Gaps `--space-4`; groups `--space-3` inside.
 - **Surfaces.** Page on `--color-bg`; form, preview and run bar on `--color-surface` with a `--color-border` 1 px edge and
   `--radius-md`. Primary action `.button--primary` (`--color-accent` / `--color-accent-text`). The module's output kind
   colours a 4 px left edge of the heading (`--color-kind-prior`, `-data`, `-forward`, `-post`), never text.
@@ -170,8 +173,15 @@ decisions 2026-10-22 and 2026-11-10). This is how AGENT.md rule 10 is met for ac
 3. Keys: `Ctrl+Enter` / `Cmd+Enter` anywhere in the form = Run (same estimate and confirm path). `Enter` in a field does
    nothing (no implicit submit). `Escape` in the confirm group = `Do not run`. Space toggles checkboxes and the Advanced
    summary; selects keep their native keys.
-4. Focus moves only on: open (heading), refused Run (error summary heading), an error-summary link (its field), `Do not run`
-   (Run), `Open {name}` (the file view's heading). Never on preview updates, estimates or field (dis)appearance.
+4. Focus moves only on: open (heading), refused Run (error summary heading), an error-summary link (its field),
+   `Open {name}` (the file view's heading), and these run bar moves (WCAG 2.4.3), each **only when the focused button
+   disappears** with the state change (focus that is elsewhere stays: `Ctrl+Enter` in a field keeps focus in the field):
+   - `Run` opens the confirm state → the `Cost estimate` group (`tabindex=-1`);
+   - `Run anyway` starts the run → `Cancel`;
+   - `Do not run`, `Escape` in the confirm group, or `Cancel` (when the run has stopped) → `Run`;
+   - when none of these targets exists, the run bar group itself (`tabindex=-1`).
+
+   Never on preview updates, estimates or field (dis)appearance.
 5. Visible focus: the existing `:focus-visible` outline (`--space-1` solid `--color-text`) on every control, summary and
    link-button, in light and dark. Status texts use `role=status` (polite); the error summary `role=alert`.
 6. qa: a Playwright keyboard-only run of the generic prior form (open, fill, open Advanced, fix a rule error, Run, Cancel,
