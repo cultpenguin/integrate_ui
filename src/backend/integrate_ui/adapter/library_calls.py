@@ -81,10 +81,13 @@ def volumes_call() -> LibraryCall:
     return LibraryCall("region_volumes", (("pct", "pct"), (AREA_ARGUMENT, "area")), ())
 
 
-def voronoi_call(params: Voronoi3dParams, n_soundings: int) -> LibraryCall:
+def voronoi_call(params: Voronoi3dParams, n_soundings: int, subset: bool = False) -> LibraryCall:
     """`post_to_voronoi_columns` on every `stride`-th of the `n_soundings` soundings, with the DATA and PRIOR files
-    the server resolved (never the raw attribute path); `data` holds `post`, `ii`, `data` and `prior`."""
-    ii = f"np.arange({n_soundings})" + (f"[::{params.stride}]" if params.stride > 1 else "")
+    the server resolved (never the raw attribute path); `data` holds `post`, `ii`, `data` and `prior`. `subset`:
+    the POST is of a subset run, and `ii` keeps only the selected soundings that were inverted (`inverted`, bool
+    [N], `post_arrays.inverted_soundings`)."""
+    step = f"[::{params.stride}]" if params.stride > 1 else ""
+    ii = f"np.arange({n_soundings}){step}" + (f"[inverted{step}]" if subset else "")
     kwargs: list[tuple[str, Any]] = [
         ("ii", Data(ii, "ii")),
         ("im", params.model),

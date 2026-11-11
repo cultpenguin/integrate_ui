@@ -196,12 +196,16 @@ def _hex(rgb: Any) -> list[str]:
 
 
 def pack_voronoi(
-    columns: dict[str, Any], params: Voronoi3dParams, n_soundings: int, call_text: str
+    columns: dict[str, Any],
+    params: Voronoi3dParams,
+    n_soundings: int,
+    call_text: str,
+    n_not_inverted: int = 0,
 ) -> tuple[list[Any], dict[str, Any], dict[str, Any]]:
     """The wire blocks (numpy arrays, in `VORONOI3D_BLOCKS` order), the `Voronoi3dMeta` fields and the
     `Voronoi3dResult` fields (without `max_vtu_wedges`; `n_duplicate` 0 when the library does not report it) of the
-    library's columns. ValueError when the columns are
-    not what the library documents (shapes, finite coordinates, indices inside the file)."""
+    library's columns. `n_not_inverted`: selected soundings left out because their run did not invert them. ValueError
+    when the columns are not what the library documents (shapes, finite coordinates, indices inside the file)."""
     import numpy as np
 
     xy = np.asarray(columns["xy"], dtype=np.float64)
@@ -294,6 +298,7 @@ def pack_voronoi(
         ],
         blocks=described,
         library_call=call_text,
+        n_not_inverted=n_not_inverted,
     )
     result = {
         "n_columns": nc,
@@ -305,6 +310,7 @@ def pack_voronoi(
         "value_range": value_range,
         "body_bytes": at,
         "n_duplicate": _count(columns.get("n_duplicate", 0)),  # absent before integrate 1.0.1
+        "n_not_inverted": n_not_inverted,
     }
     return blocks, meta.model_dump(mode="json"), result
 

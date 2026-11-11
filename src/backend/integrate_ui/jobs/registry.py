@@ -44,7 +44,7 @@ from integrate_ui.adapter.library_calls import (
     voronoi_grid_call,
 )
 from integrate_ui.adapter.post_arrays import NotPosterior
-from integrate_ui.adapter.query_job import QueryPlan, VtuTooLarge
+from integrate_ui.adapter.query_job import INVERTED, QueryPlan, SeedNotInverted, VtuTooLarge
 from integrate_ui.adapter.query_worker import (
     CELL_AREA,
     ERROR,
@@ -138,6 +138,11 @@ class Job:
     def kind(self) -> JobKind:
         return self.request.kind
 
+    @property
+    def subset(self) -> bool:
+        """Some soundings of the POST were not inverted in its run: the job leaves them out."""
+        return self.plan.inverted is not None
+
     def calls(self) -> list[str]:
         """The exact library calls of the job (one source with the worker: `adapter/library_calls.py`)."""
         request = self.request
@@ -146,11 +151,11 @@ class Job:
         if isinstance(request, RegionJobRequest):
             return [region_call(request).text()]
         if isinstance(request, Voronoi3dJobRequest):
-            return [voronoi_call(request, self.plan.n_soundings).text()]
+            return [voronoi_call(request, self.plan.n_soundings, self.subset).text()]
         if isinstance(request, Voronoi3dVtuJobRequest):
             assert self.source is not None
             return [
-                voronoi_call(self.source, self.plan.n_soundings).text(),
+                voronoi_call(self.source, self.plan.n_soundings, self.subset).text(),
                 voronoi_grid_call().text(),
             ]
         lasso = request.region.indices is not None
@@ -316,6 +321,8 @@ class JobRegistry:
             parent = self._finished(request.parent, "query")
             if request.seed_index is not None and request.seed_index >= parent.plan.n_soundings:
                 raise InvalidJobRequest("seed outside the posterior")
+            if request.seed_index is not None and not parent.plan.is_inverted(request.seed_index):
+                raise SeedNotInverted("the seed was not inverted")
             self.ensure_unchanged(parent)
             return parent, query_job.plan_region(parent.plan)
 
@@ -472,6 +479,8 @@ class JobRegistry:
             )
             spec = {"request": request.model_dump(mode="json"), "post": str(post), "links": links}
             (private / SPEC).write_text(json.dumps({**spec, **(extra or {})}))
+            if request.kind in ("query", "region", "volume", "voronoi3d"):
+                query_job.save_inverted(plan, private / INVERTED)
             for name, origin in copies.items():
                 try:  # the parent's files are never changed: a hard link saves copying large columns
                     os.link(origin, private / name)
@@ -629,11 +638,14 @@ class JobRegistry:
                 min=float(meta["min"]),
                 max=float(meta["max"]),
                 histogram=[int(c) for c in meta["histogram"]],
+                n_not_inverted=int(meta.get("n_not_inverted", 0)),
             )
             if job.result.n != n or not (job.private / RESULT).is_file():
                 raise ValueError("result does not match the posterior")
         elif job.kind == "region":
-            job.region_result = RegionResult(**{k: meta[k] for k in RegionResult.model_fields})
+            job.region_result = RegionResult(
+                **{k: meta[k] for k in RegionResult.model_fields if k in meta}
+            )
             job.polygon = RegionPolygon(
                 rings=meta["rings"],
                 n_vertices=meta["n_vertices"],
@@ -654,4 +666,6 @@ class JobRegistry:
             if (job.private / VORONOI_VTU).stat().st_size != job.vtu_result.file_bytes:
                 raise ValueError("the file is not the one the worker wrote")
         else:
-            job.volume_result = VolumeResult(**{k: meta[k] for k in VolumeResult.model_fields})
+            job.volume_result = VolumeResult(
+                **{k: meta[k] for k in VolumeResult.model_fields if k in meta}
+            )

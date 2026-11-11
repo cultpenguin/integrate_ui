@@ -41,7 +41,13 @@ from integrate_ui.adapter.h5 import (
 from integrate_ui.adapter.inversion_inputs import PriorNotReadable
 from integrate_ui.adapter.post_arrays import NotPosterior
 from integrate_ui.adapter.post_region import NoPosteriorStats
-from integrate_ui.adapter.query_job import QueryTooLarge, Voronoi3dTooLarge, VtuTooLarge
+from integrate_ui.adapter.query_job import (
+    NothingInverted,
+    QueryTooLarge,
+    SeedNotInverted,
+    Voronoi3dTooLarge,
+    VtuTooLarge,
+)
 from integrate_ui.adapter.render import FigureFailed, FigureRenderer, FigureTimeout, NoFigure
 from integrate_ui.adapter.results_io import BadArrays
 from integrate_ui.api.schemas import CloseResponse, ErrorDetail, OpenProjectRequest
@@ -86,6 +92,8 @@ _ERRORS: tuple[tuple[type[BaseException], int, str], ...] = (
     (QueryTooLarge, 409, "prior model too large for a query on this machine"),
     (Voronoi3dTooLarge, 409, "too many cells for the 3D view"),
     (VtuTooLarge, 409, "too many cells for a .vtu export"),
+    (NothingInverted, 409, "no sounding was inverted in this run"),  # before NotPosterior
+    (SeedNotInverted, 409, "the seed was not inverted in this run"),
     (NotDataFile, 409, "not a data file with the needed arrays"),  # before NotPosterior
     (NoPosteriorStats, 409, NO_POSTERIOR_STATS_DETAIL),  # before NotPosterior
     (NotPosterior, 409, "not a posterior file with the needed arrays"),

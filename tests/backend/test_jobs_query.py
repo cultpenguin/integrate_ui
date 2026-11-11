@@ -209,6 +209,7 @@ def test_probability_is_what_the_hand_computation_says(opened: TestClient, name:
         "histogram": np.histogram(expected, bins=20, range=(0, 1))[0].tolist(),
         "min": min(expected),
         "max": max(expected),
+        "n_not_inverted": 0,  # every sounding has a finite /T (here: no /T at all)
     }
     assert status["progress"] == {
         "done": N,

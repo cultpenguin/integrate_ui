@@ -12,6 +12,13 @@ layers x per-cell cost) + N x first_occurrence constraints x n_post x per-realiz
 library, about 15 times slower than the vectorised cumulative mode). The constants are MEASURED (see `COST`) and give
 a range, not a promise.
 
+Soundings "not inverted in this run" (ADR-0015, design inversion-rejection §8): every plan reads, once, which
+soundings of the POST were inverted with THE helper of the explore and data routes (`post_arrays.inverted_soundings`:
+the subset an integrate-ui run recorded, else a finite `/T`) and keeps the mask (`QueryPlan.inverted`, None = all).
+The registry hands it to the worker as `inverted.npy` (`save_inverted`), which leaves those soundings out: NaN in P,
+never part of a region (NaN is never added by the library's growth; a seed there is refused, `SeedNotInverted`),
+outside every volume mask, no 3D column. A posterior with no inverted sounding is refused (`NothingInverted`).
+
 `voronoi3d` jobs (`plan_voronoi3d`): the library's `post_to_voronoi_columns` reads the whole `/M{im}/{key}` array
 of the POST file, the coordinates and elevations of the DATA file and the depth grid (attribute `x`) of the PRIOR's
 `/M{im}`, then builds one shapely Voronoi cell per selected sounding. The plan finds the DATA and PRIOR files with
@@ -30,7 +37,7 @@ import os
 import re
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -51,6 +58,7 @@ from integrate_ui.adapter.post_arrays import (
     _run,
     _usable_file,
     _vector,
+    inverted_soundings,
 )
 from integrate_ui.jobs.models import MaskMeta, QueryMetric, QuerySpec, Voronoi3dParams
 
@@ -116,6 +124,17 @@ class VtuTooLarge(NotPosterior):
     """A .vtu export above `vtu_max_wedges()` wedges."""
 
 
+class NothingInverted(NotPosterior):
+    """No sounding of the posterior (or of the soundings a voronoi3d stride selects) was inverted in its run."""
+
+
+class SeedNotInverted(NotPosterior):
+    """A region seed on a sounding that was not inverted in the run of the posterior."""
+
+
+INVERTED = "inverted.npy"  # bool [N] in a job's private directory: the soundings the run inverted
+
+
 @dataclass(frozen=True)
 class VoronoiPlan:
     """The size of a voronoi3d job (see `voronoi_size`)."""
@@ -163,6 +182,15 @@ class QueryPlan:
     data_stat: tuple[int, int] | None = None
     voronoi: VoronoiPlan | None = None  # voronoi3d jobs only
     vtu: VtuPlan | None = None  # voronoi3d_vtu jobs only
+    # bool [n_soundings]: the soundings the run inverted (`post_arrays.inverted_soundings`); None = all of them
+    inverted: Any = field(default=None, compare=False, repr=False)
+
+    @property
+    def n_not_inverted(self) -> int:
+        return 0 if self.inverted is None else int(self.inverted.size - self.inverted.sum())
+
+    def is_inverted(self, index: int) -> bool:
+        return self.inverted is None or bool(self.inverted[index])
 
 
 def max_query_bytes() -> int:
@@ -225,7 +253,7 @@ def _plan(
     `QueryTooLarge` above the byte limit.
     """
 
-    def work(h5py: Any, _np: Any) -> QueryPlan:
+    def work(h5py: Any, np: Any) -> QueryPlan:
         info = _info(h5py, post)
         if not info.geometry or info.f5_prior is None:
             raise NotPosterior("no geometry or no PRIOR")
@@ -241,6 +269,7 @@ def _plan(
             if not isinstance(ds, h5py.Dataset) or len(ds.shape) != 2 or ds.shape[0] != info.n:
                 raise NotPosterior("no i_use")
             n_post, post_bytes = int(ds.shape[1]), int(ds.size * ds.dtype.itemsize)
+            inverted = _inverted(h5py, np, post, f, info.n)
         prior_bytes, n_layers = 0, 1
         with h5py.File(str(prior), "r") as f:
             for im in sorted(models):
@@ -275,9 +304,29 @@ def _plan(
             prior_stat=(prior_info.st_size, prior_info.st_mtime_ns),
             data_target=data,
             data_stat=None if data_info is None else (data_info.st_size, data_info.st_mtime_ns),
+            inverted=inverted,
         )
 
     return _run(post, work)
+
+
+def _inverted(h5py: Any, np: Any, post: Path, f: Any, n: int) -> Any:
+    """The inverted mask of the open POST `f` (None: all inverted); `NothingInverted` when none was."""
+    mask = inverted_soundings(h5py, np, post, f, n).mask
+    if mask is not None and not mask.any():
+        raise NothingInverted("no sounding was inverted")
+    return mask
+
+
+def save_inverted(plan: QueryPlan, target: Path) -> bool:
+    """Write the plan's inverted mask (bool [N]) to `target` for the worker; False (nothing written) when every
+    sounding was inverted."""
+    if plan.inverted is None:
+        return False
+    import numpy as np
+
+    np.save(target, np.asarray(plan.inverted, dtype=bool))
+    return True
 
 
 def plan_query(post: Path, find_prior: FindPrior, spec: QuerySpec) -> QueryPlan:
@@ -320,9 +369,14 @@ def suggested_stride(n: int, n_layers: int, budget: int = VORONOI_DEFAULT_LAYER_
     return n if per_layer < 1 else max(1, -(-n // per_layer))
 
 
-def voronoi_size(n: int, n_layers: int, stride: int) -> VoronoiPlan:
-    """Columns, layer cells, the transfer bytes (float32 body) and the suggested stride of a voronoi3d job."""
-    columns = -(-n // stride)
+def voronoi_size(
+    n: int, n_layers: int, stride: int, n_inverted: int | None = None, columns: int | None = None
+) -> VoronoiPlan:
+    """Columns, layer cells, the transfer bytes (float32 body) and the suggested stride of a voronoi3d job.
+
+    `columns`: the selected soundings that were inverted (default ceil(n / stride), all inverted); `n_inverted`:
+    the inverted soundings of the file the suggested stride is based on (default n)."""
+    columns = -(-n // stride) if columns is None else columns
     cells = columns * n_layers
     # xy 8 + elevation 4 + poly_offset 4 + poly_xy 8 per vertex + sounding 4 per column, values 4 per cell
     transfer = columns * (20 + 8 * VORONOI_VERTICES_PER_CELL) + 4 + 4 * cells
@@ -331,7 +385,7 @@ def voronoi_size(n: int, n_layers: int, stride: int) -> VoronoiPlan:
         n_layers,
         cells,
         transfer,
-        suggested_stride(n, n_layers),
+        suggested_stride(n if n_inverted is None else n_inverted, n_layers),
         cells > VORONOI_MAX_LAYER_CELLS,
     )
 
@@ -374,6 +428,7 @@ def plan_voronoi3d(post: Path, find_prior: FindPrior, params: Voronoi3dParams) -
             stat_bytes = int(ds.size * ds.dtype.itemsize)
             use = _dataset(h5py, f, "i_use")
             n_post = int(use.shape[1]) if use is not None and len(use.shape) == 2 else 0
+            inverted = _inverted(h5py, np, post, f, info.n)
         with h5py.File(str(data), "r") as f:
             for name in ("UTMX", "UTMY", "ELEVATION"):
                 if not _is_vector(_dataset(h5py, f, name), info.n):
@@ -389,7 +444,13 @@ def plan_voronoi3d(post: Path, find_prior: FindPrior, params: Voronoi3dParams) -
         limit = max_query_bytes()
         if stat_bytes > limit:
             raise QueryTooLarge("statistic too large")
-        size = voronoi_size(info.n, n_layers, params.stride)
+        if inverted is None:
+            size = voronoi_size(info.n, n_layers, params.stride)
+        else:
+            columns = int(inverted[:: params.stride].sum())
+            if columns == 0:
+                raise NothingInverted("no selected sounding was inverted")
+            size = voronoi_size(info.n, n_layers, params.stride, int(inverted.sum()), columns)
         low, high = voronoi_seconds(stat_bytes, size)
         prior_info, data_info = prior.stat(), data.stat()
         return QueryPlan(
@@ -407,6 +468,7 @@ def plan_voronoi3d(post: Path, find_prior: FindPrior, params: Voronoi3dParams) -
             data_target=data,
             data_stat=(data_info.st_size, data_info.st_mtime_ns),
             voronoi=size,
+            inverted=inverted,
         )
 
     return _run(post, work)

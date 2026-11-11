@@ -42,6 +42,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Res
 from fastapi.responses import FileResponse
 
 from integrate_ui.adapter import query_job
+from integrate_ui.adapter.post_arrays import meta_json
 from integrate_ui.adapter.query_job import (
     QueryPlan,
     Voronoi3dTooLarge,
@@ -135,6 +136,9 @@ _START_ERRORS = {
         "with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells "
         "are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished "
         "voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). "
+        "Subset runs (ADR-0015): no sounding of the POST (`voronoi3d`: of the stride's selection) was inverted "
+        "(`no sounding was inverted in this run`), or a region seed was not inverted (`the seed was not "
+        "inverted in this run`). "
         "`module` (start only): `not enough free disk space`, `not enough memory for this run`, `no free file "
         "name`, or `.integrate-ui-staging` is not a real directory (`the staging folder cannot be used`).",
     ),
@@ -313,6 +317,7 @@ def estimate_job(
         seconds_min=plan.seconds_min,
         seconds_max=plan.seconds_max,
         max_bytes=plan.max_bytes,
+        n_not_inverted=plan.n_not_inverted,
         voronoi3d=None
         if size is None
         else Voronoi3dEstimate(
@@ -474,6 +479,8 @@ def job_map(job_id: JobPath, registry: Registry) -> Response:
     Raw little-endian float32, shape `[4, M]` (rows `x, y, value, line_id`, value = P), `X-Array-Meta` as in
     `explore/map`: `clim` `[0, 1]`, `kind` `continuous`, the library's `temperature` colormap (as `explore/map` for
     `stat=P`), `label` `P(...)` from the question. Above 200,000 soundings every `stride`-th sounding is served.
+    P is NaN for a sounding not inverted in the run of the POST (ADR-0015; `QueryResult.n_not_inverted`, the
+    indices in `explore/summary` `not_inverted`).
     """
     with _mapped():
         job, p_file = registry.result(job_id)
@@ -556,7 +563,8 @@ VORONOI_HEADER_TEXT = (
 def job_voronoi3d(job_id: JobPath, registry: Registry) -> Response:
     """The Voronoi columns of a finished voronoi3d job, for the 3D view (the browser builds the prisms).
 
-    One column per sounding (the library drops columns that are all NaN): its convex Voronoi cell (counter-
+    One column per selected sounding (the library drops columns that are all NaN; a sounding not inverted in the
+    run of the POST has none, ADR-0015, `n_not_inverted` in the meta when > 0): its convex Voronoi cell (counter-
     clockwise seen from above), hanging below the sounding's elevation, with one value per layer of the PRIOR
     depth grid. Coordinates are float32 relative to `origin` (`X-Array-Meta`): absolute x = `origin[0] + x`, the
     height of the top of layer k of column c = `origin[2] + elevation[c] - z[k]`. Colours: the library's (`clim`
@@ -566,7 +574,7 @@ def job_voronoi3d(job_id: JobPath, registry: Registry) -> Response:
         job, body = registry.result(job_id, "voronoi3d", VORONOI_BODY)
         registry.ensure_unchanged(job)
         assert job.voronoi3d_meta is not None
-        meta = job.voronoi3d_meta.model_dump_json()
+        meta = meta_json(job.voronoi3d_meta)
         if not body.is_file():
             raise FileNotFoundError("the result is gone")
     return FileResponse(

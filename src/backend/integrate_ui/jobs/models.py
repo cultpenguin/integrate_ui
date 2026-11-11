@@ -50,6 +50,8 @@ MAX_PERCENTILES = 7
 MAX_NOTES = 2000
 HISTOGRAM_BINS = 20
 MAX_ERROR_DETAIL = 500  # characters of `JobStatus.error_detail`
+# ADR-0015 "not inverted in this run": optional in the contract until the web reads it
+_NOT_INVERTED = "n_not_inverted"
 
 
 def _bound(depth: float | None, model: int | None) -> str | None:
@@ -452,6 +454,8 @@ class ModuleEstimate(BaseModel):
 class JobEstimate(BaseModel):
     """What a job costs, from array shapes only (nothing is read): the UI confirms above 10 s (AGENT.md rule 9)."""
 
+    model_config = ConfigDict(json_schema_extra=optional_in_contract(_NOT_INVERTED))
+
     n_soundings: int
     n_post: int
     n_layers: int = Field(description="Layers of the largest model the job loads (0: none).")
@@ -472,6 +476,10 @@ class JobEstimate(BaseModel):
         default=None,
         description="`module` and `module_preview` jobs (their posterior fields above are 0): time, file size, "
         "memory, free disk and memory, refusal and the confirm flag.",
+    )
+    n_not_inverted: int = Field(
+        default=0,
+        description="Soundings of the POST not inverted in its run (ADR-0015): the job leaves them out.",
     )
 
 
@@ -651,7 +659,11 @@ class ModuleRunResult(BaseModel):
 
 
 class QueryResult(BaseModel):
-    """Summary of the probability P per sounding."""
+    """Summary of the probability P per sounding. Soundings not inverted in the run of the POST have no P (NaN in
+    the map and the saved array) and are left out of the summary: `mean`, `min`, `max`, `n_above_half` and
+    `histogram` cover the `n - n_not_inverted` inverted soundings."""
+
+    model_config = ConfigDict(json_schema_extra=optional_in_contract(_NOT_INVERTED))
 
     n: int
     mean: float
@@ -659,10 +671,17 @@ class QueryResult(BaseModel):
     min: float
     max: float
     histogram: list[int] = Field(description=f"{HISTOGRAM_BINS} equal bins of P over [0, 1].")
+    n_not_inverted: int = Field(
+        default=0,
+        description="Soundings not inverted in the run of this POST (ADR-0015, `integrate_ui_provenance` subset, "
+        "else a non-finite `/T`): P is NaN for them (served as NaN by `GET /api/jobs/{id}/map`).",
+    )
 
 
 class RegionResult(BaseModel):
     """The grown region. The mask (`GET /api/jobs/{id}/region`) is in FILE sounding indices."""
+
+    model_config = ConfigDict(json_schema_extra=optional_in_contract(_NOT_INVERTED))
 
     n: int = Field(description="Soundings in the region (the seed is always one).")
     area_m2: float = Field(description="Sum of the Voronoi cell areas of the region.")
@@ -675,6 +694,11 @@ class RegionResult(BaseModel):
     n_vertices: int = Field(description="Vertices of the polygon (`GET /api/jobs/{id}/polygon`).")
     simplify_tolerance_m: float = Field(description="0: the library's polygon unchanged.")
     n_soundings: int
+    n_not_inverted: int = Field(
+        default=0,
+        description="Soundings not inverted in the run of this POST (ADR-0015): never part of the region (NaN P; "
+        "a seed there is refused).",
+    )
 
 
 class RegionPolygon(BaseModel):
@@ -688,6 +712,8 @@ class RegionPolygon(BaseModel):
 
 
 class VolumeResult(BaseModel):
+    model_config = ConfigDict(json_schema_extra=optional_in_contract(_NOT_INVERTED))
+
     percentiles: list[float]
     volumes_m3: list[float] = Field(description="`region_volumes`: sum of percentile x cell area.")
     n_in_region: int
@@ -699,10 +725,17 @@ class VolumeResult(BaseModel):
         description="NaN percentile values inside the region (counted as 0 by the sum)."
     )
     region_source: Literal["region_job", "indices"]
+    n_not_inverted: int = Field(
+        default=0,
+        description="Soundings of the requested region not inverted in the run of this POST (ADR-0015): left out "
+        "of the sums, `n_in_region` and the area.",
+    )
 
 
 class Voronoi3dResult(BaseModel):
     """The size of the computed columns (the arrays: `GET /api/jobs/{id}/voronoi3d`)."""
+
+    model_config = ConfigDict(json_schema_extra=optional_in_contract(_NOT_INVERTED))
 
     n_columns: int
     n_vertices: int
@@ -720,6 +753,11 @@ class Voronoi3dResult(BaseModel):
     n_duplicate: int = Field(
         description="Selected soundings left out because an earlier one has the same X, Y (the library keeps "
         "the first per location; 0 with a library that does not report it)."
+    )
+    n_not_inverted: int = Field(
+        default=0,
+        description="Selected soundings (every `stride`-th) left out because the run of this POST did not invert "
+        "them (ADR-0015): no column.",
     )
 
 
@@ -813,10 +851,13 @@ class Voronoi3dMeta(BaseModel):
     The body is the concatenation of `blocks`, in this order: `xy` float32 `[Nc, 2]` and `poly_xy` float32
     `[Nv, 2]` relative to `origin[0:2]`, `elevation` float32 `[Nc]` relative to `origin[2]`, `poly_offset` uint32
     `[Nc + 1]` (the vertices of column c are `poly_xy[poly_offset[c]:poly_offset[c + 1]]`, counter-clockwise seen
-    from above, convex), `values` float32 `[Nc, n_layers]` (NaN: not inverted or below the DOI), `sounding` uint32
+    from above, convex), `values` float32 `[Nc, n_layers]` (NaN: no value or below the DOI), `sounding` uint32
     `[Nc]` (index of the column's sounding in the file). Layer k of column c spans the absolute heights
-    `origin[2] + elevation[c] - z[k + 1]` to `origin[2] + elevation[c] - z[k]`.
+    `origin[2] + elevation[c] - z[k + 1]` to `origin[2] + elevation[c] - z[k]`. Soundings not inverted in the run
+    of the POST (ADR-0015) have no column (`n_not_inverted`).
     """
+
+    model_config = ConfigDict(json_schema_extra=optional_in_contract(_NOT_INVERTED))
 
     endianness: Literal["little"] = "little"
     order: Literal["C"] = "C"
@@ -854,6 +895,11 @@ class Voronoi3dMeta(BaseModel):
     )
     blocks: list[Voronoi3dBlock]
     library_call: str = Field(description="The exact library call that computed the columns.")
+    n_not_inverted: int = Field(
+        default=0,
+        description="Selected soundings left out because the run of this POST did not invert them (no column; "
+        "absent when 0).",
+    )
 
 
 class RecordRequest(BaseModel):

@@ -178,6 +178,14 @@ def markdown(record: DecisionRecord) -> str:
         + ", ".join(map(str, p.histogram)),
         "",
     ]
+    if p.n_not_inverted:
+        lines += [
+            (
+                f"{p.n_not_inverted} of {p.n} soundings were not inverted in this run: they have no P and "
+                "are left out (of the summary, the region and the volume)."
+            ),
+            "",
+        ]
     if record.region is not None:
         r = record.region
         lines += ["## Region", ""]
@@ -201,6 +209,11 @@ def markdown(record: DecisionRecord) -> str:
             f"Summed over {v.n_in_region} soundings, {_number(v.area_m2, ' m2')}; {v.n_nan} NaN values counted as 0.",
             "",
         ]
+        if v.n_not_inverted:
+            lines += [
+                f"{v.n_not_inverted} soundings of the region were not inverted in this run and are left out.",
+                "",
+            ]
     lines += ["## Provenance", ""]
     lines += _table(
         ["item", "value"],
