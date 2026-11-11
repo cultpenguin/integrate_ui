@@ -1145,6 +1145,100 @@ a.button {
   border-left-color: var(--color-kind-prior);
 }
 
+.module-heading--post {
+  border-left-color: var(--color-kind-post);
+}
+
+/* ---- the inversion page (docs/design/inversion-rejection.md) ---- */
+
+.inversion-types,
+.soundings-choice,
+.inversion-map {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.inversion-types-table caption {
+  padding-bottom: var(--space-1);
+  font-weight: 600;
+  text-align: left;
+}
+
+.inversion-types-table td,
+.inversion-types-table th {
+  vertical-align: top;
+}
+
+.inversion-types-table .field-hint {
+  max-width: 28ch;
+  font-size: var(--size-text-sm);
+}
+
+.inversion-types-table input[type="checkbox"],
+.soundings-choice input[type="radio"] {
+  min-width: var(--space-5);
+  min-height: var(--space-5);
+}
+
+.inversion-type--off {
+  color: var(--color-text-muted);
+}
+
+.soundings-option {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.soundings-option--row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.module-form .soundings-option--row .field-number {
+  width: 9ch;
+}
+
+.inversion-notice {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-left: var(--space-1) solid var(--color-kind-forward);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.inversion-notice p,
+.inversion-notice-heading {
+  margin: 0;
+}
+
+.inversion-notice-heading {
+  font-size: var(--size-text-md);
+}
+
+.inversion-notice-heading:focus-visible {
+  outline: var(--space-1) solid var(--color-text);
+  outline-offset: 0;
+}
+
+.inversion-notice .button {
+  justify-self: start;
+}
+
+.inversion-backend {
+  font-family: var(--font-mono);
+}
+
+.inversion-preview-row--shown th,
+.inversion-preview-row--shown td {
+  background: var(--color-surface-raised);
+  font-weight: 700;
+}
+
 .module-close {
   position: absolute;
   top: var(--space-4);

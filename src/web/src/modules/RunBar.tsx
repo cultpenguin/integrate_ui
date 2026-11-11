@@ -1,8 +1,9 @@
 // The run bar of a module page (docs/design/module-form.md §5): the estimate, Run (with confirm), progress and Cancel,
 // Copy as Python, the result or failure, and the call line. The texts are the design's; the states are those of
 // `useJobSlot` (idle -> estimating -> confirm -> starting -> active -> done | failed).
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type RefObject } from "react";
-import type { JobSlot } from "../project/decision/useJobSlot";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import type { components } from "../api/generated/schema";
+import type { JobSlot, JobStatus } from "../project/decision/useJobSlot";
 import { FailureDetail } from "../project/decision/JobStatusView";
 import { formatNumber } from "./check";
 import type { EstimateAnswer } from "./useModuleRequests";
@@ -30,7 +31,19 @@ interface Props {
   copy: CopyState;
   onOpen: (path: string) => void;
   runButton: RefObject<HTMLButtonElement | null>;
+  /** The estimate sentence (default: the module form's `estimateText`). */
+  estimateLine?: (e: ModuleEstimate) => string;
+  /** The running text by the job's progress (`null`: the module form's generic text). */
+  progressText?: (status: JobStatus) => string | null;
+  /** A hint under the progress while running (`Progress updates once per core (8 steps).`). */
+  progressHint?: string | null;
+  /** Lines after the call line (the inversion's repeatability and correlation notes). */
+  lines?: ReactNode;
+  /** A sentence added to the done text (`3 soundings fell back to random prior samples (library warning).`). */
+  doneNote?: string | null;
 }
+
+type ModuleEstimate = components["schemas"]["ModuleEstimate"];
 
 function useElapsed(active: boolean): number {
   const [start, setStart] = useState<number | null>(null);
@@ -84,7 +97,25 @@ export function useRunBarFocus(phase: string, targets: { bar: RefObject<HTMLElem
   };
 }
 
-export default function RunBar({ slot, canRun, blockedText, estimate, estimating, callLine, formChanged, onRun, onCopy, copy, onOpen, runButton }: Props) {
+export default function RunBar({
+  slot,
+  canRun,
+  blockedText,
+  estimate,
+  estimating,
+  callLine,
+  formChanged,
+  onRun,
+  onCopy,
+  copy,
+  onOpen,
+  runButton,
+  estimateLine = estimateText,
+  progressText,
+  progressHint = null,
+  lines = null,
+  doneNote = null,
+}: Props) {
   const ids = { detail: useId(), detailLabel: `${useId()}-label` };
   const fallbackRef = useRef<HTMLTextAreaElement>(null);
   const active = slot.phase === "active" || slot.phase === "starting";
@@ -125,12 +156,14 @@ export default function RunBar({ slot, canRun, blockedText, estimate, estimating
   let running = "";
   if (slot.phase === "active" && slot.status?.state === "queued") running = "Waiting for a free worker...";
   else if (active) {
+    const custom = slot.status !== null && progressText !== undefined ? progressText(slot.status) : null;
     const name = module?.module ?? "";
     const unit = p?.unit ?? null;
     const counts = p !== undefined && !p.indeterminate && unit !== null && p.total > 0 ? `: ${formatNumber(p.done)} of ${formatNumber(p.total)} ${unit}` : "";
     const phase = p?.phase === "saving" ? " (saving)" : "";
-    running = `Running${name === "" ? "" : `: ${name}`}${counts}${phase}`;
+    running = custom ?? `Running${name === "" ? "" : `: ${name}`}${counts}${phase}`;
   }
+  const counted = p !== undefined && !p.indeterminate && p.unit != null && p.total > 0;
 
   return (
     <div ref={barRef} className="run-bar" role="group" aria-label="Run" tabIndex={-1} onFocus={focus.onFocus} onBlur={focus.onBlur}>
@@ -141,7 +174,7 @@ export default function RunBar({ slot, canRun, blockedText, estimate, estimating
               {ESTIMATING}
             </p>
           )}
-          {!estimating && est !== null && refused === null && <p className="hint">{estimateText(est)}</p>}
+          {!estimating && est !== null && refused === null && <p className="hint">{estimateLine(est)}</p>}
         </>
       )}
       {!canRun && blockedText !== null && <p className="hint run-bar-blocked">{blockedText}</p>}
@@ -159,7 +192,7 @@ export default function RunBar({ slot, canRun, blockedText, estimate, estimating
         )}
         {slot.phase === "confirm" && slot.estimate?.module != null && (
           <div ref={confirmRef} className="run-confirm" role="group" aria-label="Cost estimate" tabIndex={-1} onKeyDown={onConfirmKey}>
-            <p>{estimateText(slot.estimate.module)}</p>
+            <p>{estimateLine(slot.estimate.module)}</p>
             <div className="button-row">
               <button type="button" className="button button--primary" onClick={slot.confirm}>
                 Run anyway
@@ -175,8 +208,8 @@ export default function RunBar({ slot, canRun, blockedText, estimate, estimating
             <span aria-live="polite" className="hint">
               {running}
             </span>
-            {p !== undefined && !p.indeterminate && p.unit != null && p.total > 0 ? (
-              <progress className="job-progress" max={p.total} value={p.done} aria-label="Progress of the run" />
+            {counted ? (
+              <progress className="job-progress" max={p.total} value={p.done} aria-label="Progress of the run" aria-valuetext={`${formatNumber(p.done)} of ${formatNumber(p.total)} ${p.unit ?? ""}`.trim()} />
             ) : (
               <progress className="job-progress" aria-label="Progress of the run" />
             )}
@@ -190,6 +223,7 @@ export default function RunBar({ slot, canRun, blockedText, estimate, estimating
           Copy as Python
         </button>
       </div>
+      {active && progressHint !== null && <p className="hint">{progressHint}</p>}
       {active && formChanged && <p className="hint">{FORM_CHANGED}</p>}
       {slot.phase === "refused" && slot.message !== null && (
         <p role="alert" className="app-status app-status--unavailable">
@@ -209,6 +243,7 @@ export default function RunBar({ slot, canRun, blockedText, estimate, estimating
           <p>
             {`Wrote ${result.path} (${megabytes(result.file_bytes)} MB, ${secondsText(result.seconds)}).`}
             {result.renamed && module?.requested_output != null && ` ${module.requested_output} already existed.`}
+            {doneNote !== null && ` ${doneNote}`}
           </p>
         )}
       </div>
@@ -221,6 +256,7 @@ export default function RunBar({ slot, canRun, blockedText, estimate, estimating
         {copy.status}
       </p>
       {callLine !== null && <code className="call-line">{callLine}</code>}
+      {lines}
       {copy.fallback !== null && (
         <textarea ref={fallbackRef} className="copy-fallback" readOnly rows={Math.min(12, copy.fallback.split("\n").length + 1)} value={copy.fallback} aria-label="Python for this run" />
       )}

@@ -234,6 +234,9 @@ export const isNumeric = (f: FieldSpec): boolean => (f.type === "integer" || f.t
 
 /**
  * A nullable field shows a "Library default" checkbox (module-form §2), except an enum (its first option instead), an
- * `x-app` field (null means the app's own default, said by its hint) and the output name (empty means the default name).
+ * `x-app` field (null means the app's own default, said by its hint), the output name (empty means the default name)
+ * and a field drawn by a custom widget (its own `x-widget`, or an `x-per-type` column of one): the widget says what
+ * null means (all soundings, every usable data type, Auto for every type).
  */
-export const hasDefaultCheckbox = (f: FieldSpec): boolean => f.nullable && f.enum === null && !f.app && !isOutputField(f);
+export const hasDefaultCheckbox = (f: FieldSpec): boolean =>
+  f.nullable && f.enum === null && !f.app && !isOutputField(f) && f.widget === null && f.perType === null;

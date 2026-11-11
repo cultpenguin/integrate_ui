@@ -103,9 +103,11 @@ interface Props {
   figure?: ReactNode;
   /** Whether "File details" starts open (the figure is the first thing to look at when there is one). */
   detailsOpen?: boolean;
+  /** Actions of the file view header (e.g. `Run inversion...` for a DATA or PRIOR file). */
+  actions?: ReactNode;
 }
 
-export default function H5Inspector({ inspection, figure = null, detailsOpen = true }: Props) {
+export default function H5Inspector({ inspection, figure = null, detailsOpen = true, actions = null }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus();
@@ -122,6 +124,7 @@ export default function H5Inspector({ inspection, figure = null, detailsOpen = t
       <p className="entry-meta">
         <span className={`badge ${KIND_CLASS[inspection.file_type]}`}>{inspection.file_type}</span>
         <span>{formatSize(inspection.size_bytes)}</span>
+        {actions}
       </p>
       {figure}
       <details className="file-details" open={detailsOpen}>

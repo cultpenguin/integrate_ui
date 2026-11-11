@@ -4,6 +4,7 @@ import { useEffect, useState, type ComponentType } from "react";
 import { api } from "../api/client";
 import type { components } from "../api/generated/schema";
 import type { Draft, FormState } from "./formState";
+import type { InversionWidgetContext } from "./inversion/context";
 import type { FieldSpec } from "./spec";
 
 type H5File = components["schemas"]["H5File"];
@@ -23,6 +24,10 @@ export interface WidgetContext {
   /** The project's files (the file scan). */
   files: readonly H5File[];
   output: OutputInfo;
+  /** Labels of file options by path (e.g. ` (no forward data)` added to a PRIOR without `/D{k}`). */
+  fileLabel?: (path: string) => string;
+  /** The inversion page's facts and soundings (only its widgets read it). */
+  inversion?: InversionWidgetContext;
 }
 
 export interface WidgetProps {
@@ -37,6 +42,14 @@ export interface WidgetProps {
   context: WidgetContext;
   /** Id of an extra note the widget renders below itself (the name-taken notice); add it to `aria-describedby`. */
   noteId: string;
+  /** Set several fields at once (a widget that draws other fields too, e.g. the `x-per-type` columns of its rows). */
+  setDrafts: (drafts: Readonly<Record<string, Draft>>) => void;
+  /** Mark a field as left (its checks show from then on). */
+  touch: (name: string) => void;
+  /** The control id of any field (the error summary focuses it). */
+  idOf: (name: string) => string;
+  /** The messages shown for any field (for the columns a widget draws). */
+  messagesOf: (name: string) => readonly string[];
 }
 
 export type Widget = ComponentType<WidgetProps>;
@@ -72,7 +85,7 @@ function FileChoice({ field, id, value, onChange, onBlur, describedBy, invalid, 
       {(field.nullable || current === "") && <option value="">none</option>}
       {files.map((f) => (
         <option key={f.path} value={f.path}>
-          {f.path}
+          {context.fileLabel?.(f.path) ?? f.path}
         </option>
       ))}
     </select>
