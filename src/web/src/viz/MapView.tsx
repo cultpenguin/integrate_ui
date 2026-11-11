@@ -26,6 +26,8 @@ import { useMapToolState, type MapToolControl } from "./mapTool";
 import { combineMasks, polygonMask, rectMask, type CombineMode } from "./regionSelect";
 import { formatTick } from "./ticks";
 import { readTokens, useThemeVersion } from "./tokens";
+import { maskedPoints, notInvertedPointMask, notInvertedTooltip, NOT_INVERTED_READOUT, type NotInverted } from "./notInverted";
+import { drawNotInvertedRings, hideMasked } from "./notInvertedDraw";
 import { createPointsRenderer, POINT_CSS_PX, type PointsRenderer, type RendererHooks } from "./webglPoints";
 import {
   boundsOf,
@@ -156,6 +158,13 @@ export interface MapViewProps {
    * an `initialTool` left out starts on the first tool given. The data browser passes `DATA_BROWSER_TOOLS`.
    */
   tools?: readonly MapTool[];
+  /**
+   * The soundings of the POST not inverted in this run (`notInvertedOf` of the summary; docs/design/inversion-rejection.md
+   * §8): drawn as hollow rings beneath the other points whatever the colour source, explained on hover and in the
+   * summary. They stay selectable (the mask is file data, not selection). Ignored when its sounding count is not the
+   * map's. Absent or null: none.
+   */
+  notInverted?: NotInverted | null;
   /** Test seam: replaces the WebGL2 / Canvas2D choice. */
   createRenderer?: (host: HTMLElement, hooks: RendererHooks) => PointsRenderer | null;
 }
@@ -347,6 +356,7 @@ export function MapView({
   toolPurpose,
   tools,
   toolControl = null,
+  notInverted = null,
   createRenderer = createPointsRenderer,
 }: MapViewProps) {
   const purposeOf = (t: MapTool): string => toolPurpose?.[t] ?? MAP_TOOL_PURPOSE[t];
@@ -360,6 +370,8 @@ export function MapView({
   const wrapperRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
+  /** Below the points: the rings of the soundings not inverted in this run. */
+  const underlayRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<PointsRenderer | null>(null);
   const viewRef = useRef<View>({ cx: 0, cy: 0, scale: 1 });
   const fitScaleRef = useRef(1);
@@ -392,6 +404,15 @@ export function MapView({
     return { clim: map.meta.clim, log: map.meta.log, rgba: lutToRgba(map.meta.lut, categorical), categorical };
   }, [map]);
   const rgba = useMemo(() => new Uint8Array(4 * map.n), [map]);
+  // The not-inverted soundings of this map (point p is file sounding p * stride); null: none, or another file's.
+  const skip = useMemo(() => {
+    if (notInverted === null || notInverted.nTotal !== map.meta.nTotal) return null;
+    const mask = notInvertedPointMask(notInverted, map.n, map.meta.stride);
+    const points = maskedPoints(mask);
+    return points.length === 0 ? null : { mask, points, info: notInverted };
+  }, [notInverted, map]);
+  const skipRef = useRef(skip);
+  const [hover, setHover] = useState<{ p: number; px: number; py: number; w: number; h: number } | null>(null);
 
   // What the draw and the handlers read; refreshed first (effects run in declaration order).
   const preparedRef = useRef(prepared);
@@ -404,6 +425,7 @@ export function MapView({
     mapRef.current = map;
     rgbaRef.current = rgba;
     selRef.current = selection;
+    skipRef.current = skip;
     toolRef.current = tool;
     onRegionChangeRef.current = onRegionChange;
     onRegionDrawnRef.current = onRegionDrawn;
@@ -538,6 +560,20 @@ export function MapView({
       if (pointsDirtyRef.current) {
         renderer.draw(view);
         pointsDirtyRef.current = false;
+        const under = underlayRef.current;
+        const uc = under?.getContext("2d");
+        if (under !== null && under !== undefined && uc !== null && uc !== undefined) {
+          uc.setTransform(1, 0, 0, 1, 0, 0);
+          uc.clearRect(0, 0, under.width, under.height);
+          const sk = skipRef.current;
+          if (sk !== null) {
+            uc.setTransform(dpr, 0, 0, dpr, 0, 0);
+            const reg = selRef.current.region;
+            const regMask = reg !== undefined && reg.mask.length === mapRef.current.n ? reg.mask : null;
+            const p = preparedRef.current;
+            drawNotInvertedRings(uc, sk.points, p.wx, p.wy, view, w, h, readTokens().textMuted, regMask, REGION_DIM_ALPHA);
+          }
+        }
       }
       const canvas = overlayRef.current;
       const ctx = canvas?.getContext("2d");
@@ -791,10 +827,10 @@ export function MapView({
       const first = sizeRef.current.w <= 0;
       sizeRef.current = { w: r.width, h: r.height, dpr };
       renderer?.resize(r.width, r.height, dpr);
-      const overlay = overlayRef.current;
-      if (overlay !== null) {
-        overlay.width = Math.max(1, Math.round(r.width * dpr));
-        overlay.height = Math.max(1, Math.round(r.height * dpr));
+      for (const layer of [overlayRef.current, underlayRef.current]) {
+        if (layer === null) continue;
+        layer.width = Math.max(1, Math.round(r.width * dpr));
+        layer.height = Math.max(1, Math.round(r.height * dpr));
       }
       if (first) fit();
       schedule();
@@ -845,7 +881,24 @@ export function MapView({
       }
       onRegionDrawnRef.current?.({ mode, tool: g.tool, count });
     };
+    // Hover over a not-inverted sounding: its tooltip (the other points have none). Cleared by any press or wheel.
+    const hoverAt = (px: number, py: number): void => {
+      const sk = skipRef.current;
+      if (sk === null) return;
+      const { w, h } = sizeRef.current;
+      const p = preparedRef.current;
+      const [x, y] = toWorld(viewRef.current, px, py, w, h);
+      const i = nearestPoint(p.grid, p.wx, p.wy, x, y, PICK_RADIUS_PX / viewRef.current.scale);
+      if (i < 0 || sk.mask[i] !== 1) {
+        setHover((old) => (old === null ? old : null));
+        return;
+      }
+      const [sx, sy] = toScreen(viewRef.current, p.wx[i] as number, p.wy[i] as number, w, h);
+      setHover((old) => (old !== null && old.p === i && old.px === sx && old.py === sy && old.w === w && old.h === h ? old : { p: i, px: sx, py: sy, w, h }));
+    };
+    const onLeave = (): void => setHover(null);
     const onDown = (e: PointerEvent): void => {
+      setHover(null);
       if (e.pointerType === "mouse" && e.button !== 0) return;
       const at = local(e);
       pointers.set(e.pointerId, at);
@@ -891,7 +944,10 @@ export function MapView({
         draft.pointer = [toWorldX(at[0]) + ox, toWorldY(at[1]) + oy];
         schedule(true); // the rubber band is overlay-only (a drag that pans asks for the points below)
       }
-      if (prev === undefined) return;
+      if (prev === undefined) {
+        if (pointers.size === 0 && e.pointerType !== "touch") hoverAt(...local(e));
+        return;
+      }
       const cur = local(e);
       const { w, h } = sizeRef.current;
       const rg = gestureRef.current;
@@ -977,6 +1033,7 @@ export function MapView({
     };
     const onWheel = (e: WheelEvent): void => {
       e.preventDefault();
+      setHover(null);
       const [px, py] = local(e);
       const { w, h } = sizeRef.current;
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
@@ -989,6 +1046,7 @@ export function MapView({
     stage.addEventListener("pointercancel", onCancel);
     stage.addEventListener("wheel", onWheel, { passive: false });
     stage.addEventListener("dblclick", onDouble);
+    stage.addEventListener("pointerleave", onLeave);
     pickCentreRef.current = () => {
       const { w, h } = sizeRef.current;
       pickAt(w / 2, h / 2, Infinity);
@@ -1001,6 +1059,7 @@ export function MapView({
       stage.removeEventListener("pointercancel", onCancel);
       stage.removeEventListener("wheel", onWheel);
       stage.removeEventListener("dblclick", onDouble);
+      stage.removeEventListener("pointerleave", onLeave);
       gestureRef.current = null;
       pickCentreRef.current = () => undefined;
       globalThis.removeEventListener("resize", measure);
@@ -1026,9 +1085,12 @@ export function MapView({
   useEffect(() => {
     // Only a region dims points; the selected line and the focus are overlay-only (no recolour, no upload).
     colourPoints(map.value, map.line, scale, readTokens(), null, rgba, regionMask === null ? DIM_ALPHA : REGION_DIM_ALPHA, regionMask);
+    hideMasked(rgba, skip?.mask ?? null); // a not-inverted sounding is its ring (underlay), never a value disk
     rendererRef.current?.setColours(rgba);
     schedule();
-  }, [map, scale, rgba, regionMask, theme, schedule]);
+  }, [map, scale, rgba, regionMask, theme, skip, schedule]);
+  // A hover belongs to one map and mask.
+  useEffect(() => setHover(null), [map, skip]);
 
   // A region of another length does not belong to this map: drop it. Others are told when the region changes.
   useEffect(() => {
@@ -1154,6 +1216,7 @@ export function MapView({
 
   const fp = pointOfSounding(map, selection.focus);
   const focusValue = fp >= 0 ? (map.value[fp] as number) : Number.NaN;
+  const focusSkipped = fp >= 0 && skip !== null && skip.mask[fp] === 1 && fp * map.meta.stride === selection.focus;
   const summary =
     `Map of ${map.meta.nTotal} soundings coloured by ${map.meta.label}` +
     (map.meta.stride > 1 ? ` (every ${map.meta.stride}th sounding is shown)` : "") +
@@ -1161,7 +1224,13 @@ export function MapView({
       ? "; no sounding is focused."
       : `; focus sounding #${selection.focus}` +
         (selection.line === null ? "" : ` on line ${selection.line}`) +
-        (fp >= 0 && !Number.isNaN(focusValue) ? `, value ${describeValue(map.meta, focusValue, formatTick)}` : fp >= 0 ? ", no data" : "") +
+        (focusSkipped
+          ? `, ${NOT_INVERTED_READOUT}`
+          : fp >= 0 && !Number.isNaN(focusValue)
+            ? `, value ${describeValue(map.meta, focusValue, formatTick)}`
+            : fp >= 0
+              ? ", no data"
+              : "") +
         ".") +
     (selection.line === null
       ? ""
@@ -1172,7 +1241,13 @@ export function MapView({
     (selection.profile === undefined
       ? ""
       : ` Profile of ${selection.profile.polyline.length} points, ${Math.round(polylineLength(selection.profile.polyline))} m long, buffer ${selection.profile.buffer} m, is drawn with its corridor.`) +
-    (draftCount > 0 ? ` Drawing a profile: ${draftCount} ${draftCount === 1 ? "point" : "points"}.` : "");
+    (draftCount > 0 ? ` Drawing a profile: ${draftCount} ${draftCount === 1 ? "point" : "points"}.` : "") +
+    (skip === null
+      ? ""
+      : ` ${skip.points.length} ${skip.points.length === 1 ? "point is a sounding" : "points are soundings"} not inverted in this run, drawn as hollow rings.`);
+  const hoverText = hover !== null && skip !== null ? notInvertedTooltip(hover.p * map.meta.stride, skip.info.postName) : null;
+  const hoverRight = hover !== null && hover.px > hover.w * 0.6;
+  const hoverBelow = hover !== null && hover.py < hover.h * 0.5;
 
   const toolButton = (t: MapTool, label: string, key: string) => (
     <button type="button" className="viz-tool" aria-pressed={tool === t} aria-keyshortcuts={key} title={purposeOf(t)} onClick={() => selectTool(t)}>
@@ -1215,7 +1290,21 @@ export function MapView({
         onKeyDown={onKeyDown}
       >
         <div ref={stageRef} className={`viz-stage viz-map-stage${tool === "pan" ? "" : " viz-map-stage--select"}`} style={{ height }}>
+          <canvas ref={underlayRef} className="viz-canvas" aria-hidden="true" data-testid="map-underlay" />
           <canvas ref={overlayRef} className="viz-canvas viz-overlay" aria-hidden="true" />
+          {hoverText !== null && hover !== null && (
+            <div
+              className="viz-map-tooltip"
+              role="tooltip"
+              data-testid="map-tooltip"
+              style={{
+                ...(hoverRight ? { right: hover.w - hover.px + FOCUS_RING_PX } : { left: hover.px + FOCUS_RING_PX }),
+                ...(hoverBelow ? { top: hover.py + FOCUS_RING_PX } : { bottom: hover.h - hover.py + FOCUS_RING_PX }),
+              }}
+            >
+              {hoverText}
+            </div>
+          )}
         </div>
       </div>
       <p id={summaryId} className="viz-summary">

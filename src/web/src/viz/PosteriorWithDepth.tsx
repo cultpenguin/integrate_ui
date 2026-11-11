@@ -14,6 +14,7 @@ import { DEFAULT_POSTERIOR_LAYERS, layerEdges, modelName, posteriorTable, type P
 import { RegionPosteriorPlot } from "./RegionPosteriorPlot";
 import { useSelection } from "./selection";
 import { useExploreRegion } from "./useExploreRegion";
+import { NO_REGION_SOUNDING_INVERTED, type NotInverted } from "./notInverted";
 import "./viz.css";
 
 const NARROW = "(max-width: 900px)";
@@ -44,6 +45,8 @@ export interface PosteriorWithDepthProps {
   toolControl?: MapToolControl | null;
   /** Test seam: the settle delay before a request. */
   delayMs?: number;
+  /** The POST's soundings not inverted in this run (`notInvertedOf`); a region of only those shows a sentence, no plot. */
+  notInverted?: NotInverted | null;
 }
 
 const Code = ({ children }: { children: ReactNode }) => <code className="viz-code">{children}</code>;
@@ -180,7 +183,7 @@ function Table({ d }: { d: ExploreRegion }) {
   );
 }
 
-export function PosteriorWithDepth({ map, path, model, mapLayer = null, toolControl = null, delayMs }: PosteriorWithDepthProps) {
+export function PosteriorWithDepth({ map, path, model, mapLayer = null, toolControl = null, delayMs, notInverted = null }: PosteriorWithDepthProps) {
   const selection = useSelection();
   const ids = useId();
   const height = usePlotHeight();
@@ -188,7 +191,7 @@ export function PosteriorWithDepth({ map, path, model, mapLayer = null, toolCont
   const [compare, setCompare] = useState(true);
   const [layers, setLayers] = useState<PosteriorLayers>(DEFAULT_POSTERIOR_LAYERS);
   const region = selection.region !== undefined && selection.region.mask.length === map.n ? selection.region : undefined;
-  const api = useExploreRegion({ path, model, stat, compare, map, region, delayMs });
+  const api = useExploreRegion({ path, model, stat, compare, map, region, delayMs, notInverted });
   const lineOf = useMemo(() => mapLineOf(map), [map]);
   const d = api.data;
   const nSelected = api.indices?.length ?? 0;
@@ -264,6 +267,12 @@ export function PosteriorWithDepth({ map, path, model, mapLayer = null, toolCont
         )}
       </div>
     );
+  } else if (api.noneInverted) {
+    body = (
+      <p className="viz-notice" role="status" data-testid="region-post-none-inverted">
+        {NO_REGION_SOUNDING_INVERTED}
+      </p>
+    );
   } else {
     body = (
       <>
@@ -294,7 +303,7 @@ export function PosteriorWithDepth({ map, path, model, mapLayer = null, toolCont
   return (
     <div className="viz-region-post">
       <h4 className="viz-region-post__title" aria-live="polite">
-        {hasRegion ? posteriorTitle(d) : "Posterior with depth"}
+        {hasRegion && !api.noneInverted ? posteriorTitle(d) : "Posterior with depth"}
       </h4>
       {controls}
       {body}

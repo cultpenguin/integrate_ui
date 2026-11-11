@@ -24,6 +24,7 @@ import {
 import { LoadingBadge } from "../ui/loading";
 import { formatTick } from "./ticks";
 import { readTokens, useThemeVersion, type VizTokens } from "./tokens";
+import { NOT_INVERTED_READOUT, notInvertedTooltip } from "./notInverted";
 import "./viz.css";
 
 export const SOUNDING_MARGIN = { left: 72, right: 12, top: 8, bottom: 38 } as const;
@@ -48,15 +49,24 @@ export interface SoundingViewProps {
   title?: string;
   /** CSS height of each panel in pixels. Default 300. */
   height?: number;
+  /**
+   * The POST file's name as the "not inverted in this run" text names it (docs/design/inversion-rejection.md §8), for a
+   * sounding whose meta says `inverted: false`. Absent: "this posterior file".
+   */
+  postName?: string | null;
 }
+
+/** The POST name of the texts when the page did not give one. */
+export const UNNAMED_POST = "this posterior file";
 
 // ---- text ---------------------------------------------------------------------------------------------
 
 const num = (v: number | null): string => (v === null ? "n/a" : formatTick(v));
 
 /** Caption read by screen readers and shown below the panels; also states what is missing. */
-export function soundingSummary(d: SoundingData, log = false, showPrior = true): string {
+export function soundingSummary(d: SoundingData, log = false, showPrior = true, postName: string | null = null): string {
   const m = d.meta;
+  if (m.notInverted === true) return notInvertedSummary(d, showPrior, postName);
   const parts = [
     `Sounding #${m.index}${m.line === null ? "" : ` on line ${m.line}`}: EV ${num(m.ev)}, CHI2 ${num(m.chi2)}, N accepted ${d.nr}` +
       `${m.nUnique === null ? "" : ` (${num(m.nUnique)} unique)`}; data panel and model panel.`,
@@ -78,6 +88,25 @@ export function soundingSummary(d: SoundingData, log = false, showPrior = true):
   if (d.dObs !== null && d.dStd !== null && m.noiseSource !== "none" && d.dObs.some((v, i) => v - BAND_K * ((d.dStd as Float32Array)[i] as number) <= 0)) {
     parts.push("Where the lower edge of the data band would be at or below zero it is drawn to the bottom of the axis.");
   }
+  return parts.join(" ");
+}
+
+/** The caption of a sounding not inverted in this run: what is left (observed data, prior sample) and why. */
+function notInvertedSummary(d: SoundingData, showPrior: boolean, postName: string | null): string {
+  const m = d.meta;
+  const parts = [`Sounding #${m.index}${m.line === null ? "" : ` on line ${m.line}`}: ${NOT_INVERTED_READOUT}; data panel only.`];
+  if (!m.dataFound) parts.push("The DATA file was not found: no observed data.");
+  else if (d.dObs !== null && (m.noiseSource === "none" || d.dStd === null)) {
+    parts.push("No noise estimate in this file: the band of +-2 standard deviations around the observed data is omitted.");
+  } else if (d.dObs !== null) parts.push("Data panel: observed data with a band of +-2 standard deviations.");
+  if (d.nrPrior > 0) {
+    parts.push(
+      showPrior
+        ? `${d.nrPrior} prior data curves (a random sample of the prior) are drawn behind the data.`
+        : `A random sample of ${d.nrPrior} prior data curves is available and hidden.`,
+    );
+  }
+  parts.push(notInvertedTooltip(m.index, postName ?? UNNAMED_POST));
   return parts.join(" ");
 }
 
@@ -616,7 +645,7 @@ function Legend({ label, items }: { label: string; items: readonly { kind: strin
   );
 }
 
-export function SoundingView({ data, loading = false, error = null, log, title, height = 300 }: SoundingViewProps) {
+export function SoundingView({ data, loading = false, error = null, log, title, height = 300, postName = null }: SoundingViewProps) {
   const captionId = useId();
   const [showPrior, setShowPrior] = useState(true);
   const prior = data !== null && data.nrPrior > 0;
@@ -627,7 +656,8 @@ export function SoundingView({ data, loading = false, error = null, log, title, 
   const drawModel = useCallback<Draw>((ctx, w, h, t) => (data === null ? undefined : drawModelPanel(ctx, w, h, data, t, log)), [data, log]);
 
   const name = title ?? (data === null ? "Sounding" : `Sounding #${data.meta.index}`);
-  const caption = data !== null ? soundingSummary(data, log, showPrior) : loading ? "Loading sounding." : error !== null ? "" : "No sounding selected.";
+  const skipped = data !== null && data.meta.notInverted === true;
+  const caption = data !== null ? soundingSummary(data, log, showPrior, postName) : loading ? "Loading sounding." : error !== null ? "" : "No sounding selected.";
   const hasBand = data !== null && data.dObs !== null && data.dStd !== null && data.meta.noiseSource !== "none";
   const mode = data === null ? "none" : bandMode(data, log);
   const hasMedian = data !== null && data.meta.hasStats && data.postMedian !== null;
@@ -650,7 +680,7 @@ export function SoundingView({ data, loading = false, error = null, log, title, 
           <div className="viz-sounding__panels">
             <div className="viz-sounding__panel">
               <p className="viz-sounding__panel-title">Data</p>
-              <div role="img" tabIndex={0} aria-label={`Data panel: observed data and ${data.nr} predicted data curves${prior && showPrior ? ` over a prior sample of ${data.nrPrior} curves` : ""}`} className="viz-sounding__plot">
+              <div role="img" tabIndex={0} aria-label={`Data panel: observed data${skipped ? " (not inverted in this run: no predicted data)" : ` and ${data.nr} predicted data curves`}${prior && showPrior ? ` over a prior sample of ${data.nrPrior} curves` : ""}`} className="viz-sounding__plot">
                 <PlotCanvas draw={drawData} height={height} />
               </div>
               <Legend
@@ -669,7 +699,14 @@ export function SoundingView({ data, loading = false, error = null, log, title, 
                 </div>
               )}
             </div>
-            {data.meta.kind === "categorical" ? (
+            {skipped ? (
+              <div className="viz-sounding__panel" data-testid="sounding-not-inverted">
+                <p className="viz-sounding__panel-title">{data.meta.kind === "categorical" ? "Model (class) and probability" : "Model"}</p>
+                <p className="viz-notice" role="status">
+                  {notInvertedTooltip(data.meta.index, postName ?? UNNAMED_POST)}
+                </p>
+              </div>
+            ) : data.meta.kind === "categorical" ? (
               <>
                 <div className="viz-sounding__panel">
                   <p className="viz-sounding__panel-title">Model (class)</p>

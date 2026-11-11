@@ -316,6 +316,8 @@ export function composeSounding(c: ComposeInput): SoundingData {
     nBins: pm?.nBins ?? null,
     binEdges: pm?.binEdges ?? null,
     staleCurves: stale,
+    // not inverted in this run: said only by the focus's own answer (design inversion-rejection §8)
+    ...(pm?.notInverted === true ? { notInverted: true } : {}),
   };
   const dPred = post?.dPred ?? null;
   const dPrior = prior?.sample ?? null;

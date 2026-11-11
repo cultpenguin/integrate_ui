@@ -465,6 +465,11 @@ export interface SoundingMeta {
   readonly binEdges?: readonly [number, number] | null;
   /** Set by the data browser only: the predicted and prior curves are the previous sounding's (the new ones load). */
   readonly staleCurves?: boolean;
+  /**
+   * The sounding was not inverted in the run that wrote the POST (meta `inverted: false`, ADR-0015): no posterior
+   * blocks, `nrReturned` 0 (docs/design/inversion-rejection.md §8). Absent or false: an ordinary sounding.
+   */
+  readonly notInverted?: boolean;
 }
 
 /** The interval fields of a merged posterior, each only when well formed (information, never an error). */
@@ -624,6 +629,7 @@ export function parseSoundingMeta(header: string | null): SoundingMeta {
     line,
     elevation: optionalNumber(m, "elevation"),
     ...binFields(m),
+    ...(m.inverted === false ? { notInverted: true } : {}),
   };
 }
 

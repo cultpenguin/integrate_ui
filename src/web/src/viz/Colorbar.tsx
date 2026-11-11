@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import type { ColourMeta } from "./arrays";
 import { ClassLegend } from "./ClassLegend";
 import { lutToRgba } from "./lut";
+import { NotInvertedLegend, type NotInvertedSwatch } from "./NotInvertedNote";
 import { formatTick, logTicks, niceTicks, scalePosition } from "./ticks";
 import "./viz.css";
 
@@ -11,6 +12,11 @@ export interface ColourbarProps {
   /** The colour part of the map or section meta (`label`, `clim`, `log`, `lut`). */
   meta: Pick<ColourMeta, "label" | "clim" | "log" | "lut"> &
     Partial<Pick<ColourMeta, "kind" | "classes" | "colourSource" | "colourDefinedInPrior" | "climDefined" | "cmapDefined" | "colourRule">>;
+  /**
+   * The legend entry `Not inverted in this run ({k})` under the scale (docs/design/inversion-rejection.md §8): the map
+   * passes `{ count: notInverted.count, swatch: "ring" }`. Absent, null or a count of 0: no entry.
+   */
+  notInverted?: { readonly count: number; readonly swatch: NotInvertedSwatch } | null;
 }
 
 /**
@@ -52,17 +58,26 @@ export function colourbarTicks(clim: readonly [number, number], log: boolean): {
   return values.map((value) => ({ value, position: scalePosition(value, lo, hi, log) }));
 }
 
-export function Colorbar({ meta }: ColourbarProps) {
+export function Colorbar({ meta, notInverted = null }: ColourbarProps) {
+  const skipped = notInverted !== null && notInverted.count > 0 ? <NotInvertedLegend count={notInverted.count} swatch={notInverted.swatch} /> : null;
   // A categorical array has classes, not a scale: a legend with swatch, id and name.
   if (meta.kind === "categorical" && meta.classes !== null && meta.classes !== undefined) {
     return (
-      <div className="viz-colourbar">
-        <span className="viz-colourbar__label">{meta.label}</span>
-        <ClassLegend classes={meta.classes} label={`Classes of ${meta.label}`} />
-      </div>
+      <>
+        <div className="viz-colourbar">
+          <span className="viz-colourbar__label">{meta.label}</span>
+          <ClassLegend classes={meta.classes} label={`Classes of ${meta.label}`} />
+        </div>
+        {skipped}
+      </>
     );
   }
-  return <ContinuousBar meta={meta} />;
+  return (
+    <>
+      <ContinuousBar meta={meta} />
+      {skipped}
+    </>
+  );
 }
 
 function ContinuousBar({ meta }: ColourbarProps) {

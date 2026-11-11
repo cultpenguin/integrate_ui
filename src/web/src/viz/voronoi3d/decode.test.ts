@@ -27,6 +27,14 @@ describe("parseVoronoi3dMeta", () => {
     expect("extra" in m).toBe(false);
   });
 
+  it("keeps n_not_inverted (soundings the run did not invert, ADR-0015) only when the backend sends it above 0", () => {
+    expect(parseVoronoi3dMeta(metaOf({ n_not_inverted: 3 })).n_not_inverted).toBe(3);
+    expect("n_not_inverted" in parseVoronoi3dMeta(metaOf())).toBe(false);
+    expect("n_not_inverted" in parseVoronoi3dMeta(metaOf({ n_not_inverted: 0 }))).toBe(false);
+    expect(() => parseVoronoi3dMeta(metaOf({ n_not_inverted: -1 }))).toThrow(ArrayError);
+    expect(() => parseVoronoi3dMeta(metaOf({ n_not_inverted: 1.5 }))).toThrow(ArrayError);
+  });
+
   it.each([
     ["no header", null],
     ["not JSON", "{"],

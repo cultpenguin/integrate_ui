@@ -1,6 +1,7 @@
 // Pixel <-> data mapping of the section. Columns are soundings laid out by their distance along the
 // line (each owns the interval up to the midpoints to its neighbours), rows are layers laid out by
 // depth when the depths are known and strictly increasing, else one row per layer. Same helper for both.
+import { onHatchLine, type Hatch } from "./notInvertedDraw";
 
 export interface Axis {
   /** n + 1 cell edges in data units, non-decreasing. */
@@ -331,7 +332,9 @@ export function cellCorners(g: SectionGeometry, j: number, l: number): [number, 
  * Fills `out` (RGBA, `w` x `h` device pixels) with the section: per pixel column the shown column j and the surface
  * height at that position, per pixel row the depth below that surface and its layer. `indices` holds one colour index
  * (or `noDataIndex`) per row of the ARRAY, `[row][layer]`; `order` maps shown columns to rows. Gap columns and
- * everything outside the cells stay transparent; `noDataIndex` cells get the `noData` colour.
+ * everything outside the cells stay transparent; `noDataIndex` cells get the `noData` colour. With `hatch`, every cell
+ * of a hatched row (a sounding not inverted in this run) is `hatch.surface` with `hatch.line` lines at 45 degrees
+ * instead of its value (docs/design/inversion-rejection.md §8), terrain-following as the other cells.
  */
 export function rasterGeometry(
   g: SectionGeometry,
@@ -342,6 +345,7 @@ export function rasterGeometry(
   w: number,
   h: number,
   out: Uint8ClampedArray,
+  hatch: Hatch | null = null,
 ): void {
   const L = g.nLayers;
   const zEdges = g.zEdges;
@@ -353,7 +357,9 @@ export function rasterGeometry(
     const j = geometryColumnAt(g, pos);
     if (j < 0 || g.gap[j] === 1) continue;
     const s = surfaceAt(g, j, pos);
-    const base = (g.order[j] as number) * L;
+    const row = g.order[j] as number;
+    const base = row * L;
+    const hatched = hatch !== null && hatch.rows[row] === 1;
     let l = 0;
     for (let y = 0; y < h; y++) {
       const depth = s - (ys[y] as number);
@@ -362,7 +368,12 @@ export function rasterGeometry(
       if (l >= L) break; // below the last layer: so is the rest of the column
       const idx = indices[base + l] as number;
       const o = 4 * (y * w + x);
-      if (idx === noDataIndex) {
+      if (hatched) {
+        const c = onHatchLine(x, y, (hatch as Hatch).dpr) ? (hatch as Hatch).line : (hatch as Hatch).surface;
+        out[o] = c[0];
+        out[o + 1] = c[1];
+        out[o + 2] = c[2];
+      } else if (idx === noDataIndex) {
         out[o] = noData[0];
         out[o + 1] = noData[1];
         out[o + 2] = noData[2];

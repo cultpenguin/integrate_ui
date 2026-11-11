@@ -354,6 +354,31 @@ describe("text", () => {
     expect(caption({ input: input({ showPrior: false }) })).toContain("A prior sample of 2 is hidden.");
   });
 
+  it("says how many of the region's soundings were not inverted in this run (inversion-rejection §8)", () => {
+    const some = makeRegionPosterior({ post: null, postIndex: [], curves: [[1, 1, 1, 1], [2, 2, 2, 2]], curveIndex: [3, 5], nSelected: 10, meta: { n_not_inverted: 4 } });
+    expect(some.meta.n_not_inverted).toBe(4);
+    const text = caption({ input: input({ posterior: some }) });
+    expect(text).toContain(
+      "Posterior predicted data: 2 accepted realizations from 2 of these soundings (1 each, the first of each one's i_use). Posterior data from 2 soundings; 4 of the region's soundings were not inverted in this run.",
+    );
+    // none inverted: no posterior layer, and the sentence replaces "None of the region's soundings has posterior predicted data."
+    const blocks = [{ name: "post_curves", offset: 0, shape: [0, 4] }, { name: "post_curve_index", offset: 0, shape: [0] }];
+    const none = makeRegionPosterior({ post: null, postIndex: [], curves: [], curveIndex: [], nSelected: 10, meta: { n_gates: 4, blocks, n_not_inverted: 10 } });
+    const noneText = caption({ input: input({ posterior: none }) });
+    expect(noneText).toContain("Posterior data from 0 soundings; 10 of the region's soundings were not inverted in this run.");
+    expect(noneText).not.toContain("None of the region's soundings has posterior predicted data.");
+    // an ordinary answer has no such field and no such sentence; a count above the region's is refused
+    expect(caption()).not.toContain("not inverted");
+    expect(() => makeRegionPosterior({ post: null, postIndex: [], curves: [[1, 1, 1, 1]], curveIndex: [3], nSelected: 10, meta: { n_not_inverted: 11 } })).toThrow();
+  });
+
+  it("says a not-inverted focus is not inverted where it gives T, EV and CHI2", () => {
+    const f = input().focus;
+    if (f === null) throw new Error("no focus");
+    const skipped = { ...f, meta: { ...f.meta, notInverted: true, t: null, ev: null, chi2: null } };
+    expect(caption({ input: input({ focus: skipped }) })).toContain("Focus: Sounding #12500 on line 100201, observed data with +-2 standard deviations; not inverted in this run.");
+  });
+
   it("says when the statistics are a subsample", () => {
     const sub = makeRegionData({ ...SPEC, nSelected: 5000, nStats: 4000, statsSubsampled: true });
     const text = caption({ input: input({ observed: sub }), nSelected: 5000 });

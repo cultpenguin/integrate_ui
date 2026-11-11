@@ -10,6 +10,8 @@ import { regionExtent, summariseRegion, type RegionSummary } from "./regionStats
 import { valueRangeMask } from "./regionSelect";
 import type { MapToolControl } from "./mapTool";
 import { PosteriorWithDepth } from "./PosteriorWithDepth";
+import { countNotInverted, notInvertedRegionSentence, type NotInverted } from "./notInverted";
+import { regionIndices } from "./regionData";
 import { clearRegion, regionSourceLabel, setRegion, useSelection } from "./selection";
 import { PlotCanvas, type Draw } from "./SoundingView";
 import { formatTick, niceTicks } from "./ticks";
@@ -35,6 +37,11 @@ export interface RegionPanelProps {
   toolControl?: MapToolControl | null;
   /** Test seam: the settle delay before the posterior request. */
   posteriorDelayMs?: number;
+  /**
+   * The POST's soundings not inverted in this run (`notInvertedOf` of the summary; docs/design/inversion-rejection.md
+   * §8): the summary says how many of the region's are left out. Absent or null: none.
+   */
+  notInverted?: NotInverted | null;
 }
 
 const BINS = 20;
@@ -91,7 +98,16 @@ export function drawHistogram(summary: RegionSummary): Draw {
   };
 }
 
-export function RegionPanel({ map, height = 140, path = null, model = null, mapLayer = null, toolControl = null, posteriorDelayMs }: RegionPanelProps) {
+export function RegionPanel({
+  map,
+  height = 140,
+  path = null,
+  model = null,
+  mapLayer = null,
+  toolControl = null,
+  posteriorDelayMs,
+  notInverted = null,
+}: RegionPanelProps) {
   const selection = useSelection();
   const ids = useId();
   const [lo, setLo] = useState("");
@@ -113,6 +129,11 @@ export function RegionPanel({ map, height = 140, path = null, model = null, mapL
           }),
     // the mask is immutable and `version` changes with every new region
     [map, region?.version, categorical, nClasses],
+  );
+  // the region's soundings not inverted in this run (a count of file data, not a statistic)
+  const skipped = useMemo(
+    () => (region === null || notInverted === null ? null : countNotInverted(notInverted, regionIndices(region, map.meta.stride))),
+    [region, notInverted, map],
   );
   const extent = useMemo(() => (region === null ? null : regionExtent(map.x, map.y, region.mask)), [map, region]);
   // With no region the histogram still shows all points (an empty mask), so the shape of the data is visible.
@@ -138,7 +159,8 @@ export function RegionPanel({ map, height = 140, path = null, model = null, mapL
           : "") +
         (summary.nNaN + summary.nNonPositive > 0
           ? ` ${summary.nNaN + summary.nNonPositive} of them ${summary.nNonPositive > 0 ? "have no usable value (missing or not positive on the log scale)" : "have no value"}.`
-          : "");
+          : "") +
+        (skipped !== null && skipped.count > 0 ? ` ${notInvertedRegionSentence(skipped.count, skipped.unknown > 0)}` : "");
 
   const apply = (e: FormEvent): void => {
     e.preventDefault();
@@ -226,7 +248,15 @@ export function RegionPanel({ map, height = 140, path = null, model = null, mapL
       </p>
       {posterior ? (
         <div className="viz-region__columns">
-          <PosteriorWithDepth map={map} path={path} model={model} mapLayer={mapLayer} toolControl={toolControl} delayMs={posteriorDelayMs} />
+          <PosteriorWithDepth
+            map={map}
+            path={path}
+            model={model}
+            mapLayer={mapLayer}
+            toolControl={toolControl}
+            delayMs={posteriorDelayMs}
+            notInverted={notInverted}
+          />
           {distribution}
         </div>
       ) : (

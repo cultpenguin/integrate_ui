@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { MapArray } from "./arrays";
 import { exploreRegionText, fetchExploreRegion, missingStats, type ExploreRegion, type RegionStat } from "./exploreRegion";
+import { countNotInverted, type NotInverted } from "./notInverted";
 import { regionIndices } from "./regionData";
 import type { Region } from "./selection";
 
@@ -22,6 +23,11 @@ export interface ExploreRegionInput {
   readonly region: Region | undefined;
   /** Test seam: the settle delay (default `EXPLORE_REGION_DELAY_MS`). */
   readonly delayMs?: number;
+  /**
+   * The POST's soundings not inverted in this run (`notInvertedOf`): counted in the region; a region of only such
+   * soundings is not asked for (there is no posterior to summarise). Absent or null: none.
+   */
+  readonly notInverted?: NotInverted | null;
 }
 
 export interface ExploreRegionApi {
@@ -38,6 +44,10 @@ export interface ExploreRegionApi {
   readonly asked: RegionStat | null;
   /** The statistics the answers proved missing from this file and model (disabled in the select). */
   readonly missing: ReadonlySet<RegionStat>;
+  /** Soundings of the region not inverted in this run (left out of the statistics), and how many the runs cannot tell. */
+  readonly notInverted: { readonly count: number; readonly unknown: number };
+  /** Every sounding of the region was not inverted in this run: nothing is asked, the panel says so. */
+  readonly noneInverted: boolean;
 }
 
 interface State {
@@ -55,13 +65,15 @@ interface State {
 const NONE: ReadonlySet<RegionStat> = new Set();
 const EMPTY: State = { key: null, data: null, dataKey: null, asked: null, loading: false, error: null, missing: NONE, fileKey: null };
 
-export function useExploreRegion({ path, model, stat, compare, map, region, delayMs = EXPLORE_REGION_DELAY_MS }: ExploreRegionInput): ExploreRegionApi {
+export function useExploreRegion({ path, model, stat, compare, map, region, delayMs = EXPLORE_REGION_DELAY_MS, notInverted = null }: ExploreRegionInput): ExploreRegionApi {
   const stride = map.meta.stride;
   const n = map.n;
   // A mask of another map (a different length) is no region here.
   const indices = useMemo(() => (region === undefined || region.mask.length !== n || stride < 1 ? null : regionIndices(region, stride)), [region, n, stride]);
+  const skipped = useMemo(() => (indices === null ? { count: 0, unknown: 0 } : countNotInverted(notInverted, indices)), [indices, notInverted]);
+  const noneInverted = indices !== null && indices.length > 0 && skipped.count === indices.length;
   const fileKey = path === null || model === null ? null : `${path}|${model}`;
-  const key = fileKey === null || indices === null || indices.length === 0 ? null : `${fileKey}|${stat}|${compare}|${region?.version ?? 0}|${stride}`;
+  const key = fileKey === null || indices === null || indices.length === 0 || noneInverted ? null : `${fileKey}|${stat}|${compare}|${region?.version ?? 0}|${stride}`;
   const [state, setState] = useState<State>(EMPTY);
 
   useEffect(() => {
@@ -106,5 +118,7 @@ export function useExploreRegion({ path, model, stat, compare, map, region, dela
     error: current ? state.error : null,
     asked: key === null ? null : state.asked,
     missing: state.fileKey === fileKey ? state.missing : NONE,
+    notInverted: skipped,
+    noneInverted,
   };
 }
