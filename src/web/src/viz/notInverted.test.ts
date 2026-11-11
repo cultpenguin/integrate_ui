@@ -120,6 +120,8 @@ describe("texts (design inversion-rejection §8)", () => {
 
   it("file-level line, with the /T fallback and with truncated runs", () => {
     expect(notInvertedFileLine(NI!)).toBe("This run inverted 5 of 12 soundings; the other 7 are shown as not inverted.");
+    const one = notInvertedOf({ n_soundings: 12, n_not_inverted: 1, not_inverted: [[4, 5]], inverted_source: "provenance" }, "P.h5");
+    expect(notInvertedFileLine(one!)).toBe("This run inverted 11 of 12 soundings; the other 1 is shown as not inverted.");
     const t = notInvertedOf({ ...SUMMARY, inverted_source: "T" }, "P.h5");
     expect(notInvertedFileLine(t!)).toBe(
       "This run inverted 5 of 12 soundings; the other 7 are shown as not inverted. Decided from non-finite T values (no integrate-ui record of the run's soundings).",

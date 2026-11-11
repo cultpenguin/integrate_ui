@@ -20,7 +20,7 @@ import {
 } from "./sectionLayout";
 import { soundingsInRegion } from "./regionSelect";
 import { clear, setFocus, useSelection } from "./selection";
-import { formatTick, niceTicks } from "./ticks";
+import { formatCount, formatTick, niceTicks } from "./ticks";
 import { noDataRgb, parseCssColour, readTokens, useThemeVersion } from "./tokens";
 import { notInvertedAt, notInvertedSectionSentence, notInvertedTooltip, type NotInverted } from "./notInverted";
 import { NotInvertedLegend } from "./NotInvertedNote";
@@ -452,8 +452,8 @@ export function SectionView({
   const focusSentence =
     focusRow >= 0
       ? profile !== null
-        ? `Focus: sounding #${section.soundingIndex[focusRow]}, ${focusRowDistance} m along, ${metres(profile.offset[focusRow] as number)} m off the profile, position ${column + 1} of ${n}.`
-        : `Focus: sounding #${section.soundingIndex[focusRow]}, position ${column + 1} of ${n}, ${focusRowDistance} m along the line.`
+        ? `Focus: sounding #${section.soundingIndex[focusRow]}, ${focusRowDistance} m along, ${metres(profile.offset[focusRow] as number)} m off the profile, position ${formatCount(column + 1)} of ${formatCount(n)}.`
+        : `Focus: sounding #${section.soundingIndex[focusRow]}, position ${formatCount(column + 1)} of ${formatCount(n)}, ${focusRowDistance} m along the line.`
       : selection.focus === null
         ? "No sounding is focused."
         : profile !== null
@@ -461,14 +461,14 @@ export function SectionView({
           : `The focused sounding #${selection.focus} is not on this line.`;
   const head =
     profile !== null
-      ? `Profile of ${n} soundings within ${metres(profile.meta.buffer)} m of a ${profile.meta.nVertices}-point line ${metres(profile.meta.polylineLength)} m long, ${label}, ${against}.`
-      : `Section of line ${lineId}: ${n} soundings, ${label}, ${against}.`;
+      ? `Profile of ${formatCount(n)} soundings within ${metres(profile.meta.buffer)} m of a ${profile.meta.nVertices}-point line ${metres(profile.meta.polylineLength)} m long, ${label}, ${against}.`
+      : `Section of line ${lineId}: ${formatCount(n)} soundings, ${label}, ${against}.`;
   const summary =
     `${head} x axis: ${axisName(section, axis)}. ${gaps}${one} ${focusSentence}` +
     (marks === null
       ? ""
-      : ` ${marks.inside} of ${n} soundings ${where} are in the region (marked at the top edge)` +
-        (marks.tested < n ? `; ${marks.tested} of them are on the map and could be tested` : "") +
+      : ` ${formatCount(marks.inside)} of ${formatCount(n)} soundings ${where} are in the region (marked at the top edge)` +
+        (marks.tested < n ? `; ${formatCount(marks.tested)} of them are on the map and could be tested` : "") +
         ".") +
     (skipped.count > 0 ? ` ${notInvertedSectionSentence(skipped.count, n)}` : "");
 

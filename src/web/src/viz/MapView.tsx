@@ -24,7 +24,7 @@ import {
 import { lineSegments, placeLabel, type LineSegments } from "./lineSegments";
 import { useMapToolState, type MapToolControl } from "./mapTool";
 import { combineMasks, polygonMask, rectMask, type CombineMode } from "./regionSelect";
-import { formatTick } from "./ticks";
+import { formatCount, formatTick } from "./ticks";
 import { readTokens, useThemeVersion } from "./tokens";
 import { maskedPoints, notInvertedPointMask, notInvertedTooltip, NOT_INVERTED_READOUT, type NotInverted } from "./notInverted";
 import { drawNotInvertedRings, hideMasked } from "./notInvertedDraw";
@@ -1218,7 +1218,7 @@ export function MapView({
   const focusValue = fp >= 0 ? (map.value[fp] as number) : Number.NaN;
   const focusSkipped = fp >= 0 && skip !== null && skip.mask[fp] === 1 && fp * map.meta.stride === selection.focus;
   const summary =
-    `Map of ${map.meta.nTotal} soundings coloured by ${map.meta.label}` +
+    `Map of ${formatCount(map.meta.nTotal)} soundings coloured by ${map.meta.label}` +
     (map.meta.stride > 1 ? ` (every ${map.meta.stride}th sounding is shown)` : "") +
     (selection.focus === null
       ? "; no sounding is focused."
@@ -1235,16 +1235,16 @@ export function MapView({
     (selection.line === null
       ? ""
       : line !== null && line.count > 0
-        ? ` Selected line ${selection.line} with ${line.count} soundings${map.meta.stride > 1 ? " shown" : ""} is drawn on the map.`
+        ? ` Selected line ${selection.line} with ${formatCount(line.count)} soundings${map.meta.stride > 1 ? " shown" : ""} is drawn on the map.`
         : ` Selected line ${selection.line} has no sounding on this map.`) +
-    (region === null ? "" : ` Region: ${region.count} of ${map.n} points selected by ${regionSourceLabel(region.source)}; the others are dimmed.`) +
+    (region === null ? "" : ` Region: ${formatCount(region.count)} of ${formatCount(map.n)} points selected by ${regionSourceLabel(region.source)}; the others are dimmed.`) +
     (selection.profile === undefined
       ? ""
       : ` Profile of ${selection.profile.polyline.length} points, ${Math.round(polylineLength(selection.profile.polyline))} m long, buffer ${selection.profile.buffer} m, is drawn with its corridor.`) +
     (draftCount > 0 ? ` Drawing a profile: ${draftCount} ${draftCount === 1 ? "point" : "points"}.` : "") +
     (skip === null
       ? ""
-      : ` ${skip.points.length} ${skip.points.length === 1 ? "point is a sounding" : "points are soundings"} not inverted in this run, drawn as hollow rings.`);
+      : ` ${formatCount(skip.points.length)} ${skip.points.length === 1 ? "point is a sounding" : "points are soundings"} not inverted in this run, drawn as hollow rings.`);
   const hoverText = hover !== null && skip !== null ? notInvertedTooltip(hover.p * map.meta.stride, skip.info.postName) : null;
   const hoverRight = hover !== null && hover.px > hover.w * 0.6;
   const hoverBelow = hover !== null && hover.py < hover.h * 0.5;
