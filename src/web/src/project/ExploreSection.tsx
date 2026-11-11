@@ -14,6 +14,7 @@ import {
   setProfile,
   type ColourMeta,
   type MapArray,
+  type NotInverted,
   type PriorRef,
   type Profile,
   type SectionXAxis,
@@ -64,9 +65,11 @@ interface Props {
   map: MapArray | null;
   /** The file has LINE information (else only a drawn profile gives a section). */
   hasLines: boolean;
+  /** The POST's soundings not inverted in this run (`useNotInverted`): hatched columns, counted in the summary (§8). */
+  notInverted?: NotInverted | null;
 }
 
-export function ExploreSection({ explore, map, hasLines }: Props) {
+export function ExploreSection({ explore, map, hasLines, notInverted = null }: Props) {
   const ids = { buffer: useId(), bufferErr: useId(), gap: useId(), gapErr: useId(), gapOff: useId(), xyHint: useId(), caption: useId() };
   const { profile, line, focus, colour } = explore;
   const [xAxis, setXAxis] = useState<SectionXAxis>("distance");
@@ -259,6 +262,7 @@ export function ExploreSection({ explore, map, hasLines }: Props) {
           xAxis={shownAxis}
           gapThreshold={gapThreshold}
           onReadout={setReadout}
+          notInverted={notInverted}
         />
       )}
       {showSection && !empty && (

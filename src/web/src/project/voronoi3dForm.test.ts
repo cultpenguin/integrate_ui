@@ -11,6 +11,7 @@ import {
   initialBuildForm,
   isStale,
   modelsFor3d,
+  notInverted3dText,
   ordinal,
   overCapHint,
   slicePositionText,
@@ -221,6 +222,37 @@ describe("view state", () => {
     expect(none).toContain("outside hidden");
     expect(none).toContain("Slices: none");
     expect(none).toContain("Focus: no sounding is focused.");
+  });
+
+  it("adds the soundings the run did not invert (inversion-rejection §8) to the estimate, the caption and the summary", () => {
+    const estimate: JobEstimate = {
+      n_soundings: 12000,
+      n_post: 0,
+      n_layers: 90,
+      prior_bytes: 0,
+      post_bytes: 1,
+      seconds_min: 0.5,
+      seconds_max: 4,
+      max_bytes: 1,
+      voronoi3d: {
+        n_columns: 3000,
+        n_layers: 90,
+        layer_cells: 270000,
+        transfer_bytes: 4_300_000,
+        suggested_stride: 4,
+        default_layer_cells: 1_500_000,
+        max_layer_cells: 12_000_000,
+        over_cap: false,
+      },
+    };
+    expect(estimateText({ ...estimate, n_not_inverted: 1500 })).toBe(
+      "3,000 columns × 90 layers (270,000 prisms at most), about 4.3 MB, about 4 s. 1,500 soundings were not inverted in this run and will be left out.",
+    );
+    expect(estimateText({ ...estimate, n_not_inverted: 0 })).not.toContain("inverted");
+    expect(notInverted3dText(META)).toBeNull();
+    expect(notInverted3dText({ ...META, n_not_inverted: 1 })).toBe("1 sounding was not inverted in this run and is left out.");
+    const text = summaryText({ label: "L", meta: { ...META, n_not_inverted: 2345 }, view: fresh(), describe: String, focus: null });
+    expect(text.endsWith("Focus: no sounding is focused. 2,345 soundings were not inverted in this run and are left out.")).toBe(true);
   });
 });
 

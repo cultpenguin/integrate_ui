@@ -6,12 +6,16 @@ import {
   describeValue,
   MapView,
   mapLineOf,
+  NotInvertedStatus,
+  notInvertedFocus,
   pointOfSounding,
   setLine,
   useSelection,
+  type NotInverted,
 } from "../viz";
 import { LoadingBadge } from "../ui/loading";
 import { safeText } from "./format";
+import { useNotInverted } from "./notInverted";
 import { DATA_BROWSER_MAP_PURPOSE, REGION_DRAW_HINT, REGION_EMPTY, REGION_MERGED_HINT, regionLine, strideHint } from "./regionPanel";
 import { useRegionData } from "./useRegionData";
 import { NO_DATA_TEXT, initialGate, useDataBrowser, type DataBrowserApi } from "./useDataBrowser";
@@ -49,6 +53,8 @@ export default function DataBrowser({
   const settled = b.summary.status === "ok" || b.summary.status === "error";
   const available = data !== null && data.has_geometry && data.data_found;
   const isPost = data?.source === "post";
+  // A POST of a subset run: its soundings not inverted in this run (design inversion-rejection §8); a DATA file has none.
+  const ni = useNotInverted(isPost ? data : null, path);
   const { region } = useSelection();
   const mapData = b.map.data;
   const lineOf = useMemo(() => (mapData === null ? null : mapLineOf(mapData)), [mapData]);
@@ -77,6 +83,7 @@ export default function DataBrowser({
 
   return (
     <section className="data-browser" aria-label="Browse the observed data">
+      <NotInvertedStatus notInverted={ni} />
       <h3 className="inspection-subheading">Observed data</h3>
       {b.summary.status === "loading" && data === null && (
         <p role="status" aria-live="polite" className="app-status">
@@ -168,9 +175,10 @@ export default function DataBrowser({
                   height={460}
                   tools={DATA_BROWSER_TOOLS}
                   toolPurpose={DATA_BROWSER_MAP_PURPOSE}
+                  notInverted={ni}
                 />
-                <Colorbar meta={b.map.data.meta} />
-                <FocusLine b={b} />
+                <Colorbar meta={b.map.data.meta} notInverted={ni && { count: ni.count, swatch: "ring" }} />
+                <FocusLine b={b} notInverted={ni} />
                 {showRegion && regionCount === null && <p className="hint">{REGION_DRAW_HINT}</p>}
                 {regionCount === 0 && <p className="hint">{REGION_EMPTY}</p>}
                 {showRegion && regionCount !== null && regionCount > 0 && <p className="hint">{regionLine(regionCount)}</p>}
@@ -250,7 +258,7 @@ function ColourControls({ b, ids }: { b: DataBrowserApi; ids: { colour: string; 
 }
 
 /** The focus sounding: index, line, x, y, and the value the map is coloured by. */
-function FocusLine({ b }: { b: DataBrowserApi }) {
+function FocusLine({ b, notInverted }: { b: DataBrowserApi; notInverted: NotInverted | null }) {
   const map = b.map.data;
   if (map === null || b.focus === null) return null;
   const p = pointOfSounding(map, b.focus);
@@ -258,7 +266,10 @@ function FocusLine({ b }: { b: DataBrowserApi }) {
   const fmt = (v: number | undefined | null) => (v === undefined || v === null || !Number.isFinite(v) ? "-" : String(Number(v.toPrecision(6))));
   const value = map.value[p];
   const m = b.sounding?.meta;
-  const post = m !== undefined && (m.t !== null || m.chi2 !== null) ? `, T ${fmt(m.t)}, CHI2 ${fmt(m.chi2)}` : "";
+  // A sounding the run did not invert (§8): the readout where T, CHI2 go; the tooltip is announced.
+  const skipped = notInvertedFocus(notInverted, b.focus);
+  const post =
+    skipped !== null ? `, ${skipped.readout}` : m !== undefined && (m.t !== null || m.chi2 !== null) ? `, T ${fmt(m.t)}, CHI2 ${fmt(m.chi2)}` : "";
   const interval =
     m?.nBins === undefined || m.nBins === null
       ? ""
@@ -266,8 +277,9 @@ function FocusLine({ b }: { b: DataBrowserApi }) {
         ? `; no flight-height interval of the ${m.nBins} holds this sounding (or its files are missing): no posterior or prior data`
         : `; flight-height interval ${m.bin + 1} of ${m.nBins}${m.binEdges ? ` (${fmt(m.binEdges[0])}-${fmt(m.binEdges[1])} m)` : ""}: its own posterior and prior`;
   return (
-    <p className="explore-focus" aria-live="polite">
+    <p className="explore-focus" aria-live="polite" title={skipped?.tooltip}>
       {`Sounding #${b.focus}, line ${b.line ?? "-"}, x ${fmt(map.x[p])} m, y ${fmt(map.y[p])} m, ${safeText(map.meta.label, 80)}: ${value === undefined ? "-" : describeValue(map.meta, value, fmt)}${post}${interval}`}
+      {skipped !== null && <span className="visually-hidden">{`. ${skipped.tooltip}`}</span>}
     </p>
   );
 }

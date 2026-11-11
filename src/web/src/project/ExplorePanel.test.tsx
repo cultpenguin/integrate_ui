@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clear, getSelection, setFocus, setRegion, type MapToolControl } from "../viz";
+import { clear, getSelection, notInvertedTooltip, setFocus, setRegion, type MapToolControl, type NotInverted } from "../viz";
 import { arrayResponse, soundingParts } from "../viz/testUtils";
 import ProjectView from "./ProjectView";
 import {
@@ -23,17 +23,37 @@ vi.mock("../viz", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../viz")>();
   return {
     ...actual,
-    MapView: ({ map, toolControl }: { map: { meta: { label: string }; n: number }; toolControl?: MapToolControl | null }) => {
+    MapView: ({
+      map,
+      toolControl,
+      notInverted,
+    }: {
+      map: { meta: { label: string }; n: number };
+      toolControl?: MapToolControl | null;
+      notInverted?: NotInverted | null;
+    }) => {
       const tool = actual.useMapToolState(toolControl);
       return (
         <div role="img" aria-label={`map: ${map.meta.label}`}>
           {`map ${map.n} ${map.meta.label}`}
           <span data-testid="map-tool">{`${toolControl ? "controlled" : "private"} ${tool.tool} ${tool.focusRequest}`}</span>
+          <span data-testid="map-not-inverted">{niText(notInverted)}</span>
         </div>
       );
     },
-    SectionView: ({ section, mapStride }: { section: { meta: { label: string; line: number } }; mapStride?: number }) => (
-      <div role="img" aria-label={`section: ${section.meta.label}`}>{`section line ${section.meta.line} stride ${mapStride}`}</div>
+    SectionView: ({
+      section,
+      mapStride,
+      notInverted,
+    }: {
+      section: { meta: { label: string; line: number } };
+      mapStride?: number;
+      notInverted?: NotInverted | null;
+    }) => (
+      <div role="img" aria-label={`section: ${section.meta.label}`}>
+        {`section line ${section.meta.line} stride ${mapStride}`}
+        <span data-testid="section-not-inverted">{niText(notInverted)}</span>
+      </div>
     ),
     // Keeps the posterior props visible and plays the real panel's draw buttons on the control it is given.
     RegionPanel: ({
@@ -42,16 +62,19 @@ vi.mock("../viz", async (importOriginal) => {
       model,
       mapLayer,
       toolControl,
+      notInverted,
     }: {
       map: { n: number; meta: { label: string } };
       path?: string | null;
       model?: number | null;
       mapLayer?: number | null;
       toolControl?: MapToolControl | null;
+      notInverted?: NotInverted | null;
     }) => (
       <div role="region" aria-label="Region statistics">
         {`region panel of ${map.n} points: ${map.meta.label}`}
         <span data-testid="region-posterior">{`path ${path ?? "null"} model ${model ?? "null"} layer ${mapLayer ?? "null"}`}</span>
+        <span data-testid="region-not-inverted">{niText(notInverted)}</span>
         {toolControl != null && (
           <>
             <button type="button" onClick={() => toolControl.setTool("lasso", { focus: true })}>
@@ -69,24 +92,35 @@ vi.mock("../viz", async (importOriginal) => {
       loading,
       error,
       title,
+      postName,
     }: {
       data: { meta: { index: number } } | null;
       loading?: boolean;
       error?: string | null;
       title?: string;
+      postName?: string | null;
     }) => (
       <div role="group" aria-label={title} aria-busy={loading ? "true" : "false"}>
         {`sounding view: ${data === null ? "no data" : `data of #${data.meta.index}`}${loading ? " (updating)" : ""}${error ? ` error: ${error}` : ""}`}
+        <span data-testid="sounding-post-name">{postName ?? "none"}</span>
       </div>
     ),
-    Colorbar: (props: { meta: { label: string; kind?: string } }) =>
+    Colorbar: (props: { meta: { label: string; kind?: string }; notInverted?: { count: number; swatch: string } | null }) =>
       props.meta.kind === "categorical" ? (
         <actual.Colorbar {...(props as Parameters<typeof actual.Colorbar>[0])} />
       ) : (
-        <div>{`colourbar ${props.meta.label}`}</div>
+        <div>
+          {`colourbar ${props.meta.label}`}
+          {props.notInverted != null && <span data-testid="colourbar-not-inverted">{`${props.notInverted.count} ${props.notInverted.swatch}`}</span>}
+        </div>
       ),
   };
 });
+
+/** What a stand-in shows of its `notInverted` prop. */
+function niText(ni: NotInverted | null | undefined): string {
+  return ni == null ? "none" : `${ni.count} of ${ni.nTotal} in ${ni.postName} (${ni.source})`;
+}
 
 const LUT = Array.from({ length: 256 }, (_, i) => `#${i.toString(16).padStart(2, "0")}0000`);
 
@@ -371,6 +405,56 @@ describe("ExplorePanel", () => {
     act(() => setFocus(3, 200));
     expect(await screen.findByText(/Focus: sounding #3, line 200, x 500030 m, y 6100030 m, Median L10 M1: 23/)).toBeTruthy();
     expect(getSelection()).toEqual({ line: 200, focus: 3 });
+  });
+
+  // docs/design/inversion-rejection.md §8: a subset run's POST (soundings 1 and 2 of 5 not inverted).
+  const subsetSummary = { ...exploreSummary, n_not_inverted: 2, not_inverted: [[1, 3]], not_inverted_truncated: false, inverted_source: "provenance" };
+
+  it("passes the not-inverted soundings of a subset run to every view and says so under the tab bar", async () => {
+    open({ "GET /api/project/explore/summary": () => json(subsetSummary) });
+    render(<ProjectView />);
+    await select();
+    await screen.findByRole("img", { name: "map: Median L10 M1" });
+
+    const status = screen.getAllByTestId("not-inverted-status")[0] as HTMLElement;
+    expect(status.textContent).toBe("This run inverted 3 of 5 soundings; the other 2 are shown as not inverted.");
+    expect(status.getAttribute("role")).toBe("status");
+    const ni = "2 of 5 in post.h5 (provenance)";
+    expect(screen.getByTestId("map-not-inverted").textContent).toBe(ni);
+    expect((await screen.findByTestId("section-not-inverted")).textContent).toBe(ni);
+    expect(screen.getByTestId("region-not-inverted").textContent).toBe(ni);
+    expect(screen.getAllByTestId("colourbar-not-inverted")[0]?.textContent).toBe("2 ring");
+
+    act(() => setFocus(1, 100));
+    expect((await screen.findByTestId("sounding-post-name")).textContent).toBe("post.h5");
+  });
+
+  it("shows `not inverted in this run` in the focus readout and announces the tooltip", async () => {
+    open({ "GET /api/project/explore/summary": () => json(subsetSummary) });
+    render(<ProjectView />);
+    await select();
+    await screen.findByRole("img", { name: "map: Median L10 M1" });
+
+    act(() => setFocus(2, 100));
+    const line = await screen.findByText(/Focus: sounding #2, line 100, .*Median L10 M1: not inverted in this run/);
+    expect(line.getAttribute("aria-live")).toBe("polite");
+    expect(line.getAttribute("title")).toBe(notInvertedTooltip(2, "post.h5"));
+    expect(line.textContent).toContain(`. ${notInvertedTooltip(2, "post.h5")}`);
+
+    act(() => setFocus(3, 200));
+    const inverted = await screen.findByText(/Focus: sounding #3, .*Median L10 M1: 23/);
+    expect(inverted.textContent).not.toContain("not inverted");
+    expect(inverted.getAttribute("title")).toBeNull();
+  });
+
+  it("an ordinary posterior has no not-inverted line and passes no mask", async () => {
+    open();
+    render(<ProjectView />);
+    await select();
+    await screen.findByRole("img", { name: "map: Median L10 M1" });
+    expect(screen.queryByTestId("not-inverted-status")).toBeNull();
+    expect(screen.getByTestId("map-not-inverted").textContent).toBe("none");
+    expect(screen.queryByTestId("colourbar-not-inverted")).toBeNull();
   });
 
   it("explains a file without posterior statistics and colours the map by a scalar", async () => {

@@ -40,6 +40,7 @@ import {
   fmt3,
   fullDepth,
   megabytes,
+  notInverted3dText,
   ordinal,
   overCapHint,
   slowHint,
@@ -105,7 +106,8 @@ function Voronoi3dContent({ path, summary, map }: { path: string; summary: Explo
   return (
     <>
       <BuildFormView v={v} nTotal={summary.n_soundings} />
-      <JobStatusView slot={v.slot} label="3D model" confirmText={confirmText} />
+      {/* The estimate line above already says how many soundings will be left out (§8). */}
+      <JobStatusView slot={v.slot} label="3D model" confirmText={confirmText} showLeftOut={false} />
       {v.stale && v.built !== null && <p className="app-status">{STALE_TEXT}</p>}
       {v.dataError !== null && (
         <p role="alert" className="app-status app-status--unavailable">
@@ -492,6 +494,7 @@ function BuiltView({ path, built, view, setView, models, map }: BuiltProps) {
         {`: ${meta.n_columns.toLocaleString("en-US")} columns × ${meta.n_layers.toLocaleString("en-US")} layers, ${nPrisms.toLocaleString("en-US")} prisms (cells without a value are left out).`}
       </p>
       {duplicates !== null && <p className="hint view3d-duplicates">{duplicates}</p>}
+      {notInverted3dText(meta) !== null && <p className="hint view3d-not-inverted">{notInverted3dText(meta)}</p>}
       <FocusLine
         focus={focus}
         column={focusColumn}
