@@ -207,7 +207,7 @@ export function carryOver(from: FormSpec, fromState: FormState, to: FormSpec, ba
 /** Fields that render (not hidden), keeping the values of hidden ones for when they return. */
 export function visibleFields(spec: FormSpec, state: FormState): FieldSpec[] {
   const filled = fillDefaults(spec, formValues(spec, state));
-  return spec.fields.filter((f) => isVisible(f, filled));
+  return spec.fields.filter((f) => isVisible(f, filled, spec.fields));
 }
 
 /** A stable text of the values a request depends on (for "is this answer still about the current values"). */

@@ -4,30 +4,16 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { api } from "../api/client";
 import type { components } from "../api/generated/schema";
-import { useJobSlot, AUTO_SECONDS, type JobEstimate } from "../project/decision/useJobSlot";
 import { JOBS_DISABLED, statusMessage } from "../project/errors";
 import { applyValues, carryOver, evaluate, initialState, requestParts, resetToDefaults, valuesKey, type FormState } from "./formState";
+import PresetControls from "./PresetControls";
 import PreviewPane from "./PreviewPane";
-import RunBar, { type CopyState } from "./RunBar";
+import RunBar from "./RunBar";
 import SpecForm, { shownErrors } from "./SpecForm";
 import { parseSpec, type FormSpec } from "./spec";
-import {
-  CHOOSE_PRESET,
-  COPIED_PYTHON,
-  LIBRARY_DEFAULTS_RESTORED,
-  NOT_WRITABLE,
-  NO_FREE_NAME,
-  PRESS_CTRL_C,
-  READ_ONLY,
-  RUN_FAILURE,
-  STAGING_UNUSABLE,
-  appliedPreset,
-  noSuchFunction,
-  presetSource,
-  refusedText,
-  switchedText,
-} from "./texts";
+import { CHOOSE_PRESET, LIBRARY_DEFAULTS_RESTORED, READ_ONLY, appliedPreset, noSuchFunction, switchedText } from "./texts";
 import { useModuleCall, useModuleEstimate } from "./useModuleRequests";
+import { useModuleRun } from "./useModuleRun";
 import { usePreview } from "./usePreview";
 
 type H5File = components["schemas"]["H5File"];
@@ -42,14 +28,14 @@ export function randomSeed(): number {
   return a[0] ?? 0;
 }
 
-type Loaded =
+export type LoadedSpecs =
   | { status: "loading" }
   | { status: "error"; message: string }
   | { status: "ok"; modules: ModuleSummary[]; specs: Record<string, FormSpec | null> };
 
 /** The modules of `group` and their specs (`null`: the spec route answered 404). */
-function useModuleSpecs(group: string, enabled: boolean): Loaded {
-  const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
+export function useModuleSpecs(group: string, enabled: boolean): LoadedSpecs {
+  const [loaded, setLoaded] = useState<LoadedSpecs>({ status: "loading" });
   useEffect(() => {
     if (!enabled) return;
     let live = true;
@@ -105,7 +91,7 @@ export interface ModulePageProps {
 
 export default function ModulePage({ group, title, choiceLabel, open, files, canSave, libraryAvailable, onClose, onWritten, onOpenFile, onRunActive }: ModulePageProps) {
   const idBase = useId();
-  const ids = { heading: `${idBase}-heading`, choice: `${idBase}-choice`, choiceHint: `${idBase}-choice-hint`, preset: `${idBase}-preset`, presetHint: `${idBase}-preset-hint` };
+  const ids = { heading: `${idBase}-heading`, choice: `${idBase}-choice`, choiceHint: `${idBase}-choice-hint` };
   const heading = useRef<HTMLHeadingElement>(null);
   const runButton = useRef<HTMLButtonElement>(null);
   const loaded = useModuleSpecs(group, libraryAvailable);
@@ -116,8 +102,6 @@ export default function ModulePage({ group, title, choiceLabel, open, files, can
   const [summaryFocus, setSummaryFocus] = useState(0);
   const [auto, setAuto] = useState(true);
   const [seedTyped, setSeedTyped] = useState(false);
-  const [editedSinceRun, setEditedSinceRun] = useState(false);
-  const [copy, setCopy] = useState<CopyState>({ status: "", fallback: null });
 
   // Focus goes to the heading whenever the page opens (module-form §7.1).
   useEffect(() => {
@@ -160,57 +144,54 @@ export default function ModulePage({ group, title, choiceLabel, open, files, can
 
   const call = useModuleCall(moduleId, parts, key);
   const estimate = useModuleEstimate(moduleId, parts, key, preview.doneId, canRun && libraryAvailable);
-  const estimateRef = useRef<JobEstimate | null>(null);
-  estimateRef.current = estimate.answer?.estimate ?? null;
 
-  const run = useJobSlot({
-    failures: RUN_FAILURE,
-    needsConfirm: (e) => e.module?.confirm ?? e.seconds_max > AUTO_SECONDS,
-    refusal: (code, detail) => {
-      if (code === 403) return detail === "saving is disabled on this server" ? READ_ONLY : NOT_WRITABLE;
-      if (code === 409) {
-        const e = estimateRef.current?.module ?? null;
-        if (detail === "not enough free disk space") return (e !== null && e.refused === "disk" && refusedText(e)) || "Not enough free disk space.";
-        if (detail === "not enough memory for this run") return (e !== null && e.refused === "memory" && refusedText(e)) || "Not enough memory for this run.";
-        if (detail === "no free file name") return NO_FREE_NAME;
-        if (detail === "the staging folder cannot be used") return STAGING_UNUSABLE;
-      }
-      if (code === 422) return "The server refused these values.";
-      return undefined;
-    },
-  });
-  const runActive = run.phase === "estimating" || run.phase === "confirm" || run.phase === "starting" || run.phase === "active";
-  useEffect(() => onRunActive(runActive), [runActive, onRunActive]);
-
-  // A finished run: tell the project once, and draw a new seed unless the user typed one (prior-generic.md §4).
-  const reported = useRef<string | null>(null);
-  const doneId = run.phase === "done" ? (run.status?.id ?? null) : null;
-  const writtenPath = run.phase === "done" ? (run.status?.module_result?.path ?? null) : null;
-  useEffect(() => {
-    if (doneId === null || writtenPath === null || reported.current === doneId) return;
-    reported.current = doneId;
-    onWritten(writtenPath);
-    if (!seedTyped) {
-      const seed = randomSeed();
-      setForms((all) => {
-        const next: Record<string, FormState> = {};
-        for (const [id, s] of Object.entries(all)) next[id] = { ...s, drafts: { ...s.drafts, [SEED_FIELD]: String(seed) } };
-        return next;
-      });
+  const serverErrors = call.fresh !== null && !call.fresh.valid ? call.fresh.errors : [];
+  const refuseRun = (): boolean => {
+    if (spec === null || state === null || evaluation === null) return true;
+    const shown = shownErrors(spec, { ...state, submitted: true }, evaluation, serverErrors);
+    if (evaluation.errors.length > 0 || shown.byField.size > 0 || shown.general.length > 0) {
+      if (moduleId !== null) setForms((all) => ({ ...all, [moduleId]: { ...state, submitted: true } }));
+      setSummaryFocus((n) => n + 1);
+      return true;
     }
-  }, [doneId, writtenPath, onWritten, seedTyped]);
+    return false;
+  };
+
+  const { run, doneId, runNow, copyPython, copy, edited, editedSinceRun, runActive } = useModuleRun({
+    moduleId,
+    parts,
+    canRun,
+    estimate: estimate.answer,
+    callNow: call.now,
+    refuse: refuseRun,
+    onRunActive,
+    onWritten,
+  });
+
+  // A finished run draws a new seed unless the user typed one (prior-generic.md §4).
+  const reseeded = useRef<string | null>(null);
+  useEffect(() => {
+    if (doneId === null || reseeded.current === doneId) return;
+    reseeded.current = doneId;
+    if (seedTyped) return;
+    const seed = randomSeed();
+    setForms((all) => {
+      const next: Record<string, FormState> = {};
+      for (const [id, s] of Object.entries(all)) next[id] = { ...s, drafts: { ...s.drafts, [SEED_FIELD]: String(seed) } };
+      return next;
+    });
+  }, [doneId, seedTyped]);
 
   const setState = useCallback(
     (next: FormState, field: string | null) => {
       if (moduleId === null) return;
       setForms((all) => ({ ...all, [moduleId]: next }));
       if (field !== null) {
-        setEditedSinceRun(true);
-        setCopy({ status: "", fallback: null });
+        edited();
         if (field === SEED_FIELD) setSeedTyped(true);
       }
     },
-    [moduleId],
+    [moduleId, edited],
   );
 
   const switchModule = (id: string) => {
@@ -225,50 +206,6 @@ export default function ModulePage({ group, title, choiceLabel, open, files, can
     setForms((all) => ({ ...all, [id]: moved.state }));
     setModuleId(id);
     setStatus(switchedText(to.title, moved.kept, moved.restored, moved.defaults));
-  };
-
-  const serverErrors = call.fresh !== null && !call.fresh.valid ? call.fresh.errors : [];
-  const refuseRun = (): boolean => {
-    if (spec === null || state === null || evaluation === null) return true;
-    const shown = shownErrors(spec, { ...state, submitted: true }, evaluation, serverErrors);
-    if (evaluation.errors.length > 0 || shown.byField.size > 0 || shown.general.length > 0) {
-      setState({ ...state, submitted: true }, null);
-      setSummaryFocus((n) => n + 1);
-      return true;
-    }
-    return false;
-  };
-
-  const runNow = () => {
-    if (refuseRun() || parts === null || moduleId === null || !canRun) return;
-    const est = estimate.answer?.estimate ?? null;
-    if (est?.module != null && refusedText(est.module) !== null) return;
-    const body = { kind: "module" as const, module: moduleId, params: parts.params, output: parts.output };
-    setEditedSinceRun(false);
-    setCopy({ status: "", fallback: null });
-    if (est !== null) run.beginWith(body, est);
-    else run.begin(body);
-  };
-
-  const copyPython = async () => {
-    const runText = run.status?.module?.python ?? null;
-    const useRun = runText !== null && (runActive || (run.phase === "done" && !editedSinceRun));
-    let text: string | null = useRun ? runText : null;
-    if (text === null) {
-      if (refuseRun()) return;
-      text = (await call.now())?.python ?? null;
-    }
-    if (text === null) {
-      setCopy({ status: "The Python text is not available (backend unavailable).", fallback: null });
-      return;
-    }
-    try {
-      if (navigator.clipboard === undefined) throw new Error("no clipboard");
-      await navigator.clipboard.writeText(text);
-      setCopy({ status: COPIED_PYTHON, fallback: null });
-    } catch {
-      setCopy({ status: PRESS_CTRL_C, fallback: text });
-    }
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
@@ -341,37 +278,13 @@ export default function ModulePage({ group, title, choiceLabel, open, files, can
                   {current?.description ?? ""}
                 </p>
               </div>
-              {presets.length > 0 && (
-                <div className="field">
-                  <label htmlFor={ids.preset}>Preset</label>
-                  <div className="button-row">
-                    <select
-                      id={ids.preset}
-                      value={presetId}
-                      aria-describedby={preset !== null ? ids.presetHint : undefined}
-                      onChange={(e) => moduleId !== null && setPresetOf((all) => ({ ...all, [moduleId]: e.target.value }))}
-                    >
-                      <option value="">—</option>
-                      {presets.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.title}
-                        </option>
-                      ))}
-                    </select>
-                    <button type="button" className="button" onClick={applyPreset}>
-                      Apply
-                    </button>
-                    <button type="button" className="button" onClick={reset}>
-                      Reset to library defaults
-                    </button>
-                  </div>
-                  {preset !== null && (
-                    <p id={ids.presetHint} className="hint">
-                      {presetSource(preset.from, preset.n)}
-                    </p>
-                  )}
-                </div>
-              )}
+              <PresetControls
+                presets={presets}
+                value={presetId}
+                onChoose={(id) => moduleId !== null && setPresetOf((all) => ({ ...all, [moduleId]: id }))}
+                onApply={applyPreset}
+                onReset={reset}
+              />
               <p role="status" className="hint">
                 {status}
               </p>
@@ -418,4 +331,3 @@ export default function ModulePage({ group, title, choiceLabel, open, files, can
     </section>
   );
 }
-

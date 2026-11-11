@@ -16,7 +16,8 @@ export const UPDATING_DELAY_MS = 300;
 /** Below this width the page is one column and the preview a collapsible (module-form §1; app.css uses the same query). */
 export const NARROW_QUERY = "(max-width: 900px)";
 
-function useNarrow(): boolean {
+/** Whether the page is one column (`NARROW_QUERY`). */
+export function useNarrow(): boolean {
   const media = (): MediaQueryList | null => (typeof globalThis.matchMedia === "function" ? globalThis.matchMedia(NARROW_QUERY) : null);
   const [narrow, setNarrow] = useState(() => media()?.matches ?? false);
   useEffect(() => {

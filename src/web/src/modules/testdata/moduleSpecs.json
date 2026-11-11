@@ -186,6 +186,8 @@
      "x-source": "integrate.prior_model_layered(N)"
     },
     "output": {
+     "maxLength": 120,
+     "type": "string",
      "default": null,
      "description": "Set by integrate-ui, not a library argument. The name of the new PRIOR file in the project folder, passed to the library as f_prior_h5. Letters, digits, - _ . only; .h5 is added when missing; _2, _3, ... is added when the name is taken. Empty: PRIOR_<generator>_N<N>.h5.",
      "title": "output",
@@ -196,26 +198,27 @@
      },
      "x-group": "Size and output",
      "x-widget": "file",
-     "maxLength": 120,
-     "type": "string",
      "x-nullable": true
     },
     "compression": {
+     "enum": [
+      "gzip",
+      "lzf"
+     ],
+     "type": "string",
      "default": null,
      "description": "HDF5 compression filter of the /M* datasets, forwarded to save_prior_model (not documented by the generator). Library default: gzip.",
      "title": "compression",
      "x-advanced": true,
      "x-group": "Size and output",
      "x-via-kwargs": true,
-     "enum": [
-      "gzip",
-      "lzf"
-     ],
-     "type": "string",
      "x-nullable": true,
      "x-source": "integrate.prior_model_layered(compression)"
     },
     "compression_opts": {
+     "maximum": 9,
+     "minimum": 1,
+     "type": "integer",
      "default": null,
      "description": "gzip compression level, 1 to 9, forwarded to save_prior_model (not documented by the generator). Library default: 1.",
      "title": "compression_opts",
@@ -228,22 +231,19 @@
        "gzip"
       ]
      },
-     "maximum": 9,
-     "minimum": 1,
-     "type": "integer",
      "x-nullable": true,
      "x-source": "integrate.prior_model_layered(compression_opts)"
     },
     "seed": {
+     "maximum": 4294967295,
+     "minimum": 0,
+     "type": "integer",
      "default": null,
      "description": "Set by integrate-ui, not a library argument. The same seed and values give the same prior with this library version.",
      "title": "seed",
      "x-advanced": true,
      "x-app": true,
      "x-group": "Size and output",
-     "maximum": 4294967295,
-     "minimum": 0,
-     "type": "integer",
      "x-nullable": true
     }
    },
@@ -640,6 +640,8 @@
      "x-source": "integrate.prior_model_smooth(N)"
     },
     "output": {
+     "maxLength": 120,
+     "type": "string",
      "default": null,
      "description": "Set by integrate-ui, not a library argument. The name of the new PRIOR file in the project folder, passed to the library as f_prior_h5. Letters, digits, - _ . only; .h5 is added when missing; _2, _3, ... is added when the name is taken. Empty: PRIOR_<generator>_N<N>.h5.",
      "title": "output",
@@ -650,26 +652,27 @@
      },
      "x-group": "Size and output",
      "x-widget": "file",
-     "maxLength": 120,
-     "type": "string",
      "x-nullable": true
     },
     "compression": {
+     "enum": [
+      "gzip",
+      "lzf"
+     ],
+     "type": "string",
      "default": null,
      "description": "HDF5 compression filter of the /M* datasets, forwarded to save_prior_model (not documented by the generator). Library default: gzip.",
      "title": "compression",
      "x-advanced": true,
      "x-group": "Size and output",
      "x-via-kwargs": true,
-     "enum": [
-      "gzip",
-      "lzf"
-     ],
-     "type": "string",
      "x-nullable": true,
      "x-source": "integrate.prior_model_smooth(compression)"
     },
     "compression_opts": {
+     "maximum": 9,
+     "minimum": 1,
+     "type": "integer",
      "default": null,
      "description": "gzip compression level, 1 to 9, forwarded to save_prior_model (not documented by the generator). Library default: 1.",
      "title": "compression_opts",
@@ -682,22 +685,19 @@
        "gzip"
       ]
      },
-     "maximum": 9,
-     "minimum": 1,
-     "type": "integer",
      "x-nullable": true,
      "x-source": "integrate.prior_model_smooth(compression_opts)"
     },
     "seed": {
+     "maximum": 4294967295,
+     "minimum": 0,
+     "type": "integer",
      "default": null,
      "description": "Set by integrate-ui, not a library argument. The same seed and values give the same prior with this library version.",
      "title": "seed",
      "x-advanced": true,
      "x-app": true,
      "x-group": "Size and output",
-     "maximum": 4294967295,
-     "minimum": 0,
-     "type": "integer",
      "x-nullable": true
     }
    },
@@ -896,6 +896,8 @@
      "x-source": "integrate.prior_model_blocky(N)"
     },
     "output": {
+     "maxLength": 120,
+     "type": "string",
      "default": null,
      "description": "Set by integrate-ui, not a library argument. The name of the new PRIOR file in the project folder, passed to the library as f_prior_h5. Letters, digits, - _ . only; .h5 is added when missing; _2, _3, ... is added when the name is taken. Empty: PRIOR_<generator>_N<N>.h5.",
      "title": "output",
@@ -906,26 +908,27 @@
      },
      "x-group": "Size and output",
      "x-widget": "file",
-     "maxLength": 120,
-     "type": "string",
      "x-nullable": true
     },
     "compression": {
+     "enum": [
+      "gzip",
+      "lzf"
+     ],
+     "type": "string",
      "default": null,
      "description": "HDF5 compression filter of the /M* datasets, forwarded to save_prior_model (not documented by the generator). Library default: gzip.",
      "title": "compression",
      "x-advanced": true,
      "x-group": "Size and output",
      "x-via-kwargs": true,
-     "enum": [
-      "gzip",
-      "lzf"
-     ],
-     "type": "string",
      "x-nullable": true,
      "x-source": "integrate.prior_model_blocky(compression)"
     },
     "compression_opts": {
+     "maximum": 9,
+     "minimum": 1,
+     "type": "integer",
      "default": null,
      "description": "gzip compression level, 1 to 9, forwarded to save_prior_model (not documented by the generator). Library default: 1.",
      "title": "compression_opts",
@@ -938,22 +941,19 @@
        "gzip"
       ]
      },
-     "maximum": 9,
-     "minimum": 1,
-     "type": "integer",
      "x-nullable": true,
      "x-source": "integrate.prior_model_blocky(compression_opts)"
     },
     "seed": {
+     "maximum": 4294967295,
+     "minimum": 0,
+     "type": "integer",
      "default": null,
      "description": "Set by integrate-ui, not a library argument. The same seed and values give the same prior with this library version.",
      "title": "seed",
      "x-advanced": true,
      "x-app": true,
      "x-group": "Size and output",
-     "maximum": 4294967295,
-     "minimum": 0,
-     "type": "integer",
      "x-nullable": true
     }
    },
@@ -1169,6 +1169,8 @@
      "x-source": "integrate.prior_model_sharp(N)"
     },
     "output": {
+     "maxLength": 120,
+     "type": "string",
      "default": null,
      "description": "Set by integrate-ui, not a library argument. The name of the new PRIOR file in the project folder, passed to the library as f_prior_h5. Letters, digits, - _ . only; .h5 is added when missing; _2, _3, ... is added when the name is taken. Empty: PRIOR_<generator>_N<N>.h5.",
      "title": "output",
@@ -1179,26 +1181,27 @@
      },
      "x-group": "Size and output",
      "x-widget": "file",
-     "maxLength": 120,
-     "type": "string",
      "x-nullable": true
     },
     "compression": {
+     "enum": [
+      "gzip",
+      "lzf"
+     ],
+     "type": "string",
      "default": null,
      "description": "HDF5 compression filter of the /M* datasets, forwarded to save_prior_model (not documented by the generator). Library default: gzip.",
      "title": "compression",
      "x-advanced": true,
      "x-group": "Size and output",
      "x-via-kwargs": true,
-     "enum": [
-      "gzip",
-      "lzf"
-     ],
-     "type": "string",
      "x-nullable": true,
      "x-source": "integrate.prior_model_sharp(compression)"
     },
     "compression_opts": {
+     "maximum": 9,
+     "minimum": 1,
+     "type": "integer",
      "default": null,
      "description": "gzip compression level, 1 to 9, forwarded to save_prior_model (not documented by the generator). Library default: 1.",
      "title": "compression_opts",
@@ -1211,22 +1214,19 @@
        "gzip"
       ]
      },
-     "maximum": 9,
-     "minimum": 1,
-     "type": "integer",
      "x-nullable": true,
      "x-source": "integrate.prior_model_sharp(compression_opts)"
     },
     "seed": {
+     "maximum": 4294967295,
+     "minimum": 0,
+     "type": "integer",
      "default": null,
      "description": "Set by integrate-ui, not a library argument. The same seed and values give the same prior with this library version.",
      "title": "seed",
      "x-advanced": true,
      "x-app": true,
      "x-group": "Size and output",
-     "maximum": 4294967295,
-     "minimum": 0,
-     "type": "integer",
      "x-nullable": true
     }
    },
@@ -1283,6 +1283,425 @@
      "z_max"
     ],
     "message": "z_max must be greater than dz ({a})."
+   }
+  ]
+ },
+ "integrate_rejection": {
+  "id": "integrate_rejection",
+  "title": "integrate_rejection",
+  "source": "integrate.integrate_rejection",
+  "description": "Perform probabilistic inversion using rejection sampling.",
+  "group": "inversion",
+  "output_role": "POST",
+  "params_schema": {
+   "type": "object",
+   "title": "integrate_rejection",
+   "description": "Perform probabilistic inversion using rejection sampling.",
+   "additionalProperties": false,
+   "properties": {
+    "f_data_h5": {
+     "description": "Path to HDF5 file containing observed data for inversion. A file of the project, passed by its project-relative name (the POST file stores it).",
+     "maxLength": 4096,
+     "title": "f_data_h5",
+     "type": "string",
+     "x-file": {
+      "direction": "in",
+      "role": "DATA"
+     },
+     "x-group": "Inputs",
+     "x-widget": "file",
+     "x-source": "integrate.integrate_rejection(f_data_h5)"
+    },
+    "f_prior_h5": {
+     "description": "Path to HDF5 file containing prior model and data samples. It must hold forward-modelled data /D{k} for the data types used.",
+     "maxLength": 4096,
+     "title": "f_prior_h5",
+     "type": "string",
+     "x-file": {
+      "direction": "in",
+      "role": "PRIOR"
+     },
+     "x-group": "Inputs",
+     "x-widget": "file",
+     "x-source": "integrate.integrate_rejection(f_prior_h5)"
+    },
+    "id_use": {
+     "items": {
+      "maximum": 999,
+      "minimum": 1,
+      "type": "integer"
+     },
+     "maxItems": 64,
+     "minItems": 1,
+     "type": "array",
+     "default": null,
+     "description": "List of data identifiers to use for inversion. Empty: every data type of the DATA file whose forward-modelled data the PRIOR holds (always sent as a list).",
+     "title": "id_use",
+     "uniqueItems": true,
+     "x-group": "Data types",
+     "x-widget": "data_types",
+     "x-nullable": true,
+     "x-source": "integrate.integrate_rejection(id_use)"
+    },
+    "ip_range": {
+     "items": {
+      "minimum": 0,
+      "type": "integer"
+     },
+     "maxItems": 10000000,
+     "minItems": 1,
+     "type": "array",
+     "default": null,
+     "description": "List of data point indices to invert. Empty: all soundings. Taken from the shared selection (file sounding indices, 0-based); the POST file still has a row for every sounding.",
+     "title": "ip_range",
+     "uniqueItems": true,
+     "x-group": "Soundings",
+     "x-widget": "soundings",
+     "x-nullable": true,
+     "x-source": "integrate.integrate_rejection(ip_range)"
+    },
+    "N_use": {
+     "minimum": 1,
+     "type": "integer",
+     "default": null,
+     "description": "Maximum number of prior samples to use for inversion. Empty: all realizations of the PRIOR (sent as that number); larger values use all.",
+     "title": "N_use",
+     "x-group": "Sampling",
+     "x-nullable": true,
+     "x-source": "integrate.integrate_rejection(N_use)"
+    },
+    "nr": {
+     "default": 1000,
+     "description": "Number of posterior samples to retain per data point.",
+     "minimum": 1,
+     "title": "nr",
+     "type": "integer",
+     "x-group": "Sampling",
+     "x-source": "integrate.integrate_rejection(nr)"
+    },
+    "per_type_T": {
+     "default": false,
+     "description": "Set by integrate-ui, not a library argument. Separate temperature per data type (the library's per-type mode: autoT and T_base sent as lists in id_use order). Off: one temperature for all data types (autoT=1, as the gallery examples).",
+     "title": "per_type_T",
+     "type": "boolean",
+     "x-app": true,
+     "x-group": "Temperature"
+    },
+    "autoT": {
+     "default": 1,
+     "description": "Automatic estimation of the annealing temperature (1=enabled, 0=disabled, then T=T_base).",
+     "enum": [
+      1,
+      0
+     ],
+     "title": "autoT",
+     "type": "integer",
+     "x-group": "Temperature",
+     "x-visible-if": {
+      "field": "per_type_T",
+      "in": [
+       false
+      ]
+     },
+     "x-source": "integrate.integrate_rejection(autoT)"
+    },
+    "T_base": {
+     "default": 1,
+     "description": "Temperature used when autoT=0 (T_base=1 is no annealing). Like noise std x sqrt(T_base).",
+     "exclusiveMinimum": 0,
+     "title": "T_base",
+     "type": "number",
+     "x-group": "Temperature",
+     "x-visible-if": {
+      "field": "autoT",
+      "in": [
+       0
+      ]
+     },
+     "x-source": "integrate.integrate_rejection(T_base)"
+    },
+    "autoT_types": {
+     "items": {
+      "enum": [
+       1,
+       0
+      ],
+      "type": "integer"
+     },
+     "maxItems": 64,
+     "minItems": 1,
+     "type": "array",
+     "default": null,
+     "description": "autoT per data type, in id_use order (1 = Auto, 0 = Fixed at T_base). Empty: Auto for every type.",
+     "title": "autoT_types",
+     "x-argument": "autoT",
+     "x-group": "Temperature",
+     "x-per-type": {
+      "field": "id_use",
+      "source": "data_types"
+     },
+     "x-visible-if": {
+      "field": "per_type_T",
+      "in": [
+       true
+      ]
+     },
+     "x-nullable": true,
+     "x-source": "integrate.integrate_rejection(autoT)"
+    },
+    "T_base_types": {
+     "items": {
+      "exclusiveMinimum": 0,
+      "type": "number"
+     },
+     "maxItems": 64,
+     "minItems": 1,
+     "type": "array",
+     "default": null,
+     "description": "T_base per data type, in id_use order (used where autoT is 0; 1 is no annealing). Empty: 1 for every type.",
+     "title": "T_base_types",
+     "x-argument": "T_base",
+     "x-group": "Temperature",
+     "x-per-type": {
+      "field": "id_use",
+      "source": "data_types"
+     },
+     "x-visible-if": {
+      "field": "per_type_T",
+      "in": [
+       true
+      ]
+     },
+     "x-nullable": true,
+     "x-source": "integrate.integrate_rejection(T_base)"
+    },
+    "T_N_above": {
+     "minimum": 1,
+     "type": "integer",
+     "default": null,
+     "description": "Number of top samples used by logl_T_est to estimate the annealing temperature. Library default: 10.",
+     "title": "T_N_above",
+     "x-advanced": true,
+     "x-group": "Temperature",
+     "x-nullable": true,
+     "x-source": "integrate.integrate_rejection(T_N_above)"
+    },
+    "T_P_acc_level": {
+     "exclusiveMaximum": 1,
+     "exclusiveMinimum": 0,
+     "type": "number",
+     "default": null,
+     "description": "Target acceptance probability level used by logl_T_est to estimate the annealing temperature. Library default: 0.2.",
+     "title": "T_P_acc_level",
+     "x-advanced": true,
+     "x-group": "Temperature",
+     "x-nullable": true,
+     "x-source": "integrate.integrate_rejection(T_P_acc_level)"
+    },
+    "repeatable": {
+     "default": false,
+     "description": "Set by integrate-ui, not a library argument. Repeatable (one core, slower): sends parallel=False to the numpy backend, so the same seed gives the same result. Off: several cores (parallel=True, Ncpu, Nchunks=Ncpu). jax runs are repeatable anyway.",
+     "title": "repeatable",
+     "type": "boolean",
+     "x-advanced": true,
+     "x-app": true,
+     "x-group": "Compute"
+    },
+    "Ncpu": {
+     "maximum": 256,
+     "minimum": 1,
+     "type": "integer",
+     "default": null,
+     "description": "Number of CPU cores to use (numpy backend). Empty: min(cores, 8). The result depends on it: the same seed with another Ncpu gives another result.",
+     "title": "Ncpu",
+     "x-advanced": true,
+     "x-group": "Compute",
+     "x-visible-if": {
+      "field": "repeatable",
+      "in": [
+       false
+      ]
+     },
+     "x-nullable": true,
+     "x-source": "integrate.integrate_rejection(Ncpu)"
+    },
+    "dtype": {
+     "enum": [
+      "float64",
+      "float32"
+     ],
+     "type": "string",
+     "default": null,
+     "description": "Precision of the numpy likelihood computation. Library default: float64; float32 halves the memory of the likelihoods, results change slightly (jax ignores it).",
+     "title": "dtype",
+     "x-advanced": true,
+     "x-group": "Compute",
+     "x-via-kwargs": true,
+     "x-nullable": true,
+     "x-source": "integrate.integrate_rejection(dtype)"
+    },
+    "use_N_best": {
+     "default": 0,
+     "description": "Use only the N best-fitting samples (0=disabled). The library ranks by the UNWEIGHTED squared residual.",
+     "minimum": 0,
+     "title": "use_N_best",
+     "type": "integer",
+     "x-advanced": true,
+     "x-group": "Compute",
+     "x-source": "integrate.integrate_rejection(use_N_best)"
+    },
+    "Nbatch": {
+     "minimum": 1,
+     "type": "integer",
+     "default": null,
+     "description": "Soundings per batch of the jax backend. Library default: chosen from free device memory, at most 64; set it to make a GPU run repeatable.",
+     "title": "Nbatch",
+     "x-advanced": true,
+     "x-group": "Compute",
+     "x-via-kwargs": true,
+     "x-nullable": true,
+     "x-source": "integrate.integrate_rejection(Nbatch)"
+    },
+    "normalize_likelihood": {
+     "default": true,
+     "description": "Add the Gaussian normalization constant: no effect on T or the samples; keeps EV comparable between soundings and hypotheses (compute_hypothesis_probability needs it).",
+     "title": "normalize_likelihood",
+     "type": "boolean",
+     "x-advanced": true,
+     "x-group": "Compute",
+     "x-via-kwargs": true,
+     "x-source": "integrate.integrate_rejection(normalize_likelihood)"
+    },
+    "computeKL": {
+     "default": false,
+     "description": "Also compute the KL divergence between prior and posterior for every model (/M{k}/KL), in the statistics step integrate_posterior_stats.",
+     "title": "computeKL",
+     "type": "boolean",
+     "x-advanced": true,
+     "x-group": "Output",
+     "x-via-kwargs": true,
+     "x-source": "integrate.integrate_rejection(computeKL)"
+    },
+    "seed": {
+     "maximum": 4294967295,
+     "minimum": 0,
+     "type": "integer",
+     "default": null,
+     "description": "Set by integrate-ui, not a library argument. Applied with np.random.seed right before the call. Repeatable only with the same backend, cores and library version.",
+     "title": "seed",
+     "x-advanced": true,
+     "x-app": true,
+     "x-group": "Output",
+     "x-nullable": true
+    },
+    "output": {
+     "maxLength": 120,
+     "type": "string",
+     "default": null,
+     "description": "Set by integrate-ui, not a library argument. The name of the new POST file in the project folder, passed to the library as f_post_h5. Letters, digits, - _ . only; .h5 is added when missing; _2, _3, ... is added when the name is taken. Empty: POST_<prior>_Nu<N_use>_aT<autoT>[_sub<n>].h5.",
+     "title": "output",
+     "x-app": true,
+     "x-file": {
+      "direction": "out",
+      "role": "POST"
+     },
+     "x-group": "Output",
+     "x-widget": "file",
+     "x-nullable": true
+    }
+   },
+   "x-source": "integrate.integrate_rejection",
+   "x-presets": [
+    {
+     "id": "getting-started",
+     "title": "Getting started (one automatic temperature)",
+     "from": "examples/gallery/10_getting_started/integrate_getting_started.py:223",
+     "n": null,
+     "values": {
+      "per_type_T": false,
+      "autoT": 1
+     }
+    },
+    {
+     "id": "workflow",
+     "title": "Workflow (strict temperature)",
+     "from": "examples/gallery/20_workflow/integrate_workflow.py:341",
+     "n": null,
+     "values": {
+      "nr": 1000,
+      "T_N_above": 50,
+      "T_P_acc_level": 0.2,
+      "autoT": 1
+     }
+    },
+    {
+     "id": "raw-material",
+     "title": "Raw material, joint tTEM + boreholes",
+     "from": "examples/gallery/85_rawmaterial/integrate_rawmaterial_sdrfelding.py:224",
+     "n": null,
+     "values": {
+      "N_use": 200000,
+      "nr": 1000,
+      "T_N_above": 50,
+      "T_P_acc_level": 0.2,
+      "autoT": 1
+     }
+    },
+    {
+     "id": "dual-data",
+     "title": "Dual data",
+     "from": "examples/gallery/30_data/integrate_dual_data.py:172",
+     "n": null,
+     "values": {
+      "N_use": 100000,
+      "Ncpu": 8
+     }
+    },
+    {
+     "id": "synthetic",
+     "title": "Synthetic case",
+     "from": "examples/gallery/70_synthetic/integrate_synthetic_case.py:121",
+     "n": null,
+     "values": {
+      "Ncpu": 8,
+      "use_N_best": 0
+     }
+    },
+    {
+     "id": "esbjerg",
+     "title": "Esbjerg",
+     "from": "examples/gallery/90_other/integrate_esbjerg.py:74",
+     "n": null,
+     "values": {
+      "Ncpu": 10
+     }
+    }
+   ],
+   "x-preview": {
+    "job": "module_preview",
+    "params": {
+     "soundings": 5
+    },
+    "figure": "integrate.integrate_plot.plot_data_prior_post",
+    "figures": [
+     "integrate.integrate_plot.plot_data_prior_post",
+     "integrate.integrate_plot.plot_post_stats"
+    ]
+   },
+   "required": [
+    "f_data_h5",
+    "f_prior_h5"
+   ]
+  },
+  "rules": [
+   {
+    "id": "T_N_above_lt_N_use",
+    "kind": "lt",
+    "fields": [
+     "T_N_above",
+     "N_use"
+    ],
+    "message": "N_use must be greater than T_N_above ({a})."
    }
   ]
  }

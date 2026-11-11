@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import DataBrowser from "./DataBrowser";
 import DecisionPanel from "./decision/DecisionPanel";
 import { useRecords } from "./decision/useDecision";
@@ -9,6 +9,10 @@ import FigureOptions from "./FigureOptions";
 import FigureSection from "./FigureSection";
 import H5Inspector from "./H5Inspector";
 import ModulePage from "../modules/ModulePage";
+import InversionPage, { type OpenRequest } from "../modules/inversion/InversionPage";
+import { restoreSelection } from "../modules/inversion/soundings";
+import { ENTRY as RUN_INVERSION } from "../modules/inversion/texts";
+import { getSelection, type Selection } from "../viz";
 import { CLOSE_WITH_RUN } from "../modules/texts";
 import OpenProjectForm from "./OpenProjectForm";
 import PostTabs from "./PostTabs";
@@ -25,10 +29,38 @@ export default function ProjectView({ libraryAvailable = true }: { libraryAvaila
   // rest of the project's session, so its values, preview and running job are kept.
   const [priorOpen, setPriorOpen] = useState(false);
   const [priorMounted, setPriorMounted] = useState(false);
-  const [runActive, setRunActive] = useState(false);
+  const [priorRunActive, setPriorRunActive] = useState(false);
+  // The inversion page (docs/design/inversion-rejection.md §1): the same life as the Prior page; opened from a DATA or
+  // PRIOR file view it takes that file, and from a DATA view it keeps that file's shared selection.
+  const [inversionOpen, setInversionOpen] = useState(false);
+  const [inversionMounted, setInversionMounted] = useState(false);
+  const [inversionRunActive, setInversionRunActive] = useState(false);
+  const [inversionRequest, setInversionRequest] = useState<OpenRequest>({ seq: 0, data: null, prior: null, selection: null });
+  const inversionData = useRef<string | null>(null);
+  const [carryBack, setCarryBack] = useState<{ path: string; selection: Selection } | null>(null);
+  const runActive = priorRunActive || inversionRunActive;
+  /** Close the inversion page; its map's selection comes back in the file view of the same DATA file. */
+  const leaveInversion = (): void => {
+    if (!inversionOpen) return;
+    const path = inversionData.current;
+    if (path !== null) setCarryBack({ path, selection: getSelection() });
+    setInversionOpen(false);
+  };
+  const openInversion = (from: { path: string; role: "DATA" | "PRIOR" } | null) => {
+    setPriorOpen(false);
+    setInversionMounted(true);
+    setInversionOpen(true);
+    setInversionRequest((r) => ({
+      seq: r.seq + 1,
+      data: from?.role === "DATA" ? from.path : null,
+      prior: from?.role === "PRIOR" ? from.path : null,
+      selection: from?.role === "DATA" ? getSelection() : null,
+    }));
+  };
   const [askClose, setAskClose] = useState(false);
   const [newFiles, setNewFiles] = useState<ReadonlySet<string>>(new Set());
   const openPrior = () => {
+    leaveInversion();
     setPriorMounted(true);
     setPriorOpen(true);
   };
@@ -44,6 +76,7 @@ export default function ProjectView({ libraryAvailable = true }: { libraryAvaila
   const onOpenFile = useCallback(
     (path: string) => {
       setPriorOpen(false);
+      setInversionOpen(false);
       selectFile(path);
     },
     [selectFile],
@@ -52,6 +85,13 @@ export default function ProjectView({ libraryAvailable = true }: { libraryAvaila
   const fileType = p.scan?.files.find((f) => f.path === p.selectedFile)?.file_type;
   const isPost = fileType === "POST";
   const isData = fileType === "DATA";
+  const pageOpen = priorOpen || inversionOpen;
+  // Back from the inversion page to the file view of its DATA file: the selection drawn there stays.
+  useEffect(() => {
+    if (carryBack === null || inversionOpen) return;
+    if (carryBack.path === p.selectedFile) restoreSelection(carryBack.selection);
+    setCarryBack(null);
+  }, [carryBack, inversionOpen, p.selectedFile]);
   // The PRIOR chosen for each DATA file in this session (the data browser draws its data behind the observed data).
   const [priorOf, setPriorOf] = useState<Record<string, string | null>>({});
   const [dataAvailable, setDataAvailable] = useState<Record<string, boolean>>({});
@@ -67,7 +107,11 @@ export default function ProjectView({ libraryAvailable = true }: { libraryAvaila
       forgetVoronoi3dBuilds();
       setPriorOpen(false);
       setPriorMounted(false);
-      setRunActive(false);
+      setPriorRunActive(false);
+      setInversionOpen(false);
+      setInversionMounted(false);
+      setInversionRunActive(false);
+      setCarryBack(null);
       setAskClose(false);
       setNewFiles(new Set());
     }
@@ -174,6 +218,9 @@ export default function ProjectView({ libraryAvailable = true }: { libraryAvaila
               <button type="button" className="button" onClick={openPrior}>
                 New prior...
               </button>
+              <button type="button" className="button" onClick={() => openInversion(null)}>
+                {RUN_INVERSION}
+              </button>
               <button
                 type="button"
                 className="button"
@@ -206,14 +253,15 @@ export default function ProjectView({ libraryAvailable = true }: { libraryAvaila
               </div>
             )}
           </header>
-          <div className={`project-body${isPost || isData || priorOpen ? " project-body--wide" : ""}${filesUi.open ? "" : " project-body--folded"}`}>
+          <div className={`project-body${isPost || isData || pageOpen ? " project-body--wide" : ""}${filesUi.open ? "" : " project-body--folded"}`}>
             <H5Browser
               scan={p.scan}
               status={p.scanStatus}
               error={p.scanError}
-              selectedFile={priorOpen ? null : p.selectedFile}
+              selectedFile={pageOpen ? null : p.selectedFile}
               onSelectFile={(path) => {
                 setPriorOpen(false);
+                setInversionOpen(false);
                 p.selectFile(path);
                 filesUi.afterSelect();
               }}
@@ -234,10 +282,26 @@ export default function ProjectView({ libraryAvailable = true }: { libraryAvaila
                 onClose={() => setPriorOpen(false)}
                 onWritten={onWritten}
                 onOpenFile={onOpenFile}
-                onRunActive={setRunActive}
+                onRunActive={setPriorRunActive}
               />
             )}
-            {!priorOpen && p.selectedFile !== null && (
+            {inversionMounted && (
+              <InversionPage
+                open={inversionOpen}
+                request={inversionRequest}
+                files={p.scan?.files ?? []}
+                canSave={p.project.can_save !== false}
+                libraryAvailable={libraryAvailable}
+                onClose={leaveInversion}
+                onWritten={onWritten}
+                onOpenFile={onOpenFile}
+                onRunActive={setInversionRunActive}
+                onDataFile={(path) => {
+                  inversionData.current = path;
+                }}
+              />
+            )}
+            {!pageOpen && p.selectedFile !== null && (
               <section className="inspection" aria-label="Selected file">
                 {p.inspection === null && figureSection}
                 {p.inspectionStatus === "loading" && (
@@ -254,6 +318,13 @@ export default function ProjectView({ libraryAvailable = true }: { libraryAvaila
                   <H5Inspector
                     inspection={p.inspection}
                     figure={figureSection} detailsOpen={figure.status === "error"}
+                    actions={
+                      (fileType === "DATA" || fileType === "PRIOR") && p.selectedFile !== null ? (
+                        <button type="button" className="button button--small" onClick={() => p.selectedFile !== null && openInversion({ path: p.selectedFile, role: fileType })}>
+                          {RUN_INVERSION}
+                        </button>
+                      ) : null
+                    }
                   />
                 )}
               </section>

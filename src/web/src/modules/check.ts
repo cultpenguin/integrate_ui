@@ -1,18 +1,21 @@
 // THE browser check of module values: the same steps as the server's `integrate_ui.modules.spec.check_params`
-// (ADR-0006 amendment), so the instant answer here and the authoritative one there agree. Both pass the shared vectors
-// `tests/backend/module_rule_vectors.json` (check.test.ts). The steps:
+// (ADR-0006 amendments), so the instant answer here and the authoritative one there agree. Both pass the shared vectors
+// `tests/backend/module_rule_vectors.json` and `module_rule_vectors_inversion.json` (check.test.ts). The steps:
 //   1. a key that is not a property is an error (`Unknown parameter.`) on that key;
 //   2. each property takes the given value, else its `default`;
 //   3. a property whose `x-visible-if` does not hold (the controlling value after step 2 is not in `in`) is hidden:
-//      not checked, not sent;
+//      not checked, not sent; so is a property whose controlling field is itself hidden (a chain);
 //   4. `null` on an `x-nullable` property is not sent; on any other property it is `Required.`;
 //   5. type and range (`integer`, `number`, `boolean`, `string`, `enum`; minimum / exclusiveMinimum / maximum /
-//      exclusiveMaximum);
+//      exclusiveMaximum); `array`: a list (`Enter a list.`), `minItems` (`Choose at least one.` / `Choose at least
+//      {n}.`), `maxItems` (`At most {n} values.`), every item with the checks above prefixed `Value {k}: ` (1-based),
+//      then `uniqueItems` (`Each value only once.`);
 //   6. rules (`le`: a <= b, `lt`: a < b) only when both fields are sent and valid; the message goes to field b with
-//      `{a}` replaced by field a's value.
+//      `{a}` replaced by field a's value; a sent `x-per-type` list must have one value per entry of its sent `field`
+//      (`One value per data type in use ({n}).`).
 // Numbers in messages as the server writes them: whole values grouped (`2,000,000`), others like Python's
 // `format(x, ",")` (`1,000.5`, `1e-05`).
-import type { FieldSpec, FormSpec } from "./spec";
+import type { FieldSpec, FormSpec, ItemSpec } from "./spec";
 
 export const UNKNOWN = "Unknown parameter.";
 export const REQUIRED = "Required.";
@@ -59,7 +62,7 @@ export function formatNumber(value: number | boolean): string {
 const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const sameMember = (value: unknown, member: unknown): boolean => typeof value === typeof member && value === member;
 
-function typeError(field: FieldSpec, value: unknown): string | null {
+function typeError(field: FieldSpec | ItemSpec, value: unknown): string | null {
   if (field.enum !== null) {
     return field.enum.some((m) => sameMember(value, m)) ? null : "Choose one of the listed values.";
   }
@@ -78,7 +81,7 @@ function typeError(field: FieldSpec, value: unknown): string | null {
   }
 }
 
-function rangeError(field: FieldSpec, value: unknown): string | null {
+function rangeError(field: FieldSpec | ItemSpec, value: unknown): string | null {
   if (!isNumber(value)) return null;
   if (field.minimum !== null && value < field.minimum) return `Must be at least ${formatNumber(field.minimum)}.`;
   if (field.exclusiveMinimum !== null && value <= field.exclusiveMinimum) return `Must be greater than ${formatNumber(field.exclusiveMinimum)}.`;
@@ -87,14 +90,47 @@ function rangeError(field: FieldSpec, value: unknown): string | null {
   return null;
 }
 
+const NO_ITEMS: ItemSpec = { type: "other", enum: null, minimum: null, exclusiveMinimum: null, maximum: null, exclusiveMaximum: null };
+
+function arrayError(field: FieldSpec, value: unknown): string | null {
+  if (!Array.isArray(value)) return "Enter a list.";
+  if (field.minItems !== null && value.length < field.minItems) {
+    return field.minItems === 1 ? "Choose at least one." : `Choose at least ${formatNumber(field.minItems)}.`;
+  }
+  if (field.maxItems !== null && value.length > field.maxItems) return `At most ${formatNumber(field.maxItems)} values.`;
+  const items = field.items ?? NO_ITEMS;
+  for (let k = 0; k < value.length; k++) {
+    const message = typeError(items, value[k]) ?? rangeError(items, value[k]);
+    if (message !== null) return `Value ${k + 1}: ${message}`;
+  }
+  if (field.uniqueItems && new Set(value.map((v) => JSON.stringify(v))).size !== value.length) return "Each value only once.";
+  return null;
+}
+
+function valueError(field: FieldSpec, value: unknown): string | null {
+  if (field.type === "array") return arrayError(field, value);
+  return typeError(field, value) ?? rangeError(field, value);
+}
+
 const MISSING: unique symbol = Symbol("missing");
 
-/** Does the `x-visible-if` of `field` hold for `filled` (defaults filled in)? */
-export function isVisible(field: FieldSpec, filled: Readonly<Record<string, unknown>>): boolean {
-  const condition = field.visibleIf;
-  if (condition === null) return true;
-  const current = filled[condition.field];
-  return condition.in.some((m) => sameMember(current, m));
+/**
+ * Does the `x-visible-if` of `field` hold for `filled` (defaults filled in), and is its controlling field visible too
+ * (chains: `T_base` behind `autoT` behind `per_type_T`)? A cycle is hidden, as on the server.
+ */
+export function isVisible(field: FieldSpec, filled: Readonly<Record<string, unknown>>, fields: readonly FieldSpec[]): boolean {
+  const seen = new Set<string>();
+  let current: FieldSpec | undefined = field;
+  while (current !== undefined) {
+    const condition: FieldSpec["visibleIf"] = current.visibleIf;
+    if (condition === null) return true;
+    const value = filled[condition.field];
+    if (!condition.in.some((m) => sameMember(value, m))) return false;
+    if (seen.has(condition.field)) return false;
+    seen.add(condition.field);
+    current = fields.find((f) => f.name === condition.field);
+  }
+  return true;
 }
 
 /** Each property's value: the given one, else its default (step 2). Properties without either are left out. */
@@ -118,7 +154,7 @@ export function checkParams(spec: FormSpec, values: Readonly<Record<string, unkn
   const hidden: string[] = [];
   const bad = new Set<string>();
   for (const f of spec.fields) {
-    if (!isVisible(f, filled)) {
+    if (!isVisible(f, filled, spec.fields)) {
       hidden.push(f.name);
       continue;
     }
@@ -137,7 +173,7 @@ export function checkParams(spec: FormSpec, values: Readonly<Record<string, unkn
       }
       continue;
     }
-    const message = typeError(f, value) ?? rangeError(f, value);
+    const message = valueError(f, value);
     if (message !== null) {
       errors.push({ field: f.name, message });
       bad.add(f.name);
@@ -154,6 +190,15 @@ export function checkParams(spec: FormSpec, values: Readonly<Record<string, unkn
     if (!isNumber(va) || !isNumber(vb)) continue;
     const holds = rule.kind === "le" ? va <= vb : va < vb;
     if (!holds) errors.push({ field: b, message: rule.message.replace("{a}", formatNumber(va)), rule: [a, b] });
+  }
+  for (const f of spec.fields) {
+    const of = f.perType?.field;
+    if (of === undefined || !(f.name in sent) || !(of in sent)) continue;
+    const list = sent[f.name];
+    const types = sent[of];
+    if (Array.isArray(list) && Array.isArray(types) && list.length !== types.length) {
+      errors.push({ field: f.name, message: `One value per data type in use (${formatNumber(types.length)}).` });
+    }
   }
   return { sent, errors, hidden };
 }

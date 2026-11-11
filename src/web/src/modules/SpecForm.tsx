@@ -76,6 +76,19 @@ export function visibilityText(spec: FormSpec, name: string): string {
   return [...groups.values()].map((g) => `${g.values.map(literal).join(" or ")} shows ${g.fields.join(", ")}.`).join(" ");
 }
 
+/**
+ * What a page says about one of its fields instead of the spec's words (the design's texts; ADR-0006 keeps the library
+ * name as the label unless a page's design names the control otherwise):
+ * - `label`: plain label text (`Repeatable (one core, slower)`); `null`: no label, the widget labels itself;
+ * - `hint`: replaces the docstring hint (`""`: none);
+ * - `note`: a sentence added to the hint (live facts, e.g. `Uses all 100,000 realizations of the PRIOR.`).
+ */
+export interface FieldText {
+  label?: string | null;
+  hint?: string;
+  note?: string;
+}
+
 interface FieldProps {
   spec: FormSpec;
   field: FieldSpec;
@@ -84,12 +97,16 @@ interface FieldProps {
   messages: readonly string[];
   widgets: WidgetRegistry;
   context: WidgetContext;
+  text: FieldText | undefined;
   onDraft: (name: string, draft: Draft) => void;
   onLibDefault: (name: string, on: boolean) => void;
   onBlur: (name: string) => void;
+  setDrafts: (drafts: Readonly<Record<string, Draft>>) => void;
+  messagesOf: (name: string) => readonly string[];
 }
 
-function Label({ field, htmlFor }: { field: FieldSpec; htmlFor?: string }) {
+function Label({ field, htmlFor, text }: { field: FieldSpec; htmlFor?: string; text?: string }) {
+  if (text !== undefined) return <label htmlFor={htmlFor}>{text}</label>;
   return (
     <label htmlFor={htmlFor}>
       <code className="field-name">{field.title}</code>
@@ -98,7 +115,7 @@ function Label({ field, htmlFor }: { field: FieldSpec; htmlFor?: string }) {
   );
 }
 
-function Field({ spec, field, state, idBase, messages, widgets, context, onDraft, onLibDefault, onBlur }: FieldProps) {
+function Field({ spec, field, state, idBase, messages, widgets, context, text, onDraft, onLibDefault, onBlur, setDrafts, messagesOf }: FieldProps) {
   const [more, setMore] = useState(false);
   const id = fieldId(idBase, field.name);
   const hintId = `${id}-hint`;
@@ -107,10 +124,11 @@ function Field({ spec, field, state, idBase, messages, widgets, context, onDraft
   const invalid = messages.length > 0;
   const draft = state.drafts[field.name] ?? null;
   const onDefault = state.libDefault[field.name] === true;
-  const { first, rest } = splitHelp(field.description);
+  const { first, rest } = splitHelp(text?.hint ?? field.description);
   const shows = visibilityText(spec, field.name);
   const differs = field.hasDefault && field.default !== null && !field.app && isChanged(field, state);
-  const hasHint = first !== "" || shows !== "" || differs || field.viaKwargs;
+  const note = text?.note ?? "";
+  const hasHint = first !== "" || shows !== "" || differs || field.viaKwargs || note !== "";
   // Only ids that exist (the spike's dangling ids must not come back); the note id is added by the widget's own render.
   const noteShown = isOutputField(field) && context.output.taken && !invalid;
   const describedBy = [hasHint ? hintId : null, invalid ? errId : null, noteShown ? noteId : null].filter((x) => x !== null).join(" ") || undefined;
@@ -121,13 +139,28 @@ function Field({ spec, field, state, idBase, messages, widgets, context, onDraft
   const Widget = field.widget !== null ? widgets[field.widget] : undefined;
   if (Widget !== undefined) {
     control = (
-      <Widget field={field} id={id} value={draft} state={state} onChange={set} onBlur={blur} describedBy={describedBy} invalid={invalid} context={context} noteId={noteId} />
+      <Widget
+        field={field}
+        id={id}
+        value={draft}
+        state={state}
+        onChange={set}
+        onBlur={blur}
+        describedBy={describedBy}
+        invalid={invalid}
+        context={context}
+        noteId={noteId}
+        setDrafts={setDrafts}
+        touch={onBlur}
+        idOf={(name) => fieldId(idBase, name)}
+        messagesOf={messagesOf}
+      />
     );
   } else if (field.type === "boolean" && field.enum === null) {
     control = (
       <span className="check">
         <input id={id} type="checkbox" checked={draft === true} aria-describedby={describedBy} aria-invalid={invalid || undefined} onBlur={blur} onChange={(e) => set(e.target.checked)} />
-        <Label field={field} htmlFor={id} />
+        <Label field={field} htmlFor={id} text={text?.label ?? undefined} />
       </span>
     );
   } else if (field.enum !== null) {
@@ -205,10 +238,12 @@ function Field({ spec, field, state, idBase, messages, widgets, context, onDraft
   }
 
   const isGroup = field.type === "array" && field.itemsEnum !== null && Widget === undefined;
-  const label = field.type === "boolean" && field.enum === null && Widget === undefined ? null : <Label field={field} htmlFor={isGroup ? undefined : id} />;
+  const noLabel = (field.type === "boolean" && field.enum === null && Widget === undefined) || text?.label === null;
+  const label = noLabel ? null : <Label field={field} htmlFor={isGroup ? undefined : id} text={text?.label ?? undefined} />;
   const hint = hasHint && (
     <p id={hintId} className="hint field-hint">
       {first}
+      {note !== "" && `${first === "" ? "" : " "}${note}`}
       {rest !== "" && (
         <>
           {" "}
@@ -304,17 +339,48 @@ export interface SpecFormProps {
   widgets?: WidgetRegistry;
   /** Increment to move the focus to the error summary (a refused Run). */
   summaryFocus?: number;
+  /**
+   * Fields this form does not draw: a page's widget draws them, or they do not apply (the page sends their defaults).
+   * `x-per-type` fields are never drawn on their own (the widget of their `field` draws them as columns).
+   */
+  omit?: ReadonlySet<string>;
+  /** A page's words for some of its fields (`FieldText`). */
+  fieldText?: Readonly<Record<string, FieldText>>;
+  /** The summary of the advanced disclosure (default `Advanced`; the inversion page says `More options`). */
+  advancedLabel?: string;
+  /** Drawn after the main groups (before the advanced disclosure): read-only lines such as the backend. */
+  afterMain?: ReactNode;
+  /** Drawn first inside the open advanced disclosure. */
+  advancedTop?: ReactNode;
 }
 
-export default function SpecForm({ spec, state, evaluation, serverErrors = [], onChange, idBase, context, widgets = DEFAULT_WIDGETS, summaryFocus = 0 }: SpecFormProps) {
+const NONE: ReadonlySet<string> = new Set();
+
+export default function SpecForm({
+  spec,
+  state,
+  evaluation,
+  serverErrors = [],
+  onChange,
+  idBase,
+  context,
+  widgets = DEFAULT_WIDGETS,
+  summaryFocus = 0,
+  omit = NONE,
+  fieldText = {},
+  advancedLabel = "Advanced",
+  afterMain = null,
+  advancedTop = null,
+}: SpecFormProps) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [pendingFocus, setPendingFocus] = useState<string | null>(null);
   const summaryHeading = useRef<HTMLHeadingElement>(null);
   const shown = shownErrors(spec, state, evaluation, serverErrors);
   const visible = spec.fields.filter((f) => evaluation.visible.has(f.name));
-  const main = visible.filter((f) => !f.advanced && !isOutputField(f));
-  const advanced = visible.filter((f) => f.advanced && !isOutputField(f));
-  const outputs = visible.filter(isOutputField);
+  const drawn = visible.filter((f) => !omit.has(f.name) && f.perType === null);
+  const main = drawn.filter((f) => !f.advanced && !isOutputField(f));
+  const advanced = drawn.filter((f) => f.advanced && !isOutputField(f));
+  const outputs = drawn.filter(isOutputField);
   const advancedInvalid = advanced.filter((f) => shown.byField.has(f.name)).length;
   const advancedChanged = advanced.filter((f) => isChanged(f, state)).length;
 
@@ -345,6 +411,12 @@ export default function SpecForm({ spec, state, evaluation, serverErrors = [], o
   const onBlur = (name: string) => {
     if (state.touched[name] !== true) onChange({ ...state, touched: { ...state.touched, [name]: true } }, null);
   };
+  // Several fields at once; the change is reported as the first one's.
+  const setDrafts = (drafts: Readonly<Record<string, Draft>>) => {
+    const names = Object.keys(drafts);
+    if (names.length > 0) onChange({ ...state, drafts: { ...state.drafts, ...drafts } }, names[0] ?? null);
+  };
+  const messagesOf = (name: string): readonly string[] => shown.byField.get(name) ?? [];
   const render = (f: FieldSpec) => (
     <Field
       key={f.name}
@@ -355,9 +427,12 @@ export default function SpecForm({ spec, state, evaluation, serverErrors = [], o
       messages={shown.byField.get(f.name) ?? []}
       widgets={widgets}
       context={context}
+      text={fieldText[f.name]}
       onDraft={onDraft}
       onLibDefault={onLibDefault}
       onBlur={onBlur}
+      setDrafts={setDrafts}
+      messagesOf={messagesOf}
     />
   );
 
@@ -391,14 +466,20 @@ export default function SpecForm({ spec, state, evaluation, serverErrors = [], o
         </div>
       )}
       <Groups fields={main} render={render} />
+      {afterMain}
       {advanced.length > 0 && (
         <details className="form-advanced" open={advancedOpen} onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}>
           <summary>
-            {`Advanced (${advanced.length})`}
+            {`${advancedLabel} (${advanced.length})`}
             {advancedChanged > 0 && ` · ${advancedChanged} changed`}
             {advancedInvalid > 0 && ` · ${advancedInvalid} ${advancedInvalid === 1 ? "needs" : "need"} attention`}
           </summary>
-          {advancedOpen && <Groups fields={advanced} render={render} />}
+          {advancedOpen && (
+            <>
+              {advancedTop}
+              <Groups fields={advanced} render={render} />
+            </>
+          )}
         </details>
       )}
       {outputs.length > 0 && <div className="form-output">{outputs.map(render)}</div>}

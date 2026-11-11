@@ -11,11 +11,18 @@ import { PREVIEW_FAILURE } from "./texts";
 export const PREVIEW_DEBOUNCE_MS = 600;
 export const previewTiming = { ms: PREVIEW_DEBOUNCE_MS };
 
-export function usePreview(module: string | null, params: Record<string, unknown> | null, key: string | null, auto: boolean) {
+/**
+ * `focus` (the inversion preview, design §5): the focused file sounding, sent with the request so it replaces the
+ * nearest preview sounding. It is read when a preview starts and is not part of `key` (a new focus alone starts no
+ * preview unless the caller puts it into the key).
+ */
+export function usePreview(module: string | null, params: Record<string, unknown> | null, key: string | null, auto: boolean, focus: number | null = null) {
   const slot = useJobSlot({ failures: PREVIEW_FAILURE });
   const [startedKey, setStartedKey] = useState<string | null>(null);
   const paramsRef = useRef(params);
   paramsRef.current = params;
+  const focusRef = useRef(focus);
+  focusRef.current = focus;
   const startedRef = useRef<string | null>(null);
   startedRef.current = startedKey;
   const startRef = useRef(slot.startNow);
@@ -25,7 +32,8 @@ export function usePreview(module: string | null, params: Record<string, unknown
     const p = paramsRef.current;
     if (module === null || key === null || p === null) return;
     setStartedKey(key);
-    startRef.current({ kind: "module_preview", module, params: p });
+    const f = focusRef.current;
+    startRef.current(f === null ? { kind: "module_preview", module, params: p } : { kind: "module_preview", module, params: p, focus: f });
   }, [module, key]);
 
   useEffect(() => {
@@ -55,17 +63,32 @@ export interface PreviewFigure {
 
 const IDLE: PreviewFigure = { status: "idle", url: null, call: null, error: null };
 
+/** The query of a preview figure (`model` of a prior preview; `figure`, `sounding`, `data_id`, `model` of an inversion's). */
+export interface PreviewFigureQuery {
+  model?: number | null;
+  figure?: "data_fit" | "post_stats" | null;
+  sounding?: number | null;
+  data_id?: number | null;
+}
+
 /** `GET /api/jobs/{id}/preview-figure?model=<im>`: the last figure stays until the next one is there. */
 export function usePreviewFigure(jobId: string | null, model: number | null): PreviewFigure {
+  return usePreviewFigureQuery(jobId, model === null ? {} : { model });
+}
+
+/** `GET /api/jobs/{id}/preview-figure?<query>` (`query` `null`: no figure wanted yet). */
+export function usePreviewFigureQuery(jobId: string | null, query: PreviewFigureQuery | null): PreviewFigure {
   const [state, setState] = useState<PreviewFigure>(IDLE);
+  const queryKey = query === null ? null : JSON.stringify(query);
   useEffect(() => {
-    if (jobId === null) return;
+    if (jobId === null || queryKey === null) return;
     let live = true;
+    const q = JSON.parse(queryKey) as PreviewFigureQuery;
     setState((s) => ({ ...s, status: "loading", error: null }));
     void (async () => {
       try {
         const { data, response } = await api.GET("/api/jobs/{job_id}/preview-figure", {
-          params: { path: { job_id: jobId }, query: model === null ? {} : { model } },
+          params: { path: { job_id: jobId }, query: q },
           parseAs: "blob",
         });
         if (!live) return;
@@ -82,6 +105,6 @@ export function usePreviewFigure(jobId: string | null, model: number | null): Pr
     return () => {
       live = false;
     };
-  }, [jobId, model]);
+  }, [jobId, queryKey]);
   return state;
 }

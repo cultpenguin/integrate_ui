@@ -6,11 +6,14 @@ import { MODULE_SPECS, moduleSpec, ruleVectors } from "./testSpecs";
 const key = (e: { field: string; message: string }): string => `${e.field}\u0000${e.message}`;
 const multiset = (errors: { field: string; message: string }[]): string[] => errors.map(key).sort();
 
-describe("the shared rule vectors (tests/backend/module_rule_vectors.json)", () => {
-  const vectors = ruleVectors();
+describe.each([
+  ["prior", "tests/backend/module_rule_vectors.json", 35],
+  ["inversion", "tests/backend/module_rule_vectors_inversion.json", 20],
+] as const)("the shared rule vectors (%s: %s)", (file, _path, atLeast) => {
+  const vectors = ruleVectors(file);
 
   it("are all there", () => {
-    expect(vectors.length).toBeGreaterThanOrEqual(35);
+    expect(vectors.length).toBeGreaterThanOrEqual(atLeast);
     for (const v of vectors) expect(Object.keys(MODULE_SPECS)).toContain(v.module);
   });
 
