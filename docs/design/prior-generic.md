@@ -3,7 +3,7 @@
 Status: design contract, 2026-11-10 (ux-architect); owner decisions of 2026-11-10 folded in
 ([ADR-0014](../decisions/ADR-0014-module-outputs-into-the-project.md) and the "Amendment 2026-11-10" of
 [ADR-0006](../decisions/ADR-0006-forms.md)). Owner decision 2026-11-10: Phase 4 starts with a GUI for the generic prior
-generators of `integrate_module` (pin `df8eda6`, 1.0.2). It is the first user of the module-form pattern
+generators of `integrate_module` (pin `db571a7`, 1.0.2). It is the first user of the module-form pattern
 (`module-form.md`); everything said there holds here and is not repeated. **Exact field lists, defaults, units, ranges,
 visibility and presets come from parity-scout's verified inventory
 [`docs/parity/modules/prior-generic.md`](../parity/modules/prior-generic.md)** (§4 per function, §6 rules and visibility,
@@ -36,27 +36,32 @@ name; the hint below = its docstring's first sentence.
 
 | Generator (`x-source` root) | Family (docstring) | Fields (inventory §4, §6) |
 |-----------------------------|--------------------|---------------------------|
-| `integrate.prior_model_layered` | random number of layers on a regular `dz` grid | `lay_dist`, `NLAY_min`/`NLAY_max` (visible if `lay_dist` in `uniform`), `NLAY_deg` (visible if `chi2`), `save_sparse`; `z_max`, `dz`; `RHO_dist`, `RHO_min`, `RHO_max`, `RHO_mean`/`RHO_std` (visible if `RHO_dist` in `normal`), `RHO_threshold` |
-| `integrate.prior_model_smooth` | vertical correlation (Workbench Smooth, L2) | `nlayers`, `p`; `z1`, `z_max`, `dz`; `RHO_dist` (`lognormal`, `log-uniform`, `uniform`), `RHO_min`, `RHO_max`, `RHO_threshold`; `corr_length`, `sigma_logrho`/`RHO_ref` (visible if `RHO_dist` in `lognormal`) |
-| `integrate.prior_model_blocky` | wrapper of `smooth` with `regularization='L1'` | `nlayers`, `p`; `z1`, `z_max`, `dz`; `RHO_min`, `RHO_max`, `RHO_threshold` (no `RHO_dist`: L1 ignores it); `blocky_scale`, `RHO_ref` |
-| `integrate.prior_model_sharp` | wrapper of `smooth` with `regularization='MGS'` | `z1`, `z_max`, `dz`; `RHO_dist` (`log-uniform`, `uniform`, `normal`, `log-normal`), `RHO_min`, `RHO_max`, `RHO_mean`/`RHO_std` (visible if `normal`, `log-normal`), `RHO_threshold`; `n_jumps_mean` |
+| `integrate.prior_model_layered` | random number of layers on a regular `dz` grid | `lay_dist`, `NLAY_min`/`NLAY_max` (visible if `lay_dist` in `uniform`), `NLAY_deg` (visible if `chi2`), `save_sparse`; `z_max`, `dz`; `RHO_dist` (`log-uniform`, `uniform`, `normal`, `lognormal`), `RHO_min`, `RHO_max`, `RHO_mean`/`RHO_std` (visible if `RHO_dist` in `normal`, `lognormal`), `RHO_threshold` |
+| `integrate.prior_model_smooth` | vertical correlation (L2) | `nlayers`, `p`; `z1`, `z_max`, `dz`; `RHO_dist` (`lognormal`, `log-uniform`, `uniform`), `RHO_min`, `RHO_max`, `RHO_threshold`; `corr_length`, `sigma_logrho`/`RHO_ref` (visible if `RHO_dist` in `lognormal`) |
+| `integrate.prior_model_blocky` | wrapper of `smooth` with `regularization='L1'` | `nlayers`, `p`; `z1`, `z_max`, `dz`; `RHO_min`, `RHO_max`, `RHO_threshold` (no `RHO_dist` and no `RHO_ref`: L1 uses neither; the top layer is log-uniform on [`RHO_min`, `RHO_max`]); `blocky_scale` |
+| `integrate.prior_model_sharp` | wrapper of `smooth` with `regularization='MGS'` | `z1`, `z_max`, `dz`; `RHO_dist` (`log-uniform`, `uniform`, `normal`, `lognormal`), `RHO_min`, `RHO_max`, `RHO_mean`/`RHO_std` (visible if `normal`, `lognormal`), `RHO_threshold`; `n_jumps_mean` |
 
 All four share `Size and output`: `N`, the output name, `compression`, `compression_opts` (visible if `gzip`), `seed`.
 
-- **Left out (owner, ADR-0014):** `prior_model_workbench` and `prior_model_workbench_direct`, until their upstream bugs
-  (inventory U5, U6) are fixed. Upstream's own frontend no longer surfaces them either. Their ledger rows stay `planned`.
-- **Left out of the layered form:** `RHO_dist='log-normal'` (ADR-0006 amendment, inventory B1: it needs `RHO_std >= 1`,
-  a range that depends on another field). Layered offers `log-uniform`, `uniform`, `normal`; the inventory lists it as
-  `excluded(reason)` until upstream fixes U3. The documented spelling `'lognormal'` is never offered where it crashes.
-- **Enum strings are the code's spellings, per function** (inventory §6.1): `'log-normal'` for sharp; `'lognormal'` for
-  smooth (its log-space GP), where `'normal'` is not offered (it means the same as `'lognormal'` there, U2).
+- **Left out:** `prior_model_workbench` and `prior_model_workbench_direct`, deprecated upstream at `db571a7`
+  (inventory §0.1 C4, C7: `DeprecationWarning`, superseded by smooth/blocky/sharp and layered). Upstream's own frontend
+  and API docs no longer surface them either.
+- **Log-normal (inventory §0, C1):** layered offers `lognormal` with median `RHO_mean` and log-std
+  `RHO_std/RHO_mean` (the same definition as sharp); `RHO_mean` and `RHO_std` are visible for `normal` and `lognormal`.
+  `RHO_mean` hint adds `For 'lognormal' it is the median.`, `RHO_std` hint adds
+  `For 'lognormal' the log-standard deviation is RHO_std / RHO_mean.`
+- **Enum strings, one vocabulary:** `'lognormal'` everywhere it is offered (layered, smooth, sharp), the docstrings'
+  spelling; `'log-normal'` is the library's alias and is never offered. Smooth (L2) offers `lognormal`, `log-uniform`,
+  `uniform` only (the library rejects anything else, C9).
+- **Blocky (C10):** no `RHO_ref` field (L1 no longer reads it). `RHO_min` / `RHO_max` hints add
+  `The top layer is drawn log-uniform on [RHO_min, RHO_max].`
 - **`RHO_dist` default for smooth and sharp:** the branch's native value (`'lognormal'` for smooth, `'log-uniform'` for
   sharp) instead of the library's `None`; it gives the same result (inventory §6.1) and keeps `x-visible-if` simple.
 - **Default generator:** `prior_model_layered` (the generator of nearly all library examples).
 - **Groups** (`x-group`, ADR-0006 amendment), in this order, each spec showing only its own fields:
   `Layers` (`lay_dist`, `NLAY_min`, `NLAY_max`, `NLAY_deg`, `nlayers`, `p`, `save_sparse`) · `Depth grid` (`z1`, `z_max`,
   `dz`) · `Resistivity` (`RHO_dist`, `RHO_min`, `RHO_max`, `RHO_mean`, `RHO_std`, `RHO_threshold`) · `Regularization`
-  (smooth family: `corr_length`, `sigma_logrho`, `RHO_ref`, `blocky_scale`, `n_jumps_mean`; `RHO_ref` is the process
+  (smooth family: `corr_length`, `sigma_logrho`, `RHO_ref` (smooth only), `blocky_scale`, `n_jumps_mean`; `RHO_ref` is the process
   centre, not a bound) · `Size and output` (`N`, output name, `compression`, `compression_opts`, `seed`).
 - **Advanced** (`x-advanced`, inventory §6): `RHO_threshold`, `save_sparse`, `compression`, `compression_opts`, `p`, `z1`,
   `dz`, `seed`. `z_max` stays visible. Inside the Advanced details the same group legends repeat (module-form §2).
@@ -91,9 +96,9 @@ gallery/90_other/integrate_esbjerg.py:50, N = 50,000 there.`).
 - **layered:** `Getting started (1 to 5 layers, wide rho)`, `Chi2 layers, 3 dof`, `Chi2 layers, 4 dof`,
   `Daugaard generic`, `Esbjerg` (the uniform call), `Fixed 8 layers`, `Fixed 5 layers`, `Synthetic 3-layer case`,
   `Gaussian-noise case`, `Chi2, 2 dof`, `Kasper noise`, and the three layered calls of
-  `gallery/90_other/integrate_priors.py` (lines 75, 92, 109). The `Merge-prior set` (four variants of one script) and any
-  example using `RHO_dist='log-normal'` are not offered.
-- **smooth / blocky / sharp:** one each, `gallery/90_other/integrate_priors.py` lines 262, 279, 295 (with that script's
+  `gallery/90_other/integrate_priors.py` (lines 76, 93, 110). The `Merge-prior set` (four variants of one script) is
+  not offered.
+- **smooth / blocky / sharp:** one each, `gallery/90_other/integrate_priors.py` lines 142, 159, 174 (with that script's
   `z_max = 90`, `dz = 1`, `RHO_min = 1`, `RHO_max = 500`).
 
 ## 3. Live preview
@@ -206,8 +211,7 @@ a new seed (§4).
 
 - **orchestrator:** done (ADR-0014; ADR-0006 amendment 2026-11-10).
 - **parity-scout:** done: `docs/parity/modules/prior-generic.md`. Next: ledger rows of the four offered generators
-  `planned` → `covered` when shipped, `layered` `RHO_dist='log-normal'` as `excluded(reason)`, workbench and
-  workbench_direct stay `planned` with the U5/U6 reason; upstream drafts (seed U13, the rest of §8 of the inventory).
+  `planned` → `covered` when shipped, workbench and workbench_direct `excluded(deprecated upstream at db571a7)`; upstream drafts (seed U13, the rest of §8 of the inventory).
 - **core-dev:** the four `ModuleSpec`s from the inventory (groups, Advanced, visibility, rules, presets, `x-preview`,
   `x-app` seed and output name, `N` maximum 2,000,000); `GET /api/modules`, `GET /api/modules/{id}`; `POST
   /api/modules/{id}/call` (server validation, call line, Python text, suggested free name; no job); job kinds
