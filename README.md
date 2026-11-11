@@ -16,7 +16,7 @@ pinned in [`docs/parity/UPSTREAM.md`](docs/parity/UPSTREAM.md) (`UPSTREAM_SHA`):
 
 ```bash
 git clone https://github.com/AUProbGeo/integrate_module.git ../integrate_module
-git -C ../integrate_module checkout df8eda6f0745375d0f4d4e532fa34d0f1be927c7
+git -C ../integrate_module checkout db571a7e7b8d140bb8446d7ea78485e694ae4f81
 ```
 
 The pin file is authoritative: when it changes, check out the new SHA there. Without this checkout `uv sync` fails.
