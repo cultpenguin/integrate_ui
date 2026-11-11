@@ -367,6 +367,11 @@ A POST of a subset run has rows for every sounding; those outside the run must n
   - volume: `{k} soundings of the region were not inverted in this run and are left out.` (`k` = 1: `1 sounding of the
     region was not inverted in this run and is left out.`). The plural form is also the report's line (`jobs/record.py`).
   - The probability map draws these soundings as hollow rings (as Explore), never as P = 0.
+  - Before a run (Decision: in the confirm / starting / running status; 3D: appended to the estimate line), when the
+    POST has not-inverted soundings: `{k} soundings were not inverted in this run and will be left out.` (`k` = 1: `1
+    sounding was not inverted in this run and will be left out.`). After the run the result sentences above replace it.
+  - The P summary counts inverted soundings only: `{a} of {n − n_not_inverted} soundings above 0.5` (the denominator is
+    never the file's `Ndp` when some soundings were not inverted).
 - **3D view** (view-3d, `Voronoi3dMeta.n_not_inverted`): under the caption, `hint` text, only when `k` > 0: the
   probability/region sentence above. They are left out of the prisms (no cell is built for them).
 - **409s of subset runs** (the backend's `detail`, constant; the UI keys on it and shows its own text, `role=alert`, in
