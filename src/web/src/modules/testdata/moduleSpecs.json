@@ -101,11 +101,12 @@
     },
     "RHO_dist": {
      "default": "log-uniform",
-     "description": "Distribution of resistivity within each layer.",
+     "description": "Distribution of resistivity within each layer. Options are 'log-uniform', 'uniform', 'normal', and 'lognormal' (alias 'log-normal'; median RHO_mean, log-std RHO_std/RHO_mean).",
      "enum": [
       "log-uniform",
       "uniform",
-      "normal"
+      "normal",
+      "lognormal"
      ],
      "title": "RHO_dist",
      "type": "string",
@@ -134,7 +135,7 @@
     },
     "RHO_mean": {
      "default": 100,
-     "description": "Mean resistivity value. Only applicable if RHO_dist is 'normal'.",
+     "description": "Mean resistivity value. Only applicable if RHO_dist is 'normal' or 'lognormal'. For 'lognormal' it is the median.",
      "exclusiveMinimum": 0,
      "title": "RHO_mean",
      "type": "number",
@@ -143,14 +144,15 @@
      "x-visible-if": {
       "field": "RHO_dist",
       "in": [
-       "normal"
+       "normal",
+       "lognormal"
       ]
      },
      "x-source": "integrate.prior_model_layered(RHO_mean)"
     },
     "RHO_std": {
      "default": 80,
-     "description": "Standard deviation of resistivity value. Only applicable if RHO_dist is 'normal'.",
+     "description": "Standard deviation of resistivity value. Only applicable if RHO_dist is 'normal' or 'lognormal'. For 'lognormal' the log-standard deviation is RHO_std / RHO_mean.",
      "minimum": 0,
      "title": "RHO_std",
      "type": "number",
@@ -159,7 +161,8 @@
      "x-visible-if": {
       "field": "RHO_dist",
       "in": [
-       "normal"
+       "normal",
+       "lognormal"
       ]
      },
      "x-source": "integrate.prior_model_layered(RHO_std)"
@@ -395,7 +398,7 @@
     {
      "id": "priors-uniform-log-uniform",
      "title": "Uniform 3 to 6 layers, log-uniform",
-     "from": "examples/gallery/90_other/integrate_priors.py:75",
+     "from": "examples/gallery/90_other/integrate_priors.py:76",
      "n": 10000,
      "values": {
       "lay_dist": "uniform",
@@ -412,7 +415,7 @@
     {
      "id": "priors-chi2-uniform",
      "title": "Chi2 layers (5 dof), uniform",
-     "from": "examples/gallery/90_other/integrate_priors.py:92",
+     "from": "examples/gallery/90_other/integrate_priors.py:93",
      "n": 10000,
      "values": {
       "lay_dist": "chi2",
@@ -429,7 +432,7 @@
     {
      "id": "priors-uniform-normal",
      "title": "Uniform 4 to 7 layers, normal",
-     "from": "examples/gallery/90_other/integrate_priors.py:109",
+     "from": "examples/gallery/90_other/integrate_priors.py:110",
      "n": 10000,
      "values": {
       "lay_dist": "uniform",
@@ -438,6 +441,7 @@
       "NLAY_min": 4,
       "NLAY_max": 7,
       "RHO_dist": "normal",
+      "RHO_mean": 100,
       "RHO_std": 50
      }
     }
@@ -615,7 +619,7 @@
     },
     "RHO_ref": {
      "default": 100.0,
-     "description": "Reference resistivity used as the process mean (in log space) for the L2 and L1 priors.",
+     "description": "Reference resistivity used as the process mean (in log space) for the L2 prior with RHO_dist='lognormal'.",
      "exclusiveMinimum": 0,
      "title": "RHO_ref",
      "type": "number",
@@ -706,7 +710,7 @@
     {
      "id": "priors-smooth",
      "title": "Smooth, corr_length 15 m",
-     "from": "examples/gallery/90_other/integrate_priors.py:262",
+     "from": "examples/gallery/90_other/integrate_priors.py:142",
      "n": 10000,
      "values": {
       "nlayers": 30,
@@ -830,7 +834,7 @@
     },
     "RHO_min": {
      "default": 1,
-     "description": "Hard resistivity clip bounds in Ohm.m (minimum). Also a hard clip bound: values outside are set to the bound.",
+     "description": "Hard resistivity clip bounds in Ohm.m (minimum). Also a hard clip bound: values outside are set to the bound. The top layer is drawn log-uniform on [RHO_min, RHO_max].",
      "exclusiveMinimum": 0,
      "title": "RHO_min",
      "type": "number",
@@ -841,7 +845,7 @@
     },
     "RHO_max": {
      "default": 300,
-     "description": "Hard resistivity clip bounds in Ohm.m (maximum). Also a hard clip bound: values outside are set to the bound.",
+     "description": "Hard resistivity clip bounds in Ohm.m (maximum). Also a hard clip bound: values outside are set to the bound. The top layer is drawn log-uniform on [RHO_min, RHO_max].",
      "exclusiveMinimum": 0,
      "title": "RHO_max",
      "type": "number",
@@ -872,17 +876,6 @@
      "x-unit": "ln(Ω·m)",
      "x-via-kwargs": true,
      "x-source": "integrate.prior_model_blocky(blocky_scale)"
-    },
-    "RHO_ref": {
-     "default": 100.0,
-     "description": "Reference resistivity used as the process mean (in log space) for the L2 and L1 priors.",
-     "exclusiveMinimum": 0,
-     "title": "RHO_ref",
-     "type": "number",
-     "x-group": "Regularization",
-     "x-unit": "Ω·m",
-     "x-via-kwargs": true,
-     "x-source": "integrate.prior_model_blocky(RHO_ref)"
     },
     "N": {
      "default": 100000,
@@ -962,7 +955,7 @@
     {
      "id": "priors-blocky",
      "title": "Blocky, blocky_scale 0.3",
-     "from": "examples/gallery/90_other/integrate_priors.py:279",
+     "from": "examples/gallery/90_other/integrate_priors.py:159",
      "n": 10000,
      "values": {
       "nlayers": 30,
@@ -970,7 +963,6 @@
       "z_max": 90,
       "dz": 1,
       "blocky_scale": 0.3,
-      "RHO_ref": 100.0,
       "RHO_min": 1,
       "RHO_max": 500
      }
@@ -1069,7 +1061,7 @@
       "log-uniform",
       "uniform",
       "normal",
-      "log-normal"
+      "lognormal"
      ],
      "title": "RHO_dist",
      "type": "string",
@@ -1112,7 +1104,7 @@
       "field": "RHO_dist",
       "in": [
        "normal",
-       "log-normal"
+       "lognormal"
       ]
      },
      "x-source": "integrate.prior_model_sharp(RHO_mean)"
@@ -1130,7 +1122,7 @@
       "field": "RHO_dist",
       "in": [
        "normal",
-       "log-normal"
+       "lognormal"
       ]
      },
      "x-source": "integrate.prior_model_sharp(RHO_std)"
@@ -1235,7 +1227,7 @@
     {
      "id": "priors-sharp",
      "title": "Sharp, about 3 jumps, log-uniform",
-     "from": "examples/gallery/90_other/integrate_priors.py:295",
+     "from": "examples/gallery/90_other/integrate_priors.py:174",
      "n": 10000,
      "values": {
       "z1": 0,

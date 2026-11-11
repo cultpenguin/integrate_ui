@@ -263,6 +263,31 @@ def test_previews_of_the_smooth_family(opened, folder: Path):
     assert entries(folder) == {"notes.txt"}
 
 
+@pytest.mark.slow
+def test_layered_lognormal_and_blocky_runs_follow_the_pinned_library(opened, folder: Path):
+    """Inventory §0 (pin db571a7): layered 'lognormal' runs (median RHO_mean, log-std RHO_std/RHO_mean); blocky
+    has no RHO_ref and draws its top layer log-uniform on [RHO_min, RHO_max] (df8eda6: always RHO_ref)."""
+    _, client = opened()
+    params = {**SMALL, "RHO_dist": "lognormal", "RHO_mean": 100, "RHO_std": 50}
+    layered = wait(client, run(client, params, output="lognormal").json()["id"])
+    assert layered["state"] == "done", layered
+    assert "RHO_dist='lognormal', " in layered["module"]["call_line"]
+    assert "RHO_mean=100, RHO_std=50, " in layered["module"]["call_line"]
+    with h5py.File(folder / "lognormal.h5", "r") as handle:
+        rho = handle["M1"][...]
+    assert rho.min() > 0.1 and rho.max() < 5000  # sigma 0.5: nothing piles up on the clip bounds
+    assert 80 < np.median(rho) < 125 and 0.4 < np.log(rho).std() < 0.6
+    blocky = wait(
+        client, run(client, SMALL, output="blocky", module="prior_model_blocky").json()["id"]
+    )
+    assert blocky["state"] == "done", blocky
+    assert "RHO_ref" not in blocky["module"]["call_line"]
+    with h5py.File(folder / "blocky.h5", "r") as handle:
+        top = handle["M1"][:, 0]
+    assert top.min() >= 1 and top.max() <= 300
+    assert len(np.unique(top)) > 100  # drawn per realization, not the constant RHO_ref = 100
+
+
 # -- the write path with a fake worker ------------------------------------------------------------------------
 
 

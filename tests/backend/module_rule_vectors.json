@@ -365,7 +365,7 @@
       ]
     },
     {
-      "name": "enum: the crashing spelling is not offered",
+      "name": "enum: the alias 'log-normal' is not offered (the docstrings' 'lognormal' is)",
       "module": "prior_model_layered",
       "values": {
         "RHO_dist": "log-normal"
@@ -782,7 +782,6 @@
         "RHO_max": 300,
         "RHO_threshold": 0.001,
         "blocky_scale": 0.25,
-        "RHO_ref": 100.0,
         "N": 100000
       },
       "errors": [
@@ -806,23 +805,22 @@
         "RHO_max": 300,
         "RHO_threshold": 0.001,
         "blocky_scale": 0.25,
-        "RHO_ref": 100.0,
         "N": 100000
       },
       "errors": []
     },
     {
-      "name": "sharp log-normal shows RHO_mean and RHO_std",
+      "name": "sharp lognormal shows RHO_mean and RHO_std",
       "module": "prior_model_sharp",
       "values": {
-        "RHO_dist": "log-normal",
+        "RHO_dist": "lognormal",
         "RHO_std": 0
       },
       "sent": {
         "z1": 0,
         "z_max": 100,
         "dz": 1,
-        "RHO_dist": "log-normal",
+        "RHO_dist": "lognormal",
         "RHO_min": 1,
         "RHO_max": 300,
         "RHO_mean": 180,
@@ -849,6 +847,131 @@
         "N": 100000
       },
       "errors": []
+    },
+    {
+      "name": "layered lognormal shows RHO_mean and RHO_std",
+      "module": "prior_model_layered",
+      "values": {
+        "RHO_dist": "lognormal",
+        "RHO_std": 0.5
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "lognormal",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_mean": 100,
+        "RHO_std": 0.5,
+        "RHO_threshold": 0.001,
+        "N": 100000
+      },
+      "errors": []
+    },
+    {
+      "name": "layered lognormal: RHO_mean (the median) must be positive",
+      "module": "prior_model_layered",
+      "values": {
+        "RHO_dist": "lognormal",
+        "RHO_mean": 0
+      },
+      "sent": {
+        "lay_dist": "uniform",
+        "NLAY_min": 3,
+        "NLAY_max": 6,
+        "save_sparse": true,
+        "z_max": 90,
+        "dz": 1,
+        "RHO_dist": "lognormal",
+        "RHO_min": 0.1,
+        "RHO_max": 5000,
+        "RHO_std": 80,
+        "RHO_threshold": 0.001,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "RHO_mean",
+          "message": "Must be greater than 0."
+        }
+      ]
+    },
+    {
+      "name": "blocky RHO_ref is not a field (L1 does not read it)",
+      "module": "prior_model_blocky",
+      "values": {
+        "RHO_ref": 100.0
+      },
+      "sent": {
+        "nlayers": 30,
+        "p": 2,
+        "z1": 0,
+        "z_max": 100,
+        "dz": 1,
+        "RHO_min": 1,
+        "RHO_max": 300,
+        "RHO_threshold": 0.001,
+        "blocky_scale": 0.25,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "RHO_ref",
+          "message": "Unknown parameter."
+        }
+      ]
+    },
+    {
+      "name": "smooth normal is not offered (L2 rejects it)",
+      "module": "prior_model_smooth",
+      "values": {
+        "RHO_dist": "normal"
+      },
+      "sent": {
+        "nlayers": 30,
+        "p": 2,
+        "z1": 0,
+        "z_max": 100,
+        "dz": 1,
+        "RHO_min": 1,
+        "RHO_max": 300,
+        "RHO_threshold": 0.001,
+        "corr_length": 15.0,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "RHO_dist",
+          "message": "Choose one of the listed values."
+        }
+      ]
+    },
+    {
+      "name": "sharp: the alias 'log-normal' is not offered",
+      "module": "prior_model_sharp",
+      "values": {
+        "RHO_dist": "log-normal"
+      },
+      "sent": {
+        "z1": 0,
+        "z_max": 100,
+        "dz": 1,
+        "RHO_min": 1,
+        "RHO_max": 300,
+        "RHO_threshold": 0.001,
+        "n_jumps_mean": 3.0,
+        "N": 100000
+      },
+      "errors": [
+        {
+          "field": "RHO_dist",
+          "message": "Choose one of the listed values."
+        }
+      ]
     }
   ]
 }

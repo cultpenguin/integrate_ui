@@ -1,9 +1,10 @@
 """`integrate_rejection` as a `ModuleSpec` and THE call of an inversion run (ADR-0015, ADR-0014, ADR-0006 amendment
 2026-11-11).
 
-Source of truth: the parity inventory `docs/parity/modules/inversion-rejection.md` (pin `df8eda6`, library 1.0.2):
-§4.1 / §4.2 (defaults, ranges, help = the docstring line), §6 (rules, Advanced, never in the form), §7 (presets);
-the design `docs/design/inversion-rejection.md` §2 to §7; ADR-0015 (owner decisions, authoritative).
+Source of truth: the parity inventory `docs/parity/modules/inversion-rejection.md` (pin `db571a7`, library 1.0.2;
+written at `df8eda6`, and `db571a7` changes only the prior generators): §4.1 / §4.2 (defaults, ranges, help = the
+docstring line), §6 (rules, Advanced, never in the form), §7 (presets); the design
+`docs/design/inversion-rejection.md` §2 to §7; ADR-0015 (owner decisions, authoritative).
 
 The spec (one per library function, ADR-0006):
 - `f_data_h5`, `f_prior_h5`: project-relative names (`x-widget: file`), always sent (R-U14), passed to the library
