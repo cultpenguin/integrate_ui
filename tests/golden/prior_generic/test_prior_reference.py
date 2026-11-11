@@ -8,7 +8,7 @@ that test cannot see:
 - `prior_reference.json` pins the `/M*` fingerprints of one small case per generator at the pinned library version, so
   a library change that moves the draws (a new random generator, a changed draw order) fails at the next pin bump,
   even though two runs on the new version would still agree with each other;
-- the smooth, blocky and sharp generators (and layered's chi2 branch) through the same two paths, script and job.
+- the smooth, blocky and sharp generators (and layered's chi2 branch and log-normal marginal) through the same two paths, script and job.
 
 Regenerate after review: `uv run python tests/golden/prior_generic/make_prior_reference.py` (README.md).
 """
@@ -31,6 +31,7 @@ from integrate_ui.api.app import create_app
 # a changed draw moves them by orders more). The bytes are compared exactly only within one machine.
 REL = 1e-6
 IDS = [case["module"] for case in ref.CASES]
+CASE_IDS = [Path(case["output"]).stem.removeprefix("PRIOR_golden_") for case in ref.CASES]
 
 
 @pytest.fixture(scope="module")
@@ -90,7 +91,7 @@ def test_the_call_route_still_gives_the_committed_python(committed):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("index", range(len(ref.CASES)), ids=IDS)
+@pytest.mark.parametrize("index", range(len(ref.CASES)), ids=CASE_IDS)
 def test_the_python_text_as_a_plain_script_reproduces_the_reference(
     committed, index: int, tmp_path: Path
 ):
@@ -142,7 +143,7 @@ def test_a_job_run_and_its_python_text_write_the_same_bytes_and_a_rerun_of_the_s
                 record = json.loads(handle.attrs["integrate_ui_provenance"])
             assert record["call"] == case["python"] and record["seed"] == case["params"]["seed"]
 
-            script = tmp_path / case["module"]
+            script = tmp_path / Path(case["output"]).stem
             script.mkdir()
             ref.run_script(record["call"], script)
             from_job = ref.model_bytes(written)
