@@ -23,8 +23,10 @@ test.describe("New prior, keyboard only", () => {
 
     // Tab order (§7.2): module choice, preset, Apply, Reset, fields in schema order, Advanced, output, run bar,
     // preview controls, Close. Layered at its defaults: lay_dist uniform shows NLAY_min/NLAY_max, NLAY_deg is absent.
+    // RHO_dist's docstring has more than one sentence since db571a7 (the 'lognormal' note): its More button
+    // (module-form.md, `description`) follows the select.
     const order: string[] = [];
-    for (let i = 0; i < 21; i++) {
+    for (let i = 0; i < 22; i++) {
       await page.keyboard.press("Tab");
       order.push(await focused(page));
     }
@@ -38,6 +40,7 @@ test.describe("New prior, keyboard only", () => {
       "input:NLAY_max",
       "input:z_max [m]",
       "select:RHO_dist",
+      "button:More",
       "input:RHO_min [Ω·m]",
       "input:RHO_max [Ω·m]",
       "input:N",

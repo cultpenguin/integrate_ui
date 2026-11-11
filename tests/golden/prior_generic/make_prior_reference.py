@@ -1,7 +1,7 @@
 """Golden reference of the generic prior module (ADR-0014 "Known limits"; prior-generic.md §4, §5).
 
-For each of the four offered generators, one small case (N = 200, a 31-node depth grid, a fixed seed) goes through
-the app's own route `POST /api/modules/{id}/call` (`create_app` + `TestClient`, a temporary project opened as the web
+For each of the four offered generators, one small case (N = 200, a 31-node depth grid, a fixed seed; layered twice:
+chi2 layers, and the log-normal resistivity marginal) goes through the app's own route `POST /api/modules/{id}/call` (`create_app` + `TestClient`, a temporary project opened as the web
 app opens it). The route answers the Copy-as-Python text; that text is run **as a plain script** in a fresh
 interpreter in an empty temporary folder, and the `/M*` datasets of the file it writes are fingerprinted:
 
@@ -35,8 +35,9 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 REFERENCE = HERE / "prior_reference.json"
 
-# One case per offered generator (prior-generic.md §2). Layered takes the chi2 branch here: the backend test of the
-# write path (tests/backend/test_module_jobs.py) already runs the uniform branch.
+# One case per offered generator (prior-generic.md §2), layered twice. Layered takes the chi2 branch here, and its
+# log-normal RHO_dist (db571a7): the backend test of the write path (tests/backend/test_module_jobs.py) already runs
+# the uniform branch.
 CASES: list[dict[str, Any]] = [
     {
         "module": "prior_model_layered",
@@ -49,6 +50,19 @@ CASES: list[dict[str, Any]] = [
             "seed": 2718,
         },
         "output": "PRIOR_golden_layered.h5",
+    },
+    {
+        # The log-normal resistivity marginal works since db571a7 (median RHO_mean, log-std RHO_std / RHO_mean).
+        "module": "prior_model_layered",
+        "params": {
+            "RHO_dist": "lognormal",
+            "RHO_mean": 100,
+            "RHO_std": 80,
+            "z_max": 30,
+            "N": 200,
+            "seed": 14142,
+        },
+        "output": "PRIOR_golden_layered_lognormal.h5",
     },
     {
         "module": "prior_model_smooth",
