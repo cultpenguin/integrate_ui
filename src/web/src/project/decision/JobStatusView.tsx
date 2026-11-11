@@ -28,7 +28,7 @@ function selectText(node: HTMLElement | null): void {
  * The library message below the headline of a failed job (docs/design/view-3d.md §5.1): a label, "Copy message"
  * and the text exactly as received, as a text node in a `<pre>` (never HTML), not collapsed, never truncated here.
  */
-function FailureDetail({ detail, labelId, preId }: { detail: string; labelId: string; preId: string }) {
+export function FailureDetail({ detail, labelId, preId }: { detail: string; labelId: string; preId: string }) {
   const [copyStatus, setCopyStatus] = useState("");
   const preRef = useRef<HTMLPreElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);

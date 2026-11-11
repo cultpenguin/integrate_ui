@@ -27,6 +27,10 @@ interface Props {
   onRescan: () => void;
   /** Fold state of the panel and its groups (lives in the parent: the layout depends on it). */
   ui: FileBrowserUi;
+  /** `New prior...` in the PRIOR group heading (shown even when the group is empty). */
+  onNewPrior?: () => void;
+  /** Files written in this session: marked `new`. */
+  newFiles?: ReadonlySet<string>;
 }
 
 /** Display only: a line break may follow `_` and `-` (never inside the extension); the accessible name stays the full name. */
@@ -47,10 +51,12 @@ function BreakableName({ text }: { text: string }) {
 function FileRow({
   file,
   selected,
+  isNew,
   onSelectFile,
 }: {
   file: H5File;
   selected: boolean;
+  isNew: boolean;
   onSelectFile: (path: string) => void;
 }) {
   const folder = folderOf(file.path);
@@ -72,6 +78,7 @@ function FileRow({
         </span>
       )}
       <span className="entry-meta">
+        {isNew && <span className="badge badge--prior">new</span>}
         <span>{folder === "" ? "(project root)" : safeText(folder)}</span>
         {file.error !== null && <span>{file.error}</span>}
         <span>{formatSize(file.size)}</span>
@@ -89,6 +96,9 @@ function Groups({
   selectedFile,
   onToggle,
   onSelectFile,
+  onNewPrior,
+  newFiles,
+  priorPresent,
 }: {
   files: H5File[];
   counts: Record<FileType, number>;
@@ -97,33 +107,52 @@ function Groups({
   selectedFile: string | null;
   onToggle: (type: FileType) => void;
   onSelectFile: (path: string) => void;
+  onNewPrior?: () => void;
+  newFiles?: ReadonlySet<string>;
+  /** The project has PRIOR files (then the type button can hide the group). */
+  priorPresent: boolean;
 }) {
   const base = useId();
   return (
     <>
       {GROUPS.map((group) => {
         const count = counts[group.type];
-        if (count === 0 || hidden.includes(group.type)) return null;
+        const offersNew = group.type === "PRIOR" && onNewPrior !== undefined;
+        // The PRIOR heading stays when the group is empty, so that an empty folder offers `New prior...`.
+        if (offersNew ? priorPresent && hidden.includes(group.type) : count === 0 || hidden.includes(group.type)) return null;
         const isFolded = folded.includes(group.type);
         const rows = files.filter((f) => f.file_type === group.type);
         const listId = `${base}-${group.type}`;
         return (
           <section key={group.type} className="file-group" aria-label={group.title}>
-            <h3 className={`file-group-title ${group.className}`}>
-              <button
-                type="button"
-                className={`group-toggle${isFolded ? " group-toggle--folded" : ""}`}
-                aria-expanded={!isFolded}
-                aria-controls={listId}
-                onClick={() => onToggle(group.type)}
-              >
-                {`${group.title} (${count})`}
-              </button>
-            </h3>
+            <div className="file-group-head">
+              <h3 className={`file-group-title ${group.className}`}>
+                <button
+                  type="button"
+                  className={`group-toggle${isFolded ? " group-toggle--folded" : ""}`}
+                  aria-expanded={!isFolded}
+                  aria-controls={listId}
+                  onClick={() => onToggle(group.type)}
+                >
+                  {`${group.title} (${count})`}
+                </button>
+              </h3>
+              {offersNew && (
+                <button type="button" className="button button--small" onClick={onNewPrior}>
+                  New prior...
+                </button>
+              )}
+            </div>
             {!isFolded && (
               <ul className="entry-list" id={listId}>
                 {rows.map((file) => (
-                  <FileRow key={file.path} file={file} selected={selectedFile === file.path} onSelectFile={onSelectFile} />
+                  <FileRow
+                    key={file.path}
+                    file={file}
+                    selected={selectedFile === file.path}
+                    isNew={newFiles?.has(file.path) ?? false}
+                    onSelectFile={onSelectFile}
+                  />
                 ))}
               </ul>
             )}
@@ -134,7 +163,7 @@ function Groups({
   );
 }
 
-export default function H5Browser({ scan, status, error, selectedFile, onSelectFile, onRescan, ui }: Props) {
+export default function H5Browser({ scan, status, error, selectedFile, onSelectFile, onRescan, ui, onNewPrior, newFiles }: Props) {
   const [visible, setVisible] = useState(PAGE);
   const [filter, setFilter] = useState("");
   const filterId = useId();
@@ -260,6 +289,9 @@ export default function H5Browser({ scan, status, error, selectedFile, onSelectF
               selectedFile={selectedFile}
               onToggle={ui.toggleFold}
               onSelectFile={onSelectFile}
+              onNewPrior={onNewPrior}
+              newFiles={newFiles}
+              priorPresent={present.includes("PRIOR")}
             />
             {remaining > 0 && (
               <p className="app-status">

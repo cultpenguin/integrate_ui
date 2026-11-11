@@ -171,10 +171,12 @@ describe("ProjectView", () => {
       expect(headings).toEqual(["PRIOR (2)", "DATA (1)", "POSTERIOR (1)", "Unknown / unreadable (1)"]);
     });
 
-    it("hides groups without files", async () => {
+    it("hides groups without files, except PRIOR, which offers New prior... (prior-generic.md §1)", async () => {
       await openWith([h5file({ name: "only.h5", file_type: "FORWARD" })]);
       const headings = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
-      expect(headings).toEqual(["FORWARD (1)"]);
+      expect(headings).toEqual(["PRIOR (0)", "FORWARD (1)"]);
+      const prior = screen.getByRole("region", { name: "PRIOR" });
+      expect(within(prior).getByRole("button", { name: "New prior..." })).toBeTruthy();
     });
 
     it("shows name, project-relative folder, size and modified date per row", async () => {

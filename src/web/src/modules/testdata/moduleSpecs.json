@@ -1,0 +1,1289 @@
+{
+ "prior_model_layered": {
+  "id": "prior_model_layered",
+  "title": "prior_model_layered",
+  "source": "integrate.prior_model_layered",
+  "description": "Generate a prior model with layered structure.",
+  "group": "prior",
+  "output_role": "PRIOR",
+  "params_schema": {
+   "type": "object",
+   "title": "prior_model_layered",
+   "description": "Generate a prior model with layered structure.",
+   "additionalProperties": false,
+   "properties": {
+    "lay_dist": {
+     "default": "uniform",
+     "description": "Distribution of the number of layers. Options are 'chi2' and 'uniform'.",
+     "enum": [
+      "uniform",
+      "chi2"
+     ],
+     "title": "lay_dist",
+     "type": "string",
+     "x-group": "Layers",
+     "x-source": "integrate.prior_model_layered(lay_dist)"
+    },
+    "NLAY_min": {
+     "default": 3,
+     "description": "Minimum number of layers.",
+     "minimum": 1,
+     "title": "NLAY_min",
+     "type": "integer",
+     "x-group": "Layers",
+     "x-visible-if": {
+      "field": "lay_dist",
+      "in": [
+       "uniform"
+      ]
+     },
+     "x-source": "integrate.prior_model_layered(NLAY_min)"
+    },
+    "NLAY_max": {
+     "default": 6,
+     "description": "Maximum number of layers.",
+     "minimum": 1,
+     "title": "NLAY_max",
+     "type": "integer",
+     "x-group": "Layers",
+     "x-visible-if": {
+      "field": "lay_dist",
+      "in": [
+       "uniform"
+      ]
+     },
+     "x-source": "integrate.prior_model_layered(NLAY_max)"
+    },
+    "NLAY_deg": {
+     "default": 6,
+     "description": "Degrees of freedom for chi-square distribution. Only applicable if lay_dist is 'chi2'.",
+     "exclusiveMinimum": 0,
+     "title": "NLAY_deg",
+     "type": "number",
+     "x-group": "Layers",
+     "x-visible-if": {
+      "field": "lay_dist",
+      "in": [
+       "chi2"
+      ]
+     },
+     "x-source": "integrate.prior_model_layered(NLAY_deg)"
+    },
+    "save_sparse": {
+     "default": true,
+     "description": "Whether to save the sparse representation (M2: depth-resistivity pairs) to the HDF5 file. Without it the number of layers is stored as /M2.",
+     "title": "save_sparse",
+     "type": "boolean",
+     "x-advanced": true,
+     "x-group": "Layers",
+     "x-source": "integrate.prior_model_layered(save_sparse)"
+    },
+    "z_max": {
+     "default": 90,
+     "description": "Maximum depth in m.",
+     "exclusiveMinimum": 0,
+     "title": "z_max",
+     "type": "number",
+     "x-group": "Depth grid",
+     "x-unit": "m",
+     "x-source": "integrate.prior_model_layered(z_max)"
+    },
+    "dz": {
+     "default": 1,
+     "description": "Depth discretization step.",
+     "exclusiveMinimum": 0,
+     "title": "dz",
+     "type": "number",
+     "x-advanced": true,
+     "x-group": "Depth grid",
+     "x-unit": "m",
+     "x-source": "integrate.prior_model_layered(dz)"
+    },
+    "RHO_dist": {
+     "default": "log-uniform",
+     "description": "Distribution of resistivity within each layer.",
+     "enum": [
+      "log-uniform",
+      "uniform",
+      "normal"
+     ],
+     "title": "RHO_dist",
+     "type": "string",
+     "x-group": "Resistivity",
+     "x-source": "integrate.prior_model_layered(RHO_dist)"
+    },
+    "RHO_min": {
+     "default": 0.1,
+     "description": "Minimum resistivity value. Also a hard clip bound: values outside are set to the bound.",
+     "exclusiveMinimum": 0,
+     "title": "RHO_min",
+     "type": "number",
+     "x-group": "Resistivity",
+     "x-unit": "Ω·m",
+     "x-source": "integrate.prior_model_layered(RHO_min)"
+    },
+    "RHO_max": {
+     "default": 5000,
+     "description": "Maximum resistivity value. Also a hard clip bound: values outside are set to the bound.",
+     "exclusiveMinimum": 0,
+     "title": "RHO_max",
+     "type": "number",
+     "x-group": "Resistivity",
+     "x-unit": "Ω·m",
+     "x-source": "integrate.prior_model_layered(RHO_max)"
+    },
+    "RHO_mean": {
+     "default": 100,
+     "description": "Mean resistivity value. Only applicable if RHO_dist is 'normal'.",
+     "exclusiveMinimum": 0,
+     "title": "RHO_mean",
+     "type": "number",
+     "x-group": "Resistivity",
+     "x-unit": "Ω·m",
+     "x-visible-if": {
+      "field": "RHO_dist",
+      "in": [
+       "normal"
+      ]
+     },
+     "x-source": "integrate.prior_model_layered(RHO_mean)"
+    },
+    "RHO_std": {
+     "default": 80,
+     "description": "Standard deviation of resistivity value. Only applicable if RHO_dist is 'normal'.",
+     "minimum": 0,
+     "title": "RHO_std",
+     "type": "number",
+     "x-group": "Resistivity",
+     "x-unit": "Ω·m",
+     "x-visible-if": {
+      "field": "RHO_dist",
+      "in": [
+       "normal"
+      ]
+     },
+     "x-source": "integrate.prior_model_layered(RHO_std)"
+    },
+    "RHO_threshold": {
+     "default": 0.001,
+     "description": "Minimum physical resistivity threshold in Ohm·m. The effective minimum is max(RHO_min, RHO_threshold).",
+     "exclusiveMinimum": 0,
+     "title": "RHO_threshold",
+     "type": "number",
+     "x-advanced": true,
+     "x-group": "Resistivity",
+     "x-unit": "Ω·m",
+     "x-source": "integrate.prior_model_layered(RHO_threshold)"
+    },
+    "N": {
+     "default": 100000,
+     "description": "Number of prior models to generate. integrate-ui makes priors of at most 2,000,000 realizations; for more, use Copy as Python.",
+     "maximum": 2000000,
+     "minimum": 1,
+     "title": "N",
+     "type": "integer",
+     "x-group": "Size and output",
+     "x-source": "integrate.prior_model_layered(N)"
+    },
+    "output": {
+     "default": null,
+     "description": "Set by integrate-ui, not a library argument. The name of the new PRIOR file in the project folder, passed to the library as f_prior_h5. Letters, digits, - _ . only; .h5 is added when missing; _2, _3, ... is added when the name is taken. Empty: PRIOR_<generator>_N<N>.h5.",
+     "title": "output",
+     "x-app": true,
+     "x-file": {
+      "direction": "out",
+      "role": "PRIOR"
+     },
+     "x-group": "Size and output",
+     "x-widget": "file",
+     "maxLength": 120,
+     "type": "string",
+     "x-nullable": true
+    },
+    "compression": {
+     "default": null,
+     "description": "HDF5 compression filter of the /M* datasets, forwarded to save_prior_model (not documented by the generator). Library default: gzip.",
+     "title": "compression",
+     "x-advanced": true,
+     "x-group": "Size and output",
+     "x-via-kwargs": true,
+     "enum": [
+      "gzip",
+      "lzf"
+     ],
+     "type": "string",
+     "x-nullable": true,
+     "x-source": "integrate.prior_model_layered(compression)"
+    },
+    "compression_opts": {
+     "default": null,
+     "description": "gzip compression level, 1 to 9, forwarded to save_prior_model (not documented by the generator). Library default: 1.",
+     "title": "compression_opts",
+     "x-advanced": true,
+     "x-group": "Size and output",
+     "x-via-kwargs": true,
+     "x-visible-if": {
+      "field": "compression",
+      "in": [
+       "gzip"
+      ]
+     },
+     "maximum": 9,
+     "minimum": 1,
+     "type": "integer",
+     "x-nullable": true,
+     "x-source": "integrate.prior_model_layered(compression_opts)"
+    },
+    "seed": {
+     "default": null,
+     "description": "Set by integrate-ui, not a library argument. The same seed and values give the same prior with this library version.",
+     "title": "seed",
+     "x-advanced": true,
+     "x-app": true,
+     "x-group": "Size and output",
+     "maximum": 4294967295,
+     "minimum": 0,
+     "type": "integer",
+     "x-nullable": true
+    }
+   },
+   "x-source": "integrate.prior_model_layered",
+   "x-presets": [
+    {
+     "id": "getting-started",
+     "title": "Getting started (1 to 5 layers, wide rho)",
+     "from": "examples/gallery/10_getting_started/integrate_getting_started.py:154",
+     "n": 2000000,
+     "values": {
+      "lay_dist": "uniform",
+      "NLAY_min": 1,
+      "NLAY_max": 5,
+      "RHO_min": 1,
+      "RHO_max": 3000
+     }
+    },
+    {
+     "id": "chi2-3-dof",
+     "title": "Chi2 layers, 3 dof",
+     "from": "examples/gallery/30_data/integrate_dual_data.py:48",
+     "n": 25000,
+     "values": {
+      "lay_dist": "chi2",
+      "NLAY_deg": 3,
+      "RHO_min": 1,
+      "RHO_max": 3000
+     }
+    },
+    {
+     "id": "chi2-4-dof",
+     "title": "Chi2 layers, 4 dof",
+     "from": "examples/gallery/90_other/integrate_linear_logspace.py:74",
+     "n": 200000,
+     "values": {
+      "lay_dist": "chi2",
+      "NLAY_deg": 4,
+      "RHO_min": 1,
+      "RHO_max": 3000
+     }
+    },
+    {
+     "id": "daugaard-generic",
+     "title": "Daugaard generic",
+     "from": "examples/gallery/85_rawmaterial/integrate_rawmaterial_daugaard.py:204",
+     "n": 1000005,
+     "values": {
+      "lay_dist": "uniform",
+      "NLAY_min": 2,
+      "NLAY_max": 6,
+      "RHO_min": 5,
+      "RHO_max": 1000
+     }
+    },
+    {
+     "id": "esbjerg",
+     "title": "Esbjerg",
+     "from": "examples/gallery/90_other/integrate_esbjerg.py:51",
+     "n": 50000,
+     "values": {
+      "lay_dist": "uniform",
+      "NLAY_min": 1,
+      "NLAY_max": 8,
+      "RHO_min": 1,
+      "RHO_max": 500
+     }
+    },
+    {
+     "id": "fixed-8-layers",
+     "title": "Fixed 8 layers",
+     "from": "examples/gallery/45_forward/integrate_forward_backends_runtime.py:39",
+     "n": 10000,
+     "values": {
+      "lay_dist": "uniform",
+      "NLAY_min": 8,
+      "NLAY_max": 8,
+      "RHO_min": 1,
+      "RHO_max": 3000
+     }
+    },
+    {
+     "id": "fixed-5-layers",
+     "title": "Fixed 5 layers",
+     "from": "examples/gallery/45_forward/integrate_forward_effect_on_posterior.py:82",
+     "n": 4000000,
+     "values": {
+      "NLAY_min": 5,
+      "NLAY_max": 5,
+      "RHO_min": 1,
+      "RHO_max": 1000
+     }
+    },
+    {
+     "id": "synthetic-3-layer",
+     "title": "Synthetic 3-layer case",
+     "from": "examples/gallery/70_synthetic/integrate_synthetic_case.py:103",
+     "n": 50000,
+     "values": {
+      "lay_dist": "uniform",
+      "z_max": 60,
+      "NLAY_min": 2,
+      "NLAY_max": 3,
+      "RHO_dist": "log-uniform",
+      "RHO_min": 8,
+      "RHO_max": 150
+     }
+    },
+    {
+     "id": "gaussian-noise",
+     "title": "Gaussian-noise case",
+     "from": "examples/gallery/40_noise/integrate_gaussian_noise.py:111",
+     "n": 2000000,
+     "values": {
+      "lay_dist": "uniform",
+      "z_max": 60,
+      "NLAY_min": 3,
+      "NLAY_max": 3,
+      "RHO_dist": "uniform",
+      "RHO_min": 5,
+      "RHO_max": 240
+     }
+    },
+    {
+     "id": "chi2-2-dof",
+     "title": "Chi2, 2 dof",
+     "from": "examples/integrate_compare_anemone_gaaem_aarhusinv.py:346",
+     "n": null,
+     "values": {
+      "lay_dist": "chi2",
+      "NLAY_deg": 2,
+      "RHO_min": 1,
+      "RHO_max": 3000
+     }
+    },
+    {
+     "id": "kasper-noise",
+     "title": "Kasper noise",
+     "from": "examples/integrate_kasper_noise.py:154",
+     "n": null,
+     "values": {
+      "lay_dist": "chi2",
+      "NLAY_deg": 3,
+      "RHO_min": 1,
+      "RHO_max": 1000,
+      "save_sparse": false
+     }
+    },
+    {
+     "id": "priors-uniform-log-uniform",
+     "title": "Uniform 3 to 6 layers, log-uniform",
+     "from": "examples/gallery/90_other/integrate_priors.py:75",
+     "n": 10000,
+     "values": {
+      "lay_dist": "uniform",
+      "z_max": 90,
+      "dz": 1,
+      "NLAY_min": 3,
+      "NLAY_max": 6,
+      "RHO_dist": "log-uniform",
+      "RHO_min": 1,
+      "RHO_max": 500,
+      "save_sparse": false
+     }
+    },
+    {
+     "id": "priors-chi2-uniform",
+     "title": "Chi2 layers (5 dof), uniform",
+     "from": "examples/gallery/90_other/integrate_priors.py:92",
+     "n": 10000,
+     "values": {
+      "lay_dist": "chi2",
+      "z_max": 90,
+      "dz": 1,
+      "NLAY_min": 3,
+      "NLAY_max": 8,
+      "NLAY_deg": 5,
+      "RHO_dist": "uniform",
+      "RHO_min": 1,
+      "RHO_max": 500
+     }
+    },
+    {
+     "id": "priors-uniform-normal",
+     "title": "Uniform 4 to 7 layers, normal",
+     "from": "examples/gallery/90_other/integrate_priors.py:109",
+     "n": 10000,
+     "values": {
+      "lay_dist": "uniform",
+      "z_max": 90,
+      "dz": 1,
+      "NLAY_min": 4,
+      "NLAY_max": 7,
+      "RHO_dist": "normal",
+      "RHO_std": 50
+     }
+    }
+   ],
+   "x-preview": {
+    "job": "module_preview",
+    "params": {
+     "N": 1000
+    },
+    "figure": "integrate.integrate_plot.plot_prior_stats"
+   }
+  },
+  "rules": [
+   {
+    "id": "NLAY_min_le_NLAY_max",
+    "kind": "le",
+    "fields": [
+     "NLAY_min",
+     "NLAY_max"
+    ],
+    "message": "NLAY_max must be at least NLAY_min ({a})."
+   },
+   {
+    "id": "RHO_min_lt_RHO_max",
+    "kind": "lt",
+    "fields": [
+     "RHO_min",
+     "RHO_max"
+    ],
+    "message": "RHO_max must be greater than RHO_min ({a})."
+   },
+   {
+    "id": "dz_lt_z_max",
+    "kind": "lt",
+    "fields": [
+     "dz",
+     "z_max"
+    ],
+    "message": "z_max must be greater than dz ({a})."
+   }
+  ]
+ },
+ "prior_model_smooth": {
+  "id": "prior_model_smooth",
+  "title": "prior_model_smooth",
+  "source": "integrate.prior_model_smooth",
+  "description": "Generate a prior model with a vertical regularization prior, reproducing the Aarhus Workbench Smooth / Blocky / Sharp 1D model types as sample ensembles.",
+  "group": "prior",
+  "output_role": "PRIOR",
+  "params_schema": {
+   "type": "object",
+   "title": "prior_model_smooth",
+   "description": "Generate a prior model with a vertical regularization prior, reproducing the Aarhus Workbench Smooth / Blocky / Sharp 1D model types as sample ensembles.",
+   "additionalProperties": false,
+   "properties": {
+    "nlayers": {
+     "default": 30,
+     "description": "Number of layers in the native geometric stack (L2 / L1). The library default 0 means 30.",
+     "minimum": 1,
+     "title": "nlayers",
+     "type": "integer",
+     "x-group": "Layers",
+     "x-source": "integrate.prior_model_smooth(nlayers)"
+    },
+    "p": {
+     "default": 2,
+     "description": "Power parameter for the geometric thickness increase (L2 / L1).",
+     "exclusiveMinimum": 0,
+     "title": "p",
+     "type": "number",
+     "x-advanced": true,
+     "x-group": "Layers",
+     "x-source": "integrate.prior_model_smooth(p)"
+    },
+    "z1": {
+     "default": 0,
+     "description": "Top depth of the native layer stack.",
+     "minimum": 0,
+     "title": "z1",
+     "type": "number",
+     "x-advanced": true,
+     "x-group": "Depth grid",
+     "x-unit": "m",
+     "x-source": "integrate.prior_model_smooth(z1)"
+    },
+    "z_max": {
+     "default": 100,
+     "description": "Maximum depth value.",
+     "exclusiveMinimum": 0,
+     "title": "z_max",
+     "type": "number",
+     "x-group": "Depth grid",
+     "x-unit": "m",
+     "x-source": "integrate.prior_model_smooth(z_max)"
+    },
+    "dz": {
+     "default": 1,
+     "description": "Thickness of the regular /M1 output grid.",
+     "exclusiveMinimum": 0,
+     "title": "dz",
+     "type": "number",
+     "x-advanced": true,
+     "x-group": "Depth grid",
+     "x-unit": "m",
+     "x-source": "integrate.prior_model_smooth(dz)"
+    },
+    "RHO_dist": {
+     "default": "lognormal",
+     "description": "Per-layer resistivity marginal. 'lognormal': the correlated Gaussian process in log space about log(RHO_ref); 'log-uniform' / 'uniform': the same correlation with a (log-)uniform marginal on [RHO_min, RHO_max] (Gaussian copula).",
+     "enum": [
+      "lognormal",
+      "log-uniform",
+      "uniform"
+     ],
+     "title": "RHO_dist",
+     "type": "string",
+     "x-group": "Resistivity",
+     "x-source": "integrate.prior_model_smooth(RHO_dist)"
+    },
+    "RHO_min": {
+     "default": 1,
+     "description": "Hard resistivity clip bounds in Ohm.m (minimum). Also a hard clip bound: values outside are set to the bound.",
+     "exclusiveMinimum": 0,
+     "title": "RHO_min",
+     "type": "number",
+     "x-group": "Resistivity",
+     "x-unit": "Ω·m",
+     "x-source": "integrate.prior_model_smooth(RHO_min)"
+    },
+    "RHO_max": {
+     "default": 300,
+     "description": "Hard resistivity clip bounds in Ohm.m (maximum). Also a hard clip bound: values outside are set to the bound.",
+     "exclusiveMinimum": 0,
+     "title": "RHO_max",
+     "type": "number",
+     "x-group": "Resistivity",
+     "x-unit": "Ω·m",
+     "x-source": "integrate.prior_model_smooth(RHO_max)"
+    },
+    "RHO_threshold": {
+     "default": 0.001,
+     "description": "Minimum physical resistivity threshold in Ohm.m applied before clipping. The effective minimum is max(RHO_min, RHO_threshold).",
+     "exclusiveMinimum": 0,
+     "title": "RHO_threshold",
+     "type": "number",
+     "x-advanced": true,
+     "x-group": "Resistivity",
+     "x-unit": "Ω·m",
+     "x-source": "integrate.prior_model_smooth(RHO_threshold)"
+    },
+    "corr_length": {
+     "default": 15.0,
+     "description": "Vertical correlation length (m) of the native log-resistivity Gaussian process. <= 0 gives uncorrelated (i.i.d.) layers.",
+     "title": "corr_length",
+     "type": "number",
+     "x-group": "Regularization",
+     "x-unit": "m",
+     "x-source": "integrate.prior_model_smooth(corr_length)"
+    },
+    "sigma_logrho": {
+     "default": 0.25,
+     "description": "Prior standard deviation of log-resistivity (natural log). Analogous to the Workbench BetaV vertical constraint strength.",
+     "minimum": 0,
+     "title": "sigma_logrho",
+     "type": "number",
+     "x-group": "Regularization",
+     "x-unit": "ln(Ω·m)",
+     "x-visible-if": {
+      "field": "RHO_dist",
+      "in": [
+       "lognormal"
+      ]
+     },
+     "x-source": "integrate.prior_model_smooth(sigma_logrho)"
+    },
+    "RHO_ref": {
+     "default": 100.0,
+     "description": "Reference resistivity used as the process mean (in log space) for the L2 and L1 priors.",
+     "exclusiveMinimum": 0,
+     "title": "RHO_ref",
+     "type": "number",
+     "x-group": "Regularization",
+     "x-unit": "Ω·m",
+     "x-visible-if": {
+      "field": "RHO_dist",
+      "in": [
+       "lognormal"
+      ]
+     },
+     "x-source": "integrate.prior_model_smooth(RHO_ref)"
+    },
+    "N": {
+     "default": 100000,
+     "description": "Number of prior models to generate. integrate-ui makes priors of at most 2,000,000 realizations; for more, use Copy as Python.",
+     "maximum": 2000000,
+     "minimum": 1,
+     "title": "N",
+     "type": "integer",
+     "x-group": "Size and output",
+     "x-source": "integrate.prior_model_smooth(N)"
+    },
+    "output": {
+     "default": null,
+     "description": "Set by integrate-ui, not a library argument. The name of the new PRIOR file in the project folder, passed to the library as f_prior_h5. Letters, digits, - _ . only; .h5 is added when missing; _2, _3, ... is added when the name is taken. Empty: PRIOR_<generator>_N<N>.h5.",
+     "title": "output",
+     "x-app": true,
+     "x-file": {
+      "direction": "out",
+      "role": "PRIOR"
+     },
+     "x-group": "Size and output",
+     "x-widget": "file",
+     "maxLength": 120,
+     "type": "string",
+     "x-nullable": true
+    },
+    "compression": {
+     "default": null,
+     "description": "HDF5 compression filter of the /M* datasets, forwarded to save_prior_model (not documented by the generator). Library default: gzip.",
+     "title": "compression",
+     "x-advanced": true,
+     "x-group": "Size and output",
+     "x-via-kwargs": true,
+     "enum": [
+      "gzip",
+      "lzf"
+     ],
+     "type": "string",
+     "x-nullable": true,
+     "x-source": "integrate.prior_model_smooth(compression)"
+    },
+    "compression_opts": {
+     "default": null,
+     "description": "gzip compression level, 1 to 9, forwarded to save_prior_model (not documented by the generator). Library default: 1.",
+     "title": "compression_opts",
+     "x-advanced": true,
+     "x-group": "Size and output",
+     "x-via-kwargs": true,
+     "x-visible-if": {
+      "field": "compression",
+      "in": [
+       "gzip"
+      ]
+     },
+     "maximum": 9,
+     "minimum": 1,
+     "type": "integer",
+     "x-nullable": true,
+     "x-source": "integrate.prior_model_smooth(compression_opts)"
+    },
+    "seed": {
+     "default": null,
+     "description": "Set by integrate-ui, not a library argument. The same seed and values give the same prior with this library version.",
+     "title": "seed",
+     "x-advanced": true,
+     "x-app": true,
+     "x-group": "Size and output",
+     "maximum": 4294967295,
+     "minimum": 0,
+     "type": "integer",
+     "x-nullable": true
+    }
+   },
+   "x-source": "integrate.prior_model_smooth",
+   "x-presets": [
+    {
+     "id": "priors-smooth",
+     "title": "Smooth, corr_length 15 m",
+     "from": "examples/gallery/90_other/integrate_priors.py:262",
+     "n": 10000,
+     "values": {
+      "nlayers": 30,
+      "z1": 0,
+      "z_max": 90,
+      "dz": 1,
+      "corr_length": 15.0,
+      "sigma_logrho": 0.25,
+      "RHO_ref": 100.0,
+      "RHO_min": 1,
+      "RHO_max": 500
+     }
+    }
+   ],
+   "x-preview": {
+    "job": "module_preview",
+    "params": {
+     "N": 1000
+    },
+    "figure": "integrate.integrate_plot.plot_prior_stats"
+   }
+  },
+  "rules": [
+   {
+    "id": "RHO_min_lt_RHO_max",
+    "kind": "lt",
+    "fields": [
+     "RHO_min",
+     "RHO_max"
+    ],
+    "message": "RHO_max must be greater than RHO_min ({a})."
+   },
+   {
+    "id": "z1_lt_z_max",
+    "kind": "lt",
+    "fields": [
+     "z1",
+     "z_max"
+    ],
+    "message": "z_max must be greater than z1 ({a})."
+   },
+   {
+    "id": "dz_lt_z_max",
+    "kind": "lt",
+    "fields": [
+     "dz",
+     "z_max"
+    ],
+    "message": "z_max must be greater than dz ({a})."
+   }
+  ]
+ },
+ "prior_model_blocky": {
+  "id": "prior_model_blocky",
+  "title": "prior_model_blocky",
+  "source": "integrate.prior_model_blocky",
+  "description": "Blocky (L1 vertical constraint) prior. See prior_model_smooth.",
+  "group": "prior",
+  "output_role": "PRIOR",
+  "params_schema": {
+   "type": "object",
+   "title": "prior_model_blocky",
+   "description": "Blocky (L1 vertical constraint) prior. See prior_model_smooth.",
+   "additionalProperties": false,
+   "properties": {
+    "nlayers": {
+     "default": 30,
+     "description": "Number of layers in the native geometric stack (L2 / L1). The library default 0 means 30.",
+     "minimum": 1,
+     "title": "nlayers",
+     "type": "integer",
+     "x-group": "Layers",
+     "x-via-kwargs": true,
+     "x-source": "integrate.prior_model_blocky(nlayers)"
+    },
+    "p": {
+     "default": 2,
+     "description": "Power parameter for the geometric thickness increase (L2 / L1).",
+     "exclusiveMinimum": 0,
+     "title": "p",
+     "type": "number",
+     "x-advanced": true,
+     "x-group": "Layers",
+     "x-via-kwargs": true,
+     "x-source": "integrate.prior_model_blocky(p)"
+    },
+    "z1": {
+     "default": 0,
+     "description": "Top depth of the native layer stack.",
+     "minimum": 0,
+     "title": "z1",
+     "type": "number",
+     "x-advanced": true,
+     "x-group": "Depth grid",
+     "x-unit": "m",
+     "x-via-kwargs": true,
+     "x-source": "integrate.prior_model_blocky(z1)"
+    },
+    "z_max": {
+     "default": 100,
+     "description": "Maximum depth value.",
+     "exclusiveMinimum": 0,
+     "title": "z_max",
+     "type": "number",
+     "x-group": "Depth grid",
+     "x-unit": "m",
+     "x-via-kwargs": true,
+     "x-source": "integrate.prior_model_blocky(z_max)"
+    },
+    "dz": {
+     "default": 1,
+     "description": "Thickness of the regular /M1 output grid.",
+     "exclusiveMinimum": 0,
+     "title": "dz",
+     "type": "number",
+     "x-advanced": true,
+     "x-group": "Depth grid",
+     "x-unit": "m",
+     "x-via-kwargs": true,
+     "x-source": "integrate.prior_model_blocky(dz)"
+    },
+    "RHO_min": {
+     "default": 1,
+     "description": "Hard resistivity clip bounds in Ohm.m (minimum). Also a hard clip bound: values outside are set to the bound.",
+     "exclusiveMinimum": 0,
+     "title": "RHO_min",
+     "type": "number",
+     "x-group": "Resistivity",
+     "x-unit": "Ω·m",
+     "x-via-kwargs": true,
+     "x-source": "integrate.prior_model_blocky(RHO_min)"
+    },
+    "RHO_max": {
+     "default": 300,
+     "description": "Hard resistivity clip bounds in Ohm.m (maximum). Also a hard clip bound: values outside are set to the bound.",
+     "exclusiveMinimum": 0,
+     "title": "RHO_max",
+     "type": "number",
+     "x-group": "Resistivity",
+     "x-unit": "Ω·m",
+     "x-via-kwargs": true,
+     "x-source": "integrate.prior_model_blocky(RHO_max)"
+    },
+    "RHO_threshold": {
+     "default": 0.001,
+     "description": "Minimum physical resistivity threshold in Ohm.m applied before clipping. The effective minimum is max(RHO_min, RHO_threshold).",
+     "exclusiveMinimum": 0,
+     "title": "RHO_threshold",
+     "type": "number",
+     "x-advanced": true,
+     "x-group": "Resistivity",
+     "x-unit": "Ω·m",
+     "x-via-kwargs": true,
+     "x-source": "integrate.prior_model_blocky(RHO_threshold)"
+    },
+    "blocky_scale": {
+     "default": 0.25,
+     "description": "Laplace scale of the per-interface log-resistivity increment.",
+     "minimum": 0,
+     "title": "blocky_scale",
+     "type": "number",
+     "x-group": "Regularization",
+     "x-unit": "ln(Ω·m)",
+     "x-via-kwargs": true,
+     "x-source": "integrate.prior_model_blocky(blocky_scale)"
+    },
+    "RHO_ref": {
+     "default": 100.0,
+     "description": "Reference resistivity used as the process mean (in log space) for the L2 and L1 priors.",
+     "exclusiveMinimum": 0,
+     "title": "RHO_ref",
+     "type": "number",
+     "x-group": "Regularization",
+     "x-unit": "Ω·m",
+     "x-via-kwargs": true,
+     "x-source": "integrate.prior_model_blocky(RHO_ref)"
+    },
+    "N": {
+     "default": 100000,
+     "description": "Number of prior models to generate. integrate-ui makes priors of at most 2,000,000 realizations; for more, use Copy as Python.",
+     "maximum": 2000000,
+     "minimum": 1,
+     "title": "N",
+     "type": "integer",
+     "x-group": "Size and output",
+     "x-via-kwargs": true,
+     "x-source": "integrate.prior_model_blocky(N)"
+    },
+    "output": {
+     "default": null,
+     "description": "Set by integrate-ui, not a library argument. The name of the new PRIOR file in the project folder, passed to the library as f_prior_h5. Letters, digits, - _ . only; .h5 is added when missing; _2, _3, ... is added when the name is taken. Empty: PRIOR_<generator>_N<N>.h5.",
+     "title": "output",
+     "x-app": true,
+     "x-file": {
+      "direction": "out",
+      "role": "PRIOR"
+     },
+     "x-group": "Size and output",
+     "x-widget": "file",
+     "maxLength": 120,
+     "type": "string",
+     "x-nullable": true
+    },
+    "compression": {
+     "default": null,
+     "description": "HDF5 compression filter of the /M* datasets, forwarded to save_prior_model (not documented by the generator). Library default: gzip.",
+     "title": "compression",
+     "x-advanced": true,
+     "x-group": "Size and output",
+     "x-via-kwargs": true,
+     "enum": [
+      "gzip",
+      "lzf"
+     ],
+     "type": "string",
+     "x-nullable": true,
+     "x-source": "integrate.prior_model_blocky(compression)"
+    },
+    "compression_opts": {
+     "default": null,
+     "description": "gzip compression level, 1 to 9, forwarded to save_prior_model (not documented by the generator). Library default: 1.",
+     "title": "compression_opts",
+     "x-advanced": true,
+     "x-group": "Size and output",
+     "x-via-kwargs": true,
+     "x-visible-if": {
+      "field": "compression",
+      "in": [
+       "gzip"
+      ]
+     },
+     "maximum": 9,
+     "minimum": 1,
+     "type": "integer",
+     "x-nullable": true,
+     "x-source": "integrate.prior_model_blocky(compression_opts)"
+    },
+    "seed": {
+     "default": null,
+     "description": "Set by integrate-ui, not a library argument. The same seed and values give the same prior with this library version.",
+     "title": "seed",
+     "x-advanced": true,
+     "x-app": true,
+     "x-group": "Size and output",
+     "maximum": 4294967295,
+     "minimum": 0,
+     "type": "integer",
+     "x-nullable": true
+    }
+   },
+   "x-source": "integrate.prior_model_blocky",
+   "x-presets": [
+    {
+     "id": "priors-blocky",
+     "title": "Blocky, blocky_scale 0.3",
+     "from": "examples/gallery/90_other/integrate_priors.py:279",
+     "n": 10000,
+     "values": {
+      "nlayers": 30,
+      "z1": 0,
+      "z_max": 90,
+      "dz": 1,
+      "blocky_scale": 0.3,
+      "RHO_ref": 100.0,
+      "RHO_min": 1,
+      "RHO_max": 500
+     }
+    }
+   ],
+   "x-preview": {
+    "job": "module_preview",
+    "params": {
+     "N": 1000
+    },
+    "figure": "integrate.integrate_plot.plot_prior_stats"
+   }
+  },
+  "rules": [
+   {
+    "id": "RHO_min_lt_RHO_max",
+    "kind": "lt",
+    "fields": [
+     "RHO_min",
+     "RHO_max"
+    ],
+    "message": "RHO_max must be greater than RHO_min ({a})."
+   },
+   {
+    "id": "z1_lt_z_max",
+    "kind": "lt",
+    "fields": [
+     "z1",
+     "z_max"
+    ],
+    "message": "z_max must be greater than z1 ({a})."
+   },
+   {
+    "id": "dz_lt_z_max",
+    "kind": "lt",
+    "fields": [
+     "dz",
+     "z_max"
+    ],
+    "message": "z_max must be greater than dz ({a})."
+   }
+  ]
+ },
+ "prior_model_sharp": {
+  "id": "prior_model_sharp",
+  "title": "prior_model_sharp",
+  "source": "integrate.prior_model_sharp",
+  "description": "Sharp / MGS (sparse vertical jumps) prior. See prior_model_smooth.",
+  "group": "prior",
+  "output_role": "PRIOR",
+  "params_schema": {
+   "type": "object",
+   "title": "prior_model_sharp",
+   "description": "Sharp / MGS (sparse vertical jumps) prior. See prior_model_smooth.",
+   "additionalProperties": false,
+   "properties": {
+    "z1": {
+     "default": 0,
+     "description": "Top depth of the native layer stack.",
+     "minimum": 0,
+     "title": "z1",
+     "type": "number",
+     "x-advanced": true,
+     "x-group": "Depth grid",
+     "x-unit": "m",
+     "x-via-kwargs": true,
+     "x-source": "integrate.prior_model_sharp(z1)"
+    },
+    "z_max": {
+     "default": 100,
+     "description": "Maximum depth value.",
+     "exclusiveMinimum": 0,
+     "title": "z_max",
+     "type": "number",
+     "x-group": "Depth grid",
+     "x-unit": "m",
+     "x-via-kwargs": true,
+     "x-source": "integrate.prior_model_sharp(z_max)"
+    },
+    "dz": {
+     "default": 1,
+     "description": "Thickness of the regular /M1 output grid.",
+     "exclusiveMinimum": 0,
+     "title": "dz",
+     "type": "number",
+     "x-advanced": true,
+     "x-group": "Depth grid",
+     "x-unit": "m",
+     "x-via-kwargs": true,
+     "x-source": "integrate.prior_model_sharp(dz)"
+    },
+    "RHO_dist": {
+     "default": "log-uniform",
+     "description": "Per-segment resistivity marginal of the inter-jump draws.",
+     "enum": [
+      "log-uniform",
+      "uniform",
+      "normal",
+      "log-normal"
+     ],
+     "title": "RHO_dist",
+     "type": "string",
+     "x-group": "Resistivity",
+     "x-via-kwargs": true,
+     "x-source": "integrate.prior_model_sharp(RHO_dist)"
+    },
+    "RHO_min": {
+     "default": 1,
+     "description": "Hard resistivity clip bounds in Ohm.m (minimum). Also a hard clip bound: values outside are set to the bound.",
+     "exclusiveMinimum": 0,
+     "title": "RHO_min",
+     "type": "number",
+     "x-group": "Resistivity",
+     "x-unit": "Ω·m",
+     "x-via-kwargs": true,
+     "x-source": "integrate.prior_model_sharp(RHO_min)"
+    },
+    "RHO_max": {
+     "default": 300,
+     "description": "Hard resistivity clip bounds in Ohm.m (maximum). Also a hard clip bound: values outside are set to the bound.",
+     "exclusiveMinimum": 0,
+     "title": "RHO_max",
+     "type": "number",
+     "x-group": "Resistivity",
+     "x-unit": "Ω·m",
+     "x-via-kwargs": true,
+     "x-source": "integrate.prior_model_sharp(RHO_max)"
+    },
+    "RHO_mean": {
+     "default": 180,
+     "description": "Parameters for 'normal' / 'lognormal' inter-jump draws (MGS): the mean.",
+     "exclusiveMinimum": 0,
+     "title": "RHO_mean",
+     "type": "number",
+     "x-group": "Resistivity",
+     "x-unit": "Ω·m",
+     "x-via-kwargs": true,
+     "x-visible-if": {
+      "field": "RHO_dist",
+      "in": [
+       "normal",
+       "log-normal"
+      ]
+     },
+     "x-source": "integrate.prior_model_sharp(RHO_mean)"
+    },
+    "RHO_std": {
+     "default": 80,
+     "description": "Parameters for 'normal' / 'lognormal' inter-jump draws (MGS): the standard deviation.",
+     "minimum": 0,
+     "title": "RHO_std",
+     "type": "number",
+     "x-group": "Resistivity",
+     "x-unit": "Ω·m",
+     "x-via-kwargs": true,
+     "x-visible-if": {
+      "field": "RHO_dist",
+      "in": [
+       "normal",
+       "log-normal"
+      ]
+     },
+     "x-source": "integrate.prior_model_sharp(RHO_std)"
+    },
+    "RHO_threshold": {
+     "default": 0.001,
+     "description": "Minimum physical resistivity threshold in Ohm.m applied before clipping. The effective minimum is max(RHO_min, RHO_threshold).",
+     "exclusiveMinimum": 0,
+     "title": "RHO_threshold",
+     "type": "number",
+     "x-advanced": true,
+     "x-group": "Resistivity",
+     "x-unit": "Ω·m",
+     "x-via-kwargs": true,
+     "x-source": "integrate.prior_model_sharp(RHO_threshold)"
+    },
+    "n_jumps_mean": {
+     "default": 3.0,
+     "description": "Poisson mean number of sharp interfaces.",
+     "minimum": 0,
+     "title": "n_jumps_mean",
+     "type": "number",
+     "x-group": "Regularization",
+     "x-via-kwargs": true,
+     "x-source": "integrate.prior_model_sharp(n_jumps_mean)"
+    },
+    "N": {
+     "default": 100000,
+     "description": "Number of prior models to generate. integrate-ui makes priors of at most 2,000,000 realizations; for more, use Copy as Python.",
+     "maximum": 2000000,
+     "minimum": 1,
+     "title": "N",
+     "type": "integer",
+     "x-group": "Size and output",
+     "x-via-kwargs": true,
+     "x-source": "integrate.prior_model_sharp(N)"
+    },
+    "output": {
+     "default": null,
+     "description": "Set by integrate-ui, not a library argument. The name of the new PRIOR file in the project folder, passed to the library as f_prior_h5. Letters, digits, - _ . only; .h5 is added when missing; _2, _3, ... is added when the name is taken. Empty: PRIOR_<generator>_N<N>.h5.",
+     "title": "output",
+     "x-app": true,
+     "x-file": {
+      "direction": "out",
+      "role": "PRIOR"
+     },
+     "x-group": "Size and output",
+     "x-widget": "file",
+     "maxLength": 120,
+     "type": "string",
+     "x-nullable": true
+    },
+    "compression": {
+     "default": null,
+     "description": "HDF5 compression filter of the /M* datasets, forwarded to save_prior_model (not documented by the generator). Library default: gzip.",
+     "title": "compression",
+     "x-advanced": true,
+     "x-group": "Size and output",
+     "x-via-kwargs": true,
+     "enum": [
+      "gzip",
+      "lzf"
+     ],
+     "type": "string",
+     "x-nullable": true,
+     "x-source": "integrate.prior_model_sharp(compression)"
+    },
+    "compression_opts": {
+     "default": null,
+     "description": "gzip compression level, 1 to 9, forwarded to save_prior_model (not documented by the generator). Library default: 1.",
+     "title": "compression_opts",
+     "x-advanced": true,
+     "x-group": "Size and output",
+     "x-via-kwargs": true,
+     "x-visible-if": {
+      "field": "compression",
+      "in": [
+       "gzip"
+      ]
+     },
+     "maximum": 9,
+     "minimum": 1,
+     "type": "integer",
+     "x-nullable": true,
+     "x-source": "integrate.prior_model_sharp(compression_opts)"
+    },
+    "seed": {
+     "default": null,
+     "description": "Set by integrate-ui, not a library argument. The same seed and values give the same prior with this library version.",
+     "title": "seed",
+     "x-advanced": true,
+     "x-app": true,
+     "x-group": "Size and output",
+     "maximum": 4294967295,
+     "minimum": 0,
+     "type": "integer",
+     "x-nullable": true
+    }
+   },
+   "x-source": "integrate.prior_model_sharp",
+   "x-presets": [
+    {
+     "id": "priors-sharp",
+     "title": "Sharp, about 3 jumps, log-uniform",
+     "from": "examples/gallery/90_other/integrate_priors.py:295",
+     "n": 10000,
+     "values": {
+      "z1": 0,
+      "z_max": 90,
+      "dz": 1,
+      "n_jumps_mean": 3.0,
+      "RHO_dist": "log-uniform",
+      "RHO_min": 1,
+      "RHO_max": 500
+     }
+    }
+   ],
+   "x-preview": {
+    "job": "module_preview",
+    "params": {
+     "N": 1000
+    },
+    "figure": "integrate.integrate_plot.plot_prior_stats"
+   }
+  },
+  "rules": [
+   {
+    "id": "RHO_min_lt_RHO_max",
+    "kind": "lt",
+    "fields": [
+     "RHO_min",
+     "RHO_max"
+    ],
+    "message": "RHO_max must be greater than RHO_min ({a})."
+   },
+   {
+    "id": "z1_lt_z_max",
+    "kind": "lt",
+    "fields": [
+     "z1",
+     "z_max"
+    ],
+    "message": "z_max must be greater than z1 ({a})."
+   },
+   {
+    "id": "dz_lt_z_max",
+    "kind": "lt",
+    "fields": [
+     "dz",
+     "z_max"
+    ],
+    "message": "z_max must be greater than dz ({a})."
+   }
+  ]
+ }
+}
