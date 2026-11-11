@@ -1,20 +1,24 @@
 """The generic prior generators as `ModuleSpec`s (ADR-0014 "Generators offered", ADR-0006 amendment).
 
-Source of truth: the parity inventory `docs/parity/modules/prior-generic.md` (pin `df8eda6`, library 1.0.2): §4 per
-function (defaults, types, ranges, help = the docstring line), §6 (rules, visibility, Advanced), §6.1 (groups, enum
-spellings, native `RHO_dist` defaults, the `nlayers` sentinel), §7 (presets). The design contract
-`docs/design/prior-generic.md` §2 adds the hint suffixes (clip bounds, `RHO_threshold`, `nlayers`, the `N` cap).
+Source of truth: the parity inventory `docs/parity/modules/prior-generic.md` (pin `db571a7`, library 1.0.2): §0.2
+(the changes of `db571a7`), §4 per function (defaults, types, ranges, help = the docstring line), §6 (rules,
+visibility, Advanced), §6.1 (groups, enum spellings, native `RHO_dist` defaults, the `nlayers` sentinel), §7
+(presets). The design contract `docs/design/prior-generic.md` §2 adds the hint suffixes (clip bounds,
+`RHO_threshold`, `nlayers`, the `N` cap).
 
 - Four specs, one per function: `prior_model_layered`, `prior_model_smooth` (`regularization` fixed to the library
   default `'L2'`, not sent), `prior_model_blocky` and `prior_model_sharp` (wrappers with `**kwargs` only, so every
-  field is `x-via-kwargs`). `prior_model_workbench` and `prior_model_workbench_direct` are left out (U5, U6).
-- Left out: `RHO_dist='log-normal'` for layered (inventory B1: it needs `RHO_std >= 1`); the crashing spelling
-  `'lognormal'` where the code rejects it; `showInfo`, `progress_callback`, `regularization` (the worker owns them);
-  `f_prior_h5` (the app field `output` fills it).
+  field is `x-via-kwargs`). `prior_model_workbench` and `prior_model_workbench_direct` are left out because they
+  are deprecated upstream (inventory C4, C7).
+- `RHO_dist` offers the docstrings' spelling `'lognormal'` only (the library also accepts the alias `'log-normal'`);
+  smooth (L2) does not offer `'normal'` (the library raises); blocky (L1) has no `RHO_dist` and no `RHO_ref` (the
+  library reads neither, C10).
+- Left out: `showInfo`, `progress_callback`, `regularization` (the worker owns them); `f_prior_h5` (the app field
+  `output` fills it).
 - App fields (`x-app`): `seed` (applied with `np.random.seed` before the call) and `output` (the new file's name in
   the project root, passed as `f_prior_h5`). Null means "the app chooses" (a random seed, `PRIOR_<g>_N<N>.h5`).
 - `N` is capped at 2,000,000 (owner). `nlayers` uses `minimum: 1` and default 30 (the library's 0 means 30).
-- Presets never set `N`, the seed or the output name; the Merge-prior set and log-normal examples are not offered.
+- Presets never set `N`, the seed or the output name; the Merge-prior set is not offered.
 """
 
 from typing import Any, Literal
@@ -141,8 +145,11 @@ class LayeredParams(_Params):
     )
     z_max: float = param(90, "Maximum depth in m.", "Depth grid", unit="m", gt=0)
     dz: float = param(1, "Depth discretization step.", "Depth grid", unit="m", advanced=True, gt=0)
-    RHO_dist: Literal["log-uniform", "uniform", "normal"] = param(
-        "log-uniform", "Distribution of resistivity within each layer.", "Resistivity"
+    RHO_dist: Literal["log-uniform", "uniform", "normal", "lognormal"] = param(
+        "log-uniform",
+        "Distribution of resistivity within each layer. Options are 'log-uniform', 'uniform', 'normal', and "
+        "'lognormal' (alias 'log-normal'; median RHO_mean, log-std RHO_std/RHO_mean).",
+        "Resistivity",
     )
     RHO_min: float = param(0.1, "Minimum resistivity value." + CLIP, "Resistivity", unit=OHMM, gt=0)
     RHO_max: float = param(
@@ -150,18 +157,20 @@ class LayeredParams(_Params):
     )
     RHO_mean: float = param(
         100,
-        "Mean resistivity value. Only applicable if RHO_dist is 'normal'.",
+        "Mean resistivity value. Only applicable if RHO_dist is 'normal' or 'lognormal'. For 'lognormal' it is "
+        "the median.",
         "Resistivity",
         unit=OHMM,
-        visible_if=("RHO_dist", ["normal"]),
+        visible_if=("RHO_dist", ["normal", "lognormal"]),
         gt=0,
     )
     RHO_std: float = param(
         80,
-        "Standard deviation of resistivity value. Only applicable if RHO_dist is 'normal'.",
+        "Standard deviation of resistivity value. Only applicable if RHO_dist is 'normal' or 'lognormal'. "
+        "For 'lognormal' the log-standard deviation is RHO_std / RHO_mean.",
         "Resistivity",
         unit=OHMM,
-        visible_if=("RHO_dist", ["normal"]),
+        visible_if=("RHO_dist", ["normal", "lognormal"]),
         ge=0,
     )
     RHO_threshold: float = param(
@@ -231,10 +240,13 @@ def _dz(kw: bool) -> Any:
     )
 
 
-def _rho_bound(default: float, which: str, kw: bool) -> Any:
+TOP_LAYER = " The top layer is drawn log-uniform on [RHO_min, RHO_max]."
+
+
+def _rho_bound(default: float, which: str, kw: bool, extra: str = "") -> Any:
     return param(
         default,
-        f"Hard resistivity clip bounds in Ohm.m ({which})." + CLIP,
+        f"Hard resistivity clip bounds in Ohm.m ({which})." + CLIP + extra,
         "Resistivity",
         unit=OHMM,
         via_kwargs=kw,
@@ -250,18 +262,6 @@ def _rho_threshold(kw: bool) -> Any:
         unit=OHMM,
         via_kwargs=kw,
         advanced=True,
-        gt=0,
-    )
-
-
-def _rho_ref(kw: bool, visible_if: tuple[str, list[Any]] | None) -> Any:
-    return param(
-        100.0,
-        "Reference resistivity used as the process mean (in log space) for the L2 and L1 priors.",
-        "Regularization",
-        unit=OHMM,
-        via_kwargs=kw,
-        visible_if=visible_if,
         gt=0,
     )
 
@@ -298,7 +298,15 @@ class SmoothParams(_Params):
         visible_if=("RHO_dist", ["lognormal"]),
         ge=0,
     )
-    RHO_ref: float = _rho_ref(False, ("RHO_dist", ["lognormal"]))
+    RHO_ref: float = param(
+        100.0,
+        "Reference resistivity used as the process mean (in log space) for the L2 prior with "
+        "RHO_dist='lognormal'.",
+        "Regularization",
+        unit=OHMM,
+        visible_if=("RHO_dist", ["lognormal"]),
+        gt=0,
+    )
     N: int = _n(False)
     output: str | None = _output()
     compression: Literal["gzip", "lzf"] | None = _compression()
@@ -312,8 +320,8 @@ class BlockyParams(_Params):
     z1: float = _z1(True)
     z_max: float = _z_max(True)
     dz: float = _dz(True)
-    RHO_min: float = _rho_bound(1, "minimum", True)
-    RHO_max: float = _rho_bound(300, "maximum", True)
+    RHO_min: float = _rho_bound(1, "minimum", True, TOP_LAYER)
+    RHO_max: float = _rho_bound(300, "maximum", True, TOP_LAYER)
     RHO_threshold: float = _rho_threshold(True)
     blocky_scale: float = param(
         0.25,
@@ -323,7 +331,6 @@ class BlockyParams(_Params):
         via_kwargs=True,
         ge=0,
     )
-    RHO_ref: float = _rho_ref(True, None)
     N: int = _n(True)
     output: str | None = _output()
     compression: Literal["gzip", "lzf"] | None = _compression()
@@ -335,7 +342,7 @@ class SharpParams(_Params):
     z1: float = _z1(True)
     z_max: float = _z_max(True)
     dz: float = _dz(True)
-    RHO_dist: Literal["log-uniform", "uniform", "normal", "log-normal"] = param(
+    RHO_dist: Literal["log-uniform", "uniform", "normal", "lognormal"] = param(
         "log-uniform",
         "Per-segment resistivity marginal of the inter-jump draws.",
         "Resistivity",
@@ -349,7 +356,7 @@ class SharpParams(_Params):
         "Resistivity",
         unit=OHMM,
         via_kwargs=True,
-        visible_if=("RHO_dist", ["normal", "log-normal"]),
+        visible_if=("RHO_dist", ["normal", "lognormal"]),
         gt=0,
     )
     RHO_std: float = param(
@@ -358,7 +365,7 @@ class SharpParams(_Params):
         "Resistivity",
         unit=OHMM,
         via_kwargs=True,
-        visible_if=("RHO_dist", ["normal", "log-normal"]),
+        visible_if=("RHO_dist", ["normal", "lognormal"]),
         ge=0,
     )
     RHO_threshold: float = _rho_threshold(True)
@@ -493,7 +500,7 @@ LAYERED_PRESETS = (
     Preset(
         "priors-uniform-log-uniform",
         "Uniform 3 to 6 layers, log-uniform",
-        f"{_SCRIPT}:75",
+        f"{_SCRIPT}:76",
         10_000,
         {
             "lay_dist": "uniform",
@@ -510,7 +517,7 @@ LAYERED_PRESETS = (
     Preset(
         "priors-chi2-uniform",
         "Chi2 layers (5 dof), uniform",
-        f"{_SCRIPT}:92",
+        f"{_SCRIPT}:93",
         10_000,
         {
             "lay_dist": "chi2",
@@ -527,7 +534,7 @@ LAYERED_PRESETS = (
     Preset(
         "priors-uniform-normal",
         "Uniform 4 to 7 layers, normal",
-        f"{_SCRIPT}:109",
+        f"{_SCRIPT}:110",
         10_000,
         {
             "lay_dist": "uniform",
@@ -536,6 +543,7 @@ LAYERED_PRESETS = (
             "NLAY_min": 4,
             "NLAY_max": 7,
             "RHO_dist": "normal",
+            "RHO_mean": 100,
             "RHO_std": 50,
         },
     ),
@@ -545,7 +553,7 @@ SMOOTH_PRESETS = (
     Preset(
         "priors-smooth",
         "Smooth, corr_length 15 m",
-        f"{_SCRIPT}:262",
+        f"{_SCRIPT}:142",
         10_000,
         {
             "nlayers": 30,
@@ -564,7 +572,7 @@ BLOCKY_PRESETS = (
     Preset(
         "priors-blocky",
         "Blocky, blocky_scale 0.3",
-        f"{_SCRIPT}:279",
+        f"{_SCRIPT}:159",
         10_000,
         {
             "nlayers": 30,
@@ -572,7 +580,6 @@ BLOCKY_PRESETS = (
             "z_max": 90,
             "dz": 1,
             "blocky_scale": 0.3,
-            "RHO_ref": 100.0,
             "RHO_min": 1,
             "RHO_max": 500,
         },
@@ -582,7 +589,7 @@ SHARP_PRESETS = (
     Preset(
         "priors-sharp",
         "Sharp, about 3 jumps, log-uniform",
-        f"{_SCRIPT}:295",
+        f"{_SCRIPT}:174",
         10_000,
         {
             "z1": 0,

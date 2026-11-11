@@ -39,11 +39,19 @@ LAYERED = {
         100,
         {"exclusiveMinimum": 0},
         OHMM,
-        ("RHO_dist", ["normal"]),
+        ("RHO_dist", ["normal", "lognormal"]),
         False,
         False,
     ),
-    "RHO_std": ("number", 80, {"minimum": 0}, OHMM, ("RHO_dist", ["normal"]), False, False),
+    "RHO_std": (
+        "number",
+        80,
+        {"minimum": 0},
+        OHMM,
+        ("RHO_dist", ["normal", "lognormal"]),
+        False,
+        False,
+    ),
     "RHO_threshold": ("number", 0.001, {"exclusiveMinimum": 0}, OHMM, None, True, False),
     "N": ("integer", 100000, {"minimum": 1, "maximum": 2_000_000}, None, None, False, False),
 }
@@ -68,8 +76,7 @@ SMOOTH = {
 BLOCKY = {
     **SMOOTH_COMMON,
     "blocky_scale": ("number", 0.25, {"minimum": 0}, "ln(Ω·m)", None, False),
-    "RHO_ref": ("number", 100.0, {"exclusiveMinimum": 0}, OHMM, None, False),
-}
+}  # no RHO_ref and no RHO_dist: L1 reads neither (inventory C10)
 SHARP = {
     **{k: v for k, v in SMOOTH_COMMON.items() if k not in ("nlayers", "p")},
     "RHO_dist": ("string", "log-uniform", {}, None, None, False),
@@ -78,17 +85,18 @@ SHARP = {
         180,
         {"exclusiveMinimum": 0},
         OHMM,
-        ("RHO_dist", ["normal", "log-normal"]),
+        ("RHO_dist", ["normal", "lognormal"]),
         False,
     ),
-    "RHO_std": ("number", 80, {"minimum": 0}, OHMM, ("RHO_dist", ["normal", "log-normal"]), False),
+    "RHO_std": ("number", 80, {"minimum": 0}, OHMM, ("RHO_dist", ["normal", "lognormal"]), False),
     "n_jumps_mean": ("number", 3.0, {"minimum": 0}, None, None, False),
 }
 ENUMS = {
     ("prior_model_layered", "lay_dist"): ["uniform", "chi2"],
-    ("prior_model_layered", "RHO_dist"): ["log-uniform", "uniform", "normal"],  # B1: no log-normal
+    # the docstrings' spelling 'lognormal' only (the alias 'log-normal' is not offered); L2 rejects 'normal'
+    ("prior_model_layered", "RHO_dist"): ["log-uniform", "uniform", "normal", "lognormal"],
     ("prior_model_smooth", "RHO_dist"): ["lognormal", "log-uniform", "uniform"],
-    ("prior_model_sharp", "RHO_dist"): ["log-uniform", "uniform", "normal", "log-normal"],
+    ("prior_model_sharp", "RHO_dist"): ["log-uniform", "uniform", "normal", "lognormal"],
 }
 APP_AND_KWARGS = {"output", "compression", "compression_opts", "seed"}
 GROUP_ORDER = ["Layers", "Depth grid", "Resistivity", "Regularization", "Size and output"]
@@ -185,11 +193,46 @@ def test_presets_are_valid_and_never_set_n_seed_or_output(module: str):
         assert check_params(spec, preset["values"]).errors == []
     assert len({p["id"] for p in presets}) == len(presets)
     if module == "prior_model_layered":
-        assert len(presets) == 14  # 11 example presets + integrate_priors.py lines 75, 92, 109
+        assert len(presets) == 14  # 11 example presets + integrate_priors.py lines 76, 93, 110
         assert all("Merge" not in p["title"] for p in presets)
         esbjerg = next(p for p in presets if p["id"] == "esbjerg")
         assert esbjerg["from"] == "examples/gallery/90_other/integrate_esbjerg.py:51"
         assert esbjerg["values"]["NLAY_max"] == 8 and esbjerg["n"] == 50_000
+
+
+def test_the_changes_of_the_db571a7_pin():
+    """Inventory §0.2: layered offers 'lognormal', blocky has no RHO_ref, the integrate_priors.py lines moved."""
+    props = {m: get_module(m)[1].params_schema["properties"] for m in GENERATORS}
+    assert "lognormal" in props["prior_model_layered"]["RHO_dist"]["enum"]
+    assert "alias 'log-normal'" in props["prior_model_layered"]["RHO_dist"]["description"]
+    for module in GENERATORS:
+        assert "log-normal" not in props[module].get("RHO_dist", {}).get("enum", [])
+    assert "normal" not in props["prior_model_smooth"]["RHO_dist"]["enum"]
+    assert "RHO_ref" not in props["prior_model_blocky"]
+    assert props["prior_model_smooth"]["RHO_ref"]["description"].endswith(
+        "for the L2 prior with RHO_dist='lognormal'."
+    )
+    for name in ("RHO_min", "RHO_max"):
+        hint = "The top layer is drawn log-uniform on [RHO_min, RHO_max]."
+        assert props["prior_model_blocky"][name]["description"].endswith(hint)
+        assert hint not in props["prior_model_smooth"][name]["description"]
+    _, blocky = get_module("prior_model_blocky")
+    assert check_params(blocky, {"RHO_ref": 100.0}).errors[0].message == "Unknown parameter."
+    sources = {
+        p["id"]: p["from"]
+        for m in GENERATORS
+        for p in get_module(m)[1].params_schema["x-presets"]
+        if p["from"].startswith("examples/gallery/90_other/integrate_priors.py")
+    }
+    script = "examples/gallery/90_other/integrate_priors.py"
+    assert sources == {
+        "priors-uniform-log-uniform": f"{script}:76",
+        "priors-chi2-uniform": f"{script}:93",
+        "priors-uniform-normal": f"{script}:110",
+        "priors-smooth": f"{script}:142",
+        "priors-blocky": f"{script}:159",
+        "priors-sharp": f"{script}:174",
+    }
 
 
 def test_the_shared_rule_vectors():
