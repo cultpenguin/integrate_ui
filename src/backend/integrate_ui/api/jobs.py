@@ -309,7 +309,7 @@ def estimate_job(
         plan = _plan(body, service, registry)
     size, vtu = plan.voronoi, plan.vtu
     return JobEstimate(
-        n_soundings=plan.n_soundings,
+        n_soundings=plan.n_inverted,
         n_post=plan.n_post,
         n_layers=plan.n_layers,
         prior_bytes=plan.prior_bytes,
