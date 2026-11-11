@@ -4,7 +4,7 @@
 //
 // Gate: the WCAG 2.0 and 2.1 A/AA rules. The WCAG 2.2 AA rules (target-size) run too; their serious findings are
 // recorded as test annotations (`wcag22`, shown in the report), not failures: the project bar says "WCAG AA" without a
-// version, and the error summary's stacked links are known to miss 2.5.8 (24 px targets; qa report 2026-11-11).
+// version. The New prior page has none since the error summary's links became 24 px high (2.5.8).
 import { AxeBuilder, expect, field, openNewPrior, test, type Page } from "../e2e/fixtures";
 
 const GATE = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
