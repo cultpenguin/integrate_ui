@@ -1,5 +1,6 @@
 # CI: backend (lint + tests), web (generated types, typecheck, tests, build), the repo guards and the
-# wheel (the release wheel must contain the built UI).
+# wheel (the release wheel must contain the built UI; the Playwright e2e and a11y suites also run there, against
+# the built UI and the pinned library; the e2e steps were added 2026-11-11 and are not yet CI-run).
 #
 # STATUS: this workflow ran green on 8d9570f, 8364179, 3092fe8, aa15780, 6b5c388 and 21ddbee (checked with `gh run list`
 # on 2026-10-20; aa15780 was the first run of the `wheel` job; see docs/STATUS.md for the current
@@ -264,3 +265,13 @@ jobs:
             echo "::error::a wheel test was skipped; test_wheel_contains_built_ui must run against the built UI"
             exit 1
           fi
+      # The e2e and accessibility suites (tests/e2e, tests/a11y; owner qa) run here because this job has both halves
+      # they need: the built UI in src/web/dist and the project installed with the pinned library. Each test starts
+      # `uv run --no-sync integrate-ui serve <temp project> --port 0` itself (tests/e2e/fixtures.ts). The visual
+      # suite (tests/visual) is not run on the runner yet: its baselines were made on a desktop (tests/e2e/README.md).
+      - name: Playwright and its browser for the e2e suites
+        run: |
+          npm --prefix tests/e2e ci
+          npm --prefix tests/e2e exec -- playwright install --with-deps chromium
+      - name: End-to-end and accessibility suites against the built UI
+        run: npm --prefix tests/e2e run e2e -- --project=e2e --project=a11y

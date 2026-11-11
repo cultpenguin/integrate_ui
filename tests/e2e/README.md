@@ -1,0 +1,96 @@
+# Browser suites: e2e, accessibility, visual
+
+Owner: qa. One Playwright setup for three suites, decided here because none existed (ROADMAP Phase 1: "the
+e2e/visual runner configuration location is not decided"):
+
+| Folder | Playwright project | What |
+|---|---|---|
+| `tests/e2e/` | `e2e` | flows end to end, keyboard-only paths, the setup itself (`playwright.config.ts`, `fixtures.ts`, `package.json`) |
+| `tests/a11y/` | `a11y` | axe-core scans of key screens, light and dark |
+| `tests/visual/` | `visual` | screenshot comparisons; baselines in `tests/visual/__screenshots__/` |
+
+The specs in `tests/a11y` and `tests/visual` import everything (also `Page`, `AxeBuilder`) from
+`tests/e2e/fixtures.ts`: Playwright and axe are installed only in `tests/e2e/node_modules`. Their tiny
+`package.json` files only mark the folders as ES modules.
+
+## How a test runs
+
+Each test starts its own server on a free port with a fresh empty project folder in the system temp folder:
+`uv run --no-sync integrate-ui serve <tmp> --port 0 [--read-only]` from the project root (`fixtures.ts`). The server
+serves the built UI from `src/web/dist`, so **build the UI first**. Nothing is shared between tests (no job, preview
+cache or project); the folder is deleted afterwards. The real library runs in the server's workers; runs are small
+(N = 1000, a few kB) and the one large run (N = 2,000,000) is cancelled at its first progress report.
+
+`read_prior.py` reads a PRIOR the app wrote (h5py only: the provenance attribute and SHA-256 of `/M*`) for the
+checks the page does not show.
+
+Versions are pinned exactly in `package.json` (`@playwright/test` 1.65.0, `@axe-core/playwright` 4.14.0) with a
+committed `package-lock.json`; the browser is the Chromium build of that Playwright version.
+
+## Run
+
+From the project root, with the Python environment synced (`uv sync`):
+
+```bash
+npm --prefix src/web ci && npm --prefix src/web run build      # the UI the server serves
+npm --prefix tests/e2e ci
+npm --prefix tests/e2e exec -- playwright install chromium     # once per Playwright version (~130 MB)
+npm --prefix tests/e2e run e2e                                 # all projects, about 1 min with 2 workers
+npm --prefix tests/e2e run e2e -- --project=a11y               # one project
+npm --prefix tests/e2e run typecheck                           # strict TypeScript of all specs
+```
+
+Environment overrides: `INTEGRATE_UI_E2E_SERVE` (default `uv run --no-sync integrate-ui`) and
+`INTEGRATE_UI_E2E_PYTHON` (default `uv run --no-sync python`), e.g. to test an installed wheel.
+Failures keep a trace and a screenshot in `tests/e2e/test-results/` (`npx playwright show-trace <zip>`).
+
+## Known product bugs (`test.fail`)
+
+A test that documents a reported bug is marked `test.fail(...)`: it passes while the bug is there and fails as
+soon as the bug is fixed, which is the signal to delete the `test.fail` line. `QA_SHOW_KNOWN_BUGS=1` runs them as
+normal tests, to see the failure. Current ones (`prior-generic-keyboard.spec.ts`):
+
+- Escape in the cost-estimate confirm group does not act as `Do not run` (module-form.md §7.3).
+- The focus falls to `<body>` when Run opens the confirm group and when Run anyway starts the run (the focused
+  button unmounts).
+
+## Accessibility
+
+Gate: zero serious or critical axe violations of the WCAG 2.0/2.1 A and AA rules on the whole page. The WCAG 2.2 AA
+rules run too; their findings are test annotations (`wcag22`), not failures (AGENT.md says "WCAG AA" without a
+version). The New prior page has one: the error summary's stacked links are 21 px high (2.5.8 target size).
+
+## Visual
+
+What would make pixels depend on the machine is pinned in the spec: the fonts (the design tokens name system fonts;
+the visual tests load a same-origin stylesheet that sets both to DejaVu Sans / DejaVu Sans Mono, the app's CSP
+allows no inline style), the cost estimate (the server's measured timings are replaced on the wire by fixed numbers;
+the texts stay the app's), the random seed (masked) and the caret. The baselines were made on Ubuntu 26.04 with the
+Chromium of Playwright 1.65.0. CI (ubuntu-24.04) does **not** run the visual project yet: whether its pixels match
+those baselines is untested, and the CI workflow may only use checkout/setup-node/setup-uv, so it cannot upload new
+baselines as artifacts. Update after a deliberate visual change, and look at every changed image before committing:
+
+```bash
+npm --prefix tests/e2e run e2e -- --project=visual --update-snapshots
+```
+
+## CI
+
+`.github/workflows/ci.yml`, job `wheel` (it has the built UI and the pinned library installed): installs this
+package and Chromium with its system dependencies, then runs `--project=e2e --project=a11y` with one worker.
+
+## Coverage (2026-11-11)
+
+New prior page (`docs/design/prior-generic.md`, `module-form.md`, ADR-0014):
+
+- `e2e/prior-generic.spec.ts`: empty project, preview and its caption, a N = 1000 run, the done text, Copy as Python
+  equals the provenance's call, Open shows the PRIOR view with `integrate_ui_provenance`, the `new` mark, a second
+  run is placed at `_2`; cancelling a N = 2,000,000 run after Run anyway leaves no file and no
+  `.integrate-ui-staging`; `--read-only` hides Run, says why, still previews and copies.
+- `e2e/prior-generic-keyboard.spec.ts`: module-form §7 keyboard-only path (Tab order, Enter does not submit,
+  Advanced with Space, Ctrl/Cmd+Enter, error summary focus and link, confirm, Do not run, Cancel, Run, Open), visible
+  focus outline on every stop in light and dark, and the two known bugs above.
+- `a11y/prior-generic.spec.ts`: axe in light and dark, states pristine, errors with Advanced open, done.
+- `visual/prior-generic.spec.ts`: the form column pristine and with errors + Advanced open, light and dark.
+
+The seed and Copy-as-Python golden of the four generators is a pytest golden: `tests/golden/prior_generic/`.
