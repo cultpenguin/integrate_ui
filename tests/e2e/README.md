@@ -48,17 +48,14 @@ Failures keep a trace and a screenshot in `tests/e2e/test-results/` (`npx playwr
 
 A test that documents a reported bug is marked `test.fail(...)`: it passes while the bug is there and fails as
 soon as the bug is fixed, which is the signal to delete the `test.fail` line. `QA_SHOW_KNOWN_BUGS=1` runs them as
-normal tests, to see the failure. Current ones (`prior-generic-keyboard.spec.ts`):
-
-- Escape in the cost-estimate confirm group does not act as `Do not run` (module-form.md §7.3).
-- The focus falls to `<body>` when Run opens the confirm group and when Run anyway starts the run (the focused
-  button unmounts).
+normal tests, to see the failure. Current ones: none (the Escape and focus-loss bugs of the run bar were fixed
+2026-11-11; their tests now pass as normal tests).
 
 ## Accessibility
 
 Gate: zero serious or critical axe violations of the WCAG 2.0/2.1 A and AA rules on the whole page. The WCAG 2.2 AA
 rules run too; their findings are test annotations (`wcag22`), not failures (AGENT.md says "WCAG AA" without a
-version). The New prior page has one: the error summary's stacked links are 21 px high (2.5.8 target size).
+version). The New prior page has none (its error summary links are 24 px high since 2026-11-11).
 
 ## Visual
 
@@ -88,8 +85,10 @@ New prior page (`docs/design/prior-generic.md`, `module-form.md`, ADR-0014):
   run is placed at `_2`; cancelling a N = 2,000,000 run after Run anyway leaves no file and no
   `.integrate-ui-staging`; `--read-only` hides Run, says why, still previews and copies.
 - `e2e/prior-generic-keyboard.spec.ts`: module-form §7 keyboard-only path (Tab order, Enter does not submit,
-  Advanced with Space, Ctrl/Cmd+Enter, error summary focus and link, confirm, Do not run, Cancel, Run, Open), visible
-  focus outline on every stop in light and dark, and the two known bugs above.
+  Advanced with Space, Ctrl/Cmd+Enter keeps the field's focus, error summary focus and link, confirm, Do not run,
+  Escape, Run anyway, Cancel, Run, Open; the preview has no Tab stop above 900 px), the focus moves of the run bar
+  (Run to the Cost estimate group, Run anyway to Cancel, Do not run / Escape / Cancel back to Run), and a visible
+  focus outline on every stop in light and dark.
 - `a11y/prior-generic.spec.ts`: axe in light and dark, states pristine, errors with Advanced open, done.
 - `visual/prior-generic.spec.ts`: the form column pristine and with errors + Advanced open, light and dark.
 

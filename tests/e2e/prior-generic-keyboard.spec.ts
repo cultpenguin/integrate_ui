@@ -1,6 +1,7 @@
 // Keyboard-only path of the New prior page (docs/design/module-form.md §7): open, Tab order, fill, open Advanced, fix
 // a rule error through the error summary, Run, confirm, Cancel, Run, Open. No mouse, no element.focus(): only Tab,
-// Shift+Tab, Enter, Space, Escape, Ctrl/Cmd+Enter and typing.
+// Shift+Tab, Enter, Space, Escape, Ctrl/Cmd+Enter and typing. The viewport is wider than 900 px, so the preview is a
+// section without a Tab stop of its own (module-form §1).
 import { entries, expect, focused, previewImage, tabTo, test } from "./fixtures";
 
 const RUN = "ControlOrMeta+Enter";
@@ -21,14 +22,13 @@ test.describe("New prior, keyboard only", () => {
     await expect(previewImage(page)).toBeVisible({ timeout: 60_000 });
 
     // Tab order (§7.2): module choice, preset, Apply, Reset, fields in schema order, Advanced, output, run bar,
-    // preview, Close. Layered at its defaults: lay_dist uniform shows NLAY_min/NLAY_max, NLAY_deg is absent.
+    // preview controls, Close. Layered at its defaults: lay_dist uniform shows NLAY_min/NLAY_max, NLAY_deg is absent.
     const order: string[] = [];
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < 21; i++) {
       await page.keyboard.press("Tab");
       order.push(await focused(page));
     }
-    // The preview is a <details> at every width, so its summary takes a Tab stop (§1: only below 900 px; reported).
-    expect(order.filter((s) => s !== "summary:Preview")).toEqual([
+    expect(order).toEqual([
       "select:Generator",
       "select:Preset",
       "button:Apply",
@@ -82,28 +82,44 @@ test.describe("New prior, keyboard only", () => {
     await retype(page, "8");
     await expect(page.getByRole("alert").filter({ hasText: "needs attention" })).toHaveCount(0);
 
-    // a large run: the confirm group; Do not run returns the focus to Run (§5, §7.4)
+    // a large run: Ctrl/Cmd+Enter in a field opens the confirm group and leaves the focus in the field; Do not run
+    // returns the focus to Run (§5, §7.4)
     await tabTo(page, "input:N");
     await retype(page, "2000000");
     await page.keyboard.press("Tab");
     const bar = page.getByRole("group", { name: "Run" });
     await expect(bar).toContainText(/About .+, file about/, { timeout: 60_000 });
+    await page.keyboard.press("Shift+Tab");
+    expect(await focused(page)).toBe("input:N");
     await page.keyboard.press(RUN);
     const confirm = page.getByRole("group", { name: "Cost estimate" });
     await expect(confirm).toBeVisible();
+    expect(await focused(page)).toBe("input:N");
     await tabTo(page, "button:Do not run");
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("button", { name: "Run", exact: true })).toBeFocused();
+    await expect(confirm).toBeHidden();
+    const run = page.getByRole("button", { name: "Run", exact: true });
+    await expect(run).toBeFocused();
 
-    // Run again from the Run button, confirm with Run anyway, then Cancel
+    // Enter on Run: the focused button unmounts, the focus goes to the confirm group (WCAG 2.4.3); Escape there is
+    // Do not run and returns the focus to Run (§7.3)
     await page.keyboard.press("Enter");
-    await expect(confirm).toBeVisible();
-    await tabTo(page, "button:Run anyway");
+    await expect(confirm).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(confirm).toBeHidden();
+    await expect(run).toBeFocused();
+
+    // Run again, confirm with Run anyway: the focus goes to Cancel; Cancel returns it to Run
+    await page.keyboard.press("Enter");
+    await expect(confirm).toBeFocused();
+    await page.keyboard.press("Tab");
+    expect(await focused(page)).toBe("button:Run anyway");
     await page.keyboard.press("Enter");
     await expect(bar).toContainText(/Running: prior_model_layered/, { timeout: 30_000 });
-    await tabTo(page, "button:Cancel");
+    await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(bar).toContainText("Cancelled. Nothing was written.");
+    await expect(run).toBeFocused();
     await expect.poll(() => entries(server.project), { timeout: 30_000 }).toEqual([]);
 
     // a small run, then Open: the file view's heading takes the focus (§7.4)
@@ -138,8 +154,7 @@ test.describe("New prior, keyboard only", () => {
     }
   });
 
-  // module-form §7.3: "Escape in the confirm group = Do not run". Not implemented yet (RunBar has no Escape handler);
-  // reported to web-dev. Remove `test.fail` when it is fixed: the test then has to pass.
+  // module-form §7.3: "Escape in the confirm group = Do not run", also from a button inside the group.
   test("Escape in the confirm group is Do not run", async ({ page }) => {
     await tabTo(page, "button:New prior...", 10);
     await page.keyboard.press("Enter");
@@ -153,12 +168,12 @@ test.describe("New prior, keyboard only", () => {
     await tabTo(page, "button:Run anyway");
     await page.keyboard.press("Escape");
     await expect(confirm).toBeHidden({ timeout: 2_000 });
+    await expect(page.getByRole("group", { name: "Run" })).not.toContainText(/Running/);
     await expect(page.getByRole("button", { name: "Run", exact: true })).toBeFocused();
   });
 
-  // The focused Run button unmounts when the confirm group appears, and Run anyway unmounts when the run starts: the
-  // focus falls back to <body> and a keyboard user starts again at the top of the page (WCAG 2.4.3). module-form §7.4
-  // names no target; anything inside the run bar would do. Reported to web-dev (qa report, 2026-11-11).
+  // The focused Run button unmounts when the confirm group appears, and Run anyway unmounts when the run starts; the
+  // focus must not fall back to <body> (WCAG 2.4.3): it goes to the confirm group, then to Cancel.
   test("Run and Run anyway keep the focus in the run bar", async ({ page }) => {
     await tabTo(page, "button:New prior...", 10);
     await page.keyboard.press("Enter");
@@ -171,9 +186,11 @@ test.describe("New prior, keyboard only", () => {
     await page.keyboard.press("Enter");
     await expect(page.getByRole("group", { name: "Cost estimate" })).toBeVisible();
     expect(await bar.evaluate((el) => el.contains(document.activeElement)), "focus after Run opened the confirm").toBe(true);
+    await expect(page.getByRole("group", { name: "Cost estimate" })).toBeFocused();
     await tabTo(page, "button:Run anyway");
     await page.keyboard.press("Enter");
     await expect(bar).toContainText(/Running/, { timeout: 30_000 });
     expect(await bar.evaluate((el) => el.contains(document.activeElement)), "focus after Run anyway").toBe(true);
+    await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
   });
 });
