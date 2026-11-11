@@ -21,15 +21,14 @@ import {
   type Frame,
 } from "./SoundingView";
 import { lineBandRings, lineVertices, makeScale, padRange, valueRange, type Range, type Scale } from "./soundingLayout";
-import { formatTick } from "./ticks";
+import { formatCount, formatTick } from "./ticks";
 import { NOT_INVERTED_READOUT, regionNoPosteriorDataSentence, regionPosteriorDataSentence } from "./notInverted";
 import type { VizTokens } from "./tokens";
 
 // ---- shared helpers (also used by the region posterior plots) -------------------------------------------
 
-const COUNT = new Intl.NumberFormat("en-US");
-/** A count with thousands separators (`1,234`). */
-export const formatCount = (n: number): string => COUNT.format(n);
+/** A count with thousands separators (`1,234`); defined in `ticks.ts`, re-exported for the region views. */
+export { formatCount };
 
 /** Hover picks the nearest curve within this screen distance (CSS px). */
 const REGION_PICK_PX = 6;

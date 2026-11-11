@@ -278,7 +278,41 @@ describe("colour bar legend and file-level line", () => {
       "This run inverted 4 of 8 soundings; the other 4 are shown as not inverted. Decided from non-finite T values (no integrate-ui record of the run's soundings).",
     );
     cleanup();
+    render(<NotInvertedStatus notInverted={notInvertedOf({ n_soundings: 8, n_not_inverted: 1, not_inverted: [[2, 3]], inverted_source: "provenance" }, "P.h5")} />);
+    expect(screen.getByRole("status").textContent).toBe("This run inverted 7 of 8 soundings; the other 1 is shown as not inverted.");
+    cleanup();
     const { container } = render(<NotInvertedStatus notInverted={null} />);
     expect(container.textContent).toBe("");
+  });
+});
+
+describe("counts in the summaries use thousands separators (§8)", () => {
+  it("map: file soundings, region points and rings", async () => {
+    // 4 points of a 155,820-sounding file (every 38,955th); files 38,955 and 77,910 lie in a run of 150,534 not inverted
+    const big = makeMap({ x: [0, 100, 200, 300], y: [0, 0, 0, 0], value: [1, Number.NaN, Number.NaN, 4], line: [1, 1, 1, 1], clim: [1, 4], stride: 38_955, nTotal: 155_820 });
+    const ni = notInvertedOf({ n_soundings: 155_820, n_not_inverted: 150_534, not_inverted: [[1_000, 151_534]], inverted_source: "provenance" }, "P.h5");
+    const { container } = render(<MapView map={big} createRenderer={makeRenderer().factory} notInverted={ni} />);
+    await flush();
+    expect(container.textContent).toContain("Map of 155,820 soundings coloured by");
+    expect(container.textContent).toContain("(every 38955th sounding is shown)");
+    expect(container.textContent).toContain(" 3 points are soundings not inverted in this run, drawn as hollow rings.");
+  });
+
+  it("section: soundings, region marks and not-inverted columns", () => {
+    const n = 1_200;
+    const section = makeSection({
+      distance: Array.from({ length: n }, (_, i) => 10 * i),
+      soundingIndex: Array.from({ length: n }, (_, i) => i),
+      values: Array.from({ length: n }, () => [1]),
+      z: [0],
+      clim: [1, 100],
+      line: 7,
+    });
+    const ni = notInvertedOf({ n_soundings: 2_000, n_not_inverted: 1_100, not_inverted: [[100, 1_200]], inverted_source: "provenance" }, "P.h5");
+    render(<SectionView section={section} notInverted={ni} />);
+    expect(screen.getByText(/Section of line 7: 1,200 soundings/)).toBeTruthy();
+    expect(screen.getByText(/1,100 of 1,200 soundings not inverted in this run\./)).toBeTruthy();
+    act(() => setFocus(1_150, 7));
+    expect(screen.getByText(/position 1,151 of 1,200/)).toBeTruthy();
   });
 });

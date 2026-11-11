@@ -3,10 +3,7 @@
 // once per POST as half-open runs of file indices with the file facts (`ExploreSummary`, `DataSummary`); this module
 // only turns them into lookups and masks, and holds the constant texts. The browser never reads `/i_use` to decide.
 // The mask is file data, not selection (AGENT.md rule 6): it never touches the selection store.
-
-/** Counts as the other views write them (`formatCount` of the data browser; kept here to avoid an import cycle). */
-const COUNT = new Intl.NumberFormat("en-US");
-const formatCount = (n: number): string => COUNT.format(n);
+import { formatCount } from "./ticks";
 
 export type InvertedSource = "provenance" | "T";
 
@@ -178,7 +175,7 @@ export function notInvertedTruncatedText(ni: NotInverted): string {
 export function notInvertedFileLine(ni: NotInverted): string {
   const k = ni.count;
   return (
-    `This run inverted ${formatCount(ni.nTotal - k)} of ${formatCount(ni.nTotal)} soundings; the other ${formatCount(k)} are shown as not inverted.` +
+    `This run inverted ${formatCount(ni.nTotal - k)} of ${formatCount(ni.nTotal)} soundings; the other ${formatCount(k)} ${k === 1 ? "is" : "are"} shown as not inverted.` +
     (ni.source === "T" ? NOT_INVERTED_T_FALLBACK : "") +
     (ni.truncated ? notInvertedTruncatedText(ni) : "")
   );

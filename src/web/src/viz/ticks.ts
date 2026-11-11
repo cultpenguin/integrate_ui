@@ -1,5 +1,9 @@
 // Axis and colourbar ticks: plain numbers and their labels. No drawing here.
 
+const COUNT = new Intl.NumberFormat("en-US");
+/** A count with thousands separators (`1,234`): every count in a view's text. */
+export const formatCount = (n: number): string => COUNT.format(n);
+
 /** About `count` "nice" (1, 2, 5 x 10^k) values in [lo, hi], ascending. */
 export function niceTicks(lo: number, hi: number, count = 5): number[] {
   if (!Number.isFinite(lo) || !Number.isFinite(hi) || count < 1) return [];

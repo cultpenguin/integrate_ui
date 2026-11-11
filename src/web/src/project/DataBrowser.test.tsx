@@ -263,7 +263,7 @@ describe("data browser", () => {
     render(<DataBrowser path="runs/post.h5" />);
     const status = await screen.findByTestId("not-inverted-status");
     expect(status.textContent).toBe(
-      "This run inverted 3 of 4 soundings; the other 1 are shown as not inverted. Decided from non-finite T values (no integrate-ui record of the run's soundings).",
+      "This run inverted 3 of 4 soundings; the other 1 is shown as not inverted. Decided from non-finite T values (no integrate-ui record of the run's soundings).",
     );
     await screen.findByLabelText("map");
     expect(mapProps.current?.notInverted?.count).toBe(1);
