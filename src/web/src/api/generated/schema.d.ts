@@ -224,6 +224,8 @@ export interface paths {
          *     Raw little-endian float32, shape `[4, M]` (rows `x, y, value, line_id`, value = P), `X-Array-Meta` as in
          *     `explore/map`: `clim` `[0, 1]`, `kind` `continuous`, the library's `temperature` colormap (as `explore/map` for
          *     `stat=P`), `label` `P(...)` from the question. Above 200,000 soundings every `stride`-th sounding is served.
+         *     P is NaN for a sounding not inverted in the run of the POST (ADR-0015; `QueryResult.n_not_inverted`, the
+         *     indices in `explore/summary` `not_inverted`).
          */
         get: operations["job_map_api_jobs__job_id__map_get"];
         put?: never;
@@ -318,7 +320,8 @@ export interface paths {
          * Job Voronoi3D
          * @description The Voronoi columns of a finished voronoi3d job, for the 3D view (the browser builds the prisms).
          *
-         *     One column per sounding (the library drops columns that are all NaN): its convex Voronoi cell (counter-
+         *     One column per selected sounding (the library drops columns that are all NaN; a sounding not inverted in the
+         *     run of the POST has none, ADR-0015, `n_not_inverted` in the meta when > 0): its convex Voronoi cell (counter-
          *     clockwise seen from above), hanging below the sounding's elevation, with one value per layer of the PRIOR
          *     depth grid. Coordinates are float32 relative to `origin` (`X-Array-Meta`): absolute x = `origin[0] + x`, the
          *     height of the top of layer k of column c = `origin[2] + elevation[c] - z[k]`. Colours: the library's (`clim`
@@ -1822,6 +1825,11 @@ export interface components {
              * @description Layers of the largest model the job loads (0: none).
              */
             n_layers: number;
+            /**
+             * N Not Inverted
+             * @description Soundings of the POST not inverted in its run (ADR-0015): the job leaves them out.
+             */
+            n_not_inverted?: number;
             /** N Post */
             n_post: number;
             /** N Soundings */
@@ -2868,7 +2876,9 @@ export interface components {
         };
         /**
          * QueryResult
-         * @description Summary of the probability P per sounding.
+         * @description Summary of the probability P per sounding. Soundings not inverted in the run of the POST have no P (NaN in
+         *     the map and the saved array) and are left out of the summary: `mean`, `min`, `max`, `n_above_half` and
+         *     `histogram` cover the `n - n_not_inverted` inverted soundings.
          */
         QueryResult: {
             /**
@@ -2889,6 +2899,11 @@ export interface components {
              * @description Soundings with P > 0.5.
              */
             n_above_half: number;
+            /**
+             * N Not Inverted
+             * @description Soundings not inverted in the run of this POST (ADR-0015, `integrate_ui_provenance` subset, else a non-finite `/T`): P is NaN for them (served as NaN by `GET /api/jobs/{id}/map`).
+             */
+            n_not_inverted?: number;
         };
         /**
          * QuerySpec
@@ -3270,6 +3285,11 @@ export interface components {
              * @description Soundings the library's edge filter made unusable.
              */
             n_edge_dropped: number;
+            /**
+             * N Not Inverted
+             * @description Soundings not inverted in the run of this POST (ADR-0015): never part of the region (NaN P; a seed there is refused).
+             */
+            n_not_inverted?: number;
             /** N Soundings */
             n_soundings: number;
             /**
@@ -3519,6 +3539,11 @@ export interface components {
              * @description NaN percentile values inside the region (counted as 0 by the sum).
              */
             n_nan: number;
+            /**
+             * N Not Inverted
+             * @description Soundings of the requested region not inverted in the run of this POST (ADR-0015): left out of the sums, `n_in_region` and the area.
+             */
+            n_not_inverted?: number;
             /** Percentiles */
             percentiles: number[];
             /**
@@ -3655,9 +3680,10 @@ export interface components {
          *     The body is the concatenation of `blocks`, in this order: `xy` float32 `[Nc, 2]` and `poly_xy` float32
          *     `[Nv, 2]` relative to `origin[0:2]`, `elevation` float32 `[Nc]` relative to `origin[2]`, `poly_offset` uint32
          *     `[Nc + 1]` (the vertices of column c are `poly_xy[poly_offset[c]:poly_offset[c + 1]]`, counter-clockwise seen
-         *     from above, convex), `values` float32 `[Nc, n_layers]` (NaN: not inverted or below the DOI), `sounding` uint32
+         *     from above, convex), `values` float32 `[Nc, n_layers]` (NaN: no value or below the DOI), `sounding` uint32
          *     `[Nc]` (index of the column's sounding in the file). Layer k of column c spans the absolute heights
-         *     `origin[2] + elevation[c] - z[k + 1]` to `origin[2] + elevation[c] - z[k]`.
+         *     `origin[2] + elevation[c] - z[k + 1]` to `origin[2] + elevation[c] - z[k]`. Soundings not inverted in the run
+         *     of the POST (ADR-0015) have no column (`n_not_inverted`).
          */
         Voronoi3dMeta: {
             /** Blocks */
@@ -3713,6 +3739,11 @@ export interface components {
             n_columns: number;
             /** N Layers */
             n_layers: number;
+            /**
+             * N Not Inverted
+             * @description Selected soundings left out because the run of this POST did not invert them (no column; absent when 0).
+             */
+            n_not_inverted?: number;
             /**
              * N Soundings
              * @description Soundings of the file (column `sounding` indexes them).
@@ -3820,6 +3851,11 @@ export interface components {
             n_finite_cells: number;
             /** N Layers */
             n_layers: number;
+            /**
+             * N Not Inverted
+             * @description Selected soundings (every `stride`-th) left out because the run of this POST did not invert them (ADR-0015): no column.
+             */
+            n_not_inverted?: number;
             /** N Vertices */
             n_vertices: number;
             /**
@@ -4218,7 +4254,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). `module` (start only): `not enough free disk space`, `not enough memory for this run`, `no free file name`, or `.integrate-ui-staging` is not a real directory (`the staging folder cannot be used`). */
+            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). Subset runs (ADR-0015): no sounding of the POST (`voronoi3d`: of the stride's selection) was inverted (`no sounding was inverted in this run`), or a region seed was not inverted (`the seed was not inverted in this run`). `module` (start only): `not enough free disk space`, `not enough memory for this run`, `no free file name`, or `.integrate-ui-staging` is not a real directory (`the staging folder cannot be used`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4323,7 +4359,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). `module` (start only): `not enough free disk space`, `not enough memory for this run`, `no free file name`, or `.integrate-ui-staging` is not a real directory (`the staging folder cannot be used`). */
+            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). Subset runs (ADR-0015): no sounding of the POST (`voronoi3d`: of the stride's selection) was inverted (`no sounding was inverted in this run`), or a region seed was not inverted (`the seed was not inverted in this run`). `module` (start only): `not enough free disk space`, `not enough memory for this run`, `no free file name`, or `.integrate-ui-staging` is not a real directory (`the staging folder cannot be used`). */
             409: {
                 headers: {
                     [name: string]: unknown;

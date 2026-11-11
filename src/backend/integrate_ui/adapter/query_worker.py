@@ -23,6 +23,12 @@ as the working directory and a scrubbed environment. Kinds (`<private dir>/spec.
   `integrate_ui_provenance` (one JSON string: app and library versions, the library calls, UTC time; never a
   path); `meta.json` = `n_cells, n_points, file_bytes`. No progress steps.
 
+Soundings not inverted in the run of the POST (ADR-0015): when the parent wrote `inverted.npy` (bool [N], from
+`post_arrays.inverted_soundings` at plan time) the jobs leave the others out: `query` sets their P to NaN and its
+summary covers the inverted soundings only (`n_not_inverted`); `region` passes that NaN P (the library never adds
+a NaN sounding) and checks the mask; `volume` drops them from the mask (`n_not_inverted`: those of the requested
+region); `voronoi3d` passes only inverted soundings in `ii` (`n_not_inverted`: those the stride selected).
+
 The library opens the PRIOR named in the POST attribute `f5_prior` relative to the working directory: the parent has
 found it with the explore resolver (a regular file inside the project, with or without `.h5`) and lists it in
 `links`, which this process lays as symlinks at the name the attribute has. Nothing is written outside the private
@@ -76,6 +82,7 @@ META = "meta.json"
 VORONOI_COLUMNS = "voronoi3d_columns.npz"
 VORONOI_BODY = "voronoi3d.bin"
 VORONOI_VTU = "voronoi3d.vtu"
+INVERTED = "inverted.npy"
 ERROR = "error.json"
 WORK = "work"
 EXIT_OK, EXIT_ERROR, EXIT_MEMORY, EXIT_SEED = 0, 2, 3, 4
@@ -156,6 +163,16 @@ def _coordinates(post: str) -> tuple[Any, Any]:
         return f["UTMX"][:].ravel().astype(float), f["UTMY"][:].ravel().astype(float)
 
 
+def _inverted(directory: Path, np: Any, n: int) -> Any:
+    """The parent's inverted mask (bool [n]) or None (every sounding was inverted)."""
+    if not (directory / INVERTED).is_file():
+        return None
+    inverted = np.load(directory / INVERTED, allow_pickle=False)
+    if inverted.dtype != bool or inverted.shape != (n,) or not inverted.any():
+        raise ValueError("the inverted soundings do not match the posterior")
+    return inverted
+
+
 def _query_probability(
     directory: Path, request: QueryJobRequest, post: str, np: Any, module: Any
 ) -> None:
@@ -165,18 +182,23 @@ def _query_probability(
     P = np.asarray(P, dtype=np.float64)
     if P.ndim != 1 or P.size == 0 or not np.all(np.isfinite(P)):
         raise ValueError("the library returned an unexpected result")
+    inverted = _inverted(directory, np, P.size)
+    if inverted is not None:  # their P comes from random prior rows: not a posterior probability
+        P[~inverted] = np.nan
     np.save(directory / "P.tmp.npy", P)
     os.replace(directory / "P.tmp.npy", directory / RESULT)
-    counts, _ = np.histogram(P, bins=HISTOGRAM_BINS, range=(0.0, 1.0))
+    present = P[np.isfinite(P)]
+    counts, _ = np.histogram(present, bins=HISTOGRAM_BINS, range=(0.0, 1.0))
     _write_json(
         directory / META,
         {
             "n": int(P.size),
-            "mean": float(P.mean()),
-            "n_above_half": int((P > 0.5).sum()),
-            "min": float(P.min()),
-            "max": float(P.max()),
+            "mean": float(present.mean()),
+            "n_above_half": int((present > 0.5).sum()),
+            "min": float(present.min()),
+            "max": float(present.max()),
             "histogram": [int(c) for c in counts],
+            "n_not_inverted": int(P.size - present.size),
         },
     )
 
@@ -199,6 +221,11 @@ def _region(directory: Path, request: RegionJobRequest, post: str, np: Any, modu
     P = np.load(directory / PARENT_P, allow_pickle=False)
     if not (X.size == Y.size == P.size):
         raise ValueError("the posterior does not match the probability")
+    inverted = _inverted(directory, np, P.size)
+    if inverted is not None:
+        P = np.where(
+            inverted, P, np.nan
+        )  # never added by the library's growth (the seed is checked)
     try:
         region = _call(region_call(request), module, {"X": X, "Y": Y, "P": P})
     except LibraryFailed as exc:
@@ -208,6 +235,8 @@ def _region(directory: Path, request: RegionJobRequest, post: str, np: Any, modu
         raise
     mask = np.asarray(region["mask"], dtype=np.uint8)
     cell_area = np.asarray(region["cell_area"], dtype=np.float64)
+    if inverted is not None and mask[~inverted].any():
+        raise ValueError("a sounding that was not inverted is in the region")
     rings, tolerance = _simplified(region["polygon"], cell_area, np)
     np.save(directory / MASK, mask)
     np.save(directory / CELL_AREA, cell_area)
@@ -226,6 +255,7 @@ def _region(directory: Path, request: RegionJobRequest, post: str, np: Any, modu
             "rings": rings,
             "n_vertices": sum(len(r) for r in rings),
             "simplify_tolerance_m": tolerance,
+            "n_not_inverted": 0 if inverted is None else int((~inverted).sum()),
         },
     )
 
@@ -255,6 +285,13 @@ def _volume(directory: Path, request: VolumeJobRequest, post: str, np: Any, modu
     else:
         mask = np.load(directory / MASK, allow_pickle=False).astype(bool)
         source = "region_job"
+    if mask.shape != (n,):
+        raise ValueError("the posterior does not match the region")
+    inverted = _inverted(directory, np, n)
+    n_not_inverted = 0
+    if inverted is not None:  # their percentiles come from random prior rows
+        n_not_inverted = int((mask & ~inverted).sum())
+        mask = mask & inverted
     volumes = _call(
         volumes_call(), module, {"pct": pct, "area": {"mask": mask, "cell_area": cell_area}}
     )
@@ -269,6 +306,7 @@ def _volume(directory: Path, request: VolumeJobRequest, post: str, np: Any, modu
             "mean_thickness_m": [float(v) / area if area > 0 else None for v in volumes],
             "n_nan": int(np.isnan(pct[mask]).sum()),
             "region_source": source,
+            "n_not_inverted": n_not_inverted,
         },
     )
 
@@ -291,15 +329,23 @@ def _voronoi3d(
     if n < 1:
         raise ValueError("no soundings")
     files = raw["files"]
-    call = voronoi_call(request, n)
+    inverted = _inverted(directory, np, n)
+    call = voronoi_call(request, n, inverted is not None)
+    ii = np.arange(n)[:: request.stride]
+    n_not_inverted = 0
+    if inverted is not None:
+        n_not_inverted = int((~inverted[ii]).sum())
+        ii = ii[inverted[ii]]
+        if ii.size == 0:
+            raise ValueError("no selected sounding was inverted")
     data = {
         "post": post,
-        "ii": np.arange(n)[:: request.stride],
+        "ii": ii,
         "data": _absolute_file(files["data"]),
         "prior": _absolute_file(files["prior"]),
     }
     columns = _call(call, integrate, data)
-    blocks, meta, result = pack_voronoi(columns, request, n, call.text())
+    blocks, meta, result = pack_voronoi(columns, request, n, call.text(), n_not_inverted)
     write_voronoi_columns(directory / "voronoi3d_columns.tmp.npz", columns)
     os.replace(directory / "voronoi3d_columns.tmp.npz", directory / VORONOI_COLUMNS)
     with (directory / "voronoi3d.tmp.bin").open("wb") as body:

@@ -7,6 +7,7 @@ the layer count `/M2` (discrete, classes 1..3) and forward-modelled data compute
 chosen prior realizations plus 5 % noise, `gaussian` with `d_std` (or a 3-D / 2-D `Cd`, `cd=`).
 """
 
+import json
 from pathlib import Path
 
 import h5py
@@ -92,4 +93,105 @@ def make_data(
         f["D2/d_std"] = np.full((ndp, d2_values), 0.05)
         f["D2"].attrs["noise_model"] = "gaussian"
         f["D2"].attrs["name"] = "Mean log-resistivity"
+    return path
+
+
+# -- a POST of a subset run, written directly (no sampler run): for the Decision jobs and the 3D view -------------
+
+SUB_NX, SUB_NY = 7, 6  # soundings on a slightly sheared grid, 50 m apart
+SUB_N = SUB_NX * SUB_NY
+SUB_NP = 4  # realizations per sounding
+
+
+def sub_id(ix: int, iy: int) -> int:
+    return iy * SUB_NX + ix
+
+
+# inverted, P = 1 for `SUB_QUERY`: a block of 6 interior soundings
+SUB_HIGH = [sub_id(ix, iy) for iy in (2, 3, 4) for ix in (1, 2)]
+# NOT inverted: the two columns next to the block (their /i_use rows would give P = 1 if they counted)
+SUB_NOT_INVERTED = [sub_id(ix, iy) for iy in range(SUB_NY) for ix in (3, 4)]
+SUB_INVERTED = [i for i in range(SUB_N) if i not in SUB_NOT_INVERTED]
+SUB_SEED = sub_id(2, 3)
+# resistivity > 100 Ohm m for at least 55 m of 0-60 m: true for a HIGH realization, false for a LOW one
+SUB_QUERY = {
+    "constraints": [
+        {
+            "im": 1,
+            "value_comparison": ">",
+            "value_threshold": 100.0,
+            "thickness_comparison": ">=",
+            "thickness_threshold": 55.0,
+            "depth_min": 0.0,
+            "depth_max": 60.0,
+        }
+    ]
+}
+# the thickness above 100 Ohm m in 0-60 m: 60 m in a HIGH realization, 0 in a LOW one
+SUB_METRIC = {
+    "im": 1,
+    "value_comparison": ">",
+    "value_threshold": 100.0,
+    "thickness_mode": "cumulative",
+    "depth_min": 0.0,
+    "depth_max": 60.0,
+}
+
+
+def _runs(indices: list[int]) -> list[list[int]]:
+    runs: list[list[int]] = []
+    for i in sorted(indices):
+        if runs and runs[-1][1] == i:
+            runs[-1][1] = i + 1
+        else:
+            runs.append([i, i + 1])
+    return runs
+
+
+def make_subset_trio(root: Path, record: bool = True) -> Path:
+    """`PRIOR.h5`, `DATA.h5` and `POST_sub.h5` in `root`: a POST as a subset run of the rejection sampler leaves it.
+
+    Every sounding has `/i_use` rows and posterior statistics (`M1/Median`, `Mean`, `Std`), but only `SUB_INVERTED`
+    were inverted: `/T` and `/EV` are NaN for `SUB_NOT_INVERTED`, whose `/i_use` rows are prior realizations above
+    100 Ohm m everywhere (they would count as P = 1 for `SUB_QUERY`). `SUB_HIGH` (inverted) has such realizations
+    too; the other inverted soundings have realizations below 100 Ohm m. `record`: the integrate-ui provenance
+    names the subset (`run.soundings.runs`); else only the non-finite `/T` tells (the fallback).
+    """
+    prior = make_prior(root / "PRIOR.h5", n=400, seed=3)
+    with h5py.File(prior, "r") as f:
+        m1 = f["M1"][:].astype(float)
+    high = np.flatnonzero(m1.min(axis=1) > 100.0)[:SUB_NP]
+    low = np.flatnonzero(m1.max(axis=1) < 100.0)[:SUB_NP]
+    assert high.size == low.size == SUB_NP
+    i = np.arange(SUB_N)
+    ix, iy = i % SUB_NX, i // SUB_NX
+    x = 550000.0 + 50.0 * ix + 4.0 * iy
+    y = 6200000.0 + 50.0 * iy + 3.0 * ix
+    vectors = (("UTMX", x), ("UTMY", y), ("ELEVATION", 30.0 + 0.5 * i), ("LINE", 1.0 + iy))
+    with h5py.File(root / "DATA.h5", "w") as f:
+        for name, values in vectors:
+            f[name] = np.asarray(values, dtype="f8")
+        f["D1/d_obs"] = np.ones((SUB_N, G1))
+        f["D1/d_std"] = np.full((SUB_N, G1), 0.1)
+        f["D1"].attrs["noise_model"] = "gaussian"
+    i_use = np.tile(low, (SUB_N, 1))
+    i_use[SUB_HIGH + SUB_NOT_INVERTED] = high
+    inverted = np.zeros(SUB_N, dtype=bool)
+    inverted[SUB_INVERTED] = True
+    models = m1[i_use]  # (N, NP, NZ)
+    path = root / "POST_sub.h5"
+    with h5py.File(path, "w") as f:
+        for name, values in vectors:
+            f[name] = np.asarray(values, dtype="f8")
+        f["i_use"] = i_use.astype("i8")
+        f["T"] = np.where(inverted, 1.0, np.nan)
+        f["EV"] = np.where(inverted, -1.0, np.nan)
+        f["M1/Median"] = np.median(models, axis=1)
+        f["M1/Mean"] = models.mean(axis=1)
+        f["M1/Std"] = models.std(axis=1)
+        f.attrs["f5_prior"] = "PRIOR.h5"
+        f.attrs["f5_data"] = "DATA.h5"
+        if record:
+            soundings = {"n_total": SUB_N, "n": len(SUB_INVERTED), "runs": _runs(SUB_INVERTED)}
+            f.attrs["integrate_ui_provenance"] = json.dumps({"run": {"soundings": soundings}})
     return path
