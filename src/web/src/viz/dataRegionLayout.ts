@@ -22,7 +22,7 @@ import {
 } from "./SoundingView";
 import { lineBandRings, lineVertices, makeScale, padRange, valueRange, type Range, type Scale } from "./soundingLayout";
 import { formatTick } from "./ticks";
-import { NOT_INVERTED_READOUT, regionPosteriorDataSentence } from "./notInverted";
+import { NOT_INVERTED_READOUT, regionNoPosteriorDataSentence, regionPosteriorDataSentence } from "./notInverted";
 import type { VizTokens } from "./tokens";
 
 // ---- shared helpers (also used by the region posterior plots) -------------------------------------------
@@ -743,7 +743,7 @@ export function regionCaption(c: RegionCaptionInput): string {
       const each = pc.perMin === pc.perMax ? `${formatCount(pc.perMin)} each` : `${formatCount(pc.perMin)} to ${formatCount(pc.perMax)} each`;
       parts.push(`Posterior predicted data: ${formatCount(pc.n)} accepted realizations from ${formatCount(pc.soundings)} of these soundings (${each}, the first of each one's i_use).`);
       if (skipped > 0) parts.push(regionPosteriorDataSentence(pc.soundings, skipped));
-    } else if (skipped > 0) parts.push(regionPosteriorDataSentence(0, skipped));
+    } else if (skipped > 0) parts.push(regionNoPosteriorDataSentence(skipped, p.meta.n_selected));
     else parts.push("None of the region's soundings has posterior predicted data.");
   }
   if (f !== null && f.nrPrior > 0 && !input.noPrior) {

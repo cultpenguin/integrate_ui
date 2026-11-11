@@ -365,8 +365,14 @@ describe("text", () => {
     const blocks = [{ name: "post_curves", offset: 0, shape: [0, 4] }, { name: "post_curve_index", offset: 0, shape: [0] }];
     const none = makeRegionPosterior({ post: null, postIndex: [], curves: [], curveIndex: [], nSelected: 10, meta: { n_gates: 4, blocks, n_not_inverted: 10 } });
     const noneText = caption({ input: input({ posterior: none }) });
-    expect(noneText).toContain("Posterior data from 0 soundings; 10 of the region's soundings were not inverted in this run.");
+    expect(noneText).toContain("No posterior data: no sounding of this region was inverted in this run.");
     expect(noneText).not.toContain("None of the region's soundings has posterior predicted data.");
+    expect(noneText).not.toContain("Posterior data from 0 soundings");
+    // some not inverted, none of the others with predicted data
+    const partly = makeRegionPosterior({ post: null, postIndex: [], curves: [], curveIndex: [], nSelected: 10, meta: { n_gates: 4, blocks, n_not_inverted: 4 } });
+    expect(caption({ input: input({ posterior: partly }) })).toContain(
+      "No posterior data: 4 of the region's soundings were not inverted in this run, and none of the others has posterior predicted data.",
+    );
     // an ordinary answer has no such field and no such sentence; a count above the region's is refused
     expect(caption()).not.toContain("not inverted");
     expect(() => makeRegionPosterior({ post: null, postIndex: [], curves: [[1, 1, 1, 1]], curveIndex: [3], nSelected: 10, meta: { n_not_inverted: 11 } })).toThrow();

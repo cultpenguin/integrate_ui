@@ -15,6 +15,7 @@ import {
   notInvertedSectionSentence,
   notInvertedTooltip,
   notInvertedVolumeSentence,
+  regionNoPosteriorDataSentence,
   regionPosteriorDataSentence,
   type NotInvertedFields,
 } from "./notInverted";
@@ -140,6 +141,11 @@ describe("texts (design inversion-rejection §8)", () => {
     expect(noPosteriorDataSentence(9)).toBe("No posterior data: sounding 9 was not inverted in this run.");
     expect(regionPosteriorDataSentence(12, 3)).toBe("Posterior data from 12 soundings; 3 of the region's soundings were not inverted in this run.");
     expect(notInvertedVolumeSentence(1200)).toBe("1,200 soundings of the region were not inverted in this run and are left out.");
+    expect(notInvertedVolumeSentence(1)).toBe("1 sounding of the region was not inverted in this run and is left out.");
+    expect(regionNoPosteriorDataSentence(10, 10)).toBe("No posterior data: no sounding of this region was inverted in this run.");
+    expect(regionNoPosteriorDataSentence(1234, 2000)).toBe(
+      "No posterior data: 1,234 of the region's soundings were not inverted in this run, and none of the others has posterior predicted data.",
+    );
     expect(notInvertedJobSentence(1)).toBe("1 sounding was not inverted in this run and is left out.");
     expect(notInvertedJobSentence(5)).toBe("5 soundings were not inverted in this run and are left out.");
   });

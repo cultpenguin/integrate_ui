@@ -209,18 +209,27 @@ export function noPosteriorDataSentence(index: number): string {
 
 /** Decision volumes (`VolumeResult.n_not_inverted`): the region's soundings the job left out. */
 export function notInvertedVolumeSentence(k: number): string {
-  return `${formatCount(k)} soundings of the region were not inverted in this run and are left out.`;
+  return k === 1
+    ? "1 sounding of the region was not inverted in this run and is left out."
+    : `${formatCount(k)} soundings of the region were not inverted in this run and are left out.`;
 }
 
-/**
- * Decision probability and region (`QueryResult` / `RegionResult.n_not_inverted`) and the 3D view
- * (`Voronoi3dMeta.n_not_inverted`): soundings the job left out. Not in design §8 yet (viz-dev's wording, for ux-architect).
- */
+/** Decision probability and region (`QueryResult` / `RegionResult.n_not_inverted`) and the 3D view (`Voronoi3dMeta.n_not_inverted`). */
 export function notInvertedJobSentence(k: number): string {
   return `${formatCount(k)} ${k === 1 ? "sounding was" : "soundings were"} not inverted in this run and ${k === 1 ? "is" : "are"} left out.`;
 }
 
-/** The Data tab's region mode: the posterior sentence when some of the region's soundings were not inverted. */
+/**
+ * The Data tab's region mode when no posterior layer is left (m = 0): replaces "None of the region's soundings has
+ * posterior predicted data." (`k` of the region's `n` soundings were not inverted, `k` > 0).
+ */
+export function regionNoPosteriorDataSentence(k: number, n: number): string {
+  return k >= n
+    ? "No posterior data: no sounding of this region was inverted in this run."
+    : `No posterior data: ${formatCount(k)} of the region's soundings were not inverted in this run, and none of the others has posterior predicted data.`;
+}
+
+/** The Data tab's region mode: the posterior sentence when some of the region's soundings were not inverted (`m` >= 1). */
 export function regionPosteriorDataSentence(m: number, k: number): string {
   return `Posterior data from ${formatCount(m)} soundings; ${formatCount(k)} of the region's soundings were not inverted in this run.`;
 }

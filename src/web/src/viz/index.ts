@@ -159,6 +159,7 @@ export {
   notInvertedTooltip,
   notInvertedTruncatedText,
   notInvertedVolumeSentence,
+  regionNoPosteriorDataSentence,
   regionPosteriorDataSentence,
 } from "./notInverted";
 export type { InvertedSource, NotInverted, NotInvertedFields } from "./notInverted";
