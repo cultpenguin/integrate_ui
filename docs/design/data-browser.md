@@ -199,16 +199,20 @@ other toggle: with ≤ 200 curves per family the plot stays readable and fast, w
 
 ### Caption (the `data-plot__caption` paragraph, also the plot's `aria-label`; AGENT.md §9)
 
-Single mode: today's `dataCaption` (now `200 accepted realizations`, `random sample of 200`), plus one closing sentence:
+Single mode: today's `dataCaption` (now `200 accepted realizations`, `random sample of 200`), plus one closing sentence (this full form stays in the plot's `aria-label`; the visible form is "Folded" below):
 - POST file: `Library figure: integrate.plot_data_prior_post(f_post_h5, i_plot={i}, nr=200, id={id}); its prior sample is
   random on each call, here a seeded sample of 200 distinct realizations.`
 - DATA file: `No posterior. Observed data as integrate.plot_data(f_data_h5, i_plot={i}, Dkey='D{id}').` (prior sentence as
   today when a PRIOR is chosen).
-- Folded (ADR-0016, `module-form.md` §5 "Folded Python"): the **visible** caption paragraph names only the function
-  (`Library figure: integrate.plot_data_prior_post; its prior sample is random on each call, here a seeded sample of 200
-  distinct realizations.` / `No posterior. Observed data as integrate.plot_data.`), followed by a closed `Show Python`
-  disclosure (`aria-label="Show Python for the figure"`, no Copy button) holding the full call. The plot's `aria-label`
-  keeps the full sentence with the call, unchanged.
+- Folded (ADR-0016, `module-form.md` §5 "Folded Python"; as built by viz-dev): the function is named once, by the
+  `PythonFold` label `Library call: integrate.plot_data_prior_post` / `Library call: integrate.plot_data` (function name in
+  `--font-mono`), followed by the closed `Show Python` disclosure (summary `aria-label="Show Python for the figure"`, no
+  Copy button) holding the full call. The **visible** caption sentence no longer names the function:
+  - POST file: `The library figure's prior sample is random on each call; here a seeded sample of {n} distinct
+    realizations.` With no prior sample shown, there is no closing sentence (the old `Library figure:
+    integrate.plot_data_prior_post.` is dropped; the label names it).
+  - DATA file: `No posterior: observed data only.`
+  The plot's `aria-label` keeps the full sentence with the call, unchanged.
 
 Region mode, sentences in this order, each only when its layer exists:
 1. `Region of {n_selected} soundings, D{id}{ of quantity}.`
@@ -225,9 +229,14 @@ Region mode, sentences in this order, each only when its layer exists:
 4. Prior: `A random sample of {nrPrior} prior realizations behind.` / `A prior sample of {nrPrior} is hidden.`
 5. `Focus: Sounding #{i}{ on line L}{, outside the region}, observed data with +-2 standard deviations; T {t}, log(EV) {ev},
    CHI2 {chi2}.` (scalars only with a POST, as today).
-6. POST: `No exact library figure; the closest is integrate.plot_data_prior_post(f_post_h5, i_plot=-1, nr=200, id={id}),
-   which draws the prior and the observed data of 200 random soundings of the whole file, without posterior.`
-   DATA: `No exact library figure; observed data as integrate.plot_data(f_data_h5, i_plot=ii, Dkey='D{id}', plType='plot').`
+6. Folded like single mode (ADR-0016): the visible sentence names no function; the `PythonFold` label below the caption
+   names it (`Library call: integrate.plot_data_prior_post` / `Library call: integrate.plot_data`) and the closed `Show
+   Python` disclosure (`aria-label="Show Python for the figure"`, no Copy button) holds the full call
+   (`integrate.plot_data_prior_post(f_post_h5, i_plot=-1, nr=200, id={id})` /
+   `integrate.plot_data(f_data_h5, i_plot=ii, Dkey='D{id}', plType='plot')`). The plot's `aria-label` keeps the full call.
+   POST: `No exact library figure; the closest, named below, draws the prior and the observed data of 200 random soundings
+   of the whole file, without posterior.`
+   DATA: `No exact library figure; the closest, named below, draws the observed data.`
 7. With `stats_subsampled`: `Band, median and table statistics over a random {n_stats} of the {n_selected} soundings (seed
    {seed}): more than 20 million values.`
 

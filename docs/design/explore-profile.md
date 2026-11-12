@@ -213,7 +213,8 @@ ii, _, _ = ig.find_points_along_line_segments(X, Y, Xl=[...], Yl=[...], toleranc
 ig.plot_profile('POST.h5', ii=ii, im=1, xaxis='x', gap_threshold=100, panels=['value'], key='Median')
 ```
 
-Vertices rounded to 1 m, all of them. `gap_threshold=None` when off. Line source: `ii = np.where(LINE == {L})[0]` in
+Vertices at full precision, all of them: the shown text equals the copied text (nothing rounded, nothing shortened).
+`gap_threshold=None` when off. Line source: `ii = np.where(LINE == {L})[0]` in
 place of the `find_points_along_line_segments` line. Discrete models: `plot_profile` picks `plot_profile_discrete`
 itself; no `key`. The label always names `integrate.plot_profile` (helper calls are not named, module-form §5).
 Distance axis: `xaxis='index'` with ii in distance order, and the sentence `Columns are spaced by distance along the

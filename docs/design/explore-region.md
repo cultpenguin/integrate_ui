@@ -137,9 +137,11 @@ Title (h4 of the left column, `aria-live=polite`): `Posterior with depth of {n_s
 each sounding's posterior {stat} (integrate_posterior_stats, /M{k}/{stat}); it shows how the region varies, not how certain
 each sounding is: see the uncertainty panel (/M{k}/LogStd).` Discrete: `Mean over the soundings of each one's class
 probability /M{k}/P = the share of the region's accepted realizations in each class.` Plus: `No exact library figure; for
-one sounding see integrate.plot_post_stats.` (the full call `integrate.plot_post_stats(f_post_h5, i_plot=i, im={k})` goes
-into a closed `Show Python` disclosure under the caption, ADR-0016, `module-form.md` §5 "Folded Python", without a Copy
-button: §6) Subsample, stride and outside-subsample
+one sounding, see the library call below.` Under the caption, the `PythonFold` label `Library call:
+integrate.plot_post_stats` (function name in `--font-mono`; the only place the function is named) and the closed `Show
+Python` disclosure (summary `aria-label="Show Python for one sounding"`, ADR-0016, `module-form.md` §5 "Folded Python")
+holding the full call `integrate.plot_post_stats(f_post_h5, i_plot=i, im={k})`, without a Copy button (§6). The plot's
+`aria-label` keeps the full call. Subsample, stride and outside-subsample
 sentences as in `data-browser.md` §Where. One sounding: no band (title adds `; one sounding: no spread`), the curve 2 px.
 Loading: frame + spinner `Summarising the posterior of {n} soundings…`; region/model change while loading: abort, old
 drawing at opacity 0.4. Errors: the server message in `role=alert` inside the panel.
@@ -147,7 +149,7 @@ drawing at opacity 0.4. Errors: the server message in `role=alert` inside the pa
 ## 6. No Copy as Python (owner decision 2026-11-10)
 
 This panel has no `Copy as Python` button, as Decision and 3D (owner decision 2026-10-22). Provenance stays visible: the
-§5 caption names the library function and every dataset read (`/M{k}/{stat}`, `/M{k}/LogStd` or `/M{k}/Std`,
+§5 caption and its `Library call` label name the library function and every dataset read (`/M{k}/{stat}`, `/M{k}/LogStd` or `/M{k}/Std`,
 `/M{k}/P`, `/M{k}/Entropy`, written by `integrate_posterior_stats`), the aggregation (p5/p50/p95 across soundings, or the
 mean of `P`), the subsample seed when there is one, and `plot_post_stats` as the one-sounding library figure (its full
 call folded behind `Show Python`, ADR-0016; the disclosure holds only the text, no Copy button).
