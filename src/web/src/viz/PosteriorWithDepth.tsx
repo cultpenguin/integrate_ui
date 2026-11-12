@@ -4,6 +4,7 @@
 // region it explains itself and offers the map's Lasso and Box (through the map's tool control). No Copy as Python
 // (owner decision 2026-11-10). Reads the one selection; writes only through `setFocus` / `clearRegion` (in the plot).
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import PythonFold from "../ui/PythonFold";
 import type { MapArray } from "./arrays";
 import { ClassLegend } from "./ClassLegend";
 import { DEFAULT_REGION_STAT, REGION_STATS, type ExploreRegion, type RegionStat } from "./exploreRegion";
@@ -118,7 +119,7 @@ function Captions({ d, asked, stride }: { d: ExploreRegion; asked: RegionStat | 
   }
   lines.push(
     <>
-      No exact library figure; for one sounding see <Code>{`integrate.plot_post_stats(f_post_h5, i_plot=i, im=${k})`}</Code>.
+      No exact library figure; for one sounding see <Code>integrate.plot_post_stats</Code>.
     </>,
   );
   if (m.stats_subsampled) {
@@ -143,6 +144,8 @@ function Captions({ d, asked, stride }: { d: ExploreRegion; asked: RegionStat | 
       {lines.map((line, i) => (
         <p key={i}>{line}</p>
       ))}
+      {/* ADR-0016 (design §5, §6): the one-sounding call folded behind Show Python; no Copy as Python in this panel. */}
+      <PythonFold code={`integrate.plot_post_stats(f_post_h5, i_plot=i, im=${k})`} subject="one sounding" className="viz-region-post__python" />
     </div>
   );
 }

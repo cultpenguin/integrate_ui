@@ -122,10 +122,21 @@ describe("single mode", () => {
     expect(title(container)).toBe("Sounding #12500, line 100201");
     const caption = container.querySelector(".data-plot__caption")?.textContent ?? "";
     expect(caption).toContain("1 accepted realizations of the posterior drawn as predicted data.");
+    // ADR-0016: the visible caption names the function; the plot's label keeps the full call.
     expect(caption).toContain(
-      "Library figure: integrate.plot_data_prior_post(f_post_h5, i_plot=12500, nr=1, id=1); its prior sample is random on each call, here a seeded sample of 2 distinct realizations.",
+      "Library figure: integrate.plot_data_prior_post; its prior sample is random on each call, here a seeded sample of 2 distinct realizations.",
     );
-    expect(screen.getByRole("img").getAttribute("aria-label")).toBe(caption);
+    const label = screen.getByRole("img").getAttribute("aria-label") ?? "";
+    expect(label).toBe(
+      caption.replace("integrate.plot_data_prior_post;", "integrate.plot_data_prior_post(f_post_h5, i_plot=12500, nr=1, id=1);"),
+    );
+    // the exact call folded behind a closed Show Python, no Copy as Python
+    const fold = container.querySelector("details.python-fold") as HTMLDetailsElement;
+    expect(fold.open).toBe(false);
+    expect(container.querySelector(".python-fold-label")?.textContent).toBe("Library call: integrate.plot_data_prior_post");
+    expect(fold.querySelector("pre")?.textContent).toBe("integrate.plot_data_prior_post(f_post_h5, i_plot=12500, nr=1, id=1)");
+    expect(screen.getByText("Show Python").getAttribute("aria-label")).toBe("Show Python for the figure");
+    expect(screen.queryByText(/Copy as Python/)).toBeNull();
     expect(screen.queryByText("Show as table")).toBeNull();
     // no pick in single mode
     fireEvent.mouseMove(stage(container), { clientX: 200, clientY: 100 });
@@ -134,7 +145,9 @@ describe("single mode", () => {
 
   it("says the DATA file's library call", () => {
     const { container } = render(<DataPlot data={FOCUS} height={H} dataId={2} fileKind="data" />);
-    expect(container.querySelector(".data-plot__caption")?.textContent).toContain("No posterior. Observed data as integrate.plot_data(f_data_h5, i_plot=12500, Dkey='D2').");
+    expect(container.querySelector(".data-plot__caption")?.textContent).toContain("No posterior. Observed data as integrate.plot_data.");
+    expect(screen.getByRole("img").getAttribute("aria-label")).toContain("No posterior. Observed data as integrate.plot_data(f_data_h5, i_plot=12500, Dkey='D2').");
+    expect(container.querySelector("details.python-fold pre")?.textContent).toBe("integrate.plot_data(f_data_h5, i_plot=12500, Dkey='D2')");
   });
 
   it("stays in single mode with a region of no soundings", () => {
@@ -163,7 +176,11 @@ describe("region mode", () => {
     expect(legend).toContain("posterior: predicted data of 3 accepted realizations from 2 soundings");
     const caption = container.querySelector(".data-plot__caption")?.textContent ?? "";
     expect(caption).toMatch(/^Region of 10 soundings, D1\./);
-    expect(screen.getByRole("img").getAttribute("aria-label")).toBe(caption);
+    expect(caption).toContain("the closest is integrate.plot_data_prior_post, which draws");
+    expect(screen.getByRole("img").getAttribute("aria-label")).toBe(
+      caption.replace("integrate.plot_data_prior_post,", "integrate.plot_data_prior_post(f_post_h5, i_plot=-1, nr=200, id=1),"),
+    );
+    expect(container.querySelector("details.python-fold pre")?.textContent).toBe("integrate.plot_data_prior_post(f_post_h5, i_plot=-1, nr=200, id=1)");
     expect(screen.getByLabelText("Show prior data")).toBeTruthy();
     expect(screen.getByText("Show as table")).toBeTruthy();
     expect(container.querySelector("caption")?.textContent).toBe("Observed data of the region by data number: percentiles over 10 soundings.");
