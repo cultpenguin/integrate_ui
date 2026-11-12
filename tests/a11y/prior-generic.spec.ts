@@ -1,11 +1,12 @@
 // Axe on the New prior page (AGENT.md §6: zero serious violations on key screens; module-form.md §1 "Contrast of all
 // pairs is AA in light and dark (qa checks)"). The whole page is scanned (header, file list, form, run bar, preview) in
-// three states, each in light and dark: pristine with its preview, errors with Advanced open, and after a run.
+// four states, each in light and dark: pristine with its preview, the run's and the preview's Show Python open
+// (ADR-0016), errors with Advanced open, and after a run.
 //
 // Gate: the WCAG 2.0 and 2.1 A/AA rules. The WCAG 2.2 AA rules (target-size) run too; their serious findings are
 // recorded as test annotations (`wcag22`, shown in the report), not failures: the project bar says "WCAG AA" without a
 // version. The New prior page has none since the error summary's links became 24 px high (2.5.8).
-import { AxeBuilder, expect, field, openNewPrior, test, type Page } from "../e2e/fixtures";
+import { AxeBuilder, expect, field, openNewPrior, showPython, test, type Page } from "../e2e/fixtures";
 
 const GATE = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 const NOTED = ["wcag22aa"];
@@ -43,6 +44,13 @@ for (const theme of ["light", "dark"] as const) {
       // the theme follows the OS setting (tokens.css): make sure this run really is in `theme`
       await expect(page.locator("body")).toHaveCSS("background-color", BACKGROUND[theme]);
       expect(await seriousViolations(page, "pristine"), "pristine").toEqual([]);
+
+      // ADR-0016: the folded Python open, of the run (with Copy as Python and its status) and of the preview
+      await showPython(page, "the run");
+      await showPython(page, "the preview");
+      await expect(page.locator(".run-bar .python-fold pre")).toContainText("integrate.prior_model_layered(");
+      await expect(page.locator(".module-caption .python-fold pre")).toContainText("plot_prior_stats(");
+      expect(await seriousViolations(page, "Show Python open"), "Show Python open").toEqual([]);
 
       // a field error, a rule error and the error summary; Advanced open with its fields; the preview dimmed
       await field(page, "NLAY_min").fill("7");

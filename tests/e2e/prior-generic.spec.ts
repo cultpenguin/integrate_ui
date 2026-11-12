@@ -2,7 +2,7 @@
 // empty temp project, the real library in the worker. Runs are N = 1000 (a few kB, about a second); the cancelled run
 // is N = 2,000,000 and is stopped at its first progress report.
 import { join } from "node:path";
-import { entries, expect, field, openNewPrior, previewImage, readPrior, test, until } from "./fixtures";
+import { entries, expect, field, openNewPrior, previewImage, readPrior, showPython, test, until } from "./fixtures";
 
 const SMALL = "PRIOR_layered_N1000.h5";
 const SMALL_2 = "PRIOR_layered_N1000_2.h5";
@@ -26,17 +26,23 @@ test.describe("New prior", () => {
     await n.fill("1000");
     await n.blur();
     await expect(field(page, "output")).toHaveValue(SMALL);
-    await expect(page.locator(".run-bar .call-line")).toContainText(`N=1000, f_prior_h5='${SMALL}')`);
+    // ADR-0016: the run bar names the function; the full Python of the values is folded behind Show Python
+    await expect(page.locator(".run-bar .python-fold-label")).toHaveText("Library call: integrate.prior_model_layered");
+    const runFold = page.locator(".run-bar details.python-fold");
+    await expect(runFold).not.toHaveAttribute("open");
+    await showPython(page, "the run");
+    await expect(page.locator(".run-bar .python-fold pre")).toContainText(`N=1000, f_prior_h5='${SMALL}')`);
     await page.getByRole("button", { name: "Run", exact: true }).click();
 
     const done = page.locator(".run-done");
     await expect(done).toHaveText(new RegExp(`^Wrote ${SMALL.replace(/\./g, "\\.")} \\([\\d.]+ MB, [^)]+\\)\\.$`), { timeout: 60_000 });
     expect(entries(server.project), "one new file in the root, no staging folder left").toEqual([SMALL]);
 
-    // Copy as Python copies the run's text, which is the call stored in the file
+    // Copy as Python (inside the disclosure, still open) copies the run's text: the call stored in the file, the text shown
     await page.getByRole("button", { name: "Copy as Python" }).click();
-    await expect(page.getByText("Copied the Python for this run.")).toBeVisible();
+    await expect(page.locator(".run-bar .python-fold [role=status]")).toHaveText("Copied.");
     const python = await page.evaluate(() => navigator.clipboard.readText());
+    expect(await page.locator(".run-bar .python-fold pre").textContent()).toBe(python);
     const first = readPrior(join(server.project, SMALL));
     const record = first.provenance!;
     expect(record.schema).toBe("integrate-ui-provenance/1");
@@ -108,8 +114,9 @@ test.describe("New prior", () => {
       const bar = page.getByRole("group", { name: "Run" });
       await expect(bar).toContainText("This project is open read-only; nothing can be written.");
       await expect(bar.getByRole("button", { name: "Run", exact: true })).toHaveCount(0);
-      await page.getByRole("button", { name: "Copy as Python" }).click();
-      await expect(page.getByText("Copied the Python for this run.")).toBeVisible();
+      await showPython(page, "the run");
+      await bar.getByRole("button", { name: "Copy as Python" }).click();
+      await expect(bar.locator(".python-fold [role=status]")).toHaveText("Copied.");
       const python = await page.evaluate(() => navigator.clipboard.readText());
       expect(python).toContain("integrate.prior_model_layered(");
       // Ctrl+Enter is Run: nothing may start

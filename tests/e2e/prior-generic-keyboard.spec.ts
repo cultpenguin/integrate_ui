@@ -22,11 +22,12 @@ test.describe("New prior, keyboard only", () => {
     await expect(previewImage(page)).toBeVisible({ timeout: 60_000 });
 
     // Tab order (§7.2): module choice, preset, Apply, Reset, fields in schema order, Advanced, output, run bar,
-    // preview controls, Close. Layered at its defaults: lay_dist uniform shows NLAY_min/NLAY_max, NLAY_deg is absent.
+    // preview controls, Close. ADR-0016: the run bar's Show Python summary takes Copy as Python's place (the button is
+    // inside the closed disclosure, no Tab stop); the preview's folded calls add a summary after Model. Layered at its defaults: lay_dist uniform shows NLAY_min/NLAY_max, NLAY_deg is absent.
     // RHO_dist's docstring has more than one sentence since db571a7 (the 'lognormal' note): its More button
     // (module-form.md, `description`) follows the select.
     const order: string[] = [];
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < 23; i++) {
       await page.keyboard.press("Tab");
       order.push(await focused(page));
     }
@@ -48,12 +49,30 @@ test.describe("New prior, keyboard only", () => {
       "input:output",
       "button:More",
       "button:Run",
-      "button:Copy as Python",
+      "summary:Show Python for the run",
       "input:Auto",
       "button:Update",
       "select:Model",
+      "summary:Show Python for the preview",
       "button:Close",
     ]);
+
+    // the run's Show Python opens with Enter and with Space; then Copy as Python follows it in the Tab order (ADR-0016)
+    const runFold = page.locator(".run-bar details.python-fold");
+    for (const key of ["Enter", "Space"] as const) {
+      await tabTo(page, "summary:Show Python for the run");
+      await page.keyboard.press(key);
+      await expect(runFold, `${key} opens Show Python`).toHaveAttribute("open", "");
+      await expect(runFold.locator("pre")).toContainText("integrate.prior_model_layered(");
+      await page.keyboard.press("Tab");
+      expect(await focused(page)).toBe("button:Copy as Python");
+      await page.keyboard.press("Shift+Tab");
+      expect(await focused(page)).toBe("summary:Show Python for the run");
+      await page.keyboard.press(key);
+      await expect(runFold, `${key} closes Show Python`).not.toHaveAttribute("open");
+      await page.keyboard.press("Tab");
+      expect(await focused(page), "closed: Copy as Python has no Tab stop").toBe("input:Auto");
+    }
 
     // back to the form with Shift+Tab; a rule error: NLAY_min 7 > NLAY_max 6
     await tabTo(page, "input:NLAY_min");
@@ -161,6 +180,7 @@ test.describe("New prior, keyboard only", () => {
   test("Escape in the confirm group is Do not run", async ({ page }) => {
     await tabTo(page, "button:New prior...", 10);
     await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: /^New prior/ })).toBeFocused();
     await tabTo(page, "input:N");
     await retype(page, "2000000");
     await page.keyboard.press("Tab");
@@ -180,6 +200,7 @@ test.describe("New prior, keyboard only", () => {
   test("Run and Run anyway keep the focus in the run bar", async ({ page }) => {
     await tabTo(page, "button:New prior...", 10);
     await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: /^New prior/ })).toBeFocused();
     await tabTo(page, "input:N");
     await retype(page, "2000000");
     await page.keyboard.press("Tab");
