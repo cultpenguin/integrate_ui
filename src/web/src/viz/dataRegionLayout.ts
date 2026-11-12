@@ -705,8 +705,22 @@ export interface RegionCaptionInput {
   readonly posteriorAnswered: boolean;
 }
 
-/** The caption of the region mode (also the plot's `aria-label`): sentences 1–7 of the contract, each when its layer exists. */
-export function regionCaption(c: RegionCaptionInput): string {
+/**
+ * The library call closest to the region plot (sentence 6), as full text: what the folded `Show Python` holds
+ * (ADR-0016). Null when the file kind is unknown.
+ */
+export function regionLibraryCall(c: Pick<RegionCaptionInput, "fileKind" | "dataId">): string | null {
+  if (c.fileKind === "post") return `integrate.plot_data_prior_post(f_post_h5, i_plot=-1, nr=200${c.dataId === null ? "" : `, id=${c.dataId}`})`;
+  if (c.fileKind === "data") return `integrate.plot_data(f_data_h5, i_plot=ii${c.dataId === null ? "" : `, Dkey='D${c.dataId}'`}, plType='plot')`;
+  return null;
+}
+
+/**
+ * The caption of the region mode: sentences 1–7 of the contract, each when its layer exists. Full (the plot's
+ * `aria-label`) it says the whole library call; `folded` (the visible paragraph, ADR-0016) names only the function,
+ * the call itself sits in the `Show Python` disclosure below it.
+ */
+export function regionCaption(c: RegionCaptionInput, folded = false): string {
   const { input } = c;
   const histogram = regionGates(input) === 1;
   const o = input.observed;
@@ -761,10 +775,10 @@ export function regionCaption(c: RegionCaptionInput): string {
   }
   if (c.fileKind === "post") {
     parts.push(
-      `No exact library figure; the closest is integrate.plot_data_prior_post(f_post_h5, i_plot=-1, nr=200${c.dataId === null ? "" : `, id=${c.dataId}`}), which draws the prior and the observed data of 200 random soundings of the whole file, without posterior.`,
+      `No exact library figure; the closest is ${folded ? "integrate.plot_data_prior_post" : regionLibraryCall(c)}, which draws the prior and the observed data of 200 random soundings of the whole file, without posterior.`,
     );
   } else if (c.fileKind === "data") {
-    parts.push(`No exact library figure; observed data as integrate.plot_data(f_data_h5, i_plot=ii${c.dataId === null ? "" : `, Dkey='D${c.dataId}'`}, plType='plot').`);
+    parts.push(`No exact library figure; observed data as ${folded ? "integrate.plot_data" : regionLibraryCall(c)}.`);
   }
   if (o !== null) {
     const { nStats, subsampled } = statsOf(o);

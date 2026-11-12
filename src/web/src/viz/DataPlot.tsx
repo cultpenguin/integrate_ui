@@ -5,6 +5,7 @@
 // to 200 posterior predicted realizations and the prior sample, with the focus drawn on top; hover names a curve and a
 // click focuses its sounding through the one selection (AGENT.md rule 6). Only already-computed arrays are drawn.
 import { useCallback, useId, useMemo, useRef, useState, type MouseEvent } from "react";
+import PythonFold from "../ui/PythonFold";
 import type { SoundingData } from "./arrays";
 import {
   HISTOGRAM_BINS,
@@ -15,6 +16,7 @@ import {
   nearestGate,
   pickRegionCurve,
   regionCaption,
+  regionLibraryCall,
   regionCurveTooltip,
   regionGates,
   regionLegend,
@@ -201,20 +203,34 @@ export function drawHistogramPanel(
 
 const fmt = (v: number | null): string => (v === null ? "n/a" : formatTick(v));
 
-/** The single mode's closing sentence: the library call that draws the same figure (AGENT.md §9). */
-export function librarySentence(d: SoundingData, fileKind: "post" | "data" | undefined, dataId: number | undefined): string | null {
+/** The single mode's library call that draws the same figure, as full text (what `Show Python` holds, ADR-0016). */
+export function libraryCall(d: SoundingData, fileKind: "post" | "data" | undefined, dataId: number | undefined): string | null {
   const i = d.meta.index;
   const id = dataId ?? null;
-  if (fileKind === "post") {
-    const prior = d.nrPrior > 0 ? `; its prior sample is random on each call, here a seeded sample of ${d.nrPrior} distinct realizations` : "";
-    return `Library figure: integrate.plot_data_prior_post(f_post_h5, i_plot=${i}, nr=${Math.max(1, d.nr)}${id === null ? "" : `, id=${id}`})${prior}.`;
-  }
-  if (fileKind === "data") return `No posterior. Observed data as integrate.plot_data(f_data_h5, i_plot=${i}${id === null ? "" : `, Dkey='D${id}'`}).`;
+  if (fileKind === "post") return `integrate.plot_data_prior_post(f_post_h5, i_plot=${i}, nr=${Math.max(1, d.nr)}${id === null ? "" : `, id=${id}`})`;
+  if (fileKind === "data") return `integrate.plot_data(f_data_h5, i_plot=${i}${id === null ? "" : `, Dkey='D${id}'`})`;
   return null;
 }
 
-/** What the plot shows in single mode, read by screen readers and shown below it. */
-export function dataCaption(d: SoundingData, showPrior: boolean, quantity?: string, fileKind?: "post" | "data", dataId?: number): string {
+/**
+ * The single mode's closing sentence: the library call that draws the same figure (AGENT.md §9). `folded` (the visible
+ * caption, ADR-0016) names only the function; the full call is in the `Show Python` disclosure.
+ */
+export function librarySentence(d: SoundingData, fileKind: "post" | "data" | undefined, dataId: number | undefined, folded = false): string | null {
+  const call = libraryCall(d, fileKind, dataId);
+  if (fileKind === "post") {
+    const prior = d.nrPrior > 0 ? `; its prior sample is random on each call, here a seeded sample of ${d.nrPrior} distinct realizations` : "";
+    return `Library figure: ${folded ? "integrate.plot_data_prior_post" : call}${prior}.`;
+  }
+  if (fileKind === "data") return `No posterior. Observed data as ${folded ? "integrate.plot_data" : call}.`;
+  return null;
+}
+
+/**
+ * What the plot shows in single mode: in full the plot's `aria-label`; `folded` the paragraph shown below it, which names
+ * only the library function (ADR-0016).
+ */
+export function dataCaption(d: SoundingData, showPrior: boolean, quantity?: string, fileKind?: "post" | "data", dataId?: number, folded = false): string {
   const m = d.meta;
   const single = m.nGates === 1;
   const parts = [
@@ -228,7 +244,7 @@ export function dataCaption(d: SoundingData, showPrior: boolean, quantity?: stri
   else if (d.nr > 0) parts.push(`${d.nr} accepted realizations of the posterior drawn as predicted data${single ? " (dark histogram)" : ""}.`);
   if (d.nrPrior > 0) parts.push(showPrior ? `A random sample of ${d.nrPrior} prior realizations behind${single ? " (light histogram)" : ""}.` : `A prior sample of ${d.nrPrior} is hidden.`);
   if (m.notInverted !== true && (m.t !== null || m.ev !== null || m.chi2 !== null)) parts.push(`T ${fmt(m.t)}, log(EV) ${fmt(m.ev)}, CHI2 ${fmt(m.chi2)}.`);
-  const library = librarySentence(d, fileKind, dataId);
+  const library = librarySentence(d, fileKind, dataId, folded);
   if (library !== null) parts.push(library);
   return parts.join(" ");
 }
@@ -449,9 +465,9 @@ export function DataPlot({
   const focusLabel = title ?? (data === null ? "loading" : `Sounding #${data.meta.index}`);
   const nSelected = regionMode ? (observed !== null && !observedStale ? observed.meta.n_selected : region.nSelected) : 0;
   const shownTitle = regionMode ? regionTitle(nSelected, typeId, focusLabel, region.focusInRegion) : title;
-  const caption =
+  const captionInput =
     input !== null && region !== null
-      ? regionCaption({
+      ? {
           input,
           nSelected,
           dataId: typeId,
@@ -460,10 +476,13 @@ export function DataPlot({
           focusLine: data?.meta.line ?? null,
           fileKind,
           posteriorAnswered: posterior !== null,
-        })
-      : data !== null
-        ? dataCaption(data, showPrior, quantity, fileKind, dataId)
-        : null;
+        }
+      : null;
+  // In full (the plot's aria-label) and folded (the visible paragraph: the function named, the call behind Show Python).
+  const caption = captionInput !== null ? regionCaption(captionInput) : data !== null ? dataCaption(data, showPrior, quantity, fileKind, dataId) : null;
+  const shownCaption =
+    captionInput !== null ? regionCaption(captionInput, true) : data !== null ? dataCaption(data, showPrior, quantity, fileKind, dataId, true) : null;
+  const call = captionInput !== null ? regionLibraryCall(captionInput) : data !== null ? libraryCall(data, fileKind, dataId) : null;
   const legend: LegendItem[] =
     input !== null
       ? regionLegend(input)
@@ -539,8 +558,10 @@ export function DataPlot({
         )}
       </div>
       <p id={captionId} className="viz-summary data-plot__caption" aria-live="polite">
-        {caption ?? (loading ? "Loading the data." : "No sounding selected.")}
+        {shownCaption ?? (loading ? "Loading the data." : "No sounding selected.")}
       </p>
+      {/* ADR-0016: the exact call folded behind Show Python; no Copy as Python in the data browser (owner 2026-11-10). */}
+      {call !== null && <PythonFold code={call} subject="the figure" className="data-plot__python" />}
       <LoadingBadge active={busy && showPlot} label={badge} />
     </div>
   );

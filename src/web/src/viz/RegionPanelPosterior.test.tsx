@@ -105,7 +105,14 @@ describe("Region block, posterior with depth", () => {
     expect(screen.getByRole("img", { name: "Posterior with depth of the soundings in the region" })).toBeTruthy();
     const caption = document.querySelector(".viz-region-post__caption")?.textContent ?? "";
     expect(caption).toMatch(/Across-sounding spread of each sounding's posterior HarmonicMean \(integrate_posterior_stats, \/M1\/HarmonicMean\); it shows how the region varies, not how certain each sounding is: see the uncertainty panel \(\/M1\/LogStd\)\./);
-    expect(caption).toMatch(/No exact library figure; for one sounding see integrate\.plot_post_stats\(f_post_h5, i_plot=i, im=1\)\./);
+    expect(caption).toMatch(/No exact library figure; for one sounding see integrate\.plot_post_stats\./);
+    // ADR-0016: the call folded behind a closed Show Python, no Copy as Python
+    const fold = document.querySelector(".viz-region-post__caption details.python-fold") as HTMLDetailsElement;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector("pre")?.textContent).toBe("integrate.plot_post_stats(f_post_h5, i_plot=i, im=1)");
+    expect(document.querySelector(".viz-region-post__caption .python-fold-label")?.textContent).toBe("Library call: integrate.plot_post_stats");
+    expect(screen.getByText("Show Python").getAttribute("aria-label")).toBe("Show Python for one sounding");
+    expect(screen.queryByText(/Copy as Python/)).toBeNull();
     expect(caption).toMatch(/Outside the region: the other 100 soundings of the file\./);
     expect(caption).toMatch(/The map shows every 3th sounding; the region holds the drawn ones\./);
     expect(document.querySelectorAll(".viz-code").length).toBeGreaterThan(2);
