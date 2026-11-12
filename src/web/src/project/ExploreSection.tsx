@@ -1,6 +1,6 @@
 // The section panel of Explore (docs/design/explore-profile.md §3, §5, §7): the header controls (source, x axis, buffer,
-// gap threshold, Show line, Clear profile), the section itself, the colour scale and its source, and the library call with
-// Copy as Python. The source (drawn profile or flight line) is read from the one selection; x axis and gap threshold are
+// gap threshold, Show line, Clear profile), the section itself, the colour scale and its source, and the library call
+// folded behind Show Python with Copy as Python inside (§5, ADR-0016). The source (drawn profile or flight line) is read from the one selection; x axis and gap threshold are
 // view state of this tab, never selection.
 import { useEffect, useId, useRef, useState } from "react";
 import {
@@ -20,6 +20,7 @@ import {
   type SectionXAxis,
 } from "../viz";
 import { LoadingBadge } from "../ui/loading";
+import PythonFold from "../ui/PythonFold";
 import { profileCaption, type Caption } from "./profileCaption";
 import type { ExploreApi } from "./useExplore";
 
@@ -29,7 +30,6 @@ const MAX_METRES = 1e7;
 
 export const EMPTY_HINT = "Click a sounding on the map to see its flight line, or draw a profile with the Profile tool (D).";
 export const XY_DISABLED_HINT = "Easting and northing need a drawn profile for now.";
-const COPIED_TEXT = "Copied.";
 
 /** A length in metres as typed: a finite number above 0 (and within the backend's range), else null. */
 export function parseMetres(text: string): number | null {
@@ -281,7 +281,7 @@ export function ExploreSection({ explore, map, hasLines, notInverted = null }: P
           )}
           {caption !== null &&
             (caption.kind === "call" ? (
-              <CallCaption key={caption.full} id={ids.caption} caption={caption} />
+              <CallCaption caption={caption} />
             ) : (
               <p className="hint explore-caption">{caption.text}</p>
             ))}
@@ -293,40 +293,16 @@ export function ExploreSection({ explore, map, hasLines, notInverted = null }: P
   );
 }
 
-function CallCaption({ id, caption }: { id: string; caption: Extract<Caption, { kind: "call" }> }) {
-  const [status, setStatus] = useState("");
-  const [fallback, setFallback] = useState<string | null>(null);
-  const copy = async () => {
-    try {
-      if (navigator.clipboard === undefined) throw new Error("no clipboard");
-      await navigator.clipboard.writeText(caption.full);
-      setFallback(null);
-      setStatus(COPIED_TEXT);
-    } catch {
-      setStatus("");
-      setFallback(caption.full);
-    }
-  };
+/**
+ * The section's library call, folded (§5, ADR-0016): `Library call: integrate.plot_profile` (helpers are not named), the
+ * full snippet behind `Show Python` with Copy as Python, and the distance-axis note visible. Not keyed on the text: the
+ * disclosure keeps its state while the view changes; the copy status belongs to its text inside PythonFold.
+ */
+function CallCaption({ caption }: { caption: Extract<Caption, { kind: "call" }> }) {
   return (
     <div className="explore-caption">
-      <pre id={id} className="hint explore-call" aria-label="Library call">
-        {caption.short}
-      </pre>
+      <PythonFold code={caption.full} name="integrate.plot_profile" subject="the section" copy />
       {caption.note !== null && <p className="hint explore-note">{caption.note}</p>}
-      <div className="button-row">
-        <button type="button" className="button" aria-describedby={id} onClick={() => void copy()}>
-          Copy as Python
-        </button>
-        <span role="status" aria-live="polite" className="hint">
-          {status}
-        </span>
-      </div>
-      {fallback !== null && (
-        <label className="field">
-          The clipboard is not available: copy the Python from here.
-          <textarea readOnly rows={8} value={fallback} className="explore-fallback" />
-        </label>
-      )}
     </div>
   );
 }

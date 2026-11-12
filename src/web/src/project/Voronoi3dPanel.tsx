@@ -23,6 +23,7 @@ import {
 import JobStatusView from "./decision/JobStatusView";
 import { JOBS_DISABLED, VORONOI3D_BROWSER_MEMORY, VTU_CANCELLED } from "./errors";
 import { safeText } from "./format";
+import PythonFold from "../ui/PythonFold";
 import type { Loaded } from "./useExplore";
 import { useVoronoi3d, type Built, type Voronoi3dApi } from "./useVoronoi3d";
 import Voronoi3dRail from "./Voronoi3dRail";
@@ -489,9 +490,10 @@ function BuiltView({ path, built, view, setView, models, map }: BuiltProps) {
         {VORONOI3D_KEY_HINT}
       </p>
       <Colorbar meta={colourMeta} />
+      {/* view-3d §2 (ADR-0016): the function named, the call folded behind Show Python (no Copy as Python, §6). */}
+      <PythonFold code={safeText(meta.library_call, 600)} subject="the 3D build" className="view3d-call" />
       <p className="hint view3d-caption">
-        Built with <code>{safeText(meta.library_call, 600)}</code>
-        {`: ${meta.n_columns.toLocaleString("en-US")} columns × ${meta.n_layers.toLocaleString("en-US")} layers, ${nPrisms.toLocaleString("en-US")} prisms (cells without a value are left out).`}
+        {`${meta.n_columns.toLocaleString("en-US")} columns × ${meta.n_layers.toLocaleString("en-US")} layers, ${nPrisms.toLocaleString("en-US")} prisms (cells without a value are left out).`}
       </p>
       {duplicates !== null && <p className="hint view3d-duplicates">{duplicates}</p>}
       {notInverted3dText(meta) !== null && <p className="hint view3d-not-inverted">{notInverted3dText(meta)}</p>}

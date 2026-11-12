@@ -257,6 +257,14 @@ describe("preview (§5)", () => {
       expect(all.some((c) => c.path.endsWith("/preview-figure") && c.query.get("figure") === "post_stats" && c.query.get("sounding") === "12" && c.query.get("model") === "1")).toBe(true),
     );
     expect(screen.getByText("Preview: 5 of 24 soundings, not the run.")).toBeTruthy();
+    // ADR-0016 (inversion §5): both functions named, the exact preview calls folded, no Copy as Python in the preview.
+    const caption = document.querySelector(".module-caption") as HTMLElement;
+    expect(caption.querySelector(".python-fold-label")?.textContent).toBe("Library calls: integrate.integrate_rejection, integrate.integrate_plot.plot_data_prior_post");
+    const fold = caption.querySelector("details.python-fold") as HTMLDetailsElement;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector("summary")?.getAttribute("aria-label")).toBe("Show Python for the preview");
+    expect(fold.querySelector("pre")?.textContent).toContain("integrate.integrate_rejection(..., f_post_h5=<temp>)\n");
+    expect(fold.querySelector("button")).toBeNull();
   });
 
   it("a slow preview turns Auto off and says so", async () => {

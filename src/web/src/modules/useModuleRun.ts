@@ -1,12 +1,12 @@
 // The run of a module page (docs/design/module-form.md §5): the job slot with the module run's refusals, Run (with the
-// estimate the page already holds), Copy as Python (the backend's text, or the running job's), the edited-since-run
+// estimate the page already holds), the Python of the folded call (the backend's text, or the run's; ADR-0016), the edited-since-run
 // flag and the one report of a written file. Shared by every module page (the generic prior, the inversion), so the
 // run behaves the same everywhere.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useJobSlot, AUTO_SECONDS, type JobEstimate } from "../project/decision/useJobSlot";
 import type { RequestParts } from "./formState";
-import type { CopyState } from "./RunBar";
-import { COPIED_PYTHON, NOT_WRITABLE, NO_FREE_NAME, PRESS_CTRL_C, READ_ONLY, RUN_FAILURE, STAGING_UNUSABLE, refusedText } from "./texts";
+import { BACKEND_UNAVAILABLE, type CopyAnswer } from "../ui/PythonFold";
+import { NOT_WRITABLE, NO_FREE_NAME, READ_ONLY, RUN_FAILURE, STAGING_UNUSABLE, refusedText } from "./texts";
 import type { EstimateAnswer, ModuleCallText } from "./useModuleRequests";
 
 export interface ModuleRunOptions {
@@ -27,7 +27,6 @@ export interface ModuleRunOptions {
 
 export function useModuleRun({ moduleId, parts, canRun, estimate, callNow, refuse, onRunActive, onWritten }: ModuleRunOptions) {
   const [editedSinceRun, setEditedSinceRun] = useState(false);
-  const [copy, setCopy] = useState<CopyState>({ status: "", fallback: null });
   const estimateRef = useRef<JobEstimate | null>(null);
   estimateRef.current = estimate?.estimate ?? null;
 
@@ -60,10 +59,9 @@ export function useModuleRun({ moduleId, parts, canRun, estimate, callNow, refus
     onWritten(writtenPath);
   }, [doneId, writtenPath, onWritten]);
 
-  /** A user edit: the run bar says the form changed since the run started, and the copy status goes. */
+  /** A user edit: the run bar says the form changed since the run started (the copy status goes with the old text). */
   const edited = useCallback(() => {
     setEditedSinceRun(true);
-    setCopy({ status: "", fallback: null });
   }, []);
 
   const runNow = () => {
@@ -72,31 +70,20 @@ export function useModuleRun({ moduleId, parts, canRun, estimate, callNow, refus
     if (est?.module != null && refusedText(est.module) !== null) return;
     const body = { kind: "module" as const, module: moduleId, params: parts.params, output: parts.output };
     setEditedSinceRun(false);
-    setCopy({ status: "", fallback: null });
     if (est !== null) run.beginWith(body, est);
     else run.begin(body);
   };
 
-  const copyPython = async () => {
-    const runText = run.status?.module?.python ?? null;
-    const useRun = runText !== null && (runActive || (run.phase === "done" && !editedSinceRun));
-    let text: string | null = useRun ? runText : null;
-    if (text === null) {
-      if (refuse()) return;
-      text = (await callNow())?.python ?? null;
-    }
-    if (text === null) {
-      setCopy({ status: "The Python text is not available (backend unavailable).", fallback: null });
-      return;
-    }
-    try {
-      if (navigator.clipboard === undefined) throw new Error("no clipboard");
-      await navigator.clipboard.writeText(text);
-      setCopy({ status: COPIED_PYTHON, fallback: null });
-    } catch {
-      setCopy({ status: PRESS_CTRL_C, fallback: text });
-    }
+  // The run's text while it runs, and after it as long as the form was not edited; else the current values' text.
+  const runText = run.status?.module?.python ?? null;
+  const runPython = runText !== null && (runActive || (run.phase === "done" && !editedSinceRun)) ? runText : null;
+
+  /** The text Copy as Python copies now (the form's errors are shown instead when the values are not valid). */
+  const pythonNow = async (): Promise<CopyAnswer> => {
+    if (runPython !== null) return runPython;
+    if (refuse()) return null;
+    return (await callNow())?.python ?? { status: BACKEND_UNAVAILABLE };
   };
 
-  return { run, runActive, doneId, runNow, copyPython, copy, edited, editedSinceRun };
+  return { run, runActive, doneId, runNow, runPython, pythonNow, edited, editedSinceRun };
 }

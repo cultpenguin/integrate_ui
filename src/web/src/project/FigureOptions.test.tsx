@@ -100,7 +100,7 @@ describe("figure options", () => {
     fireEvent.click(await screen.findByRole("button", { name: "p.h5" }));
     fireEvent.change(await screen.findByRole("combobox", { name: "Model" }), { target: { value: "2" } });
 
-    expect(await screen.findByText("Rendered by call path=p.h5&model=2")).toBeTruthy();
+    expect(await screen.findByText("call path=p.h5&model=2")).toBeTruthy();
     expect(figureCalls(calls)).toEqual(["path=p.h5", "path=p.h5&model=2"]);
     expect((screen.getByRole("combobox", { name: "Model" }) as HTMLSelectElement).value).toBe("2");
   });
@@ -126,7 +126,7 @@ describe("figure options", () => {
     const select = (await screen.findByRole("combobox", { name: "Data key" })) as HTMLSelectElement;
     expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["D1", "D2"]);
     fireEvent.change(select, { target: { value: "D2" } });
-    expect(await screen.findByText("Rendered by call path=d.h5&data_key=D2")).toBeTruthy();
+    expect(await screen.findByText("call path=d.h5&data_key=D2")).toBeTruthy();
     expect(figureCalls(calls).at(-1)).toBe("path=d.h5&data_key=D2");
   });
 
@@ -144,7 +144,7 @@ describe("figure options", () => {
     render(<ProjectView />);
     fireEvent.click(await screen.findByRole("button", { name: "p.h5" }));
     fireEvent.change(await screen.findByRole("combobox", { name: "Model" }), { target: { value: "3" } });
-    await screen.findByText("Rendered by call path=p.h5&model=3");
+    await screen.findByText("call path=p.h5&model=3");
 
     fireEvent.click(screen.getByRole("button", { name: "d.h5" }));
     await screen.findByRole("combobox", { name: "Data key" });
@@ -164,13 +164,13 @@ describe("figure options", () => {
     const select = await screen.findByRole("combobox", { name: "Model" });
     fireEvent.change(select, { target: { value: "2" } });
     fireEvent.change(select, { target: { value: "3" } });
-    await screen.findByText("Rendered by call path=p.h5&model=3");
+    await screen.findByText("call path=p.h5&model=3");
 
     slow.resolve(pngResponse("call stale-model-2"));
     await slow.promise;
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.queryByText(/stale-model-2/)).toBeNull();
-    expect(screen.getByText("Rendered by call path=p.h5&model=3")).toBeTruthy();
+    expect(screen.getByText("call path=p.h5&model=3")).toBeTruthy();
   });
 
   it("keeps the first figure when the inspection fails (no selector)", async () => {
@@ -204,7 +204,7 @@ describe("figure options", () => {
       expect(figureCalls(calls)).toEqual(["path=d1.h5"]); // no refetch per keystroke
       fireEvent.click(screen.getByRole("button", { name: "Show" }));
 
-      expect(await screen.findByText("Rendered by call path=d1.h5&sounding=500")).toBeTruthy();
+      expect(await screen.findByText("call path=d1.h5&sounding=500")).toBeTruthy();
       const centre = 500; // not a literal, so the colour guard does not read the hash sign as a hex colour
       expect(screen.getByText(`Shows the soundings around #${centre} (a window of up to 51)`)).toBeTruthy();
       expect(figureCalls(calls)).toEqual(["path=d1.h5", "path=d1.h5&sounding=500"]);
@@ -214,7 +214,7 @@ describe("figure options", () => {
       const { calls, input } = await openData();
       fireEvent.change(input, { target: { value: "7" } });
       fireEvent.submit(input.closest("form") as HTMLFormElement);
-      await screen.findByText("Rendered by call path=d1.h5&sounding=7");
+      await screen.findByText("call path=d1.h5&sounding=7");
       expect(figureCalls(calls).at(-1)).toBe("path=d1.h5&sounding=7");
     });
 
@@ -239,7 +239,7 @@ describe("figure options", () => {
       await screen.findByRole("alert");
       fireEvent.change(input, { target: { value: "11692" } });
       fireEvent.click(screen.getByRole("button", { name: "Show" }));
-      await screen.findByText("Rendered by call path=d1.h5&sounding=11692");
+      await screen.findByText("call path=d1.h5&sounding=11692");
       expect(screen.queryByRole("alert")).toBeNull();
       expect(figureCalls(calls).at(-1)).toBe("path=d1.h5&sounding=11692");
     });
@@ -248,10 +248,10 @@ describe("figure options", () => {
       const { calls, input } = await openData();
       fireEvent.change(input, { target: { value: "500" } });
       fireEvent.click(screen.getByRole("button", { name: "Show" }));
-      await screen.findByText("Rendered by call path=d1.h5&sounding=500");
+      await screen.findByText("call path=d1.h5&sounding=500");
 
       fireEvent.click(screen.getByRole("button", { name: "Clear" }));
-      await screen.findByText("Rendered by call path=d1.h5");
+      await screen.findByText("call path=d1.h5");
       expect(figureCalls(calls).at(-1)).toBe("path=d1.h5");
       expect((screen.getByRole("textbox", { name: "Sounding" }) as HTMLInputElement).value).toBe("");
     });
@@ -261,10 +261,10 @@ describe("figure options", () => {
       expect(screen.getByText("of 100")).toBeTruthy();
       fireEvent.change(input, { target: { value: "60" } });
       fireEvent.click(screen.getByRole("button", { name: "Show" }));
-      await screen.findByText("Rendered by call path=d.h5&sounding=60");
+      await screen.findByText("call path=d.h5&sounding=60");
 
       fireEvent.change(screen.getByRole("combobox", { name: "Data key" }), { target: { value: "D2" } });
-      await screen.findByText("Rendered by call path=d.h5&data_key=D2");
+      await screen.findByText("call path=d.h5&data_key=D2");
       expect(screen.getByText("of 50")).toBeTruthy();
       const second = screen.getByRole("textbox", { name: "Sounding" }) as HTMLInputElement;
       expect(second.value).toBe("");
@@ -274,7 +274,7 @@ describe("figure options", () => {
       expect((await screen.findByRole("alert")).textContent).toBe("Enter a whole number from 0 to 49");
       fireEvent.change(second, { target: { value: "49" } });
       fireEvent.click(screen.getByRole("button", { name: "Show" }));
-      await screen.findByText("Rendered by call path=d.h5&data_key=D2&sounding=49");
+      await screen.findByText("call path=d.h5&data_key=D2&sounding=49");
       expect(figureCalls(calls).at(-1)).toBe("path=d.h5&data_key=D2&sounding=49");
     });
 
@@ -282,7 +282,7 @@ describe("figure options", () => {
       const { calls, input } = await openData();
       fireEvent.change(input, { target: { value: "500" } });
       fireEvent.click(screen.getByRole("button", { name: "Show" }));
-      await screen.findByText("Rendered by call path=d1.h5&sounding=500");
+      await screen.findByText("call path=d1.h5&sounding=500");
 
       fireEvent.click(screen.getByRole("button", { name: "d.h5" }));
       await screen.findByText("of 100");
@@ -316,13 +316,13 @@ describe("figure options", () => {
       fireEvent.click(screen.getByRole("button", { name: "Show" }));
       fireEvent.change(input, { target: { value: "2" } });
       fireEvent.click(screen.getByRole("button", { name: "Show" }));
-      await screen.findByText("Rendered by call path=d1.h5&sounding=2");
+      await screen.findByText("call path=d1.h5&sounding=2");
 
       slow.resolve(pngResponse("call stale-sounding-1"));
       await slow.promise;
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(screen.queryByText(/stale-sounding-1/)).toBeNull();
-      expect(screen.getByText("Rendered by call path=d1.h5&sounding=2")).toBeTruthy();
+      expect(screen.getByText("call path=d1.h5&sounding=2")).toBeTruthy();
     });
   });
 });

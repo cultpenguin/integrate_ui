@@ -215,8 +215,16 @@ describe("Explore section: drawn profile and flight line", () => {
     expect(screen.getByText("Easting and northing need a drawn profile for now.")).toBeTruthy();
     expect(screen.queryByRole("textbox", { name: "Buffer [m]" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Clear profile" })).toBeNull();
-    expect(screen.getByLabelText("Library call").textContent).toBe(
-      "ii = np.where(LINE == 100)[0]\nig.plot_profile('post.h5', ii=ii, im=1, xaxis='index', gap_threshold=100, panels=['value'], key='Median')",
+    // ADR-0016: only the function is visible; the full snippet (what is copied) is behind a closed Show Python.
+    expect(screen.getByText(/^Library call:/).textContent).toBe("Library call: integrate.plot_profile");
+    const fold = screen.getByLabelText("Python").closest("details") as HTMLDetailsElement;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector("summary")?.getAttribute("aria-label")).toBe("Show Python for the section");
+    expect(screen.getByLabelText("Python").textContent).toContain(
+      "f_post_h5 = 'post.h5'",
+    );
+    expect(screen.getByLabelText("Python").textContent).toContain(
+      "ii = np.where(LINE == 100)[0]\nig.plot_profile(f_post_h5, ii=ii, im=1, xaxis='index', gap_threshold=100, panels=['value'], key='Median')",
     );
     expect(screen.getByText(/the library spaces them evenly/)).toBeTruthy();
     // The library-default fallback (no PRIOR) is visible under the colour bar.
@@ -257,7 +265,7 @@ describe("Explore section: drawn profile and flight line", () => {
     expect(section.getAttribute("data-row-2-line")).toBe("200");
     expect(section.getAttribute("data-line-prop")).toBe("absent");
     expect(screen.getByRole("radio", { name: "Distance along the profile" })).toBeTruthy();
-    expect(screen.getByLabelText("Library call").textContent).toContain(
+    expect(screen.getByLabelText("Python").textContent).toContain(
       "ii, _, _ = ig.find_points_along_line_segments(X, Y, Xl=[500000, 500100], Yl=[6100000, 6100100], tolerance=100)",
     );
 
@@ -281,7 +289,7 @@ describe("Explore section: drawn profile and flight line", () => {
     expect(readout.className).toBe("viz-readout");
     expect(readout.closest("[aria-live]")).toBeNull();
     const copy = screen.getByRole("button", { name: "Copy as Python" });
-    const caption = screen.getByLabelText("Library call");
+    const caption = screen.getByLabelText("Python");
     expect(caption.compareDocumentPosition(readout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(copy.compareDocumentPosition(readout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
@@ -295,7 +303,7 @@ describe("Explore section: drawn profile and flight line", () => {
     await drawProfile();
     fireEvent.click(screen.getByRole("radio", { name: "Easting (X)" }));
     expect(screen.getByText("profile n=3 x=x gap=100")).toBeTruthy();
-    expect(screen.getByLabelText("Library call").textContent).toContain("xaxis='x', gap_threshold=100");
+    expect(screen.getByLabelText("Python").textContent).toContain("xaxis='x', gap_threshold=100");
     expect(screen.queryByText(/the library spaces them evenly/)).toBeNull();
 
     fireEvent.change(screen.getByRole("textbox", { name: "Blank gaps wider than [m]" }), { target: { value: "250" } });
@@ -305,7 +313,7 @@ describe("Explore section: drawn profile and flight line", () => {
     expect(screen.getByText("profile n=3 x=x gap=250")).toBeTruthy(); // the last valid width stays
     fireEvent.click(screen.getByRole("checkbox", { name: "Off" }));
     expect(screen.getByText("profile n=3 x=x gap=off")).toBeTruthy();
-    expect(screen.getByLabelText("Library call").textContent).toContain("gap_threshold=None");
+    expect(screen.getByLabelText("Python").textContent).toContain("gap_threshold=None");
     expect(profileCalls(calls)).toHaveLength(1);
   });
 
@@ -396,7 +404,7 @@ describe("Explore section: drawn profile and flight line", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Statistic" }), { target: { value: "Std" } });
     await screen.findByRole("img", { name: "section: Std profile 100" });
     expect(screen.getByText(NO_LIBRARY_CALL)).toBeTruthy();
-    expect(screen.queryByLabelText("Library call")).toBeNull();
+    expect(screen.queryByLabelText("Python")).toBeNull();
     expect(screen.queryByRole("button", { name: "Copy as Python" })).toBeNull();
   });
 
@@ -404,9 +412,9 @@ describe("Explore section: drawn profile and flight line", () => {
     backend();
     await openWithLine();
     await drawProfile();
-    expect(screen.getByLabelText("Library call").textContent).toContain("ii = np.array([0, 1, 2])  # the same soundings in chainage order");
+    expect(screen.getByLabelText("Python").textContent).toContain("ii = np.array([0, 1, 2])  # the same soundings in chainage order");
     fireEvent.click(screen.getByRole("radio", { name: "Easting (X)" }));
-    expect(screen.getByLabelText("Library call").textContent).not.toContain("np.array");
+    expect(screen.getByLabelText("Python").textContent).not.toContain("np.array");
   });
 
   it("clearing a profile over an unchanged line choice shows the kept line section without a request", async () => {
@@ -480,21 +488,30 @@ describe("Explore section: drawn profile and flight line", () => {
     expect(line.textContent).toBe(`Colour scale: ${DEFAULT_SOURCE}. PRIOR sub/PRIOR_b.h5 found by file name; the POST refers to another path`);
   });
 
-  it("Copy as Python copies the full snippet; without a clipboard it is shown to copy by hand", async () => {
+  it("Copy as Python (inside Show Python) copies the full snippet; without a clipboard the snippet is selected", async () => {
     backend();
     await openWithLine();
     await drawProfile();
     const writeText = vi.fn(async () => undefined);
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    const fold = screen.getByLabelText("Python").closest("details") as HTMLDetailsElement;
+    fireEvent.click(fold.querySelector("summary") as HTMLElement);
+    expect(fold.open).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Copy as Python" }));
     expect(await screen.findByText("Copied.")).toBeTruthy();
     const text = (writeText.mock.calls[0] as unknown as [string])[0];
     expect(text).toContain("X, Y, LINE, ELEVATION = ig.get_geometry(f_data_h5)");
     expect(text).toContain("ig.plot_profile(f_post_h5, ii=ii, im=1, xaxis='index', gap_threshold=100, panels=['value'], key='Median')");
 
+    expect(screen.getByLabelText("Python").textContent).toBe(text); // shown is what is copied
+
     vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });
-    fireEvent.click(screen.getByRole("button", { name: "Copy as Python" }));
-    const box = (await screen.findByRole("textbox", { name: /copy the Python from here/ })) as HTMLTextAreaElement;
-    expect(box.value).toContain("find_points_along_line_segments");
+    const button = screen.getByRole("button", { name: "Copy as Python" });
+    button.focus();
+    fireEvent.click(button);
+    expect(await screen.findByText(/^The clipboard is not available: the Python is selected, press (Ctrl|Cmd)\+C to copy\.$/)).toBeTruthy();
+    expect(window.getSelection()?.toString()).toContain("find_points_along_line_segments");
+    expect(document.activeElement).toBe(button);
+    expect(fold.open).toBe(true);
   });
 });

@@ -1320,9 +1320,7 @@ a.button {
 }
 
 .field-name,
-.field-mono,
-.call-line,
-.copy-fallback {
+.field-mono {
   font-family: var(--font-mono);
 }
 
@@ -1447,24 +1445,6 @@ textarea:focus-visible,
   flex-basis: 100%;
 }
 
-.call-line {
-  display: block;
-  font-size: var(--size-text-sm);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-
-.copy-fallback {
-  width: 100%;
-  box-sizing: border-box;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-raised);
-  color: var(--color-text);
-  font-size: var(--size-text-sm);
-}
-
 .module-preview-body {
   display: grid;
   gap: var(--space-2);
@@ -1497,4 +1477,59 @@ textarea:focus-visible,
 .button--small {
   padding: var(--space-1) var(--space-2);
   font-size: var(--size-text-sm);
+}
+
+/* Folded Python (ADR-0016, module-form.md §5): the function named in one line, the text behind "Show Python". */
+
+.python-fold-block {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-2);
+  row-gap: var(--space-1);
+  min-width: 0;
+}
+
+.python-fold-label {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.python-fold-label code {
+  font-family: var(--font-mono);
+}
+
+.python-fold {
+  min-width: 0;
+}
+
+.python-fold[open] {
+  flex-basis: 100%;
+}
+
+.python-fold > summary {
+  width: fit-content;
+  color: var(--color-text-muted);
+  font-size: var(--size-text-sm);
+  cursor: pointer;
+}
+
+.python-fold-body {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.python-fold-code {
+  margin: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--size-text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
