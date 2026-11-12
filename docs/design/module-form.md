@@ -2,7 +2,8 @@
 
 Status: design contract, 2026-11-10 (ux-architect); owner decisions of 2026-11-10 folded in
 ([ADR-0014](../decisions/ADR-0014-module-outputs-into-the-project.md), "Amendment 2026-11-10" of ADR-0006). First user: the
-generic prior (`prior-generic.md`). Renderer: the custom React renderer of [ADR-0006](../decisions/ADR-0006-forms.md)
+generic prior (`prior-generic.md`). Amended 2026-11-12: Python code is folded by default (§5 "Folded Python",
+[ADR-0016](../decisions/ADR-0016-python-code-folded.md)). Renderer: the custom React renderer of [ADR-0006](../decisions/ADR-0006-forms.md)
 (Accepted 2026-11-10) reading a `ModuleSpec` JSON Schema, its `x-*` vocabulary and `ModuleSpec.rules`. Sources: PLAN §4.2–4.4 and §5.3 "Module forms"; AGENT.md rules 2, 4, 5, 8, 9, 10, 11. Tokens only: every
 colour, size and font below is a CSS variable generated from `docs/design/tokens.json`; no new token is needed.
 
@@ -15,12 +16,12 @@ colour, size and font below is a CSS variable generated from `docs/design/tokens
 │ Error summary (only after a refused Run) │ Preview                       [✓ Auto] [Update] │
 │ ┌ group legend ───────────────────────┐  │  (the library figure or arrays of a small run)  │
 │ │ label [unit]  [ control ]           │  │                                                 │
-│ │ hint: docstring line · default      │  │  caption: the exact library call of the preview │
+│ │ hint: docstring line · default      │  │  Library calls: integrate.… ▸ Show Python        │
 │ └─────────────────────────────────────┘  │                                                 │
 │ ▸ Advanced (n)                           │                                                 │
 │ Output  name [ PRIOR_….h5 ]              │                                                 │
 ├──────────────────────────────────────────┤                                                 │
-│ Run bar (sticky): estimate · [Run] [Copy as Python] │ call line                            │
+│ Run bar (sticky): estimate · [Run] · Library call: integrate.{fn} ▸ Show Python           │
 └──────────────────────────────────────────┴─────────────────────────────────────────────────┘
 ```
 
@@ -63,7 +64,7 @@ One field = `<label>` (or `<legend>` for groups of controls), control, hint line
 | `x-widget: file` + `x-file {role, direction: out}` | text input for a file NAME (no folder; the file is written in the project root, ADR-0014). `.h5` added when missing. Checked against the scan as the user types (300 ms): see §3 "Name taken". The field is `x-app` (the request carries it as `output`); the backend puts it into the call as the library's output argument (`f_prior_h5=`) |
 | `x-widget: h5key` + `x-h5 {file_field, pattern}` | `<select>` of the keys of the file in `file_field` matching `pattern` (`/M{i}` → `/M1 Resistivity`, with the dataset's `name` attribute). Disabled with the hint `Choose the file first.` while that file is empty |
 | `x-via-kwargs` | hint suffix `(via **kwargs)` in `--color-text-muted`; no other effect |
-| `x-source` | not per field. The run bar's call line (§5) shows every argument that is sent as `integrate.{fn}({arg}=…)` |
+| `x-source` | not per field. The run bar's call text (§5, inside `Show Python`) shows every argument that is sent as `integrate.{fn}({arg}=…)` |
 
 **Vocabulary additions** (accepted: ADR-0006 "Amendment 2026-11-10"):
 `x-group: "<title>"` (consecutive fields with the same group render in one `<fieldset>` with that legend; the Advanced
@@ -113,13 +114,13 @@ confirm → starting → active → done | failed). Texts follow `view-3d.md` §
 
 | State | Run bar shows |
 |-------|---------------|
-| idle | `Run` (primary), `Copy as Python`, the call line |
+| idle | `Run` (primary), the folded Python (label `Library call: integrate.{fn}` + closed `Show Python`; `Copy as Python` inside it) |
 | estimating | `role=status`: `Estimating the cost...` (300 ms after the last valid change; Run waits for it) |
 | ready | `About {s_min}–{s_max}, file about {MB} MB, memory about {GB} GB.` and the basis (`extrapolated from the {n}-realization preview`) |
 | confirm | when `seconds_max > AUTO_SECONDS` (10 s) or the file > 1 GB: group `aria-label="Cost estimate"`, the same sentence, `Run anyway` (primary) and `Do not run` (focus returns to Run) |
 | refused (Run replaced by the text) | `Not enough free disk space ({need} needed, {free} free).` · `Needs about {GB} GB of memory; this computer has {avail} GB available.` · `This project is open read-only; nothing can be written.` (when `can_save` is false or jobs are off; Run is hidden, ADR-0014) · `This project folder is not writable; nothing can be written.` (403). Limits of a module's parameters (prior: `N` at most 2,000,000) are field errors (§3), not refusals |
 | running | `Running: {module}: {done} of {total} {unit}` (the library's `progress_callback`), `<progress>` (indeterminate until the first report), elapsed time, `Cancel`. One run per module page at a time |
-| done | `role=status`: `Wrote {name} ({MB} MB, {s}).` + `Open {name}` (button); the file list rescans and marks the new file. `Copy as Python` stays and copies this run's text |
+| done | `role=status`: `Wrote {name} ({MB} MB, {s}).` + `Open {name}` (button); the file list rescans and marks the new file. The folded Python stays; its `Copy as Python` copies this run's text |
 | failed | the constant headline by `error_code` and, for `library_error`, the library message with `Copy message` (ADR-0013) |
 | cancelled | `hint`: `Cancelled. Nothing was written.` |
 
@@ -134,19 +135,71 @@ confirm → starting → active → done | failed). Texts follow `view-3d.md` §
   `schema` (`integrate-ui-provenance/1`), the module id, the exact library call as text (= the Copy as Python text), all
   parameters sent, the seed, the `integrate` version and git SHA, the app version, and the UTC start and end time.
   Nothing else in the library-written file changes; no sidecar file. The inspector shows it under the file's attributes.
-- **Call line** (`--font-mono`, `--size-text-sm`, wraps, selectable): `integrate.prior_model_layered(lay_dist='chi2',
-  NLAY_deg=4, RHO_max=3000, N=100000, f_prior_h5='PRIOR_layered_N100000.h5')`: only the arguments that are sent, in schema
-  order. Built by the backend (one source for the line, the clipboard and the provenance), never by the browser.
+- **Call text** (folded, ADR-0016): the run bar shows only the label `Library call: integrate.prior_model_layered`; the
+  `Show Python` disclosure holds the full Python text (imports, `np.random.seed(<seed>)`, the call with only the arguments
+  that are sent, in schema order, and the explicit output name). There is no separate shortened call line any more: what
+  is shown when opened is exactly what is copied and stored in the provenance. Built by the backend (one source for the
+  label's function name, the text, the clipboard and the provenance), never by the browser.
 
-### Copy as Python: decided 2026-11-10 (ADR-0014)
+### Copy as Python: decided 2026-11-10 (ADR-0014), folded 2026-11-12 (ADR-0016)
 
-Module run bars carry a `Copy as Python` button next to Run (`.button`, not primary). It copies the backend's text, the
+Module run bars carry a `Copy as Python` button (`.button`, not primary) inside the run bar's `Show Python` disclosure. It copies the backend's text, the
 same text that is stored in the provenance: the imports (`import numpy as np`, `import integrate`), `np.random.seed(<seed>)`,
 and the library call with every argument sent and the explicit output name (example: `prior-generic.md` §5). The text is
-for the values at the click (or, once a run started, the run's snapshot). After copying: `role=status`
-`Copied the Python for this run.`; when the clipboard is refused, the text appears selected in a read-only box below
-the call line with `Press Ctrl+C to copy.` Views (Explore, Data, Decision, 3D, region panels) keep no such button (owner
+for the values at the click (or, once a run started, the run's snapshot). Status and fallback as in "Folded Python"
+below. Views (Explore, Data, Decision, 3D, region panels) keep no such button (owner
 decisions 2026-10-22 and 2026-11-10). This is how AGENT.md rule 10 is met for actions.
+
+### Folded Python (ADR-0016): the one pattern for every display of Python code
+
+Owner 2026-11-12: code is shown only when asked for. One shared web component (web-dev; working name `PythonFold`)
+renders every library call and Python text in the app: module run bars, module previews, the Explore section
+(`explore-profile.md` §5), the 3D build caption (`view-3d.md` §2), the Tier-1 library figure captions (Plot workbench,
+`data-browser.md` caption) and the region panel's one-sounding pointer (`explore-region.md` §5).
+
+```
+Library call: integrate.prior_model_layered   ▸ Show Python          (closed, default)
+
+Library call: integrate.prior_model_layered   ▾ Show Python          (opened)
+┌──────────────────────────────────────────────────────────┐
+│ import numpy as np                                       │
+│ import integrate                                         │
+│ np.random.seed(2718281828)                               │
+│ integrate.prior_model_layered(lay_dist="chi2", ...)      │
+└──────────────────────────────────────────────────────────┘
+[Copy as Python]  Copied.
+```
+
+- **Visible label** (always shown, one line, `hint`: `--size-text-sm`, `--color-text-muted`; the function name in
+  `--font-mono`): `Library call: integrate.{function}`, the dotted path as the library exposes it (e.g.
+  `integrate.integrate_plot.plot_prior_stats`). Two library calls that both make the shown result (a preview: the
+  generator, then the figure): `Library calls: integrate.{f1}, integrate.{f2}`. Helper lines (imports,
+  `np.random.seed`, `get_geometry`, `find_points_along_line_segments`, `np.where`) are not named. The label is plain
+  text, not a link or a control.
+- **Disclosure:** a native `<details class="python-fold">` directly after the label (same line when it fits, else
+  wrapping under it), **closed by default and on every page load**; the open state is not remembered (not in the
+  project, not in local storage). While the page stays open it keeps the state the user gave it, also when the text
+  changes (the `<pre>` updates in place, nothing is announced). `<summary>` text: `Show Python` (constant, also when
+  open; the native disclosure triangle and `aria-expanded` semantics of `<details>` say the state). When a page has more
+  than one disclosure, the summary carries an `aria-label` that starts with the visible text (WCAG 2.5.3): `Show Python
+  for the run`, `Show Python for the preview`, `Show Python for the section`, `Show Python for the 3D build`, `Show Python
+  for the figure`, `Show Python for one sounding`.
+- **Inside, in order:** (1) the full text in a `<pre>` (`--font-mono`, `--size-text-sm`, `--color-text`,
+  `white-space: pre-wrap`, selectable, `--color-surface-raised` background, 1 px `--color-border`, `--radius-sm`,
+  padding `--space-2`; no max height, so it never needs its own scroll stop), `aria-label="Python"`; the text is in the
+  DOM also while closed (traceability, ADR-0016). (2) `Copy as Python` (`.button`), **only where the surface has it**
+  (module run bars, the Explore section); views without it (Decision, 3D, region panels, data browser) show only the
+  text. (3) The status, `role=status` (polite), beside the button: `Copied.` for 2 s. (4) **Clipboard fallback:** when the
+  clipboard is missing or refused, the `<pre>` content is selected (a `Range` over it), focus stays on the button and the
+  status reads `The clipboard is not available: the Python is selected, press Ctrl+C to copy.` (`Cmd+C` on macOS). No
+  extra textarea.
+- **Keyboard:** the `Show Python` summary **replaces the `Copy as Python` button in the Tab order**. Enter or Space on the
+  summary opens or closes it (native); focus stays on the summary. When open, the next Tab stop is `Copy as Python`
+  (where present), then whatever followed the disclosure; when closed, the button is not reachable (closed `<details>`
+  content is not focusable). The `<pre>` is not a Tab stop. Visible focus: the shared `:focus-visible` outline on the
+  summary and the button.
+- **Tests (qa):** browser tests that read the call text or press `Copy as Python` open the disclosure first; visual
+  states closed and open, light and dark; axe zero serious with the disclosure open and closed.
 
 ## 6. Preview
 
@@ -159,8 +212,10 @@ decisions 2026-10-22 and 2026-11-10). This is how AGENT.md rule 10 is met for ac
 - While updating: the last figure stays with a `LoadingBadge` `Updating preview...` (after 300 ms, as elsewhere);
   `aria-busy` on the preview region. Failed: the job failure text + library message (ADR-0013) in the preview pane; the
   form is unaffected.
-- Caption under every figure: the exact preview call(s), e.g. `integrate.prior_model_layered(..., N=1000)` then
-  `integrate.integrate_plot.plot_prior_stats(f_prior_h5, im=1, nr=100)`, and `Preview: 1,000 realizations, not the run.`
+- Caption under every figure (folded, §5 "Folded Python"): visible `Library calls: integrate.prior_model_layered,
+  integrate.integrate_plot.plot_prior_stats` + `Show Python` (aria-label `Show Python for the preview`; no Copy button:
+  the run bar has it), and, visible, `Preview: 1,000 realizations, not the run.`. Inside: the exact preview calls, e.g.
+  `integrate.prior_model_layered(..., N=1000)` then `integrate.integrate_plot.plot_prior_stats(f_prior_h5, im=1, nr=100)`.
 - The preview's measured time, file size and memory feed the run estimate (§5 "ready") when the module says so.
 
 ## 7. Keyboard path and focus order (ADR-0006 open point 1)
@@ -168,11 +223,12 @@ decisions 2026-10-22 and 2026-11-10). This is how AGENT.md rule 10 is met for ac
 1. Opening a module page moves focus to its heading (`tabindex=-1`), which is announced (`{Module title}, form`).
 2. Tab order: module choice → Preset → Apply → Reset → fields in schema order (inside groups) → `More` buttons only where
    a docstring is long → Advanced summary → advanced fields (when open) → Output name (+ `Use {name_2}`) → Run / Run anyway /
-   Do not run / Cancel → Copy as Python → `Copy message` (when failed) → `Open {name}` (when done) → Preview `Auto` → `Update`
-   → preview selectors (e.g. model) → Close. Hidden fields are absent, disabled `Library default` controls are skipped.
+   Do not run / Cancel → run bar `Show Python` summary → (only when it is open) `Copy as Python` → `Copy message` (when
+   failed) → `Open {name}` (when done) → Preview `Auto` → `Update` → preview selectors (e.g. model) → preview `Show
+   Python` summary → Close. (ADR-0016: the summary takes the button's former place; the button follows it once open.) Hidden fields are absent, disabled `Library default` controls are skipped.
 3. Keys: `Ctrl+Enter` / `Cmd+Enter` anywhere in the form = Run (same estimate and confirm path). `Enter` in a field does
-   nothing (no implicit submit). `Escape` in the confirm group = `Do not run`. Space toggles checkboxes and the Advanced
-   summary; selects keep their native keys.
+   nothing (no implicit submit). `Escape` in the confirm group = `Do not run`. Space toggles checkboxes, the Advanced
+   summary and the `Show Python` summaries (Enter too); selects keep their native keys.
 4. Focus moves only on: open (heading), refused Run (error summary heading), an error-summary link (its field),
    `Open {name}` (the file view's heading), and these run bar moves (WCAG 2.4.3), each **only when the focused button
    disappears** with the state change (focus that is elsewhere stays: `Ctrl+Enter` in a field keeps focus in the field):
@@ -190,4 +246,4 @@ decisions 2026-10-22 and 2026-11-10). This is how AGENT.md rule 10 is met for ac
 ## 8. Every action scriptable (rule 10)
 
 Run = `POST /api/jobs` (API) · `integrate-ui run <module> --params params.json` (CLI, core-dev, later) · palette command
-`New {module}...` (when the palette exists, Phase 2 item) · Copy as Python (§5, decided 2026-11-10, ADR-0014).
+`New {module}...` (when the palette exists, Phase 2 item) · Copy as Python (§5, decided 2026-11-10, ADR-0014; inside `Show Python` since 2026-11-12, ADR-0016).

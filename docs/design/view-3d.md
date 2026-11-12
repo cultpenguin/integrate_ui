@@ -88,7 +88,8 @@ Below the row:
 | outline with axis titles                 | Camera              |
 +------------------------------------------+---------------------+
 [ Colorbar (the existing component, full canvas width)            ]
-[ caption: library call                                            ]
+[ Library call: integrate.post_to_voronoi_grid  ▸ Show Python      ]
+[ build result line                                               ]
 [ duplicate locations line (only when n_duplicate > 0)             ]
 [ focus line · hover readout                                       ]
 [ downloads: Download .vtu · Copy view state                       ]
@@ -101,9 +102,14 @@ Below the row:
   Headings use `inspection-subheading`.
 - **Colour bar:** `<Colorbar meta={...}>` unchanged (log ticks when `log`, ClassLegend when categorical, source text from
   `colour_source`). Optional extension (viz-dev): a bracket under the ramp that marks the opaque range.
-- **Caption** (`hint`, `--font-mono` for the call): `Built with {meta.library_call}: {n_columns} columns × {n_layers}
-  layers, {n_prisms} prisms (cells without a value are left out).` Example call text:
+- **Caption, folded** (ADR-0016; the pattern of `module-form.md` §5 "Folded Python"): the visible label `Library call:
+  integrate.post_to_voronoi_grid` (function name in `--font-mono`) + the closed disclosure `Show Python` (summary
+  `aria-label="Show Python for the 3D build"`), holding `{meta.library_call}` in the `<pre>` and nothing else (no Copy
+  button, §6). Example call text:
   `ig.post_to_voronoi_grid('POST.h5', ii=np.arange(12000)[::4], im=1, key='Median', r_max=150, iz_step=1, z_max=None)`.
+  Under it, visible, the **build result line** (`hint`): `{n_columns} columns × {n_layers} layers, {n_prisms} prisms
+  (cells without a value are left out).` Tab order: the `Show Python` summary comes after the colour bar and before the
+  downloads row.
 - **Duplicate locations line** (only when `voronoi3d_result.n_duplicate > 0`, from the job status, not the meta; nothing at all when it is 0). A plain `hint` paragraph
   directly under the caption (`--color-text-muted`, `--size-text-sm`): no icon, no warning or danger colour, no `role=alert`
   and no live region, because it is a fact about the result, not a problem to fix. Exact copy, `{n}` with thousands
@@ -272,7 +278,8 @@ jobs, which share that view. `web-dev` implements it once, in `JobStatusView`.
 - `Copy view state` copies the JSON of §7 (pretty, 2 spaces). The status `Copied.` appears in a polite live region. If the
   clipboard fails, show the text in a read-only, selected `<textarea>`.
 - No `Copy as Python` on the 3D tab: the owner removed it on 2026-10-22, and ADR-0014 limits Copy as Python to
-  module run bars. The 3D view is reproduced from `Copy view state` and the caption's library call.
+  module run bars. The 3D view is reproduced from `Copy view state` and the caption's library call (folded behind
+  `Show Python`, ADR-0016).
 
 ### The .vtu export
 

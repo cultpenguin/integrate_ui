@@ -1,9 +1,64 @@
 # Explore: profile along a drawn polyline, against elevation (design contract)
 
 Status: design contract, 2026-11-04 (owner feedback the same day). Implementers: `viz-dev` (selection store entry, map
-Profile tool, section geometry and drawing), `web-dev` (section header controls, Copy as Python), `core-dev` (the profile
+Profile tool, section geometry and drawing), `web-dev` (section header controls, the folded library call and Copy as Python), `core-dev` (the profile
 route, built in parallel, referenced in §8 and not changed here), `qa` (golden test §9). Tokens: `docs/design/tokens.json`
-only; no new token is needed.
+only; no new token is needed. Amended 2026-11-12 (owner): the three-view layout below, and the library call folded behind
+`Show Python` (§5, [ADR-0016](../decisions/ADR-0016-python-code-folded.md)).
+
+## Layout (2026-11-12)
+
+Owner request 2026-11-12: the Explore tab shows three views side by side, left to right, **AREA MAP** (the map with its
+tools: profile and area selection) · **PROFILE** (the section panel, §3) · **SOUNDING** (heading `Sounding` (h4) and
+`SoundingView` of the focus). Until now the sounding sat at the bottom of the page, below the Region panel; that placement
+is retired.
+
+Page order, top to bottom: the controls row (file, model, statistic, class, layer); the **views row** (map | section |
+sounding); the Region panel (`explore-region.md` §1, full width, unchanged); everything else below it, unchanged.
+
+**Views row**, one CSS grid in `.explore-views`, keyed on the Explore container's width (container query, as the current
+`@container (min-width: 40rem)`; not the viewport):
+
+| Container width | Arrangement |
+|---|---|
+| ≥ 72rem | one row: `grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr)` (map : section : sounding; the section is widest) |
+| 40rem to < 72rem | map \| section (`minmax(0, 1fr) minmax(0, 1fr)`, as today); the sounding spans both columns (`grid-column: 1 / -1`) directly below them, above the Region panel |
+| < 40rem | one column, stacked: map, section, sounding |
+
+- `align-items: start` (top-aligned; no column is stretched to the tallest), gap `--space-3`, every column `min-width: 0`.
+- **Reading and keyboard order = visual order** in every arrangement: the DOM order is map, section, sounding; no CSS
+  `order`, `grid-row` or `direction` tricks. Tab: map tools and map, section header controls and section, sounding plots,
+  then the Region panel.
+- **The sounding column is always present** when the file has models: without a focus it shows its heading and the
+  existing hint `Click a dot on the map or a sounding in the section to see its data and models.`, so the first click does
+  not shift the map and section sideways. A file without models has neither section nor sounding: the map takes the full
+  row.
+- Focusing a sounding never scrolls the page (as `data-browser.md`); in the 40 to 72rem arrangement the sounding is the next
+  block down, in the stacked one it follows the section.
+- Tokens only: gaps and padding are `--space-*`, text sizes `--size-text-*`. The column ratios and the rem breakpoints are
+  layout, not visual tokens; no new token.
+
+**SoundingView in a narrow column (viz-dev).** At ≥ 72rem the sounding column is about 300 to 450 px wide. The panel grid
+of `SoundingView` (`.viz-sounding__panels`) keys on the view's own width (a container query on `.viz-sounding`, not on the
+viewport and not on `auto-fit` alone, so the same component works in every column):
+
+- **View narrower than 40rem** (the three-column case, and phones): **one column, panels stacked top to bottom** in this
+  order: `Data`; then `Model` (continuous) or `Model (class)`, `Probability` and the class legend (categorical); a skipped
+  (not inverted) sounding keeps `Data` then its `Model` notice. Every panel takes the full column width; the title above,
+  its legend below the plot, wrapping (one item per line when needed); the Data option (prior sample checkbox) below the
+  data legend. The caption (`viz-summary`) stays under all panels.
+- **View 40rem or wider** (the full-width sounding of the 40 to 72rem arrangement and the stacked tablet case): the panels
+  side by side as today.
+- **Panel height:** the `height` prop (already there) is 240 px in the three-column arrangement and 300 px (the default)
+  otherwise; `ExplorePanel` passes it from the same breakpoint (web-dev). Two stacked 240 px panels keep the sounding
+  column about as tall as the section.
+- **Legibility at about 280 px plot width:** axis ticks are thinned by a minimum label spacing (no overlapping tick
+  labels); axis titles may wrap to two lines; nothing is clipped. Readouts, `aria-label`s and the caption are unchanged.
+
+Handoffs: `web-dev` (move the Sounding block into `.explore-views` after the section; grid and container query in
+`app.css`; the `height` prop by breakpoint), `viz-dev` (the narrow panel arrangement and tick thinning in `SoundingView` /
+`viz.css`), `qa` (visual screenshots at about 1280, 900 and 500 px container width in light and dark; e2e that Tab goes
+map, section, sounding, Region panel).
 
 ## 0. Why and where the science lives
 
@@ -102,7 +157,7 @@ drawn profile for now.`
 
 Below the canvas, in order: `Colorbar` (unchanged; categorical models get `ClassLegend`); the colour source line
 `colourSourceText(meta)`, always shown under the profile and line sections (when the PRIOR was not found it reads the
-library-default sentence, so the fallback is visible); the caption with the library call (§5); the readout line.
+library-default sentence, so the fallback is visible); the folded library call (§5); the readout line.
 
 Readout (hover, else focus): `Sounding #{i}, {d} m along the profile, {o} m off it, elevation {e} m, {label} {value}` (line
 source: `{d} m along line {L}`; no `off` part). Axis titles: y `Elevation (m)` (the library's label); x `Distance along the
@@ -139,20 +194,31 @@ X / Y the browser re-sorts, ties keep distance order). `E_j` = elevation, `z_0..
 - **Colours:** unchanged rule. The backend's `meta.lut`, `clim`, `log` (the PRIOR's `clim` / `cmap` attributes when present,
   else the library default); the browser never recomputes limits.
 
-## 5. Library-call label (AGENT.md §9) and Copy as Python
+## 5. Library-call label (AGENT.md §9) and Copy as Python, folded (ADR-0016)
 
-Caption (`hint`, call in `--font-mono`), built by the browser from the meta and the view state:
+The shared folded-Python pattern of `module-form.md` §5 "Folded Python". Visible line (`hint`, the function name in
+`--font-mono`), built by the browser from the meta and the view state:
+
+`Library call: integrate.plot_profile`
+
+followed by the closed disclosure `Show Python` (summary `aria-label="Show Python for the section"`). Inside it, in order:
+the full snippet in the `<pre>`, the `Copy as Python` button, the `Copied.` status and the clipboard fallback. The snippet
+(exactly what is copied; nothing is shortened any more):
 
 ```
+import numpy as np
+import integrate as ig
+X, Y, LINE, ELEVATION = ig.get_geometry(f_data_h5)
 ii, _, _ = ig.find_points_along_line_segments(X, Y, Xl=[...], Yl=[...], tolerance=100)
 ig.plot_profile('POST.h5', ii=ii, im=1, xaxis='x', gap_threshold=100, panels=['value'], key='Median')
 ```
 
-Vertices rounded to 1 m; more than 4 vertices are shortened to `[x0, x1, …, xk]` in the caption (the copy is full).
-`gap_threshold=None` when off. Distance axis: `xaxis='index'` with ii in distance order, and the sentence `Columns are
-spaced by distance along the profile here; the library spaces them evenly (it has no distance axis).` Line source:
-`ii = np.where(LINE == {L})[0]`. Discrete models: `plot_profile` picks `plot_profile_discrete` itself; no `key`. A `Copy
-as Python` button copies the full snippet including `X, Y, LINE, ELEVATION = ig.get_geometry(f_data_h5)`.
+Vertices rounded to 1 m, all of them. `gap_threshold=None` when off. Line source: `ii = np.where(LINE == {L})[0]` in
+place of the `find_points_along_line_segments` line. Discrete models: `plot_profile` picks `plot_profile_discrete`
+itself; no `key`. The label always names `integrate.plot_profile` (helper calls are not named, module-form §5).
+Distance axis: `xaxis='index'` with ii in distance order, and the sentence `Columns are spaced by distance along the
+profile here; the library spaces them evenly (it has no distance axis).` stays **visible** as a `hint` under the label
+line (it explains the drawing, it is not code).
 
 ## 6. Keyboard and accessibility
 
@@ -167,7 +233,9 @@ profile, position {p} of {n}.` / `The focused sounding #{i} is not within the bu
 Hint: `Click to focus a sounding. Keys: Left and Right move the focus by one sounding (Shift or Page Up and Page Down:
 ten), Home and End go to the ends, Escape clears the selection.` The map hint adds `D draw a profile (Space adds a point
 at the centre, Enter finishes, Backspace removes the last point, Escape cancels).` All controls in §3 are native inputs in
-tab order. Contrast: corridor outline and vertices use `--color-accent` on the map background (AA for non-text, 3:1).
+tab order. After the section canvas the Tab order reaches the `Show Python` summary (it replaces the former
+`Copy as Python` button in the order); `Copy as Python` is reachable only after the disclosure is opened, right after
+it. Contrast: corridor outline and vertices use `--color-accent` on the map background (AA for non-text, 3:1).
 
 ## 7. Empty states and errors
 
