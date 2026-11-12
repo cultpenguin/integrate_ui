@@ -74,14 +74,20 @@ export function entries(folder: string): string[] {
   return readdirSync(folder).sort();
 }
 
-type Options = { serverArgs: string[]; theme: "light" | "dark" };
+/**
+ * `projectScript`: a Python script in tests/e2e run with the project folder as its argument before the server starts
+ * (e.g. `make_explore_project.py`); null leaves the project empty.
+ */
+type Options = { serverArgs: string[]; theme: "light" | "dark"; projectScript: string | null };
 type Fixtures = { server: Server };
 
 export const test = base.extend<Options & Fixtures>({
   serverArgs: [[], { option: true }],
   theme: ["light", { option: true }],
-  server: async ({ serverArgs }, use) => {
+  projectScript: [null, { option: true }],
+  server: async ({ serverArgs, projectScript }, use) => {
     const project = mkdtempSync(join(tmpdir(), "integrate-ui-e2e-"));
+    if (projectScript !== null) runPython(join(REPO, "tests/e2e", projectScript), project);
     const { server, stop } = await startServer(project, serverArgs);
     try {
       await use(server);
@@ -111,6 +117,16 @@ export async function openNewPrior(page: Page, { waitForPreview = true } = {}): 
   if (waitForPreview) await expect(previewImage(page)).toBeVisible({ timeout: 60_000 });
 }
 
+/**
+ * Open the folded Python of `subject` (ADR-0016: `<details class="python-fold">` with the summary named
+ * `Show Python for {subject}`) and wait until it is open.
+ */
+export async function showPython(page: Page, subject: "the run" | "the preview" | "the section" | "the 3D build" | "the figure"): Promise<void> {
+  const summary = page.locator(`summary[aria-label="Show Python for ${subject}"]`);
+  await summary.click();
+  await expect(summary.locator("xpath=..")).toHaveAttribute("open", "");
+}
+
 export const previewImage = (page: Page) => page.getByRole("img", { name: /^Preview: the library figure of/ });
 
 /** The form control of a library argument: its label is the argument name, plus ` [unit]` when it has one. */
@@ -125,10 +141,14 @@ export interface PriorFile {
 
 /** The provenance and the `/M*` digests of a PRIOR the app wrote (read_prior.py, h5py). */
 export function readPrior(path: string): PriorFile {
+  return JSON.parse(runPython(join(REPO, "tests/e2e/read_prior.py"), path)) as PriorFile;
+}
+
+/** Run a qa Python script (`INTEGRATE_UI_E2E_PYTHON`, default `uv run --no-sync python`); returns its stdout. */
+function runPython(script: string, ...args: string[]): string {
   const command = process.env.INTEGRATE_UI_E2E_PYTHON ?? "uv run --no-sync python";
   const [bin, ...pre] = command.split(" ");
-  const out = execFileSync(bin!, [...pre, join(REPO, "tests/e2e/read_prior.py"), path], { cwd: REPO, encoding: "utf-8" });
-  return JSON.parse(out) as PriorFile;
+  return execFileSync(bin!, [...pre, script, ...args], { cwd: REPO, encoding: "utf-8" });
 }
 
 /** Wait until `check()` holds (file-system state the page does not show). */
