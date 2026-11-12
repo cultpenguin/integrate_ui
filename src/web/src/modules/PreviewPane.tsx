@@ -5,6 +5,7 @@ import type { components } from "../api/generated/schema";
 import type { JobStatus, JobSlot } from "../project/decision/useJobSlot";
 import { FailureDetail } from "../project/decision/JobStatusView";
 import { LoadingBadge } from "../ui/loading";
+import PythonFold, { libraryFunctions } from "../ui/PythonFold";
 import { formatNumber } from "./check";
 import { usePreviewFigure } from "./usePreview";
 import { PREVIEW_STALE, PREVIEW_UPDATING } from "./texts";
@@ -119,14 +120,23 @@ export default function PreviewPane({ slot, auto, onAuto, onUpdate, stale }: Pro
       {stale && figure.url !== null && <p className="hint">{PREVIEW_STALE}</p>}
       {figure.url !== null && lastDone !== null && (
         <div className="module-caption">
-          {lastDone.module?.call_line !== undefined && <code className="call-line">{lastDone.module.call_line}</code>}
-          {figure.call !== null && <code className="call-line">{figure.call}</code>}
+          <PreviewCalls calls={[lastDone.module?.call_line, figure.call]} />
           <p className="hint">{`Preview: ${formatNumber(n ?? 1000)} realizations, not the run.`}</p>
         </div>
       )}
     </div>
   );
   return <PreviewFrame narrow={narrow} titleId={ids.title}>{body}</PreviewFrame>;
+}
+
+/**
+ * The exact calls of a preview, folded (ADR-0016, module-form §6): `Library calls: {generator}, {figure}` and the texts
+ * behind `Show Python`; no Copy as Python (the run bar has it).
+ */
+export function PreviewCalls({ calls }: { calls: readonly (string | null | undefined)[] }) {
+  const texts = calls.filter((c): c is string => typeof c === "string" && c !== "");
+  if (texts.length === 0) return null;
+  return <PythonFold code={texts.join("\n")} name={libraryFunctions(texts)} subject="the preview" />;
 }
 
 /** One column (below 900 px): a `<details>` "Preview", open by default; else a section with a heading (no Tab stop). */

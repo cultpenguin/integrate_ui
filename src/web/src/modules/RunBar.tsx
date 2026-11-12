@@ -1,19 +1,14 @@
 // The run bar of a module page (docs/design/module-form.md §5): the estimate, Run (with confirm), progress and Cancel,
-// Copy as Python, the result or failure, and the call line. The texts are the design's; the states are those of
-// `useJobSlot` (idle -> estimating -> confirm -> starting -> active -> done | failed).
+// the folded Python with Copy as Python inside (ADR-0016), the result or failure. The texts are the design's; the states
+// are those of `useJobSlot` (idle -> estimating -> confirm -> starting -> active -> done | failed).
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { components } from "../api/generated/schema";
 import type { JobSlot, JobStatus } from "../project/decision/useJobSlot";
 import { FailureDetail } from "../project/decision/JobStatusView";
 import { formatNumber } from "./check";
 import type { EstimateAnswer } from "./useModuleRequests";
+import PythonFold, { type CopyAnswer } from "../ui/PythonFold";
 import { CANCELLED, ESTIMATING, FORM_CHANGED, NOTHING_WRITTEN, estimateText, megabytes, refusedText, secondsText } from "./texts";
-
-export interface CopyState {
-  status: string;
-  /** The text shown selected when the clipboard was refused. */
-  fallback: string | null;
-}
 
 interface Props {
   slot: JobSlot;
@@ -23,12 +18,14 @@ interface Props {
   blockedText: string | null;
   estimate: EstimateAnswer | null;
   estimating: boolean;
-  /** The backend's call line of the current values (or the run's). */
-  callLine: string | null;
+  /** The Python of the current values (or the run's), shown in `Show Python` and copied. */
+  python: string | null;
+  /** The library function the run calls (`integrate.prior_model_layered`), named by the visible label. */
+  callName: string | null;
   formChanged: boolean;
   onRun: () => void;
-  onCopy: () => void;
-  copy: CopyState;
+  /** The text Copy as Python copies at the click. */
+  onCopy: () => Promise<CopyAnswer>;
   onOpen: (path: string) => void;
   runButton: RefObject<HTMLButtonElement | null>;
   /** The estimate sentence (default: the module form's `estimateText`). */
@@ -37,7 +34,7 @@ interface Props {
   progressText?: (status: JobStatus) => string | null;
   /** A hint under the progress while running (`Progress updates once per core (8 steps).`). */
   progressHint?: string | null;
-  /** Lines after the call line (the inversion's repeatability and correlation notes). */
+  /** Lines after the library call label (the inversion's repeatability and correlation notes). */
   lines?: ReactNode;
   /** A sentence added to the done text (`3 soundings fell back to random prior samples (library warning).`). */
   doneNote?: string | null;
@@ -103,11 +100,11 @@ export default function RunBar({
   blockedText,
   estimate,
   estimating,
-  callLine,
+  python,
+  callName,
   formChanged,
   onRun,
   onCopy,
-  copy,
   onOpen,
   runButton,
   estimateLine = estimateText,
@@ -117,7 +114,6 @@ export default function RunBar({
   doneNote = null,
 }: Props) {
   const ids = { detail: useId(), detailLabel: `${useId()}-label` };
-  const fallbackRef = useRef<HTMLTextAreaElement>(null);
   const active = slot.phase === "active" || slot.phase === "starting";
   const elapsed = useElapsed(active);
   const module = slot.status?.module ?? null;
@@ -145,13 +141,6 @@ export default function RunBar({
       doNotRun();
     }
   };
-
-  useEffect(() => {
-    if (copy.fallback !== null) {
-      fallbackRef.current?.focus();
-      fallbackRef.current?.select();
-    }
-  }, [copy.fallback]);
 
   let running = "";
   if (slot.phase === "active" && slot.status?.state === "queued") running = "Waiting for a free worker...";
@@ -219,10 +208,10 @@ export default function RunBar({
             </button>
           </>
         )}
-        <button type="button" className="button" onClick={onCopy}>
-          Copy as Python
-        </button>
       </div>
+      {/* ADR-0016: the summary takes Copy as Python's place in the Tab order (after Run / Cancel); the button is inside. */}
+      <PythonFold code={python} name={callName ?? undefined} subject="the run" copy={onCopy} />
+      {lines}
       {active && progressHint !== null && <p className="hint">{progressHint}</p>}
       {active && formChanged && <p className="hint">{FORM_CHANGED}</p>}
       {slot.phase === "refused" && slot.message !== null && (
@@ -251,14 +240,6 @@ export default function RunBar({
         <button type="button" className="button" onClick={() => onOpen(result.path)}>
           {`Open ${result.path}`}
         </button>
-      )}
-      <p role="status" className="hint">
-        {copy.status}
-      </p>
-      {callLine !== null && <code className="call-line">{callLine}</code>}
-      {lines}
-      {copy.fallback !== null && (
-        <textarea ref={fallbackRef} className="copy-fallback" readOnly rows={Math.min(12, copy.fallback.split("\n").length + 1)} value={copy.fallback} aria-label="Python for this run" />
       )}
     </div>
   );

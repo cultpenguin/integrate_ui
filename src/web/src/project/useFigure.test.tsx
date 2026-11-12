@@ -187,7 +187,11 @@ describe("figure in the project view", () => {
     slow.resolve(pngResponse());
     const img = await screen.findByRole("img", { name: "Library figure for a.h5" });
     expect(img.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
-    expect(screen.getByText(`Rendered by ${FIGURE_CALL}`)).toBeTruthy();
+    // ADR-0016: the function named, the exact call folded behind a closed Show Python.
+    expect(screen.getByText("Library call:", { exact: false }).textContent).toBe("Library call: integrate.integrate_plot.plot_prior_stats");
+    const fold = screen.getByText(FIGURE_CALL).closest("details");
+    expect(fold?.open).toBe(false);
+    expect(fold?.querySelector("summary")?.getAttribute("aria-label")).toBe("Show Python for the figure");
     await screen.findByRole("heading", { name: "sub/a.h5" });
 
     const details = screen.getByText("File details").closest("details");

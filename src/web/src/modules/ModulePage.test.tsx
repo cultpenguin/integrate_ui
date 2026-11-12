@@ -21,6 +21,14 @@ afterEach(() => {
   previewTiming.ms = saved.preview;
 });
 
+/** The run bar's folded Python (ADR-0016). */
+const runFold = () => document.querySelector(".run-bar .python-fold-block") as HTMLElement;
+const openRunFold = () => {
+  const details = runFold().querySelector("details") as HTMLDetailsElement;
+  fireEvent.click(details.querySelector("summary") as HTMLElement);
+  expect(details.open).toBe(true);
+};
+
 function page(over: Partial<ModulePageProps> = {}) {
   const props: ModulePageProps = {
     group: "prior",
@@ -134,8 +142,14 @@ describe("the preview", () => {
     expect(first.module).toBe("prior_model_layered");
     expect((first.params as Record<string, unknown>).N).toBeUndefined(); // the server sets N = 1000
     expect(await screen.findByAltText(/Preview: the library figure of \/M1 Resistivity/)).toBeTruthy();
-    expect(screen.getByText("integrate.prior_model_layered(N=1000, f_prior_h5=<temp>)")).toBeTruthy();
-    expect(screen.getByText("integrate_plot.plot_prior_stats(f_prior_h5, im=1, nr=100)")).toBeTruthy();
+    // ADR-0016 (module-form §6): both functions named, the exact calls folded, no Copy as Python in the preview.
+    const caption = document.querySelector(".module-caption") as HTMLElement;
+    expect(caption.querySelector(".python-fold-label")?.textContent).toBe("Library calls: integrate.prior_model_layered, integrate.integrate_plot.plot_prior_stats");
+    const fold = caption.querySelector("details.python-fold") as HTMLDetailsElement;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector("summary")?.getAttribute("aria-label")).toBe("Show Python for the preview");
+    expect(fold.querySelector("pre")?.textContent).toBe("integrate.prior_model_layered(N=1000, f_prior_h5=<temp>)\nintegrate_plot.plot_prior_stats(f_prior_h5, im=1, nr=100)");
+    expect(fold.querySelector("button")).toBeNull();
     expect(screen.getByText("Preview: 1,000 realizations, not the run.")).toBeTruthy();
     expect(screen.getByText("/M1 Resistivity: 91 values per model (z 0–90 m) · /M2 sparse - depth-resistivity: 12 values per model · /M3 Number of layers: 1 value")).toBeTruthy();
     // three quick changes: one more preview, with the last values
@@ -250,7 +264,11 @@ describe("estimate and run", () => {
     expect(await screen.findByText("About 2–6 s, file about 41 MB, memory about 0.3 GB. Extrapolated from the 1,000-realization preview.")).toBeTruthy();
     const est = calls.filter((c) => c.path === "/api/jobs/estimate").map(bodyOf);
     expect(est.some((b) => b.kind === "module" && b.preview === "prev-1")).toBe(true);
-    expect(screen.getByText(/^integrate\.prior_model_layered\(lay_dist='uniform'/)).toBeTruthy();
+    // ADR-0016: the run bar names the function; the full Python of the current values is folded behind Show Python.
+    expect(runFold().querySelector(".python-fold-label")?.textContent).toBe("Library call: integrate.prior_model_layered");
+    await waitFor(() => expect(runFold().querySelector("pre")?.textContent).toMatch(/^import numpy as np\nimport integrate\n[^]*\nintegrate\.prior_model_layered\(lay_dist='uniform'/));
+    expect((runFold().querySelector("details") as HTMLDetailsElement).open).toBe(false);
+    expect(runFold().querySelector("summary")?.getAttribute("aria-label")).toBe("Show Python for the run");
   });
 
   it("runs, shows progress in the library's unit, and the result with Open; the file list is told once; a random seed is replaced", async () => {
@@ -485,25 +503,28 @@ describe("Copy as Python", () => {
       }),
     );
     page();
-    await screen.findByText(/^integrate\.prior_model_layered\(/);
+    await waitFor(() => expect(runFold().querySelector("pre")?.textContent).toContain("integrate.prior_model_layered("));
+    openRunFold();
     fireEvent.click(screen.getByRole("button", { name: "Copy as Python" }));
-    expect(await screen.findByText("Copied the Python for this run.")).toBeTruthy();
+    expect(await screen.findByText("Copied.")).toBeTruthy();
     const text = (writeText.mock.calls[0] as unknown as [string])[0];
     expect(text).toBe(callText("prior_model_layered", lastBody as unknown as ValuesBody).python);
     expect(text).toMatch(/^import numpy as np\nimport integrate\nnp\.random\.seed\(\d+\)\nintegrate\.prior_model_layered\(/);
   });
 
-  it("when the clipboard refuses: the text selected in a read-only box", async () => {
+  it("when the clipboard refuses: the Python is selected, focus stays on the button", async () => {
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: vi.fn(async () => Promise.reject(new Error("no"))) } });
     stubBackend(moduleRoutes());
     page();
-    await screen.findByText(/^integrate\.prior_model_layered\(/);
-    fireEvent.click(screen.getByRole("button", { name: "Copy as Python" }));
-    expect(await screen.findByText("Press Ctrl+C to copy.")).toBeTruthy();
-    const box = screen.getByRole("textbox", { name: "Python for this run" }) as HTMLTextAreaElement;
-    expect(box.readOnly).toBe(true);
-    expect(box.value).toMatch(/^import numpy as np/);
-    await waitFor(() => expect(document.activeElement).toBe(box));
+    await waitFor(() => expect(runFold().querySelector("pre")?.textContent).toContain("integrate.prior_model_layered("));
+    openRunFold();
+    const button = screen.getByRole("button", { name: "Copy as Python" });
+    button.focus();
+    fireEvent.click(button);
+    expect(await screen.findByText(/^The clipboard is not available: the Python is selected, press (Ctrl|Cmd)\+C to copy\.$/)).toBeTruthy();
+    expect(window.getSelection()?.toString()).toMatch(/^import numpy as np/);
+    expect(document.activeElement).toBe(button);
+    expect(screen.queryByRole("textbox", { name: /Python/ })).toBeNull();
   });
 
   it("during a run it copies the run's text", async () => {
@@ -520,7 +541,7 @@ describe("Copy as Python", () => {
     );
     page();
     fireEvent.click(await screen.findByRole("button", { name: "Run" }));
-    await screen.findByText("RUN LINE");
+    await waitFor(() => expect(runFold().querySelector("pre")?.textContent).toBe("RUN PYTHON")); // shown = copied
     fireEvent.click(screen.getByRole("button", { name: "Copy as Python" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("RUN PYTHON"));
   });
@@ -555,16 +576,21 @@ describe("the preview frame (module-form §1)", () => {
 });
 
 describe("keyboard path (module-form §7)", () => {
-  it("tab order: generator, preset, Apply, Reset, fields, Advanced, output, Run, Copy as Python, Auto, Update, model, Close", async () => {
+  it("tab order: generator, preset, Apply, Reset, fields, Advanced, output, Run, Show Python (run), Auto, Update, model, Show Python (preview), Close", async () => {
     stubBackend(moduleRoutes());
     const { container } = page();
     await screen.findByLabelText("Model");
     await screen.findByRole("button", { name: "Run" });
+    // As in a browser: the content of a closed <details> (other than its summary) is not reachable.
+    const inClosed = (el: HTMLElement) => {
+      const d = el.closest("details");
+      return d !== null && !d.open && el.parentElement !== d;
+    };
     const focusable = [...container.querySelectorAll<HTMLElement>("button, input, select, textarea, summary, [tabindex='0']")].filter(
-      (el) => !(el as HTMLInputElement).disabled && el.tabIndex >= 0,
+      (el) => !(el as HTMLInputElement).disabled && el.tabIndex >= 0 && !inClosed(el),
     );
     const names = focusable.map((el) => {
-      if (el.tagName === "SUMMARY") return (el.textContent ?? "").split(" ")[0];
+      if (el.tagName === "SUMMARY") return el.getAttribute("aria-label") ?? (el.textContent ?? "").split(" ")[0];
       const id = el.id;
       const label = id === "" ? null : container.querySelector(`label[for="${CSS.escape(id)}"]`);
       return label?.textContent ?? el.textContent ?? el.tagName;
@@ -574,7 +600,7 @@ describe("keyboard path (module-form §7)", () => {
       expect(i, `${n} in ${names.join(" | ")}`).toBeGreaterThanOrEqual(0);
       return i;
     };
-    const order = ["Generator", "Preset", "Apply", "Reset to library defaults", "lay_dist", "N", "Advanced", "output", "Run", "Copy as Python", "Auto", "Update", "Model", "Close"];
+    const order = ["Generator", "Preset", "Apply", "Reset to library defaults", "lay_dist", "N", "Advanced", "output", "Run", "Show Python for the run", "Auto", "Update", "Model", "Show Python for the preview", "Close"];
     const idx = order.map(at);
     expect(idx).toEqual([...idx].sort((a, b) => a - b));
     // no focusable thing is hidden: hidden fields are absent, Library default controls are disabled

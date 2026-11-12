@@ -264,7 +264,7 @@ export default function InversionPage({ open, request, files, canSave, libraryAv
     return false;
   };
 
-  const { run, doneId, runNow, copyPython, copy, edited, editedSinceRun, runActive } = useModuleRun({
+  const { run, doneId, runNow, runPython, pythonNow, edited, editedSinceRun, runActive } = useModuleRun({
     moduleId: MODULE_ID,
     parts,
     canRun,
@@ -409,8 +409,8 @@ export default function InversionPage({ open, request, files, canSave, libraryAv
     inversion: inversionContext,
   };
 
-  const runCallLine = run.status?.module?.call_line ?? null;
-  const callLine = runActive && runCallLine !== null ? runCallLine : (call.fresh?.call_line ?? null);
+  // ADR-0016: the folded Python shows exactly what Copy as Python copies (the run's text, else the current values').
+  const python = runPython ?? call.fresh?.python ?? null;
   const blockedText = canSave ? (jobsOff ? JOBS_DISABLED : null) : READ_ONLY;
   const runModule = run.status?.module ?? null;
   const notes = runActive ? (runModule?.notes ?? []) : (call.fresh?.notes ?? []);
@@ -541,11 +541,11 @@ export default function InversionPage({ open, request, files, canSave, libraryAv
                 blockedText={blockedText}
                 estimate={estimate.answer}
                 estimating={estimate.loading && valid && ready}
-                callLine={callLine}
+                python={python}
+                callName={spec?.source ?? null}
                 formChanged={editedSinceRun}
                 onRun={runNow}
-                onCopy={() => void copyPython()}
-                copy={copy}
+                onCopy={pythonNow}
                 onOpen={onOpenFile}
                 runButton={runButton}
                 estimateLine={(e) => inversionEstimateText(e, nUse)}

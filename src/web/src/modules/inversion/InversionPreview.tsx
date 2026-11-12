@@ -7,7 +7,7 @@ import type { JobSlot, JobStatus } from "../../project/decision/useJobSlot";
 import { FailureDetail } from "../../project/decision/JobStatusView";
 import { LoadingBadge } from "../../ui/loading";
 import { formatNumber } from "../check";
-import { UPDATING_DELAY_MS, useNarrow } from "../PreviewPane";
+import { PreviewCalls, UPDATING_DELAY_MS, useNarrow } from "../PreviewPane";
 import { PREVIEW_STALE, PREVIEW_UPDATING } from "../texts";
 import { usePreviewFigureQuery } from "../usePreview";
 import type { InversionInputs } from "./context";
@@ -209,8 +209,7 @@ export default function InversionPreview({ slot, lastDone, auto, onAuto, onUpdat
                 {stale && figure.url !== null && <p className="hint">{PREVIEW_STALE}</p>}
                 {lastDone !== null && (
                   <div className="module-caption">
-                    {lastDone.module?.call_line !== undefined && <code className="call-line">{lastDone.module.call_line}</code>}
-                    {figure.call !== null && <code className="call-line">{figure.call}</code>}
+                    <PreviewCalls calls={[lastDone.module?.call_line, figure.call]} />
                     <p className="hint">{previewCaption(rows.length, nChosen ?? rows.length)}</p>
                     {tab === "data_fit" && cdUsed && <p className="hint">{CD_NOTE}</p>}
                     {fallback > 0 && <p className="hint">{fallbackText(fallback)}</p>}

@@ -340,7 +340,12 @@ describe("Voronoi3dPanel", () => {
     expect(bodies("/api/jobs")[0]).toEqual({ kind: "voronoi3d", path: "sub/POST.h5", model: 1, stat: "Median", stride: 3, iz_step: 1, z_max: null, r_max: 150 });
     expect(fetchVoronoi3d).toHaveBeenCalledWith("v1", expect.anything());
     expect(screen.getByRole("group", { name: "3D model of M1 resistivity Median" })).toBeTruthy();
-    expect(screen.getByText(CALL)).toBeTruthy();
+    // ADR-0016 (view-3d §2): the function named; the call folded behind a closed Show Python, no Copy as Python.
+    expect(screen.getByText(/^Library call:/).textContent).toBe("Library call: integrate.post_to_voronoi_columns");
+    const fold = screen.getByText(CALL).closest("details") as HTMLDetailsElement;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector("summary")?.getAttribute("aria-label")).toBe("Show Python for the 3D build");
+    expect(fold.querySelector("button")).toBeNull();
     expect(screen.getByText(/2 columns × 4 layers, 7 prisms \(cells without a value are left out\)/)).toBeTruthy();
     expect(screen.getByText("colourbar M1 resistivity Median")).toBeTruthy();
     expect(screen.getByText("Point at a prism to read its value.")).toBeTruthy();
