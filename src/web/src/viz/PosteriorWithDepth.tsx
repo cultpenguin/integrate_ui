@@ -119,7 +119,7 @@ function Captions({ d, asked, stride }: { d: ExploreRegion; asked: RegionStat | 
   }
   lines.push(
     <>
-      No exact library figure; for one sounding see <Code>integrate.plot_post_stats</Code>.
+      No exact library figure; for one sounding, see the library call below.
     </>,
   );
   if (m.stats_subsampled) {

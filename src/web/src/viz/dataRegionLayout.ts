@@ -717,8 +717,8 @@ export function regionLibraryCall(c: Pick<RegionCaptionInput, "fileKind" | "data
 
 /**
  * The caption of the region mode: sentences 1–7 of the contract, each when its layer exists. Full (the plot's
- * `aria-label`) it says the whole library call; `folded` (the visible paragraph, ADR-0016) names only the function,
- * the call itself sits in the `Show Python` disclosure below it.
+ * `aria-label`) it says the whole library call; `folded` (the visible paragraph, ADR-0016) does not name it: the
+ * `Library call:` label of the `Show Python` disclosure right below does, the disclosure holds the call.
  */
 export function regionCaption(c: RegionCaptionInput, folded = false): string {
   const { input } = c;
@@ -775,10 +775,12 @@ export function regionCaption(c: RegionCaptionInput, folded = false): string {
   }
   if (c.fileKind === "post") {
     parts.push(
-      `No exact library figure; the closest is ${folded ? "integrate.plot_data_prior_post" : regionLibraryCall(c)}, which draws the prior and the observed data of 200 random soundings of the whole file, without posterior.`,
+      folded
+        ? "No exact library figure; the closest, named below, draws the prior and the observed data of 200 random soundings of the whole file, without posterior."
+        : `No exact library figure; the closest is ${regionLibraryCall(c)}, which draws the prior and the observed data of 200 random soundings of the whole file, without posterior.`,
     );
   } else if (c.fileKind === "data") {
-    parts.push(`No exact library figure; observed data as ${folded ? "integrate.plot_data" : regionLibraryCall(c)}.`);
+    parts.push(folded ? "No exact library figure; the closest, named below, draws the observed data." : `No exact library figure; observed data as ${regionLibraryCall(c)}.`);
   }
   if (o !== null) {
     const { nStats, subsampled } = statsOf(o);

@@ -461,6 +461,16 @@
   margin: 0 0 var(--space-1);
 }
 
+/* The folded library call under a caption (ADR-0016): the same space-1 rhythm as the Explore section's caption. */
+.data-plot__python,
+.viz-region-post__python {
+  margin-top: var(--space-1);
+}
+
+.viz-region-post__python .python-fold-label {
+  margin: 0;
+}
+
 .viz-code {
   font-family: var(--font-mono);
 }

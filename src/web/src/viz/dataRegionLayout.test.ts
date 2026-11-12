@@ -350,10 +350,10 @@ describe("text", () => {
     expect(caption({ fileKind: "data", input: input({ posterior: null }), posteriorAnswered: false })).toContain("integrate.plot_data(f_data_h5, i_plot=ii, Dkey='D1', plType='plot')");
     // folded (the visible paragraph, ADR-0016): the function named, the call in regionLibraryCall
     expect(regionCaption({ input: input(), nSelected: 10, dataId: 1, focusInRegion: true, focusLine: null, fileKind: "post", posteriorAnswered: true }, true)).toContain(
-      "No exact library figure; the closest is integrate.plot_data_prior_post, which draws",
+      "No exact library figure; the closest, named below, draws the prior and the observed data of 200 random soundings of the whole file, without posterior.",
     );
     expect(regionCaption({ input: input({ posterior: null }), nSelected: 10, dataId: 1, focusInRegion: true, focusLine: null, fileKind: "data", posteriorAnswered: false }, true)).toContain(
-      "No exact library figure; observed data as integrate.plot_data.",
+      "No exact library figure; the closest, named below, draws the observed data.",
     );
     expect(regionLibraryCall({ fileKind: "post", dataId: 1 })).toBe("integrate.plot_data_prior_post(f_post_h5, i_plot=-1, nr=200, id=1)");
     expect(regionLibraryCall({ fileKind: "data", dataId: null })).toBe("integrate.plot_data(f_data_h5, i_plot=ii, plType='plot')");
