@@ -9,7 +9,8 @@ POST output by ADR-0015, and [ADR-0006](../decisions/ADR-0006-forms.md) with its
 Library: `integrate.integrate_rejection` (pin `db571a7`, library 1.0.2). **Fields, ranges, defaults, Advanced membership,
 presets, backend facts, progress phases and cost come from parity-scout's verified inventory
 `docs/parity/modules/inversion-rejection.md` (cited as "inv §n", code as R:/RJ:/I:/IO: lines there). The inventory wins
-on any difference.** Tokens: `docs/design/tokens.json` only; no new token.
+on any difference.** Tokens: `docs/design/tokens.json` only; no new token. Amended 2026-11-12: Python code folded behind
+`Show Python` ([ADR-0016](../decisions/ADR-0016-python-code-folded.md), `module-form.md` §5 "Folded Python").
 
 ## 1. Entry points
 
@@ -100,8 +101,9 @@ library's file tag (`aT1`, `aT0`).
 **Keyboard order** in `Inputs`: DATA select → PRIOR select → switch (2+ types only) → per row, in table order: `Use`
 → `Temperature` → `T_base` (the last two only when shown; `T_base` is skipped while disabled) → the next group.
 
-**Copy as Python and the call line** show exactly what is sent, always explicit (never the library defaults by
-omission):
+**The call text** (inside the run bar's `Show Python` disclosure, ADR-0016; visible label `Library call:
+integrate.integrate_rejection`; `Copy as Python` copies the same text) shows exactly what is sent, always explicit (never
+the library defaults by omission):
 
 | Case | Call text |
 |------|-----------|
@@ -207,8 +209,9 @@ The preview pane carries a **map of the DATA file** (viz-dev: the data browser's
 preview results: soundings in the chosen subset drawn in `--color-accent`, others muted; the preview soundings ringed;
 lasso / box tools write `setRegion`; a click writes `setFocus`. No private selection anywhere on the page.
 
-In the call text the subset is exact and compact: `ip_range=np.r_[0:120, 340:512]` (runs of consecutive indices; the
-call line shortens it to `ip_range=np.r_[0:120, …] (5,120 soundings)`, Copy as Python has all of it).
+In the call text the subset is exact and compact: `ip_range=np.r_[0:120, 340:512]` (runs of consecutive indices), in
+full both in the opened `Show Python` and in the copy; nothing is shortened (the former shortened call line is retired
+by ADR-0016: the visible label names only the function).
 
 ## 5. Preview: a cheap run on a few soundings
 
@@ -227,7 +230,10 @@ call line shortens it to `ip_range=np.r_[0:120, …] (5,120 soundings)`, Copy as
   `plot_post_stats(f_post_h5, i_plot=i, im={model})` with the model selector of prior-generic §3. Same figures the
   finished POST shows, so the preview cannot disagree with the result. When a used type's noise is a `Cd`, the Data fit
   caption adds `The library figure draws no ±2σ lines for noise given as Cd.` (R-U13).
-- Caption: the exact preview calls and `Preview: 5 of {n} soundings, not the run.`
+- Caption (folded, module-form §6): visible `Library calls: integrate.integrate_rejection,
+  integrate.integrate_plot.{plot_data_prior_post | plot_post_stats}` (the figure of the active tab) + `Show Python`
+  (`aria-label="Show Python for the preview"`, no Copy button) holding the exact preview calls; visible:
+  `Preview: 5 of {n} soundings, not the run.`
 - **Timing:** each preview loads the PRIOR's data (all rows, R-U22), which dominates; jax adds about 1 s of compilation.
   `Auto` starts on; when a preview took more than 3 s, `Auto` turns itself off with `role=status` `Auto preview turned
   off: the last preview took 9 s.` `Update` then runs it. Only fields that change the result trigger it (not the output
@@ -258,7 +264,7 @@ call line shortens it to `ip_range=np.r_[0:120, …] (5,120 soundings)`, Copy as
 
   `<progress>` with `aria-valuetext` `{done} of {total} soundings`; elapsed time; `Cancel`. With numpy parallel, the hint
   under the bar: `Progress updates once per core ({n} steps).`
-- **Run bar: repeatable or not** (owner, ADR-0015; inv §2.5, R-B4). One `hint` line next to the call line, by case:
+- **Run bar: repeatable or not** (owner, ADR-0015; inv §2.5, R-B4). One `hint` line next to the `Library call` label, by case:
   | Case | Text |
   |------|------|
   | numpy, Repeatable on | `Repeatable: seed {seed}, numpy, one core.` |
@@ -409,7 +415,8 @@ data type` switch (2+ types) is a native checkbox with `role="switch"`, before t
 `<fieldset>` (`Soundings`); every subset is reachable without a pointer (All, Line, Index range); Region needs the map
 (pointer), which its hint states. Preview rows are buttons; the tabs are `role=tablist`. Progress, estimate and the
 repeatability line `role=status`; the no-forward-data notice is a `<section>` with its heading in the page outline, and
-focus goes to it only when the user changed the PRIOR. Map colours: accent vs muted plus ring shape (not colour alone).
+focus goes to it only when the user changed the PRIOR. Tab order of the run bar and preview: as module-form §7 (the
+`Show Python` summaries take the place of `Copy as Python`, which follows its summary once opened). Map colours: accent vs muted plus ring shape (not colour alone).
 Tokens only.
 
 ## 11. Implementer split

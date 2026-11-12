@@ -23,7 +23,8 @@ POSTERIOR) on the left and the selected file's view (`section.inspection`) on th
   page) returns to the file that was selected before, or to the empty view.
 - **Read-only project** (`can_save` false, `serve --read-only`) or jobs switched off: the page opens and previews (the
   preview writes nothing to the project); Run is hidden and the run bar says
-  `This project is open read-only; nothing can be written.` (ADR-0014 "Switches"). Copy as Python stays available.
+  `This project is open read-only; nothing can be written.` (ADR-0014 "Switches"). The folded Python (`Show Python`, with Copy as Python inside) stays
+  available.
 - Selection model (rule 6): the page reads and sets no selection.
 
 ## 2. Generator choice
@@ -117,8 +118,11 @@ gallery/90_other/integrate_esbjerg.py:50, N = 50,000 there.`).
 - **Timing:** debounce 600 ms after the last valid change; last wins (the running preview job is cancelled); `Auto`
   default on. Budget: preview p95 ≤ 3 s on the CI machine at N = 1000 (qa measures). The backend caches previews by
   (generator, params, seed), so going back to earlier values is instant.
-- **Caption** (module-form §6): `integrate.prior_model_layered(..., N=1000, f_prior_h5=<temp>)` ·
-  `integrate.integrate_plot.plot_prior_stats(f_prior_h5, im=1, nr=100)` · `Preview: 1,000 realizations, not the run.`
+- **Caption** (module-form §6, folded per ADR-0016): visible `Library calls: integrate.prior_model_layered,
+  integrate.integrate_plot.plot_prior_stats` + closed `Show Python` (`aria-label="Show Python for the preview"`, no Copy
+  button) holding `integrate.prior_model_layered(..., N=1000, f_prior_h5=<temp>)` and
+  `integrate.integrate_plot.plot_prior_stats(f_prior_h5, im=1, nr=100)`; visible: `Preview: 1,000 realizations, not the
+  run.`
 - **Tier 2 (not in slice 1).** If the Tier-1 preview misses its budget, slice 2 adds a viz-dev view of the preview's raw
   `/M1` realizations vs depth (the `reals` panel's data, PRIOR `clim`/`cmap`), with a golden test against the `reals`
   panel of `plot_prior_stats` on the same file (rule 2). Histograms stay Tier 1 (binning is the library's).
@@ -163,8 +167,9 @@ gallery/90_other/integrate_esbjerg.py:50, N = 50,000 there.`).
 - **Provenance (owner): inside the h5.** After the library call the worker adds the root attribute
   `integrate_ui_provenance` (JSON text) with the fields of module-form §5; nothing else in the library-written file
   changes. No sidecar file.
-- **Copy as Python (owner):** the run bar's `Copy as Python` copies the backend's text, the same text stored in the
-  provenance's call field. Example:
+- **Copy as Python (owner; folded 2026-11-12, ADR-0016):** the run bar shows `Library call: integrate.{generator}` and a
+  closed `Show Python` disclosure; inside it the `<pre>` shows, and its `Copy as Python` copies, the backend's text, the
+  same text stored in the provenance's call field. Example:
 
   ```python
   import numpy as np
@@ -214,13 +219,13 @@ a new seed (§4).
   `planned` → `covered` when shipped, workbench and workbench_direct `excluded(deprecated upstream at db571a7)`; upstream drafts (seed U13, the rest of §8 of the inventory).
 - **core-dev:** the four `ModuleSpec`s from the inventory (groups, Advanced, visibility, rules, presets, `x-preview`,
   `x-app` seed and output name, `N` maximum 2,000,000); `GET /api/modules`, `GET /api/modules/{id}`; `POST
-  /api/modules/{id}/call` (server validation, call line, Python text, suggested free name; no job); job kinds
+  /api/modules/{id}/call` (server validation, the function name for the `Library call` label, Python text, suggested free name; no job); job kinds
   `module_preview` and `module` with estimate, worker (seed, `showInfo=-1`, `progress_callback`, cancel), staging write
   path and provenance (ADR-0014); backend tests per ADR-0014 "Consequences" plus the shared rule vectors and "the call
   text equals the call made".
 - **web-dev:** the generic `SpecForm` renderer and widgets (module-form §2–4, §7), the module page shell and run bar
-  (`useJobSlot`, lifted to project level) with `Copy as Python`, the preview pane (Tier-1 image, model selector), the entry
-  points, after-run open.
+  (`useJobSlot`, lifted to project level) with the folded Python (`Show Python`, `Copy as Python` inside), the preview
+  pane (Tier-1 image, model selector), the entry points, after-run open.
 - **viz-dev:** nothing in slice 1 (Tier-2 preview only if slice 2 is triggered, §3).
 - **qa:** e2e (keyboard-only path of module-form §7; small run, cancel, collision `_2`; open the result; seed re-run gives
   identical `/M*`), axe in light and dark, visual states (pristine, errors, Advanced open, confirm, running, failed,

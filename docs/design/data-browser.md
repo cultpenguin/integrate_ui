@@ -204,6 +204,11 @@ Single mode: today's `dataCaption` (now `200 accepted realizations`, `random sam
   random on each call, here a seeded sample of 200 distinct realizations.`
 - DATA file: `No posterior. Observed data as integrate.plot_data(f_data_h5, i_plot={i}, Dkey='D{id}').` (prior sentence as
   today when a PRIOR is chosen).
+- Folded (ADR-0016, `module-form.md` §5 "Folded Python"): the **visible** caption paragraph names only the function
+  (`Library figure: integrate.plot_data_prior_post; its prior sample is random on each call, here a seeded sample of 200
+  distinct realizations.` / `No posterior. Observed data as integrate.plot_data.`), followed by a closed `Show Python`
+  disclosure (`aria-label="Show Python for the figure"`, no Copy button) holding the full call. The plot's `aria-label`
+  keeps the full sentence with the call, unchanged.
 
 Region mode, sentences in this order, each only when its layer exists:
 1. `Region of {n_selected} soundings, D{id}{ of quantity}.`

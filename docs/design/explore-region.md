@@ -24,10 +24,12 @@ different from the rest?". Candidates evaluated:
 
 ## 1. Where it sits in Explore
 
-Today (`explore-profile.md`, `ExplorePanel.tsx`): controls row; map | section; Region panel (full width); Sounding block.
+Page order (`explore-profile.md` "Layout (2026-11-12)", owner 2026-11-12): controls row; the views row map | section |
+sounding; the Region panel (full width) below the three views; everything else below it.
 The Region panel becomes a block titled `Region` (h4) with, under its summary sentence (unchanged), two columns (one column
 under 900 px): **left, wide (2/3): `Posterior with depth`** (new, §3); **right (1/3):** today's histogram, bins table and
-value-range form, unchanged. The Sounding block stays below: the focus is never replaced, the region adds a view.
+value-range form, unchanged. The Sounding view stays in the views row above the Region panel (it no longer sits below
+it): the focus is never replaced, the region adds a view.
 
 - **Model:** the panel follows the Explore model and class controls. When the map is coloured by a scalar (EV, CHI2...),
   it keeps the last model chosen (initially the first model) and its title names it.
@@ -135,7 +137,9 @@ Title (h4 of the left column, `aria-live=polite`): `Posterior with depth of {n_s
 each sounding's posterior {stat} (integrate_posterior_stats, /M{k}/{stat}); it shows how the region varies, not how certain
 each sounding is: see the uncertainty panel (/M{k}/LogStd).` Discrete: `Mean over the soundings of each one's class
 probability /M{k}/P = the share of the region's accepted realizations in each class.` Plus: `No exact library figure; for
-one sounding see integrate.plot_post_stats(f_post_h5, i_plot=i, im={k}).` Subsample, stride and outside-subsample
+one sounding see integrate.plot_post_stats.` (the full call `integrate.plot_post_stats(f_post_h5, i_plot=i, im={k})` goes
+into a closed `Show Python` disclosure under the caption, ADR-0016, `module-form.md` §5 "Folded Python", without a Copy
+button: §6) Subsample, stride and outside-subsample
 sentences as in `data-browser.md` §Where. One sounding: no band (title adds `; one sounding: no spread`), the curve 2 px.
 Loading: frame + spinner `Summarising the posterior of {n} soundings…`; region/model change while loading: abort, old
 drawing at opacity 0.4. Errors: the server message in `role=alert` inside the panel.
@@ -145,7 +149,8 @@ drawing at opacity 0.4. Errors: the server message in `role=alert` inside the pa
 This panel has no `Copy as Python` button, as Decision and 3D (owner decision 2026-10-22). Provenance stays visible: the
 §5 caption names the library function and every dataset read (`/M{k}/{stat}`, `/M{k}/LogStd` or `/M{k}/Std`,
 `/M{k}/P`, `/M{k}/Entropy`, written by `integrate_posterior_stats`), the aggregation (p5/p50/p95 across soundings, or the
-mean of `P`), the subsample seed when there is one, and `plot_post_stats` as the one-sounding library figure.
+mean of `P`), the subsample seed when there is one, and `plot_post_stats` as the one-sounding library figure (its full
+call folded behind `Show Python`, ADR-0016; the disclosure holds only the text, no Copy button).
 
 ## 7. Accessibility
 
