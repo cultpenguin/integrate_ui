@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clear, getSelection, notInvertedTooltip, setFocus, setRegion, type MapToolControl, type NotInverted } from "../viz";
 import { arrayResponse, soundingParts } from "../viz/testUtils";
@@ -93,14 +93,16 @@ vi.mock("../viz", async (importOriginal) => {
       error,
       title,
       postName,
+      height,
     }: {
       data: { meta: { index: number } } | null;
       loading?: boolean;
       error?: string | null;
       title?: string;
       postName?: string | null;
+      height?: number;
     }) => (
-      <div role="group" aria-label={title} aria-busy={loading ? "true" : "false"}>
+      <div role="group" aria-label={title} aria-busy={loading ? "true" : "false"} data-height={height ?? "default"}>
         {`sounding view: ${data === null ? "no data" : `data of #${data.meta.index}`}${loading ? " (updating)" : ""}${error ? ` error: ${error}` : ""}`}
         <span data-testid="sounding-post-name">{postName ?? "none"}</span>
       </div>
@@ -573,6 +575,88 @@ describe("ExplorePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close project" }));
     await screen.findByRole("textbox", { name: /folder path/i });
     expect(getSelection()).toEqual({ line: null, focus: null });
+  });
+
+  // The three linked views side by side: map | section | sounding (docs/design/explore-profile.md). jsdom has no
+  // container queries, so these pin the DOM (= reading and keyboard) order and the classes the CSS keys on.
+  describe("three-view layout", () => {
+    function views(container: HTMLElement): HTMLElement {
+      const el = container.querySelector<HTMLElement>(".explore-views");
+      if (el === null) throw new Error("no .explore-views");
+      return el;
+    }
+
+    it("puts the map, the section and the sounding in that order inside the views, the Region panel after them", async () => {
+      open();
+      const { container } = render(<ProjectView />);
+      await select();
+      const map = await screen.findByRole("img", { name: "map: Median L10 M1" });
+      const section = await screen.findByRole("img", { name: "section: Median M1" });
+      const grid = views(container);
+      expect(grid.classList.contains("explore-views--linked")).toBe(true);
+      const children = Array.from(grid.children);
+      expect(children).toHaveLength(3);
+      expect(children[0]?.contains(map)).toBe(true);
+      expect(children[1]?.classList.contains("explore-section")).toBe(true);
+      expect(children[1]?.contains(section)).toBe(true);
+      const sounding = children[2] as HTMLElement;
+      expect(sounding.classList.contains("explore-sounding")).toBe(true);
+      expect(sounding.classList.contains("explore-view")).toBe(true);
+      expect(within(sounding).getByRole("heading", { name: "Sounding" })).toBeTruthy();
+      expect(within(sounding).getByText("Click a dot on the map or a sounding in the section to see its data and models.")).toBeTruthy();
+
+      const region = await screen.findByRole("region", { name: "Region statistics" });
+      expect(grid.contains(region)).toBe(false);
+      expect(grid.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it("shows the focus sounding in the third column, with 240 px panels only while the grid has three columns", async () => {
+      // jsdom applies no container queries: the test sets the resolved grid itself and plays the resize.
+      let resize: (() => void) | null = null;
+      const g = globalThis as { ResizeObserver?: unknown };
+      const original = g.ResizeObserver;
+      g.ResizeObserver = class {
+        constructor(cb: () => void) {
+          resize = cb;
+        }
+        observe = vi.fn();
+        disconnect = vi.fn();
+      };
+      try {
+        open();
+        const { container } = render(<ProjectView />);
+        await select();
+        await screen.findByRole("img", { name: "map: Median L10 M1" });
+        act(() => setFocus(3, 200));
+        const view = await screen.findByRole("group", { name: "Sounding #3" });
+        const grid = views(container);
+        expect(grid.children[2]?.contains(view)).toBe(true);
+        // Not measured as three columns (one or two): the SoundingView default height.
+        expect(view.getAttribute("data-height")).toBe("default");
+
+        grid.style.gridTemplateColumns = "300px 420px 300px";
+        act(() => resize?.());
+        expect(screen.getByRole("group", { name: "Sounding #3" }).getAttribute("data-height")).toBe("240");
+
+        grid.style.gridTemplateColumns = "460px 460px";
+        act(() => resize?.());
+        expect(screen.getByRole("group", { name: "Sounding #3" }).getAttribute("data-height")).toBe("default");
+      } finally {
+        g.ResizeObserver = original;
+      }
+    });
+
+    it("without posterior statistics shows the map only, as before", async () => {
+      open({ "GET /api/project/explore/summary": () => json({ ...exploreSummary, models: [] }) });
+      const { container } = render(<ProjectView />);
+      await select();
+      await screen.findByRole("img", { name: "map: EV" });
+      const grid = views(container);
+      expect(grid.classList.contains("explore-views--linked")).toBe(false);
+      expect(grid.children).toHaveLength(1);
+      expect(screen.queryByRole("heading", { name: "Sounding" })).toBeNull();
+      expect(container.querySelector(".explore-sounding")).toBeNull();
+    });
   });
 
   describe("sounding block", () => {
