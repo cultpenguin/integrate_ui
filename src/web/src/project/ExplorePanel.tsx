@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import {
   Colorbar,
   MapView,
@@ -14,6 +14,7 @@ import {
 import { safeText } from "./format";
 import { LoadingBadge } from "../ui/loading";
 import { ExploreSection } from "./ExploreSection";
+import { useThreeColumns } from "./exploreLayout";
 import { postNameOf, useNotInverted } from "./notInverted";
 import { defaultClass, defaultStat, type Colour, type ExploreApi } from "./useExplore";
 
@@ -27,7 +28,10 @@ function depthText(z: number[] | null, layer: number): string {
   return value === undefined ? "depth unknown" : `depth ${Number(value.toPrecision(5))} m`;
 }
 
-/** The linked map and section of a posterior (POST file). All selection state lives in the viz store. */
+/**
+ * The linked map, section and sounding of a posterior (POST file), left to right when there is room (map | section |
+ * sounding), the Region block below them. All selection state lives in the viz store.
+ */
 export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
   const ids = { colour: useId(), model: useId(), stat: useId(), cls: useId(), layer: useId(), line: useId() };
   const { summary, colour, map } = explore;
@@ -39,6 +43,9 @@ export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
   const mapLayer = mapLayerOf(data, colour);
   // The POST's soundings not inverted in this run (design inversion-rejection §8), built once for every view here.
   const ni = useNotInverted(data, explore.path);
+  // Shorter sounding panels only while the three views share one row (design explore-profile.md, panel height).
+  const [viewsEl, setViewsEl] = useState<HTMLDivElement | null>(null);
+  const threeColumns = useThreeColumns(viewsEl);
 
   return (
     <section className="explore" aria-label="Explore the posterior">
@@ -110,7 +117,8 @@ export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
             )}
           </div>
           {data.lines_truncated && <p className="hint">Only the first lines are listed.</p>}
-          <div className="explore-views">
+          {/* DOM order = visual and keyboard order: map, section, sounding (docs/design/explore-profile.md). */}
+          <div ref={setViewsEl} className={`explore-views${data.models.length > 0 ? " explore-views--linked" : ""}`}>
             <div className="explore-view">
               {map.status === "loading" && map.data === null && (
                 <p role="status" aria-live="polite" className="hint">
@@ -134,11 +142,11 @@ export default function ExplorePanel({ explore }: { explore: ExploreApi }) {
             {data.models.length > 0 && (
               <ExploreSection explore={explore} map={map.data} hasLines={data.lines.length > 0} notInverted={ni} />
             )}
+            <SoundingBlock explore={explore} height={threeColumns ? SOUNDING_PANEL_HEIGHT_COLUMN : undefined} />
           </div>
           {map.data !== null && (
             <RegionPanel map={map.data} path={explore.path} model={regionModel} mapLayer={mapLayer} toolControl={mapTool} notInverted={ni} />
           )}
-          <SoundingBlock explore={explore} />
         </>
       )}
     </section>
@@ -152,8 +160,11 @@ function mapLayerOf(data: ExploreApi["summary"]["data"], colour: Colour | null):
   return Math.max(0, Math.min(colour.layer, nLayers - 1));
 }
 
-/** The data and the model realizations of the focus sounding (keyed on the one selection's focus). */
-function SoundingBlock({ explore }: { explore: ExploreApi }) {
+/** Panel height (px) of the sounding in its column next to the map and the section: shorter, so the stacked panels fit. */
+const SOUNDING_PANEL_HEIGHT_COLUMN = 240;
+
+/** The data and the model realizations of the focus sounding (keyed on the one selection's focus); the third view. */
+function SoundingBlock({ explore, height }: { explore: ExploreApi; height: number | undefined }) {
   const { focus, sounding, map, colour } = explore;
   const section = explore.profile !== null ? explore.profileSection : explore.section;
   const models = (explore.summary.data?.models.length ?? 0) > 0;
@@ -161,7 +172,7 @@ function SoundingBlock({ explore }: { explore: ExploreApi }) {
   const log = section.data?.meta.log ?? (colour?.mode === "stat" ? map.data?.meta.log : undefined) ?? true;
   const meta = sounding.data?.meta;
   return (
-    <div className="explore-sounding">
+    <div className="explore-view explore-sounding">
       <h4 className="inspection-subheading">Sounding</h4>
       {focus === null ? (
         <p className="hint">Click a dot on the map or a sounding in the section to see its data and models.</p>
@@ -172,6 +183,7 @@ function SoundingBlock({ explore }: { explore: ExploreApi }) {
             loading={sounding.status === "loading"}
             error={sounding.error}
             log={log}
+            height={height}
             title={`Sounding #${focus}`}
             postName={explore.path === null ? null : postNameOf(explore.path)}
           />

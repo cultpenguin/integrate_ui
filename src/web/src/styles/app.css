@@ -495,7 +495,8 @@ input:focus-visible {
   border: 0;
 }
 
-/* Explore (POST files): a narrow file list and a wide right column; map and section side by side when there is room. */
+/* Explore (POST files): a narrow file list and a wide right column. The three linked views (map, section, sounding) sit
+   side by side from 72rem, map | section with the sounding full width below from 40rem, stacked below that. */
 
 @media (min-width: 56rem) {
   .project-body--wide {
@@ -536,6 +537,20 @@ input:focus-visible {
   .explore-views {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     align-items: start;
+  }
+
+  .explore-views--linked .explore-sounding {
+    grid-column: 1 / -1;
+  }
+}
+
+@container (min-width: 72rem) {
+  .explore-views--linked {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr);
+  }
+
+  .explore-views--linked .explore-sounding {
+    grid-column: auto;
   }
 }
 
