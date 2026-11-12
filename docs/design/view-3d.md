@@ -88,7 +88,7 @@ Below the row:
 | outline with axis titles                 | Camera              |
 +------------------------------------------+---------------------+
 [ Colorbar (the existing component, full canvas width)            ]
-[ Library call: integrate.post_to_voronoi_grid  ▸ Show Python      ]
+[ Library call: integrate.post_to_voronoi_columns  ▸ Show Python   ]
 [ build result line                                               ]
 [ duplicate locations line (only when n_duplicate > 0)             ]
 [ focus line · hover readout                                       ]
@@ -103,10 +103,12 @@ Below the row:
 - **Colour bar:** `<Colorbar meta={...}>` unchanged (log ticks when `log`, ClassLegend when categorical, source text from
   `colour_source`). Optional extension (viz-dev): a bracket under the ramp that marks the opaque range.
 - **Caption, folded** (ADR-0016; the pattern of `module-form.md` §5 "Folded Python"): the visible label `Library call:
-  integrate.post_to_voronoi_grid` (function name in `--font-mono`) + the closed disclosure `Show Python` (summary
+  integrate.post_to_voronoi_columns` (function name in `--font-mono`) + the closed disclosure `Show Python` (summary
   `aria-label="Show Python for the 3D build"`), holding `{meta.library_call}` in the `<pre>` and nothing else (no Copy
   button, §6). Example call text:
-  `ig.post_to_voronoi_grid('POST.h5', ii=np.arange(12000)[::4], im=1, key='Median', r_max=150, iz_step=1, z_max=None)`.
+  `ig.post_to_voronoi_columns('POST.h5', ii=np.arange(12000)[::4], im=1, key='Median', r_max=150, iz_step=1,
+  f_data_h5='DATA.h5', f_prior_h5='PRIOR.h5')` (`z_max` only when set). The label names the call the `voronoi3d` job
+  makes; `post_to_voronoi_grid` is the golden-test reference only (§1).
   Under it, visible, the **build result line** (`hint`): `{n_columns} columns × {n_layers} layers, {n_prisms} prisms
   (cells without a value are left out).` Tab order: the `Show Python` summary comes after the colour bar and before the
   downloads row.
@@ -318,7 +320,7 @@ interface Voronoi3dViewState {
   kind: "integrate_ui.voronoi3d_view";
   version: 1;
   file: string;                        // POST file, relative to the project folder
-  grid: {                              // post_to_voronoi_grid kwargs; ii = np.arange(n_total)[::stride]
+  grid: {                              // post_to_voronoi_columns kwargs; ii = np.arange(n_total)[::stride]
     im: number; key: string; stride: number; n_total: number;
     iz_step: number; z_max: number | null; r_max: number;
   };
