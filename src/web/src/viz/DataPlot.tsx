@@ -214,15 +214,17 @@ export function libraryCall(d: SoundingData, fileKind: "post" | "data" | undefin
 
 /**
  * The single mode's closing sentence: the library call that draws the same figure (AGENT.md §9). `folded` (the visible
- * caption, ADR-0016) names only the function; the full call is in the `Show Python` disclosure.
+ * caption, ADR-0016) does not name the function: the `Library call:` label of the `Show Python` disclosure right below
+ * names it, the disclosure holds the full call. Null when there is nothing to say.
  */
 export function librarySentence(d: SoundingData, fileKind: "post" | "data" | undefined, dataId: number | undefined, folded = false): string | null {
   const call = libraryCall(d, fileKind, dataId);
   if (fileKind === "post") {
+    if (folded) return d.nrPrior > 0 ? `The library figure's prior sample is random on each call; here a seeded sample of ${d.nrPrior} distinct realizations.` : null;
     const prior = d.nrPrior > 0 ? `; its prior sample is random on each call, here a seeded sample of ${d.nrPrior} distinct realizations` : "";
-    return `Library figure: ${folded ? "integrate.plot_data_prior_post" : call}${prior}.`;
+    return `Library figure: ${call}${prior}.`;
   }
-  if (fileKind === "data") return `No posterior. Observed data as ${folded ? "integrate.plot_data" : call}.`;
+  if (fileKind === "data") return folded ? "No posterior: observed data only." : `No posterior. Observed data as ${call}.`;
   return null;
 }
 

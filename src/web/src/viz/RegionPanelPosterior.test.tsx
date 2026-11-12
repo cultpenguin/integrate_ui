@@ -105,7 +105,8 @@ describe("Region block, posterior with depth", () => {
     expect(screen.getByRole("img", { name: "Posterior with depth of the soundings in the region" })).toBeTruthy();
     const caption = document.querySelector(".viz-region-post__caption")?.textContent ?? "";
     expect(caption).toMatch(/Across-sounding spread of each sounding's posterior HarmonicMean \(integrate_posterior_stats, \/M1\/HarmonicMean\); it shows how the region varies, not how certain each sounding is: see the uncertainty panel \(\/M1\/LogStd\)\./);
-    expect(caption).toMatch(/No exact library figure; for one sounding see integrate\.plot_post_stats\./);
+    expect(caption).toMatch(/No exact library figure; for one sounding, see the library call below\./);
+    expect(caption.match(/integrate\.plot_post_stats/g)?.length).toBe(2); // the label and the folded call only
     // ADR-0016: the call folded behind a closed Show Python, no Copy as Python
     const fold = document.querySelector(".viz-region-post__caption details.python-fold") as HTMLDetailsElement;
     expect(fold.open).toBe(false);
