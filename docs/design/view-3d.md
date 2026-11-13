@@ -59,15 +59,18 @@ sequential and linear, `post_arrays.py` header). `P` is not a class id, so the c
     Rule as in Explore's routes: `(key == "P") != (class_id is not None)` is a malformed request (constant 422); a
     `class_id` that is not one of the model's `class_ids` is refused the same way. `key` is `"P"`.
   - The result is the same float32 `values` `[n_columns, n_layers]`, here the probability, NaN where `/M{im}/P` is NaN; a
-    cell exists only where the value is finite (the §0 rule). A build where every selected cell is NaN is `all_nan`.
+    cell exists only where the value is finite (the §0 rule). A cell with a finite Mode but a NaN `P` is a NaN cell (no
+    cell), and a column can stay all NaN; if every cell is NaN the job fails with the existing "no finite value" error.
     The `uncertainty` block (Entropy; `"auto"` resolves to it for a discrete model) has exactly the cells of `values`.
-  - The meta, in addition to §0: `key: "P"`, **`class_id`** (int; null for every other key), **`class_name`** (string, may
-    be empty: the PRIOR's `class_name`, `""` when the PRIOR was not found), `clim: [0, 1]`, `log: false`,
-    `is_discrete: true` (the model's kind, used for the uncertainty), `classes` null (no class legend: **the UI is
-    categorical only when `classes` is non-null, not when `is_discrete` is true**, and it is a probability when `class_id`
-    is non-null), `lut` = 256 colours of the temperature map, `colour_source` (text: `get_colormap_and_limits('temperature'),
-    0 to 1 (probability of a class; the library has no 3D probability colours)`), and a `library_call` of the form given
-    in §2 (the real library call(s), then one comment line for the app's read).
+  - The meta, in addition to §0: `stat: "P"` (the meta has no `key` field), **`class_id`** (int), **`class_name`** (string,
+    may be empty: the PRIOR's `class_name`, `""` when the PRIOR was not found; without a `class_name` in the PRIOR
+    Explore's table gives `Class N`, so the label can read `2 Class 2` as in Explore) and **`colour_source`** (text:
+    `get_colormap_and_limits('temperature'), 0 to 1 (probability of a class; the library has no 3D probability colours)`),
+    all three ABSENT (not null) for every other statistic; `clim: [0, 1]`, `log: false`, `is_discrete: true` (the model's
+    kind, used for the uncertainty), `lut` = 256 colours of the temperature map, and a `library_call` of the form given in
+    §2. `classes` is not sent: the web derives the class names from the explore summary, and **the UI is categorical only
+    for the Mode statistic, never for `P`**; it is a probability when `class_id` is present. The status
+    `voronoi3d_params.class_id` is `null` for non-P jobs.
   - The class table order is the PRIOR's `class_id` order (as `P`'s class axis); without the PRIOR the ids are assumed
     `1..n` and the form says so (Explore's note, §1).
   - The estimate is unchanged (`n_prisms`, `bytes`).
@@ -196,7 +199,7 @@ Below the row:
   The rail is `--color-surface-raised` with a `--color-border` border, `--radius-md` and `--space-3` padding.
   Headings use `inspection-subheading`.
 - **Colour bar:** `<Colorbar meta={...}>` unchanged (log ticks when `log`, ClassLegend when categorical, source text from
-  `colour_source`). For a probability (`meta.class_id` not null) it is the continuous ramp, linear ticks 0 to 1, no class
+  `colour_source`). For a probability (`meta.class_id` present) it is the continuous ramp, linear ticks 0 to 1, no class
   legend, and its label is exactly `Probability of class {id} {name}` (`Probability of class {id}` when the name is empty),
   for example `Probability of class 2 sand`. Optional extension (viz-dev): a bracket under the ramp that marks the opaque range.
 - **Caption, folded** (ADR-0016; the pattern of `module-form.md` §5 "Folded Python"): the visible label `Library call:
@@ -209,10 +212,11 @@ Below the row:
   Under it, visible, the **build result line** (`hint`): `{n_columns} columns × {n_layers} layers, {n_prisms} prisms
   (cells without a value are left out).` Tab order: the `Show Python` summary comes after the colour bar and before the
   downloads row.
-- **Probability of a class: caption** (§0.1; only when `meta.class_id` is not null). The visible label stays `Library call:
-  integrate.post_to_voronoi_columns`. `meta.library_call` holds, one per line: the library call that gave the cells (the
-  `key` is the server's choice, for example `key='Mode'`, written as it was called), then the Entropy call when there is
-  an uncertainty block (as in the uncertainty note below), then **one comment line** that is always last, for example
+- **Probability of a class: caption** (§0.1; only when `meta.class_id` is present). The visible label stays `Library call:
+  integrate.post_to_voronoi_columns`. `meta.library_call` holds, one per line: the library call(s) that gave the geometry and
+  the cell selection (key `Mode`, else `Entropy`, written as called), then the Entropy call when there is an uncertainty
+  block (as in the uncertainty note below), then **one `#` comment line** that is always last and says the values are read
+  from `/M{im}/P[:, index, iz]` by the app, for example
   `# values: /M1/P[:, 1, iz] of POST.h5 (class_id 2, sand), read by the app: post_to_voronoi_columns has no class option
   yet`. The `<pre>` shows all of it; the comment is part of the text so a copied call stays honest and nobody mistakes
   the values for a library result. A visible `hint` under the build result line says the same in a sentence:
@@ -252,8 +256,8 @@ Below the row:
   look; the handles cannot cross, each clamps at the other): `Lowest value drawn opaque` and `Highest value drawn opaque`,
   each with an `<output>` `{value}` (3 significant digits, `formatTick`). Extent: `[min(clim0, vmin), max(clim1, vmax)]`
   over the finite values, so nothing is hidden by default. Default: the full extent. Log (`meta.log`): the slider runs in
-  log10 over 200 steps and shows and stores value units. Linear: 200 steps. Categorical (`meta.classes` non-null, the Mode statistic): integer class ids, step 1, output
-  `{id} {class name}`. **Probability** (`meta.class_id` non-null): linear, 200 steps, extent exactly `[0, 1]`, output
+  log10 over 200 steps and shows and stores value units. Linear: 200 steps. Categorical (the Mode statistic): integer class ids, step 1, output
+  `{id} {class name}`. **Probability** (`meta.class_id` present): linear, 200 steps, extent exactly `[0, 1]`, output
   `{value}` with 3 significant digits, `aria-valuetext` `probability {value}`. Default: the full range, so nothing is
   hidden at first; raising `Lowest value drawn opaque` (for example to 0.5) is how the likely region is isolated. Then a
   `Full range` button.
@@ -664,11 +668,11 @@ the ADR-0010 pattern later.
   (`web-dev`); axe on the built and empty states, and the keyboard path for build → focus → slice (`qa`).
 - Added for the probability of a class (§0.1):
   - **Backend** (`core-dev`): `key="P"` with `class_id` returns `values` equal to `/M{im}/P[:, index(class_id), iz]` for the
-    same cells in the same order (fixture with 3 classes: each class gives its own array; the sum over classes at a cell is 1
-    within 1e-6); `clim [0, 1]`, `log` false, `classes` null, `class_id`, `class_name` (`""` without a PRIOR), `lut` equals the
+    same cells in the same order (fixture with 3 classes: each class gives its own array; for the fixture array only, the sum over classes at a cell
+    is 1 within 1e-6); `clim [0, 1]`, `log` false, no `classes`, `class_id`, `class_name` (`""` without a PRIOR), `colour_source` (the last three absent for other statistics), `lut` equals the
     temperature map; the cell geometry (`sounding`, `xy`, `poly_*`, `z`, `iz`) equals the library's for the same `ii`;
-    `key="P"` without `class_id`, `class_id` with another key, and an id not in the model are 422; a class whose `P` is NaN
-    for every selected sounding is `all_nan`; the Entropy block has the same cells; `library_call` has the library call(s)
+    `key="P"` without `class_id`, `class_id` with another key, and an id not in the model are 422; a finite Mode with a NaN `P` is no cell, and
+    every cell NaN fails with the "no finite value" error; the Entropy block has the same cells; `library_call` has the library call(s)
     and, last, the `#` comment line; the estimate accepts the field; a model without `P` refuses `key="P"`.
   - **Golden** (`qa`): there is no Tier-1 reference for a class (the library has no option), so the test is two-sided: the
     cells equal `post_to_voronoi_columns` on the same file, and the value of each cell at layer `iz` equals the Explore map's
