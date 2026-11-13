@@ -22,14 +22,14 @@ CI runs them in the web job after the unit and golden suites.
 
 The Playwright project `perf` of `tests/e2e/playwright.config.ts` (setup and server as in `tests/e2e/README.md`)
 times what the user sees: a real build by the server, the real vtk.js scene in Chromium, the time from a change to
-the frame that shows it. Not run by CI.
+the frame that shows it. Not run by CI, and skipped unless `QA_PERF_GL` names the renderer.
 
 | Test | Budget | Model |
 |---|---|---|
 | `browser/view3d-uncertainty.perf.spec.ts`: 3D "Transparency from uncertainty" (view-3d §8): toggle, Strength, Solid below / Faded above, Default range, an orbit step, drag-orbit frame time; the same option-off changes for reference | median < 100 ms to the next frame | `make_view3d_project.py --perf 40 40 64`: viz-dev's `hexModel`, 1,600 columns, 71,151 prisms, suggested stride 1 |
 
 ```bash
-npm --prefix tests/e2e run e2e -- --project=perf                                   # software WebGL (SwiftShader)
+QA_PERF_GL=swiftshader npm --prefix tests/e2e run e2e -- --project=perf           # software WebGL (SwiftShader)
 QA_PERF_GL=intel npm --prefix tests/e2e run e2e -- --project=perf                  # or nvidia; ANGLE on the GPU
 QA_PERF_GL=intel QA_PERF_GRID="80 80 64" npm --prefix tests/e2e run e2e -- --project=perf   # a larger model
 ```

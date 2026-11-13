@@ -37,7 +37,7 @@ export default defineConfig({
     { name: "e2e", testMatch: "e2e/**/*.spec.ts" },
     { name: "a11y", testMatch: "a11y/**/*.spec.ts" },
     { name: "visual", testMatch: "visual/**/*.spec.ts" },
-    // real-browser frame budgets (tests/perf/browser); not run by CI
+    // real-browser frame budgets (tests/perf/browser); not run by CI, skipped unless QA_PERF_GL is set
     { name: "perf", testMatch: "perf/browser/**/*.spec.ts" },
   ],
 });

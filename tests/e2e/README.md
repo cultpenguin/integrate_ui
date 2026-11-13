@@ -48,7 +48,7 @@ npm --prefix tests/e2e ci
 npm --prefix tests/e2e exec -- playwright install chromium     # once per Playwright version (~130 MB)
 npm --prefix tests/e2e run e2e                                 # all projects, about 1 min with 2 workers
 npm --prefix tests/e2e run e2e -- --project=a11y               # one project
-npm --prefix tests/e2e run e2e -- --project=perf               # frame budgets (QA_PERF_GL, QA_PERF_GRID: see the spec)
+QA_PERF_GL=swiftshader npm --prefix tests/e2e run e2e -- --project=perf   # frame budgets (skipped without QA_PERF_GL)
 npm --prefix tests/e2e run typecheck                           # strict TypeScript of all specs
 ```
 
