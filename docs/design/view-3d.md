@@ -337,7 +337,7 @@ With the checkbox off nothing in this section applies and the view is exactly as
 ```
 Continuous (both LogStd and Std in the file)          Discrete
 [x] Transparency from uncertainty                      [x] Transparency from uncertainty
-    Uncertainty statistic [LogStd (std of log10... ▾]      Strength      [--------o--]  0.80
+    Uncertainty statistic [LogStd (decades)  ▾]      Strength      [--------o--]  0.80
     Uncertainty range (LogStd, decades)                    Opacity 1 at entropy 0, down to 0.20
       Solid below  [--o---------]  0.05                    at entropy 1.
       Faded above  [--------o---]  0.4
@@ -352,7 +352,7 @@ The sub-controls are indented by `--space-3` under the checkbox. Top to bottom:
 | # | Control | Label (visible `<label>` / legend) | Range, step | Default | `<output>` | `aria-valuetext` |
 |---|---|---|---|---|---|---|
 | 1 | checkbox | `Transparency from uncertainty` | | off | | |
-| 2 | `<select>` (continuous only, only when both `LogStd` and `Std` are among the built model's stats) | `Uncertainty statistic`; options `LogStd (std of log10 of the realizations, decades)`, `Std (in the model's unit)` | | `meta.uncertainty_stat` | | |
+| 2 | `<select>` (continuous only, only when both `LogStd` and `Std` are among the built model's stats) | `Uncertainty statistic`; options `LogStd (decades)`, `Std (model units)` | | `meta.uncertainty_stat` | | |
 | 2' | text (continuous with only one of them) | a `hint` line `From {stat}` instead of the select | | | | |
 | 3 | `<fieldset>`, continuous only | legend `Uncertainty range (LogStd, decades)` or `Uncertainty range (Std, unit of {label})`, `{label}` the panel's label of §0 (the meta has none), for example `Uncertainty range (Std, unit of M1 resistivity Median)` | | | | |
 | 3a | `input type=range` | `Solid below` (σ_low) | extent `meta.uncertainty_range`, 200 steps (scale below) | `uncertainty_percentiles[0]` (p5), clamped to the extent | `{σ_low}` (3 significant digits, `formatTick`, trailing zeros dropped: `0.05`, `0.4`, `85`, `0.231`) | `LogStd 0.05 decades` / `Std 12.3` |
@@ -658,7 +658,7 @@ the ADR-0010 pattern later.
 
 - Threshold, opacity and exaggeration changes: < 100 ms to the next frame at the suggested stride (re-split index buffers
   only; faces shared by two prisms of one column in the same group are culled). Slice drag: < 16 ms of geometry per frame.
-  Picking: < 50 ms. Measure with software WebGL as well (no GPU in CI).
+  Picking: < 50 ms. These budgets bind on a real GPU only; software WebGL (SwiftShader, CPU rasterising) is expected to be slower, is measured for information and is not a gate (owner decision). Measurements for the uncertainty option: §8, Budgets under transparency.
 - Tests: the golden geometry and slices (§0, `qa`); unit tests for extrusion, the inside/outside split (inclusive bounds),
   the slice cuts and log slider mapping (`viz-dev`); form validation, stale detection, state texts, the view state JSON
   (`web-dev`); axe on the built and empty states, and the keyboard path for build → focus → slice (`qa`).
@@ -693,9 +693,15 @@ the ADR-0010 pattern later.
   path Download .vtu → Run anyway → Cancel → focus back on Download .vtu (`qa`).
 - Added for transparency from uncertainty (§3.1):
   - **Budgets:** toggling the option, moving `Solid below` / `Faded above` and moving `Strength`: < 100 ms to the next
-    frame at the suggested stride (software WebGL included). With u quantised, a strength change between non-zero values
-    is expected to touch no geometry. The binding budget is the < 100 ms to the next frame; `qa` measures it in a browser
-    (`tests/perf/`). If a fixture misses it, `viz-dev` lowers K (not below 8) and notes the K used here.
+    frame. With u quantised, a strength change between non-zero values is expected to touch no geometry. The gate is the
+    < 100 ms to the next frame on a real GPU at the suggested stride (about 100,000 layer cells); software WebGL is not a
+    gate. `qa` measures it in a browser (`tests/perf/`). If a fixture misses it on a real GPU, `viz-dev` lowers K (not
+    below 8) and notes the K used here.
+    Measured (qa + viz-dev, Chromium, 71,151 prisms, about 1.0 M translucent triangles, 16 levels): Intel iGPU re-splits
+    (toggle, either range slider step, `Default range`, strength from 0, opaque-range step) 39 to 54 ms; a 2x model 56 to
+    92 ms (tight); a 4x model 122 to 134 ms (over, out of scope: the suggested stride now keeps models near 100,000 layer
+    cells); SwiftShader 164 to 177 ms (not a gate). Strength between non-zero values and camera rotation: 17 to 49 ms on
+    real GPUs. Optional next lever: move `buildVolume` to a worker.
   - **K = 16 levels** (as implemented). Triangle count with the option on (K = 16, default range p5 / p95, s = 0.8), at
     about 71,000 cells, reported in the geometry tests: smooth fixture 81,518 → 986,842, rough fixture 81,582 →
     1,160,840, that is **12 to 14×** the option-off count. This is recorded, not a target (an earlier "at most 2×" target
