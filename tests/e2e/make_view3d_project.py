@@ -8,7 +8,7 @@ for LogStd and Std the extent and the p5 / p95 (`np.nanpercentile` over the cell
 finite uncertainty, view-3d §0) and `n_unc_missing`.
 
 Default (e2e, a11y, visual; about 200 kB): 80 soundings on a jittered 10 x 8 grid with 50 m spacing at UTM-size
-coordinates, two models with the POST statistics `integrate_posterior_stats` writes:
+coordinates, five models with the POST statistics `integrate_posterior_stats` writes:
 
 - `/M1` Resistivity, continuous on a log scale, 12 layers: Median, Mean, Std and LogStd. The soundings with
   `i % 9 == 4` are NaN below layer 8 (DOI). LogStd runs smoothly from about 0.03 to 0.6 decades; Std is the
@@ -17,6 +17,11 @@ coordinates, two models with the POST statistics `integrate_posterior_stats` wri
 - `/M2` Lithology, discrete (3 classes), 6 layers: Mode, Entropy (0.05 to 0.95, no NaN) and P.
 - `/M3` Chargeability, continuous, 4 layers: Median and Mean only (no uncertainty: the checkbox is disabled with
   its reason, view-3d §3.1).
+- `/M4` Conductivity, continuous on a log scale, 4 layers: Median, LogStd and a Std that is NaN everywhere. A build
+  reads LogStd; choosing Std in the rail makes the library refuse the second call (`ValueError: ... /M4/Std is NaN
+  for all selected soundings`), so that build has no block and the job status has `uncertainty_note`.
+- `/M5` Porosity, continuous, 4 layers: Median and a Std of 0.2 in every cell (the flat range: the range controls
+  are disabled with their reason).
 
 `--perf NX NY NZ` writes only `/M1` (Median, LogStd, Std) on a hexagonal NX x NY grid with NZ layers and a DOI,
 the shape of viz-dev's `hexModel` in `src/web/src/viz/voronoi3d/testFixtures.ts` (NX = NY = 40, NZ = 64 there:
@@ -96,6 +101,12 @@ def main(root: Path) -> None:
         m3.attrs["is_discrete"] = 0
         m3.attrs["x"] = np.array(Z3)
         m3.attrs["z"] = np.array(Z3)
+        for key, name in (("M4", "Conductivity"), ("M5", "Porosity")):
+            m = f.create_dataset(key, data=1.0 + np.arange(50 * len(Z3)).reshape(50, len(Z3)) % 5)
+            m.attrs["name"] = name
+            m.attrs["is_discrete"] = 0
+            m.attrs["x"] = np.array(Z3)
+            m.attrs["z"] = np.array(Z3)
 
     k1 = np.arange(len(Z1))[None, :].astype(float)
     fi = i[:, None].astype(float)
@@ -128,6 +139,11 @@ def main(root: Path) -> None:
         charge = 2.0 + np.sin(fi / 8.0 + np.arange(len(Z3))[None, :])
         f["M3/Median"] = charge
         f["M3/Mean"] = charge * 1.05
+        f["M4/Median"] = charge * 10.0
+        f["M4/LogStd"] = 0.1 + 0.05 * charge
+        f["M4/Std"] = np.full(charge.shape, np.nan)
+        f["M5/Median"] = charge / 10.0
+        f["M5/Std"] = np.full(charge.shape, 0.2)
 
 
 def perf(root: Path, nx: int, ny: int, nz: int) -> None:

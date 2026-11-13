@@ -4,7 +4,7 @@
 // uncertainty, /M2 discrete with Entropy), the browser draws it with WebGL, and every text is read from the page.
 // The expected p5 / p95 come from the fixture's own numpy (`--expect`), not from the app.
 import { expect, test, type Page } from "./fixtures";
-import { build3d, canvasGroup, expectedOf, fmt3, hover, hoverPrism, panel, setSlider, summary, unc, VIEW3D_PROJECT, type Expected } from "./view3d";
+import { build3d, canvasGroup, expectedOf, fmt3, hover, hoverPrism, panel, rail, setSlider, summary, unc, VIEW3D_PROJECT, type Expected } from "./view3d";
 
 test.use({ projectScript: VIEW3D_PROJECT, permissions: ["clipboard-read", "clipboard-write"] });
 
@@ -54,6 +54,18 @@ function expectRuleOpacity(text: string, range: [number, number], s: number): vo
   expect(ruleOpacityHolds(text, range, s), `the drawn opacity of "${text}" at strength ${s}`).toBe(true);
 }
 
+/**
+ * The view state's `uncertainty_opacity` with the range at numpy's p5 / p95. The server takes the percentiles over the
+ * float32 block it sends, the fixture's are float64: equal to 6 significant digits, not bit for bit.
+ */
+function expectOpacity(state: ViewState, fields: { on: boolean; stat: string; strength: number }, range: [number, number]): void {
+  const uo = state.uncertainty_opacity;
+  expect(uo).toMatchObject(fields);
+  expect(Object.keys(uo ?? {}).sort()).toEqual(["on", "range", "stat", "strength"]);
+  expect(uo?.range).toHaveLength(2);
+  for (const k of [0, 1] as const) expect(Math.abs((uo?.range?.[k] as number) / range[k] - 1), `range[${k}]`).toBeLessThan(1e-6);
+}
+
 const badge = (page: Page) => canvasGroup(page).locator(".viz3d__badge");
 const note = (page: Page) => panel(page).locator(".view3d-uncertainty-note");
 
@@ -98,10 +110,9 @@ test("continuous model: tick, strength, range, Default range, Std <-> LogStd reb
   // the Show Python fold holds both library calls, the uncertainty one with key="LogStd" (§2)
   await panel(page).locator('summary[aria-label="Show Python for the 3D build"]').click();
   const call = panel(page).locator(".view3d-call pre");
-  await expect(call).toContainText('key="Median"');
-  await expect(call).toContainText('key="LogStd"');
+  await expect(call).toHaveText(/^ig\.post_to_voronoi_columns\(.*key="Median".*\)\nig\.post_to_voronoi_columns\(.*key="LogStd".*\)$/);
   const off = await copiedState(page);
-  expect(off.uncertainty_opacity).toEqual({ on: false, stat: "LogStd", range: e.LogStd.percentiles, strength: 0.8 });
+  expectOpacity(off, { on: false, stat: "LogStd", strength: 0.8 }, e.LogStd.percentiles);
 
   // ---- on: overlay, caption note, hint, summary, outputs at the default range p5 / p95 ----
   await u.checkbox.check();
@@ -152,6 +163,15 @@ test("continuous model: tick, strength, range, Default range, Std <-> LogStd reb
   await expect(u.output("Faded above")).toHaveText(await u.output("Solid below").textContent() as string);
   await expect(u.hint).toContainText(`Solid at LogStd ${fmt3(raised)} decades or less; opacity 0.25 at ${fmt3(raised)} decades or more.`);
   await expect(summary(page)).toContainText(`Transparency from LogStd ${fmt3(raised)} to ${fmt3(raised)} decades, strength 0.75.`);
+  // every cell above the bound is now at u = 1: at strength 1 it is not drawn, and a readout never names a hidden cell
+  await page.mouse.move(0, 0);
+  const faded = await hoverPrism(page);
+  await setSlider(page, "Strength", 1);
+  await expect(u.hint).toContainText(`decades or less; hidden at ${fmt3(raised)} decades or more.`);
+  if (/opacity 0\.25$/.test(faded)) await expect(hover(page)).not.toHaveText(faded);
+  await expect(hover(page)).not.toContainText("opacity 0.00");
+  await setSlider(page, "Strength", 0.75);
+  await expect(u.output("Strength")).toHaveText("0.75");
   await page.keyboard.press("End");
   await expect(u.output("Faded above")).toHaveText(fmt3(e.LogStd.range[1]));
   const moved = await copiedState(page);
@@ -162,7 +182,7 @@ test("continuous model: tick, strength, range, Default range, Std <-> LogStd reb
   expect(state.kind).toBe("integrate_ui.voronoi3d_view");
   expect(state.version).toBe(1);
   expect(state.grid).toMatchObject({ im: 1, key: "Median", stride: 1 });
-  expect(state.uncertainty_opacity).toEqual({ on: true, stat: "LogStd", range: e.LogStd.percentiles, strength: 0.75 });
+  expectOpacity(state, { on: true, stat: "LogStd", strength: 0.75 }, e.LogStd.percentiles);
 
   // ---- Std: a rebuild of the shown model; on and strength kept, the range reset to Std's p5 / p95 ----
   // with the keyboard, as §3.1 says "Focus stays on the select" (a closed select takes ArrowDown in Chromium on Linux)
@@ -178,7 +198,7 @@ test("continuous model: tick, strength, range, Default range, Std <-> LogStd reb
   await expect(note(page)).toHaveText(NOTE("Std", 1));
   await expect(call).toContainText('key="Std"');
   await expect(panel(page).locator(".app-status", { hasText: "The settings changed" })).toHaveCount(0); // not stale
-  expect((await copiedState(page)).uncertainty_opacity).toEqual({ on: true, stat: "Std", range: e.Std.percentiles, strength: 0.75 });
+  expectOpacity(await copiedState(page), { on: true, stat: "Std", strength: 0.75 }, e.Std.percentiles);
   // Std spans more than two decades here: its slider is log-spaced, both ends exact
   await u.low.focus();
   await page.keyboard.press("Home");
@@ -202,7 +222,7 @@ test("continuous model: tick, strength, range, Default range, Std <-> LogStd reb
   await expect(summary(page)).not.toContainText("Transparency");
   await page.mouse.move(0, 0);
   expect(await hoverPrism(page)).not.toContain("; LogStd");
-  expect((await copiedState(page)).uncertainty_opacity).toEqual({ on: false, stat: "LogStd", range: e.LogStd.percentiles, strength: 0.75 });
+  expectOpacity(await copiedState(page), { on: false, stat: "LogStd", strength: 0.75 }, e.LogStd.percentiles);
 });
 
 test("discrete model: Entropy, no statistic or range, strength texts, hover, note, summary, view state", async ({ page }) => {
@@ -228,7 +248,7 @@ test("discrete model: Entropy, no statistic or range, strength texts, hover, not
   await expect(u.hint).toHaveText("Opacity 1 at entropy 0, down to hidden at entropy 1.");
   await page.keyboard.press("Home");
   await expect(u.hint).toHaveText("Strength 0: nothing fades.");
-  await expect(summary(page)).toContainText("Transparency from Entropy, strength 0.");
+  await expect(summary(page)).toContainText("; outside opacity 0.05. Transparency from Entropy, strength 0, no fading. Vertical exaggeration 10×.");
   await setSlider(page, "Strength", 0.5);
   await expect(u.hint).toHaveText("Opacity 1 at entropy 0, down to 0.50 at entropy 1.");
   expect((await copiedState(page)).uncertainty_opacity).toEqual({ on: true, stat: "Entropy", range: null, strength: 0.5 });
@@ -241,5 +261,56 @@ test("a model without uncertainty: the checkbox is disabled and says why", async
   await expect(u.checkbox).not.toBeChecked();
   await expect(u.reason).toHaveText("This posterior has no LogStd or Std for M3: run integrate_posterior_stats to add them.");
   await expect(u.checkbox).toHaveAttribute("aria-describedby", (await u.reason.getAttribute("id")) as string);
+  await expect(u.note).toHaveCount(0);
   await expect(u.strength).toHaveCount(0);
+});
+
+test("a refused uncertainty read: the build succeeds, the rail shows the library's note, focus goes to the reason", async ({ page }) => {
+  test.setTimeout(180_000);
+  await build3d(page, 4);
+  const u = unc(page);
+  await expect(u.stat).toHaveValue("LogStd");
+  await expect(u.note).toHaveCount(0);
+  await u.checkbox.check();
+  await expect(badge(page)).toHaveText(["Vertical exaggeration 10×", "Faded by LogStd (app option)"]);
+
+  // /M4/Std is NaN everywhere: the library refuses the second call, the job is done without a block (never failed)
+  await u.stat.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(u.reason).toHaveText("No uncertainty for this build.", { timeout: 90_000 });
+  await expect(u.note).toHaveText(/^The library could not read the uncertainty: .*\/M4\/Std is NaN for all selected soundings$/);
+  await expect(panel(page).getByRole("alert")).toHaveCount(0);
+  await expect(u.stat).toHaveCount(0);
+  await expect(u.strength).toHaveCount(0);
+  await expect(u.checkbox).toBeDisabled();
+  await expect(u.checkbox).not.toBeChecked();
+  await expect(u.checkbox).toHaveAttribute("aria-describedby", `${await u.reason.getAttribute("id")} ${await u.note.getAttribute("id")}`);
+  // the select is gone: the focus is on the reason (tabIndex -1), not on the page body (§4)
+  await expect(u.reason).toBeFocused();
+  await expect(u.reason).toHaveAttribute("tabindex", "-1");
+  // the model is still drawn, without any fading addition, with one library call
+  await expect(badge(page)).toHaveText(["Vertical exaggeration 10×"]);
+  await expect(note(page)).toHaveCount(0);
+  await expect(summary(page)).not.toContainText("Transparency");
+  await panel(page).locator('summary[aria-label="Show Python for the 3D build"]').click();
+  await expect(panel(page).locator(".view3d-call pre")).toHaveText(/^ig\.post_to_voronoi_columns\(.*key="Median".*\)$/);
+  expect((await copiedState(page)).uncertainty_opacity).toBeUndefined();
+  // Tab from the reason goes on to the next control of the rail (the reason itself is not a Tab stop)
+  await u.reason.focus();
+  await page.keyboard.press("Tab");
+  await expect(rail(page).getByRole("slider", { name: "Vertical exaggeration" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(rail(page).getByRole("slider", { name: "Opacity outside the range" })).toBeFocused();
+});
+
+test("a flat uncertainty: the range controls are disabled with their reason, the checkbox carries it", async ({ page }) => {
+  await build3d(page, 5);
+  const u = unc(page);
+  await expect(u.reason).toHaveText("Every built cell has Std 0.2: the range cannot be set.");
+  await expect(u.checkbox).toBeEnabled();
+  await expect(u.checkbox).toHaveAttribute("aria-describedby", (await u.reason.getAttribute("id")) as string);
+  await u.checkbox.check();
+  for (const control of [u.low, u.high, u.defaultRange]) await expect(control).toBeDisabled();
+  await expect(u.strength).toBeEnabled();
+  await expect(badge(page)).toHaveText(["Vertical exaggeration 10×", "Faded by Std (app option)"]);
 });

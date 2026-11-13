@@ -38,21 +38,21 @@ It prints one line per change (median and max, triangles and draw calls of the f
 the time goes: React, the scene's re-split, vtk.js's buffer build and upload, the GPU) and attaches them as JSON.
 The budgets are soft assertions: every number is printed before the test fails.
 
-Measured 2026-11-13 (one laptop: 16 CPUs, Intel Panther Lake iGPU, NVIDIA RTX PRO 2000; 1400 x 1000 px), median ms
+Measured 2026-11-13 on main 7237edb, load average about 1 to 3 (one laptop: 16 CPUs, Intel Panther Lake iGPU, NVIDIA RTX PRO 2000; 1400 x 1000 px), median ms
 to the next frame. The budget is **missed** wherever the groups are re-split (toggle on, Solid below / Faded above,
 Default range, Strength from 0, the threshold while on), on every renderer; with software WebGL also by the
 opacity-only Strength change and by orbiting:
 
 | Change (option on unless noted) | SwiftShader | Intel (ANGLE GL) | NVIDIA (ANGLE EGL) |
 |---|---|---|---|
-| toggle on | 293 | 170 | 167 |
-| toggle off | 39 | 16 | 50 |
-| Strength 0.8 <-> 0.75 (opacities only) | 149 | 18 | 44 |
-| Strength 0 -> 0.8 | 298 | 157 | 176 |
-| Solid below, one step | 315 | 164 | 174 |
-| Faded above, one step | 310 | 168 | 176 |
-| Default range | 300 | 169 | 170 |
-| orbit step (key) | 132 (off: 20) | 13 (off: 5) | 32 (off: 64) |
+| toggle on | 291 | 164 | 163 |
+| toggle off | 37 | 21 | 57 |
+| Strength 0.8 <-> 0.75 (opacities only) | 143 | 18 | 49 |
+| Strength 0 -> 0.8 | 295 | 156 | 162 |
+| Solid below, one step | 291 | 164 | 160 |
+| Faded above, one step | 297 | 168 | 164 |
+| Default range | 295 | 168 | 163 |
+| orbit step (key) | 132 (off: 20) | 17 (off: 4) | 31 (off: 65) |
 | drag orbit, frame time | 117 (off: 17) | 17 (off: 17) | 17 (off: 17) |
 
 About 1.0 M triangles per frame while on (64,676 off: 15.7x), in 20 draw calls. A re-split costs about 50 ms in the

@@ -26,7 +26,8 @@ A spec can start from a non-empty project: `test.use({ projectScript: "make_expl
 of `tests/e2e` on the folder before the server starts (`make_explore_project.py`: a 60-sounding DATA / PRIOR / POST
 trio, about 70 kB, h5py only). `projectArgs` adds arguments after the folder. `make_view3d_project.py`: the 3D tab's
 trio (80 soundings; `/M1` log-scale with LogStd and Std and 7 cells without an uncertainty, `/M2` discrete with
-Entropy, `/M3` without any uncertainty; about 100 kB), with `--expect` (prints the p5 / p95 and extents the 3D rail
+Entropy, `/M3` without any uncertainty, `/M4` with a Std the library refuses to read, `/M5` with a flat Std; about
+120 kB), with `--expect` (prints the p5 / p95 and extents the 3D rail
 must show, from numpy) and `--perf NX NY NZ` (viz-dev's `hexModel` as files, for the frame budgets).
 `view3d.ts` holds the shared steps of the 3D specs (open the tab, build at the suggested stride, the rail's
 locators, hovering a prism).
@@ -67,8 +68,8 @@ normal tests, to see the failure. Current ones: none (the Escape and focus-loss 
 Gate: zero serious or critical axe violations of the WCAG 2.0/2.1 A and AA rules on the whole page. The WCAG 2.2 AA
 rules run too; their findings are test annotations (`wcag22`), not failures (AGENT.md says "WCAG AA" without a
 version). The New prior page has none (its error summary links are 24 px high since 2026-11-11). The 3D tab with
-"Transparency from uncertainty" off, on (LogStd and Entropy) and disabled with its reason has none either
-(2026-11-13).
+"Transparency from uncertainty" off, on (LogStd and Entropy), disabled with its reason (without and with the
+library's note line) and with the flat-range reason has none either (2026-11-13).
 
 ## Visual
 
@@ -129,15 +130,22 @@ Explore (`docs/design/explore-profile.md`, panel layout):
   opacity checked against the §3.1 rule (K = 16 levels) at strength 0.8 and 0.65; Strength by keyboard (0.65, 0,
   1); Solid below up, Faded above down to it (no crossing), to its end, Default range back; Copy view state; the
   statistic select to Std with the keyboard (a rebuild: focus stays, on and strength kept, Std's p5 / p95, both
-  calls in Show Python, not stale; Std's log-spaced slider ends exact) and back to LogStd; unticked: every addition
-  gone. `/M2`: Entropy, no select or range, the hint at 0.8, 1, 0 and 0.5, the view state with `range: null`. `/M3`:
-  the checkbox disabled with its reason (`aria-describedby`).
+  calls on two lines in Show Python, not stale; Std's log-spaced slider ends exact) and back to LogStd; a readout
+  never names a cell at opacity 0; unticked: every addition gone. `/M2`: Entropy, no select or range, the hint at
+  0.8, 1, 0 and 0.5, the summary's `strength 0, no fading.`, the view state with `range: null`. `/M3`: the checkbox
+  disabled with its reason (`aria-describedby`), no note line. `/M4`: Std chosen in the rail is refused by the
+  library: the job is done (no alert), the rail reads `No uncertainty for this build.` and `The library could not
+  read the uncertainty: ... /M4/Std is NaN for all selected soundings`, `aria-describedby` is reason then note,
+  the focus is on the reason paragraph (`tabindex="-1"`, not a Tab stop), one library call, no
+  `uncertainty_opacity` in the view state. `/M5`: the flat-range reason, on the checkbox too, range controls
+  disabled.
 - `e2e/view3d-uncertainty-keyboard.spec.ts`: the §4 Tab order (off: checkbox -> Vertical exaggeration; on: checkbox,
   Uncertainty statistic, Solid below, Faded above, Default range, Strength, Vertical exaggeration), Space on the
   checkbox, the sliders by keys with their `aria-valuetext`, Default range by Enter keeps the focus, a visible focus
   outline on each new stop; the discrete model's checkbox -> Strength -> Vertical exaggeration.
 - `a11y/view3d-uncertainty.spec.ts`: axe in light and dark with the option off, on (LogStd, Show Python and the
-  column table open), on (Entropy) and the checkbox disabled with its reason.
+  column table open), on (Entropy), the checkbox disabled with its reason and no note, the flat range, and the
+  checkbox disabled with the reason and the library's note (the focus on the reason, with its outline).
 - `visual/view3d-uncertainty.spec.ts`: the rail with the option on, the canvas off and on, light and dark.
 - `perf/browser/view3d-uncertainty.perf.spec.ts`: time to the next frame of toggle, Strength, Solid below / Faded
   above, Default range and an orbit step, and the drag-orbit frame time, on viz-dev's 1600-column fixture at the

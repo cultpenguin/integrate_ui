@@ -24,14 +24,17 @@ export const unc = (page: Page) => {
     defaultRange: r.getByRole("button", { name: "Default range" }),
     strength: r.getByRole("slider", { name: "Strength" }),
     hint: r.locator(".view3d-uncertainty-hint"),
-    reason: r.locator(".view3d-uncertainty-reason"),
+    /** The reason under the checkbox (a disabled row, or the flat range). */
+    reason: r.locator(".view3d-uncertainty-reason").first(),
+    /** The library's note under the reason (only after a refused uncertainty read, `uncertainty_note`). */
+    note: r.locator(".view3d-uncertainty-reason").nth(1),
     output: (slider: "Solid below" | "Faded above" | "Strength") =>
       r.locator(".view3d-uncertainty .view3d-slider").filter({ has: page.getByText(slider, { exact: true }) }).locator("output"),
   };
 };
 
 /** Open post.h5's 3D tab, choose the model, and build it at the suggested stride; waits until the view is drawn. */
-export async function build3d(page: Page, model: 1 | 2 | 3 = 1, timeout = 90_000): Promise<void> {
+export async function build3d(page: Page, model: 1 | 2 | 3 | 4 | 5 = 1, timeout = 90_000): Promise<void> {
   await page.getByRole("button", { name: "post.h5" }).click();
   await page.getByRole("tab", { name: "3D" }).click();
   const form = page.getByRole("form", { name: "Build the 3D model" });
