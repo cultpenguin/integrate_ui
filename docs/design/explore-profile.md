@@ -138,6 +138,40 @@ replaces the old one; after finishing, the tool returns to Pan. Dragging a verte
 - Soundings in the corridor (the route's `sounding_index`) are redrawn on top with a 1 px `--color-text` outline. Region
   dimming is unchanged. While a profile is set, the selected-line highlight is not drawn.
 
+### 2.1 Probability of a class on the map (discrete models; owner request 2026-11-13)
+
+**What already exists (reused, no new control):** for a discrete model the Statistic select lists `Mode (most probable
+class)`, `Entropy` and `Probability of class` (`P`); choosing `Probability of class` shows the `Class` select right after
+it (options `{id} {name}`, the PRIOR's `class_id` order, default the first class, kept when a statistic or model change
+leaves it valid); `Depth layer` is the map's depth control (a slider over the layer index, text `layer {k}, z={z} m`, the
+depth below the surface of the layer top; the map is a layer, not an elevation slice). The map route takes `stat=P` with
+`class_id` (`(stat == "P") != (class_id is not None)` is a 422), returns the probability of that class at that layer, the
+`meta.label` `M{m} P({name}), layer {k} (z={z} m)`, `clim` 0..1, `log` false, and the `lut` of
+`get_colormap_and_limits('temperature')`. So the map view already draws it; what this section adds is the contract and the
+wording, which were missing:
+
+- **Colour:** a sequential map from 0 to 1, linear. `P` is not a class id, so the categorical class colours of `Mode` are
+  never used and no `ClassLegend` is shown for it (the Colorbar is the continuous ramp, ticks 0 to 1). The class is named
+  in text: the Colorbar label is `Probability of class {id} {name}` (`Probability of class {id}` when the name is empty).
+  Web-dev: the Colorbar of a map with `stat=P` takes this label, not the model's own text.
+- **Same wording and default as the 3D tab** (view-3d §0.1, §1): statistic label `Probability of class`, select `Class`,
+  options `{id} {name}`, default the first class (`defaultClass`). Both tabs build the option text with one shared helper.
+- **Colour source line** (under the Colorbar, `colourSourceText(meta)`): `get_colormap_and_limits('temperature'), 0 to 1
+  (probability of a class; the library has no map for a probability)`.
+- **Screen-reader summary** (the map's `viz-summary`): `{meta.label}: probability of class {id} {name}, values {lo} to {hi}
+  (0 to 1) at layer {k}, {n} soundings shown.` The hover and focus readouts of the map use the same label and 3
+  significant digits.
+- **Library label (AGENT.md §9):** the library has no map for a probability, so the folded call is the one `post_arrays`
+  documents for the colours; the label says `The library has no map of P: values read from /M{m}/P by this app (Tier 2),
+  colours from get_colormap_and_limits('temperature').` and is the same deliberate difference as §10 item 5.
+- The Region panel, the section and the profile follow the same model, statistic and class (§1); the section and
+  profile already take `class_id`. The sounding view's `Probability` panel is the other place to read the same numbers.
+
+Tests (`web-dev`, `qa`): the Colorbar label for `P` (with and without a class name), no class legend for `P` but one
+for `Mode`, the summary sentence, the `Class` select after `Probability of class` only, the map request carrying
+`class_id` exactly when the statistic is `P`; the existing map golden for `P` (map values equal the section column at the
+same layer).
+
 ## 3. Section panel
 
 Header row (`field field--row`, wraps):
@@ -268,6 +302,9 @@ masked in the library too; LUT equals the library colormap, `clim` equal.
 3. Last column: the library leaves `ZZc[:-1, -1]` at 0 (right corners at elevation 0) and 1 unit wide; here flat at the
    sounding's elevation and `w` wide.
 4. Gaps: through the -0.5 shift the library also blanks column `j+1` (a real sounding); here only column `j`.
+5. Probability of a class (map, section, profile, 3D): the library has no plot of `P`; the values come from `/M{m}/P` read by
+   the app, coloured with `get_colormap_and_limits('temperature')`, 0 to 1. Upstream request: a class option for the map
+   and for `post_to_voronoi_columns` (parity-scout drafts it).
 
 ## 11. Out of scope (later slices)
 
