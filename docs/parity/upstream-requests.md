@@ -468,3 +468,87 @@ defaults and the `--ip-range` parsing (R-U19).
 - What integrate-ui does meanwhile: the Data tab draws ±2σ from `sqrt(diag(Cd[i]))` for such a type (labelled as our
   addition, `docs/design/data-browser.md`, `adapter/data_arrays.py`), so it shows lines where the library figure has
   none; the ledger row of `plot_data_prior_post` records the difference.
+
+## 3D view draft (16)
+
+Found while specifying the 3D tab's "Transparency from uncertainty" tick box (owner-approved 2026-11-13; not yet
+implemented, `docs/design/view-3d.md` still to be updated by `ux-architect`). Written by `parity-scout`; not filed on
+GitHub. The numbered section is the text of one upstream issue.
+
+Line numbers refer to `integrate/integrate_plot.py` (P) at the pin `db571a7e7b8d140bb8446d7ea78485e694ae4f81`. The
+`../integrate_module` checkout on 2026-11-13 is at `d63cb83`: the four Voronoi functions are byte-identical there,
+104 lines lower (`post_to_voronoi_columns` at P:5780 instead of P:5676). Every item below was checked by reading that
+code.
+
+## 16. Feature request: two statistics on the same Voronoi columns, and opacity from uncertainty in `plot_voronoi_3d`
+
+- Now: `post_to_voronoi_columns(f_post_h5, ii=None, im=1, key=None, ...)` (P:5676) reads ONE statistic
+  (`f[f'/M{im}/{key}'][:]`, P:5744) and returns it as `values` (P:5824); `voronoi_columns_to_grid` (P:5852) stores it
+  as cell data `value` / `log10_value` (P:5906, P:5908). `plot_voronoi_3d` (P:5971) draws the cells inside
+  `threshold` with opacity 1 and the others with one scalar `opacity_out` (P:6025, P:6028). There is no way to get a
+  second statistic (for example the uncertainty `Std`, `LogStd` or `Entropy`) on the same columns, and no per-cell
+  opacity.
+- Why: integrate-ui's 3D tab (a web view that renders the arrays of these functions, with the threshold, opacity and
+  exaggeration controls of `plot_voronoi_3d`) gets an optional "Transparency from uncertainty" tick box, so a
+  well-resolved body stays solid and a poorly-resolved one fades. The rule, per cell inside the threshold range:
+
+  ```text
+  opacity = 1 - strength * u                    (cells outside the range keep opacity_out)
+  u = Entropy                                   discrete model (normalised by log(n_classes), so 0..1)
+  u = clip((s - s_low) / (s_high - s_low), 0, 1)   continuous model, s = LogStd when the column scale is
+                                                  log (columns['log']), else Std
+  ```
+
+  Without library support, (1) we must call `post_to_voronoi_columns` twice and align the rows ourselves, and (2)
+  there is no library figure to check our view against: our rule is that every interactive view has a golden test
+  against the library figure that uses the same arrays, so today the tick box has no reference at all.
+- What the second call costs and where it can go wrong (our workaround: a second call with `key='Entropy'|'LogStd'|'Std'`,
+  `ii=columns['sounding']` of the first call and the same `im`, `r_max`, `iz_step`, `z_max`, aligned by `sounding`):
+  - It reads the whole `/M{im}/{key}` (P:5744, before `ii` is applied) and rebuilds the shapely Voronoi diagram, so
+    the job takes about twice as long.
+  - Its row filters run on the second statistic: a sounding whose uncertainty is NaN in every layer is dropped
+    (P:5770), so the rows of the two calls can differ and must be matched by `sounding`; the Voronoi cells of the
+    reduced point set can differ from the first call's (we keep the first call's geometry).
+  - It raises `KeyError` when the POST file has no `/M{im}/{key}` (statistics not computed) and `ValueError` when it is
+    NaN for all the selected soundings, after the first call already succeeded.
+- Request A, extra statistics on the same columns: for example
+
+  ```python
+  col = post_to_voronoi_columns(f_post_h5, ..., key="Median", extra_keys=["LogStd"])
+  col["extra"]["LogStd"]   # (Nc, nz) float, same rows ('sounding') and layers ('iz') as col["values"]
+  ```
+
+  The row filters (all-NaN, duplicate X/Y, cells without area) use `key` only, so the extras never change the
+  geometry; an extra that is NaN somewhere stays NaN; a missing extra raises a clear error naming the dataset.
+  `post_to_voronoi_grid(..., extra_keys=...)` passes it on and `voronoi_columns_to_grid` stores each extra as cell
+  data under its own name (for example `grid.cell_data['LogStd']`), on the same cells as `value`. A convenience
+  `extra_keys='uncertainty'` that resolves to `Entropy` (discrete), `LogStd` (log scale) or `Std` would let callers
+  avoid repeating that choice.
+- Request B, opacity from uncertainty in `plot_voronoi_3d`: for example
+
+  ```python
+  plot_voronoi_3d(grid, threshold=[1, 30], opacity_out=0.05,
+                  opacity_by="LogStd",          # cell data name (an extra from request A); None = today's behaviour
+                  opacity_range=None,           # [s_low, s_high]; default [0, 1] for Entropy, else the min/max
+                                                #   of the cell data (what post_to_voronoi_columns uses as clim
+                                                #   for Std/LogStd, P:5807, P:5808)
+                  opacity_strength=1.0)         # 0..1; 0 = today's behaviour
+  ```
+
+  Opacity of a cell inside `threshold` = `1 - opacity_strength * u`, `u` as in the rule above (Entropy used as is,
+  clipped to 0..1); cells outside keep `opacity_out`; a cell with NaN `u` stays opaque (please document whatever
+  you choose, we will follow it). A strength slider next to the existing ones when `sliders=True`. Depth peeling is
+  already on (P:6014); pyvista's `add_mesh(opacity=<per-cell array>)` may be enough for the drawing.
+  Please also expose the rule as a pure function, for example
+
+  ```python
+  voronoi_cell_opacity(grid, threshold=None, opacity_out=0.05, opacity_by=None,
+                       opacity_range=None, opacity_strength=1.0, scalars=None) -> np.ndarray  # (n_cells,)
+  ```
+
+  used by `plot_voronoi_3d` itself. That makes a golden test possible without rendering: integrate-ui compares its
+  per-cell opacity with this array on the same grid (all wedges of one prism get the same value).
+- What integrate-ui does meanwhile: the backend makes the second `post_to_voronoi_columns` call described above
+  (ledger row `post_to_voronoi_columns`), the 3D tab applies the rule itself and labels it as integrate-ui's display
+  option with no library counterpart (ledger row `plot_voronoi_3d`). Its defaults for `s_low` / `s_high` and for a
+  NaN `u` will follow what upstream chooses.
