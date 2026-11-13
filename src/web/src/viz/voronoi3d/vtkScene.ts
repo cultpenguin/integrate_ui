@@ -30,7 +30,7 @@ import vtkRenderer from "@kitware/vtk.js/Rendering/Core/Renderer";
 import vtkOpenGLRenderWindow from "@kitware/vtk.js/Rendering/OpenGL/RenderWindow";
 import { parseCssColour, readTokens, type VizTokens } from "../tokens";
 import { buildTopology, buildVolume, columnExtent, VolumeTooLargeError, type Voronoi3dMesh, type Voronoi3dTopology } from "./geometry";
-import { activeUncertaintyOpacity, cellDrawnOpacity, UNCERTAINTY_LEVELS, uncertaintyLevelOpacity, uncertaintyLevels } from "./uncertainty";
+import { activeUncertaintyOpacity, cellDrawnOpacity, hoveredCellDrawn, UNCERTAINTY_LEVELS, uncertaintyLevelOpacity, uncertaintyLevels } from "./uncertainty";
 import { stepBuiltSounding } from "./navigation";
 import { sliceColumns, type SliceAxis } from "./slices";
 import type { Voronoi3dCamera, Voronoi3dCameraCommand, Voronoi3dData, Voronoi3dHover, Voronoi3dViewState } from "./types";
@@ -48,6 +48,9 @@ type Vec3 = [number, number, number];
 /** "inside" is uncertainty level 0 (and the whole inside group while the option is off); `level{j}` are levels 1..K-1. */
 type Part = "inside" | "outside" | SliceAxis | `level${number}`;
 const levelPart = (j: number): Part => (j === 0 ? "inside" : `level${j}`);
+/** A picked cell: column, layer and where it was drawn (a slice, or the volume: inside levels / outside). */
+type Hit = [number, number, "volume" | SliceAxis];
+const hitSource = (part: Part): "volume" | SliceAxis => (part === "x" || part === "y" || part === "z" ? part : "volume");
 
 /** The few vtk.js members used here that the typings do not declare. */
 interface SelectorLike {
@@ -94,7 +97,7 @@ export class Voronoi3dScene {
   private cameraTimer: ReturnType<typeof setTimeout> | null = null;
   private hoverFrame = 0;
   private hoverAt: [number, number] | null = null;
-  private hoverCell: [number, number] | null = null;
+  private hoverCell: Hit | null = null;
   private focusColumn = -1;
   private pickCache: Awaited<ReturnType<SelectorLike["getSourceDataAsync"]>> | null = null;
   private pickPending: Promise<void> | null = null;
@@ -436,8 +439,16 @@ export class Voronoi3dScene {
       if (was === undefined || !was.on || was.pos !== s.pos || this.parts.get(axis)?.mesh == null) this.setMesh(axis, sliceColumns(this.data, axis, s.pos, this.topo));
       else this.parts.get(axis)?.actor.setVisibility((this.parts.get(axis)?.mesh?.nPolys ?? 0) > 0);
     }
-    // the hovered cell's drawn opacity (and whether the readout carries it) follows these fields
-    if (prev !== null && this.hoverCell !== null && (prev.uncertainty_opacity !== v.uncertainty_opacity || prev.threshold !== v.threshold || prev.opacity_out !== v.opacity_out)) this.emitHover();
+    // a hovered cell that is no longer drawn where it was picked (its level hidden at strength 1, the outside group at
+    // opacity 0, the volume or its slice off, its slice moved) clears the readout; the next pointer move picks anew.
+    // Otherwise its drawn opacity (and whether the readout carries it) follows the uncertainty / threshold fields.
+    const hc = this.hoverCell;
+    if (prev !== null && hc !== null) {
+      const src = hc[2];
+      const moved = src !== "volume" && prev.slices[src].pos !== v.slices[src].pos;
+      if (moved || !hoveredCellDrawn(this.data, v, hc[0] * this.topo.nz + hc[1], src, UNCERTAINTY_LEVELS)) this.setHover(null);
+      else if (prev.uncertainty_opacity !== v.uncertainty_opacity || prev.threshold !== v.threshold || prev.opacity_out !== v.opacity_out) this.emitHover();
+    }
   }
 
   private buildInside(v: Voronoi3dViewState, key: string): void {
@@ -572,7 +583,7 @@ export class Voronoi3dScene {
   }
 
   /** (column, layer) under a client position, or null. */
-  private async pickClient(clientX: number, clientY: number): Promise<[number, number] | null> {
+  private async pickClient(clientX: number, clientY: number): Promise<Hit | null> {
     if (this.disposed) return null;
     if (this.pickCache === null) {
       if (this.pickPending === null) {
@@ -602,11 +613,11 @@ export class Voronoi3dScene {
     const sel = cache.generateSelection(x, y, x, y);
     const props = sel[0]?.getProperties();
     if (props === undefined || props.attributeID === undefined) return null;
-    for (const p of this.parts.values()) {
+    for (const [part, p] of this.parts) {
       if (p.actor !== props.prop || p.mesh === null) continue;
       const id = props.attributeID;
       if (id < 0 || id >= p.mesh.nPolys) return null;
-      return [p.mesh.polyColumn[id] as number, p.mesh.polyLayer[id] as number];
+      return [p.mesh.polyColumn[id] as number, p.mesh.polyLayer[id] as number, hitSource(part)];
     }
     return null;
   }
@@ -621,8 +632,8 @@ export class Voronoi3dScene {
     });
   }
 
-  private setHover(hit: [number, number] | null): void {
-    const same = hit === null ? this.hoverCell === null : this.hoverCell !== null && this.hoverCell[0] === hit[0] && this.hoverCell[1] === hit[1];
+  private setHover(hit: Hit | null): void {
+    const same = hit === null ? this.hoverCell === null : this.hoverCell !== null && this.hoverCell[0] === hit[0] && this.hoverCell[1] === hit[1] && this.hoverCell[2] === hit[2];
     if (same) return;
     this.hoverCell = hit;
     this.drawOverlay();

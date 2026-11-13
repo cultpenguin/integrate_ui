@@ -164,6 +164,17 @@ describe("buildVolume", () => {
     expect(() => buildVolume(d, [0, 10], { levels: new Uint8Array(5) })).toThrow(RangeError);
   });
 
+  it("caps the number of levels at 253 so every group id (outside, not built) fits in a byte", () => {
+    const d = makeVoronoi(twoColumns([1, 2, 30], [1, 2, 3]));
+    const lv = new Uint8Array([0, 0, 0, 0, 0, 252]);
+    const v = buildVolume(d, [0, 10], { levels: lv, nLevels: 1000, outside: false });
+    expect(v.levels).toHaveLength(253);
+    expect(v.levelCells[252]).toBe(1);
+    // A's layer 2 is outside and not built: absent for faces, so A's level-0 run 0..1 has a bottom cap
+    expect(faces(v.inside).filter((x) => x.column === 0 && isCap(x))).toHaveLength(2);
+    expect(v.outside.nPolys).toBe(0);
+  });
+
   it("reports the extent of a column's finite layers", () => {
     const t = buildTopology(makeVoronoi(twoColumns([NaN_, 2, 3], [1, 2, NaN_], -5)));
     expect(columnExtent(t, 0)).toEqual([-10, -30]);

@@ -8,6 +8,7 @@ import {
   countMissingUncertainty,
   defaultUncertaintyOpacity,
   defaultUncertaintyRange,
+  hoveredCellDrawn,
   UNCERTAINTY_LEVELS,
   uncertaintyLevel,
   uncertaintyLevelOpacity,
@@ -218,6 +219,18 @@ describe("levels, drawn opacity and the missing count", () => {
     expect(cellDrawnOpacity(d, { ...view, threshold: [25, 100], opacity_out: 0.3 }, 1)).toBe(0.3);
     expect(cellDrawnOpacity(d, { ...view, uncertainty_opacity: { ...uo, on: false } }, 2)).toBe(1);
     expect(cellDrawnOpacity(d, { ...view, uncertainty_opacity: { ...uo, strength: 1 } }, 2)).toBe(0);
+  });
+
+  it("keeps a hovered cell only while it is drawn where it was picked (hidden level, outside at 0, volume / slice off)", () => {
+    const off = { on: false, pos: 0 };
+    const full = { ...view, show_volume: true, slices: { x: off, y: off, z: { on: true, pos: 5 } } };
+    expect(hoveredCellDrawn(d, full, 2, "volume")).toBe(true); // level K-1 at strength 0.8: 0.2
+    expect(hoveredCellDrawn(d, { ...full, uncertainty_opacity: { ...uo, strength: 1 } }, 2, "volume")).toBe(false);
+    expect(hoveredCellDrawn(d, { ...full, uncertainty_opacity: { ...uo, strength: 1 } }, 0, "volume")).toBe(true); // level 0
+    expect(hoveredCellDrawn(d, { ...full, uncertainty_opacity: { ...uo, strength: 1 } }, 2, "z")).toBe(true); // slices: opaque
+    expect(hoveredCellDrawn(d, { ...full, threshold: [0, 25], opacity_out: 0 }, 2, "volume")).toBe(false);
+    expect(hoveredCellDrawn(d, { ...full, show_volume: false }, 0, "volume")).toBe(false);
+    expect(hoveredCellDrawn(d, full, 0, "x")).toBe(false);
   });
 
   it("counts the cells with a finite value and a NaN uncertainty, inside and outside the range (0 without a block)", () => {

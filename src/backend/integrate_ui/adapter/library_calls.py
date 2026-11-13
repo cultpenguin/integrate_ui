@@ -43,12 +43,17 @@ class LibraryCall:
         ]
         return f"ig.{self.function}({', '.join(parts)})"
 
-    def run(self, module: Any, data: dict[str, Any]) -> Any:
+    def arguments(self, data: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
+        """The positional and keyword arguments of the call, taken from `data` (KeyError when one is missing)."""
         args = [data[key] for _, key in self.positional]
         kwargs = {
             name: data[value.key] if isinstance(value, Data) else value
             for name, value in self.kwargs
         }
+        return args, kwargs
+
+    def run(self, module: Any, data: dict[str, Any]) -> Any:
+        args, kwargs = self.arguments(data)
         return getattr(module, self.function)(*args, **kwargs)
 
 
@@ -103,12 +108,13 @@ def voronoi_uncertainty_call(params: Voronoi3dParams, key: str) -> LibraryCall:
 def resolve_uncertainty_stat(
     requested: str | None, is_discrete: bool, log: bool, stats: Iterable[str]
 ) -> str | None:
-    """The uncertainty statistic of a voronoi3d job: a named one as is; `auto` from the first call's
-    `is_discrete` and `log` and the statistics of `/M{im}` in the POST file (`stats`): discrete and `Entropy` ->
-    `Entropy`; else `log` and `LogStd` -> `LogStd`; else `Std` when present; else None (no uncertainty)."""
-    if requested != "auto":
-        return requested
+    """The uncertainty statistic of a voronoi3d job, or None (no second call, no uncertainty): a named one when
+    `/M{im}` in the POST file has it (`stats`, the statistics the plan listed), else None (design view-3d §0: no
+    block when the dataset is missing); `auto` from the first call's `is_discrete` and `log`: discrete and `Entropy`
+    -> `Entropy`; else `log` and `LogStd` -> `LogStd`; else `Std` when present; else None."""
     present = set(stats)
+    if requested != "auto":
+        return requested if requested in present else None
     if is_discrete and "Entropy" in present:
         return "Entropy"
     if log and "LogStd" in present:
@@ -117,15 +123,15 @@ def resolve_uncertainty_stat(
 
 
 def voronoi_calls(
-    params: Voronoi3dParams, n_soundings: int, subset: bool = False, resolved: str | None = None
+    params: Voronoi3dParams, n_soundings: int, subset: bool = False, uncertainty: str | None = None
 ) -> list[LibraryCall]:
-    """The library calls of a voronoi3d job, in order: the columns, then the uncertainty (a named
-    `uncertainty_stat`, or `resolved`: what `auto` resolved to once the job ran; `auto` before that, or resolved to
-    nothing, shows the first call only)."""
+    """The library calls of a voronoi3d job, in order: the columns, then, when `uncertainty` names a statistic,
+    the second call with it (the caller knows which: before the run a named statistic the file has, after it the
+    statistic the result was sent with; None: the first call only, e.g. `auto` not resolved yet, resolved to
+    nothing, or a second call the library refused)."""
     calls = [voronoi_call(params, n_soundings, subset)]
-    key = resolved if params.uncertainty_stat == "auto" else params.uncertainty_stat
-    if key is not None:
-        calls.append(voronoi_uncertainty_call(params, key))
+    if uncertainty is not None:
+        calls.append(voronoi_uncertainty_call(params, uncertainty))
     return calls
 
 

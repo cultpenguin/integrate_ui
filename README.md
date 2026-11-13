@@ -240,6 +240,7 @@ unknown) and `504 figure timed out`. A POST file needs its DATA file, named rela
 
 - Data browser (observed data, all data of a lasso or box region): [docs/user/data-browser.md](docs/user/data-browser.md)
 - Create a prior (generic prior generators, preview, seed, Copy as Python): [docs/user/new-prior.md](docs/user/new-prior.md)
+- 3D tab (transparency from uncertainty): [docs/user/view-3d.md](docs/user/view-3d.md)
 - Working agreement for contributors and AI agents: [AGENT.md](AGENT.md)
 - Plan and architecture: [docs/PLAN.md](docs/PLAN.md)
 - Architecture decisions: [docs/decisions/](docs/decisions/)

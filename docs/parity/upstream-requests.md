@@ -471,9 +471,10 @@ defaults and the `--ip-range` parsing (R-U19).
 
 ## 3D view draft (16)
 
-Found while specifying the 3D tab's "Transparency from uncertainty" tick box (owner-approved 2026-11-13; not yet
-implemented, `docs/design/view-3d.md` still to be updated by `ux-architect`). Written by `parity-scout`; not filed on
-GitHub. The numbered section is the text of one upstream issue.
+Found while specifying the 3D tab's "Transparency from uncertainty" tick box (owner-approved 2026-11-13; shipped on
+main the same day with the workaround below, `docs/design/view-3d.md` §3.1). Written by `parity-scout`; still a
+draft: not filed on GitHub, the owner has not approved filing it. The numbered section is the text of one upstream
+issue.
 
 Line numbers refer to `integrate/integrate_plot.py` (P) at the pin `db571a7e7b8d140bb8446d7ea78485e694ae4f81`. The
 `../integrate_module` checkout on 2026-11-13 is at `d63cb83`: the four Voronoi functions are byte-identical there,
@@ -555,6 +556,9 @@ code.
   used by `plot_voronoi_3d` itself. That makes a golden test possible without rendering: integrate-ui compares its
   per-cell opacity with this array on the same grid (all wedges of one prism get the same value).
 - What integrate-ui does meanwhile: the backend makes the second `post_to_voronoi_columns` call described above
-  (ledger row `post_to_voronoi_columns`), the 3D tab applies the rule itself and labels it as integrate-ui's display
-  option with no library counterpart (ledger row `plot_voronoi_3d`). Its defaults for `s_low` / `s_high` and for a
-  NaN `u` will follow what upstream chooses.
+  (ledger row `post_to_voronoi_columns`), resolves an `auto` choice of the statistic itself (`Entropy` for a discrete
+  model, else `LogStd` for a log-scale one, else `Std`), and still builds the 3D view without the uncertainty when the
+  second call fails or the statistic is missing. The 3D tab applies the rule itself, in 16 opacity levels, and labels
+  it as integrate-ui's display option with no library counterpart (ledger row `plot_voronoi_3d`); its golden test
+  covers the option off only. A NaN `u` stays opaque today; that and the defaults for `s_low` / `s_high` will follow
+  what upstream chooses.

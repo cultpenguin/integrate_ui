@@ -413,6 +413,12 @@ describe("transparency from uncertainty (§3.1)", () => {
     );
     expect(transparencySentence(ENTROPY, 0)).toBe(" Transparency from Entropy, strength 0.8.");
     expect(transparencySentence(LOGSTD, 312)).toBe(" Transparency from LogStd 0.05 to 0.4 decades, strength 0.8. 312 cells have no LogStd value and are never faded.");
+    // strength 0 reads as the slider's aria-valuetext does
+    expect(transparencySentence({ ...ENTROPY, strength: 0 }, 0)).toBe(" Transparency from Entropy, strength 0, no fading.");
+    expect(transparencySentence({ ...LOGSTD, strength: 0 }, 2)).toBe(
+      " Transparency from LogStd 0.05 to 0.4 decades, strength 0, no fading. 2 cells have no LogStd value and are never faded.",
+    );
+    expect(transparencySentence({ ...LOGSTD, strength: 0.15 }, 0)).toBe(" Transparency from LogStd 0.05 to 0.4 decades, strength 0.15.");
   });
 
   it("keeps both library calls on their own lines", () => {

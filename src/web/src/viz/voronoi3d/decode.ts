@@ -55,6 +55,15 @@ function shortText(v: unknown, max: number): string {
   return v.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
 }
 
+/**
+ * Like `shortText`, but keeps line breaks: a library call can span several lines (one call per line, e.g. the
+ * statistic call plus the uncertainty call). `\r\n` and lone `\r` become `\n`; other control characters a space.
+ */
+function multilineText(v: unknown, max: number): string {
+  if (typeof v !== "string" || v.length > max) fail();
+  return v.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, " ");
+}
+
 /** The validated header (a clean copy: unknown fields are dropped). Throws `ArrayError("meta")`. */
 export function parseVoronoi3dMeta(header: string | null): Voronoi3dMeta {
   if (header === null || header.length === 0 || header.length > MAX_META_CHARS) fail();
@@ -150,7 +159,7 @@ export function parseVoronoi3dMeta(header: string | null): Voronoi3dMeta {
     value_range: valueRange,
     bounds,
     blocks: cleanBlocks,
-    library_call: shortText(m.library_call, MAX_CALL_CHARS),
+    library_call: multilineText(m.library_call, MAX_CALL_CHARS),
     ...uncertainty,
     ...(typeof skipped === "number" && skipped > 0 ? { n_not_inverted: skipped } : {}),
   };

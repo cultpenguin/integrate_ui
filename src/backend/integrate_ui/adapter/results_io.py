@@ -244,8 +244,9 @@ def pack_voronoi(
 
     `uncertainty` (with `uncertainty_stat`, the statistic it is: named in the request, or what `auto` resolved
     to): `[Nc, n_layers]` values on the rows of `columns` (`align_uncertainty`), sent as the 7th block `uncertainty`
-    with `uncertainty_stat`, `uncertainty_range` and `uncertainty_percentiles` in the meta (over the cells where the
-    value and the uncertainty are both finite; None when no cell is: the block is sent all the same). ValueError
+    with `uncertainty_stat`, `uncertainty_range` and `uncertainty_percentiles` in the meta (over the float32 values
+    as sent, on the cells where the value and the uncertainty are both finite: a flat range is exactly the cells'
+    value; None when no cell is: the block is sent all the same). ValueError
     when its shape differs. Without it the blocks and the meta are those of before."""
     import numpy as np
 
@@ -305,8 +306,10 @@ def pack_voronoi(
         spread = np.asarray(uncertainty, dtype=np.float64)
         if spread.shape != (nc, nz):
             raise ValueError("the uncertainty does not have the shape of the values")
-        known = spread[np.isfinite(spread) & finite]  # the cells that are drawn and have one
-        blocks.append(spread.astype("<f4"))
+        sent = spread.astype("<f4")
+        # the cells that are drawn and have one, as the client reads them (float32; float64 holds each exactly)
+        known = sent[np.isfinite(sent) & finite].astype(np.float64)
+        blocks.append(sent)
         names.append(VORONOI3D_UNCERTAINTY_BLOCK)
         extra = {
             "uncertainty_stat": uncertainty_stat,

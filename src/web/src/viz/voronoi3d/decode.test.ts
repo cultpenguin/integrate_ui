@@ -35,6 +35,14 @@ describe("parseVoronoi3dMeta", () => {
     expect(() => parseVoronoi3dMeta(metaOf({ n_not_inverted: 1.5 }))).toThrow(ArrayError);
   });
 
+  it("keeps the line breaks of a multi-line library_call (statistic + uncertainty call), cleans other controls", () => {
+    const two = "integrate.posterior_cumulative_thickness(f_post_h5, im=1)\nintegrate.posterior_std(f_post_h5, im=1)";
+    expect(parseVoronoi3dMeta(metaOf({ library_call: two })).library_call).toBe(two);
+    const crlf = "a(x=1)\r\nb(y=2)\rc()\t# note\u0007";
+    expect(parseVoronoi3dMeta(metaOf({ library_call: crlf })).library_call).toBe("a(x=1)\nb(y=2)\nc() # note ");
+    expect(parseVoronoi3dMeta(metaOf({ stat: "mean\nx" })).stat).toBe("mean x");
+  });
+
   it.each([
     ["no header", null],
     ["not JSON", "{"],

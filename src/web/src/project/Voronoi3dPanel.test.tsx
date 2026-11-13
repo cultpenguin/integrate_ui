@@ -834,8 +834,11 @@ describe("Voronoi3dPanel", () => {
       backend();
       await built();
       expect(checkbox().disabled).toBe(false);
-      fireEvent.click(checkbox());
       const reason = screen.getByText("Every built cell has LogStd 0.1 decades: the range cannot be set.");
+      // Tab skips the disabled range controls, so the focusable checkbox carries the reason too (on and off)
+      expect(checkbox().getAttribute("aria-describedby")).toBe(reason.id);
+      fireEvent.click(checkbox());
+      expect(checkbox().getAttribute("aria-describedby")).toBe(reason.id);
       for (const name of ["Solid below", "Faded above"]) {
         expect(slider(name).disabled).toBe(true);
         expect(slider(name).getAttribute("aria-describedby")).toBe(reason.id);
@@ -866,6 +869,7 @@ describe("Voronoi3dPanel", () => {
       expect(screen.getByText(/fade off/)).toBeTruthy();
       await waitFor(() => expect(summaryText()).toContain("outside opacity 0.05. Vertical exaggeration 10×."));
 
+      expect(checkbox().getAttribute("aria-describedby")).toBeNull(); // no reason when the range can be set
       fireEvent.click(checkbox());
       expect(screen.getByText(/fade LogStd/)).toBeTruthy();
       const note = screen.getByText((_, el) => el?.tagName === "P" && el.textContent === NOTE);
@@ -897,6 +901,11 @@ describe("Voronoi3dPanel", () => {
       fireEvent.change(slider("Strength"), { target: { value: "0" } });
       expect(slider("Strength").getAttribute("aria-valuetext")).toBe("0, no fading");
       expect(screen.getByText("Strength 0: nothing fades. 2 cells have no LogStd value and are never faded.")).toBeTruthy();
+      await waitFor(() =>
+        expect(summaryText()).toContain(
+          "Transparency from LogStd 0.05 to 0.4 decades, strength 0, no fading. 2 cells have no LogStd value and are never faded. Vertical",
+        ),
+      );
       fireEvent.change(slider("Strength"), { target: { value: "1" } });
       expect(screen.getByText(/^Solid at LogStd 0.05 decades or less; hidden at 0.4 decades or more\./)).toBeTruthy();
 
@@ -1075,6 +1084,117 @@ describe("Voronoi3dPanel", () => {
       expect(await screen.findByText("The library could not build the 3D model.")).toBeTruthy();
       expect(statSelect().value).toBe("LogStd");
       expect(screen.getByRole("group", { name: "Uncertainty range (LogStd, decades)" })).toBeTruthy();
+    });
+
+    it("shows the no-uncertainty state when the rebuilt model comes back without a block, and can switch again later", async () => {
+      // The server may answer a statistic it could not read with no block at all (no failure, no refusal).
+      fetchVoronoi3d.mockImplementation(async (id) => (id === "v1" ? withUncertainty() : id === "v2" ? voronoiData() : STD_DATA()));
+      const { bodies } = backend();
+      await built(BOTH);
+      fireEvent.click(checkbox());
+      const select = statSelect();
+      select.focus();
+      fireEvent.change(select, { target: { value: "Std" } });
+      await waitFor(() => expect(bodies("/api/jobs")).toHaveLength(2));
+      expect(bodies("/api/jobs")[1]).toMatchObject({ uncertainty_stat: "Std" });
+
+      // the no-block state of §3.1: checkbox disabled and unticked, the reason, no rows, no fading, no note
+      const reason = await screen.findByText("This posterior has no LogStd or Std for M1: run integrate_posterior_stats to add them.");
+      expect(checkbox().disabled).toBe(true);
+      expect(checkbox().checked).toBe(false);
+      expect(checkbox().getAttribute("aria-describedby")).toBe(reason.id);
+      expect(screen.queryByRole("combobox", { name: "Uncertainty statistic" })).toBeNull();
+      // the select that had the focus is gone: the focus goes to the reason, not to the body
+      await waitFor(() => expect(document.activeElement).toBe(reason));
+      expect(reason.tabIndex).toBe(-1);
+      expect(screen.queryByText(/The library could not read the uncertainty/)).toBeNull(); // no note in this status
+      expect(screen.queryByRole("slider", { name: "Strength" })).toBeNull();
+      expect(screen.getByText(/fade off/)).toBeTruthy();
+      expect(screen.queryByText(/display option of this app/)).toBeNull();
+      await waitFor(() => expect(summaryText()).not.toContain("Transparency"));
+      // not stuck: no build is pending, and Build is offered again (it asks for "auto": the shown model has no statistic)
+      expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+      expect(await copiedState()).not.toHaveProperty("uncertainty_opacity");
+      const again = screen.getByRole("button", { name: /^Build/ }) as HTMLButtonElement;
+      expect(again.disabled).toBe(false);
+      fireEvent.click(again);
+      await waitFor(() => expect(bodies("/api/jobs")).toHaveLength(3));
+      expect(bodies("/api/jobs")[2]).toMatchObject({ uncertainty_stat: "auto" });
+      // a later build with a block brings the controls back, with the select usable
+      await screen.findByRole("group", { name: "Uncertainty range (Std, unit of M1 resistivity Median)" });
+      expect(checkbox().disabled).toBe(false);
+      expect(statSelect().value).toBe("Std");
+      expect(statSelect().getAttribute("aria-disabled")).toBeNull();
+    });
+
+    const NO_BLOCK_REASON = "This posterior has no LogStd or Std for M1: run integrate_posterior_stats to add them.";
+    const REFUSED_REASON = "No uncertainty for this build.";
+
+    it("replaces the reason with the library's note on an ordinary build, and leaves the focus alone", async () => {
+      backend({ result: { uncertainty_note: "LogStd is NaN for every selected sounding" } });
+      await built();
+      // the file has the statistic: the "run integrate_posterior_stats" reason would mislead
+      expect(screen.queryByText(NO_BLOCK_REASON)).toBeNull();
+      const reason = screen.getByText(REFUSED_REASON);
+      const note = screen.getByText("The library could not read the uncertainty: LogStd is NaN for every selected sounding");
+      expect(note.tagName).toBe("P");
+      expect(note.className).toContain("hint");
+      expect(note.id).not.toBe("");
+      expect(reason.tabIndex).toBe(-1);
+      expect(checkbox().getAttribute("aria-describedby")).toBe(`${reason.id} ${note.id}`);
+      // a build from Build never moves the focus
+      expect(document.activeElement).not.toBe(reason);
+    });
+
+    it("makes the note text-safe: HTML stays text and control characters are shown as escapes", async () => {
+      const hostile = "<b>bad</b><img src=x onerror=alert(1)>\u0007bell\u202Eevil\nline";
+      backend({ result: { uncertainty_note: hostile } });
+      await built();
+      const reason = screen.getByText(REFUSED_REASON);
+      const describedBy = (checkbox().getAttribute("aria-describedby") ?? "").split(" ");
+      expect(describedBy[0]).toBe(reason.id);
+      const note = document.getElementById(describedBy[1] ?? "") as HTMLElement;
+      expect(note.textContent).toBe(
+        "The library could not read the uncertainty: <b>bad</b><img src=x onerror=alert(1)>\\u0007bell\\u202eevil\\u000aline",
+      );
+      expect(note.querySelector("b, img")).toBeNull();
+      expect(note.children).toHaveLength(0);
+    });
+
+    it("moves the focus to the reason when a rebuild from the focused select comes back refused, with the note", async () => {
+      fetchVoronoi3d.mockImplementation(async (id) => (id === "v1" ? withUncertainty() : voronoiData()));
+      const { bodies } = backend({ result: { uncertainty_note: "Std is NaN for every selected sounding" } });
+      await built(BOTH);
+      // the first build has a block: the note of the status is not shown
+      expect(screen.queryByText(/The library could not read the uncertainty/)).toBeNull();
+      fireEvent.click(checkbox());
+      const select = statSelect();
+      select.focus();
+      fireEvent.change(select, { target: { value: "Std" } });
+      await waitFor(() => expect(bodies("/api/jobs")).toHaveLength(2));
+      const reason = await screen.findByText(REFUSED_REASON);
+      const note = screen.getByText("The library could not read the uncertainty: Std is NaN for every selected sounding");
+      await waitFor(() => expect(document.activeElement).toBe(reason));
+      expect(checkbox().getAttribute("aria-describedby")).toBe(`${reason.id} ${note.id}`);
+    });
+
+    it("leaves the focus where the user put it when they left the select while the rebuild ran", async () => {
+      const arrays = deferred<Voronoi3dData>();
+      fetchVoronoi3d.mockImplementation(async (id) => (id === "v1" ? withUncertainty() : arrays.promise));
+      const { bodies } = backend({ result: { uncertainty_note: "Std is NaN for every selected sounding" } });
+      await built(BOTH);
+      fireEvent.click(checkbox());
+      const select = statSelect();
+      select.focus();
+      fireEvent.change(select, { target: { value: "Std" } });
+      await waitFor(() => expect(bodies("/api/jobs")).toHaveLength(2));
+      await waitFor(() => expect(fetchVoronoi3d).toHaveBeenCalledTimes(2));
+      const top = screen.getByRole("button", { name: "Top" });
+      top.focus();
+      await act(async () => arrays.resolve(voronoiData()));
+      const reason = await screen.findByText(REFUSED_REASON);
+      expect(document.activeElement).toBe(top);
+      expect(document.activeElement).not.toBe(reason);
     });
   });
 });

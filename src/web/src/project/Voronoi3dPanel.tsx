@@ -523,6 +523,8 @@ function BuiltView({ path, built, view, setView, models, map, busy, pendingUncer
             pending: pendingUncertaintyStat,
             onStat: onUncertaintyStat,
             nMissing: nUncMissing,
+            note: built.result?.uncertainty_note ?? null,
+            focusKey: built.fromUncertaintySelect ? built.jobId : null,
           }}
         />
       </div>
