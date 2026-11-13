@@ -1,7 +1,7 @@
 // The control rail of the 3D tab (design §3): volume (opaque range, opacity outside, transparency from uncertainty,
 // exaggeration), slices and camera. Every change is a view-state change only: nothing here calls the server, except
 // the `Uncertainty statistic` select (§3.1 row 2), which asks the panel for a rebuild of the shown model.
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import {
   defaultUncertaintyOpacity,
   defaultUncertaintyRange,
@@ -32,6 +32,12 @@ import {
   uncertaintyRangeLegend,
   type Axis,
 } from "./voronoi3dForm";
+import { safeText } from "./format";
+
+/** The longest library message shown under the no-uncertainty reason (longer ones are cut, with a count). */
+const NOTE_MAX = 400;
+/** The reason of a build whose uncertainty statistic the library refused (`uncertainty_note`, §3.1). */
+export const NO_UNCERTAINTY_FOR_BUILD = "No uncertainty for this build.";
 
 /** What the rail needs for transparency from uncertainty (design §3.1). */
 export interface RailUncertainty {
@@ -46,6 +52,13 @@ export interface RailUncertainty {
   onStat: (stat: Voronoi3dUncertaintyStat) => void;
   /** `n_unc_missing`: built cells with a value and no uncertainty. */
   nMissing: number;
+  /** `Voronoi3dResult.uncertainty_note`: the library refused the uncertainty statistic (shown in the no-block state). */
+  note: string | null;
+  /**
+   * The job id of the shown build when it was started from the `Uncertainty statistic` select, else null. When such a
+   * build comes back without a block the select disappears; the focus then goes to the reason (§3.1), once per build.
+   */
+  focusKey: string | null;
 }
 
 export interface RailProps {
@@ -243,22 +256,52 @@ interface UncertaintyControlsProps {
 const STRENGTH_STEP = 0.05;
 
 function UncertaintyControls({ meta, view, label, setView, u }: UncertaintyControlsProps) {
-  const ids = { reason: useId(), stat: useId(), lo: useId(), hi: useId(), strength: useId() };
+  const ids = { reason: useId(), note: useId(), stat: useId(), lo: useId(), hi: useId(), strength: useId() };
   const stat = meta.uncertainty_stat ?? null;
   const extent = meta.uncertainty_range ?? null;
+  const noBlock = stat === null || extent === null || extent.length !== 2;
+
+  // A rebuild from the select that came back without a block removed the select: the focus would fall to the body,
+  // so it goes to the reason instead (§3.1). Only for that build, and only when the focus was still on the select when
+  // the result arrived. That is read while rendering the result, before the commit removes the select (browsers differ
+  // in whether removing a focused element fires blur, so focus events cannot tell).
+  const reasonRef = useRef<HTMLParagraphElement>(null);
+  const selectRef = useRef<HTMLSelectElement>(null);
+  const arrival = useRef<{ key: string; onSelect: boolean } | null>(null);
+  if (noBlock && u.focusKey !== null && arrival.current?.key !== u.focusKey) {
+    const el = selectRef.current;
+    arrival.current = { key: u.focusKey, onSelect: el !== null && el.isConnected && document.activeElement === el };
+  }
+  const handled = useRef<string | null>(null);
+  useEffect(() => {
+    if (!noBlock || u.focusKey === null || handled.current === u.focusKey) return;
+    handled.current = u.focusKey;
+    const wasOnSelect = arrival.current?.key === u.focusKey && arrival.current.onSelect;
+    const active = document.activeElement;
+    if (wasOnSelect && (active === null || active === document.body)) reasonRef.current?.focus();
+  }, [noBlock, u.focusKey]);
 
   // No usable block: the checkbox is disabled and unticked, the rows are hidden, the reason says why.
-  if (stat === null || extent === null || extent.length !== 2) {
-    const reason = stat === null ? noUncertaintyReason(meta.is_discrete, u.model) : noUncertaintyValuesReason(stat);
+  if (noBlock) {
+    const note = u.note === null || u.note === "" ? null : `The library could not read the uncertainty: ${safeText(u.note, NOTE_MAX)}`;
+    // With the library's note the file has the statistic but it could not be read: the "run integrate_posterior_stats"
+    // reasons would mislead (§3.1).
+    const reason =
+      note !== null ? NO_UNCERTAINTY_FOR_BUILD : stat === null ? noUncertaintyReason(meta.is_discrete, u.model) : noUncertaintyValuesReason(stat);
     return (
       <div className="view3d-uncertainty">
         <label className="check">
-          <input type="checkbox" checked={false} disabled aria-describedby={ids.reason} readOnly />
+          <input type="checkbox" checked={false} disabled aria-describedby={note === null ? ids.reason : `${ids.reason} ${ids.note}`} readOnly />
           {UNCERTAINTY_CHECKBOX}
         </label>
-        <p id={ids.reason} className="hint view3d-uncertainty-reason">
+        <p id={ids.reason} ref={reasonRef} tabIndex={-1} className="hint view3d-uncertainty-reason">
           {reason}
         </p>
+        {note !== null && (
+          <p id={ids.note} className="hint view3d-uncertainty-reason">
+            {note}
+          </p>
+        )}
       </div>
     );
   }
@@ -317,7 +360,7 @@ function UncertaintyControls({ meta, view, label, setView, u }: UncertaintyContr
         {UNCERTAINTY_CHECKBOX}
       </label>
       {flat && (
-        <p id={ids.reason} className="hint view3d-uncertainty-reason">
+        <p id={ids.reason} tabIndex={-1} className="hint view3d-uncertainty-reason">
           {flatUncertaintyReason(stat, lowest)}
         </p>
       )}
@@ -331,6 +374,7 @@ function UncertaintyControls({ meta, view, label, setView, u }: UncertaintyContr
               disabled={rowsOff}
               // While a build runs the select keeps the focus but takes no new choice (§3.1: focus stays on it).
               aria-disabled={!rowsOff && u.busy ? true : undefined}
+              ref={selectRef}
               onChange={(e) => {
                 if (u.busy) return;
                 const next = e.target.value;

@@ -1104,6 +1104,10 @@ describe("Voronoi3dPanel", () => {
       expect(checkbox().checked).toBe(false);
       expect(checkbox().getAttribute("aria-describedby")).toBe(reason.id);
       expect(screen.queryByRole("combobox", { name: "Uncertainty statistic" })).toBeNull();
+      // the select that had the focus is gone: the focus goes to the reason, not to the body
+      await waitFor(() => expect(document.activeElement).toBe(reason));
+      expect(reason.tabIndex).toBe(-1);
+      expect(screen.queryByText(/The library could not read the uncertainty/)).toBeNull(); // no note in this status
       expect(screen.queryByRole("slider", { name: "Strength" })).toBeNull();
       expect(screen.getByText(/fade off/)).toBeTruthy();
       expect(screen.queryByText(/display option of this app/)).toBeNull();
@@ -1121,6 +1125,76 @@ describe("Voronoi3dPanel", () => {
       expect(checkbox().disabled).toBe(false);
       expect(statSelect().value).toBe("Std");
       expect(statSelect().getAttribute("aria-disabled")).toBeNull();
+    });
+
+    const NO_BLOCK_REASON = "This posterior has no LogStd or Std for M1: run integrate_posterior_stats to add them.";
+    const REFUSED_REASON = "No uncertainty for this build.";
+
+    it("replaces the reason with the library's note on an ordinary build, and leaves the focus alone", async () => {
+      backend({ result: { uncertainty_note: "LogStd is NaN for every selected sounding" } });
+      await built();
+      // the file has the statistic: the "run integrate_posterior_stats" reason would mislead
+      expect(screen.queryByText(NO_BLOCK_REASON)).toBeNull();
+      const reason = screen.getByText(REFUSED_REASON);
+      const note = screen.getByText("The library could not read the uncertainty: LogStd is NaN for every selected sounding");
+      expect(note.tagName).toBe("P");
+      expect(note.className).toContain("hint");
+      expect(note.id).not.toBe("");
+      expect(reason.tabIndex).toBe(-1);
+      expect(checkbox().getAttribute("aria-describedby")).toBe(`${reason.id} ${note.id}`);
+      // a build from Build never moves the focus
+      expect(document.activeElement).not.toBe(reason);
+    });
+
+    it("makes the note text-safe: HTML stays text and control characters are shown as escapes", async () => {
+      const hostile = "<b>bad</b><img src=x onerror=alert(1)>\u0007bell\u202Eevil\nline";
+      backend({ result: { uncertainty_note: hostile } });
+      await built();
+      const reason = screen.getByText(REFUSED_REASON);
+      const describedBy = (checkbox().getAttribute("aria-describedby") ?? "").split(" ");
+      expect(describedBy[0]).toBe(reason.id);
+      const note = document.getElementById(describedBy[1] ?? "") as HTMLElement;
+      expect(note.textContent).toBe(
+        "The library could not read the uncertainty: <b>bad</b><img src=x onerror=alert(1)>\\u0007bell\\u202eevil\\u000aline",
+      );
+      expect(note.querySelector("b, img")).toBeNull();
+      expect(note.children).toHaveLength(0);
+    });
+
+    it("moves the focus to the reason when a rebuild from the focused select comes back refused, with the note", async () => {
+      fetchVoronoi3d.mockImplementation(async (id) => (id === "v1" ? withUncertainty() : voronoiData()));
+      const { bodies } = backend({ result: { uncertainty_note: "Std is NaN for every selected sounding" } });
+      await built(BOTH);
+      // the first build has a block: the note of the status is not shown
+      expect(screen.queryByText(/The library could not read the uncertainty/)).toBeNull();
+      fireEvent.click(checkbox());
+      const select = statSelect();
+      select.focus();
+      fireEvent.change(select, { target: { value: "Std" } });
+      await waitFor(() => expect(bodies("/api/jobs")).toHaveLength(2));
+      const reason = await screen.findByText(REFUSED_REASON);
+      const note = screen.getByText("The library could not read the uncertainty: Std is NaN for every selected sounding");
+      await waitFor(() => expect(document.activeElement).toBe(reason));
+      expect(checkbox().getAttribute("aria-describedby")).toBe(`${reason.id} ${note.id}`);
+    });
+
+    it("leaves the focus where the user put it when they left the select while the rebuild ran", async () => {
+      const arrays = deferred<Voronoi3dData>();
+      fetchVoronoi3d.mockImplementation(async (id) => (id === "v1" ? withUncertainty() : arrays.promise));
+      const { bodies } = backend({ result: { uncertainty_note: "Std is NaN for every selected sounding" } });
+      await built(BOTH);
+      fireEvent.click(checkbox());
+      const select = statSelect();
+      select.focus();
+      fireEvent.change(select, { target: { value: "Std" } });
+      await waitFor(() => expect(bodies("/api/jobs")).toHaveLength(2));
+      await waitFor(() => expect(fetchVoronoi3d).toHaveBeenCalledTimes(2));
+      const top = screen.getByRole("button", { name: "Top" });
+      top.focus();
+      await act(async () => arrays.resolve(voronoiData()));
+      const reason = await screen.findByText(REFUSED_REASON);
+      expect(document.activeElement).toBe(top);
+      expect(document.activeElement).not.toBe(reason);
     });
   });
 });
