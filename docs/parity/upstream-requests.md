@@ -515,7 +515,7 @@ code.
 
   ```python
   col = post_to_voronoi_columns(f_post_h5, ..., key="Median", extra_keys=["LogStd"])
-  col["extra"]["LogStd"]   # (Nc, nz) float, same rows ('sounding') and layers ('iz') as col["values"]
+  col["extra"]["LogStd"]  # (Nc, nz) float, same rows ('sounding') and layers ('iz') as col["values"]
   ```
 
   The row filters (all-NaN, duplicate X/Y, cells without area) use `key` only, so the extras never change the
@@ -527,12 +527,18 @@ code.
 - Request B, opacity from uncertainty in `plot_voronoi_3d`: for example
 
   ```python
-  plot_voronoi_3d(grid, threshold=[1, 30], opacity_out=0.05,
-                  opacity_by="LogStd",          # cell data name (an extra from request A); None = today's behaviour
-                  opacity_range=None,           # [s_low, s_high]; default [0, 1] for Entropy, else the min/max
-                                                #   of the cell data (what post_to_voronoi_columns uses as clim
-                                                #   for Std/LogStd, P:5807, P:5808)
-                  opacity_strength=1.0)         # 0..1; 0 = today's behaviour
+  plot_voronoi_3d(
+      grid,
+      threshold=[1, 30],
+      opacity_out=0.05,
+      # cell data name (an extra from request A); None = today's behaviour
+      opacity_by="LogStd",
+      # [s_low, s_high]; default [0, 1] for Entropy, else the min/max of the cell data
+      # (what post_to_voronoi_columns uses as clim for Std/LogStd, P:5807, P:5808)
+      opacity_range=None,
+      # 0..1; 0 = today's behaviour
+      opacity_strength=1.0,
+  )
   ```
 
   Opacity of a cell inside `threshold` = `1 - opacity_strength * u`, `u` as in the rule above (Entropy used as is,
