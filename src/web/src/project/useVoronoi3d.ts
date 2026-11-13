@@ -55,6 +55,8 @@ export interface Built {
   data: Voronoi3dData;
   /** Null when the model was restored from an earlier visit (the status is not fetched again). */
   result: Voronoi3dResult | null;
+  /** The build was started from the `Uncertainty statistic` select (design §3.1 row 2), not by Build or a restore. */
+  fromUncertaintySelect: boolean;
 }
 
 export interface EstimateState {
@@ -159,6 +161,8 @@ export function useVoronoi3d(path: string, summary: ExploreSummary | null): Voro
   editsRef.current = edits;
   const prefilled = useRef(memory !== undefined);
   const buildParams = useRef<Voronoi3dParams | null>(null);
+  /** The running build was started from the `Uncertainty statistic` select (§3.1 row 2). */
+  const fromSelect = useRef(false);
 
   const setField = useCallback(
     (patch: Partial<Omit<BuildForm, "model">>) => {
@@ -254,6 +258,7 @@ export function useVoronoi3d(path: string, summary: ExploreSummary | null): Voro
     // `auto`, or the shown model's statistic while the form asks for the same model (design §0); not a form field.
     const uncertainty = buildUncertaintyStat(params.model, built === null ? null : { params: built.params, meta: built.data.meta });
     buildParams.current = { ...params, uncertainty_stat: uncertainty };
+    fromSelect.current = false;
     setPendingUnc(null);
     setDataError(null);
     slot.begin(toRequest(params, path, uncertainty));
@@ -265,6 +270,7 @@ export function useVoronoi3d(path: string, summary: ExploreSummary | null): Voro
       if (built === null || busy || jobsDisabled || stat === built.data.meta.uncertainty_stat) return;
       const p: Voronoi3dParams = { ...built.params, uncertainty_stat: stat };
       buildParams.current = p;
+      fromSelect.current = true;
       setPendingUnc(stat);
       setDataError(null);
       slot.begin(toRequest(p, path, stat));
@@ -274,7 +280,14 @@ export function useVoronoi3d(path: string, summary: ExploreSummary | null): Voro
 
   // ---- the arrays of a finished job (or of the model remembered for this file) ----
   const adopt = useCallback(
-    (jobId: string, p: Voronoi3dParams, result: Voronoi3dResult | null, data: Voronoi3dData, rememberedView: Voronoi3dViewState | null) => {
+    (
+      jobId: string,
+      p: Voronoi3dParams,
+      result: Voronoi3dResult | null,
+      data: Voronoi3dData,
+      rememberedView: Voronoi3dViewState | null,
+      fromUncertaintySelect: boolean,
+    ) => {
       const grid = {
         im: p.model,
         key: p.stat,
@@ -284,7 +297,7 @@ export function useVoronoi3d(path: string, summary: ExploreSummary | null): Voro
         z_max: p.z_max ?? null,
         r_max: p.r_max,
       };
-      setBuilt({ jobId, params: p, data, result });
+      setBuilt({ jobId, params: p, data, result, fromUncertaintySelect });
       // The first build takes the defaults; a rebuild keeps what it can (design §5).
       setViewState((prev) => {
         const before = prev ?? rememberedView;
@@ -301,6 +314,7 @@ export function useVoronoi3d(path: string, summary: ExploreSummary | null): Voro
     const p = doneStatus?.voronoi3d_params ?? buildParams.current;
     if (p === null || p === undefined) return;
     const result = doneStatus?.voronoi3d_result ?? null;
+    const viaSelect = fromSelect.current;
     const controller = new AbortController();
     setLoadingData(true);
     setDataError(null);
@@ -308,7 +322,7 @@ export function useVoronoi3d(path: string, summary: ExploreSummary | null): Voro
       (data) => {
         if (controller.signal.aborted) return;
         setLoadingData(false);
-        adopt(doneId, p, result, data, null);
+        adopt(doneId, p, result, data, null, viaSelect);
       },
       (error: unknown) => {
         if (controller.signal.aborted || isAbort(error)) return;
@@ -331,7 +345,7 @@ export function useVoronoi3d(path: string, summary: ExploreSummary | null): Voro
       (data) => {
         if (controller.signal.aborted) return;
         setLoadingData(false);
-        adopt(m.jobId, m.params, m.result, data, m.view);
+        adopt(m.jobId, m.params, m.result, data, m.view, false);
       },
       (error: unknown) => {
         if (controller.signal.aborted || isAbort(error)) return;
