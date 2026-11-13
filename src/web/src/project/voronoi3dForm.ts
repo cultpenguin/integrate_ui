@@ -357,8 +357,8 @@ export const UNCERTAINTY_CHECKBOX = "Transparency from uncertainty";
 
 /** The options of the `Uncertainty statistic` select (§3.1 row 2). */
 export const UNCERTAINTY_STAT_LABEL: Record<"LogStd" | "Std", string> = {
-  LogStd: "LogStd (std of log10 of the realizations, decades)",
-  Std: "Std (in the model's unit)",
+  LogStd: "LogStd (decades)",
+  Std: "Std (model units)",
 };
 
 /** An uncertainty value as shown: LogStd and Std with 3 significant digits, Entropy with 2 decimals. */

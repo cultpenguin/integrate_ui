@@ -1003,8 +1003,8 @@ describe("Voronoi3dPanel", () => {
       const select = statSelect();
       expect(select.value).toBe("LogStd");
       expect(Array.from(select.options).map((o) => o.textContent)).toEqual([
-        "LogStd (std of log10 of the realizations, decades)",
-        "Std (in the model's unit)",
+        "LogStd (decades)",
+        "Std (model units)",
       ]);
       // an unapplied edit of the form
       fireEvent.change(screen.getByRole("textbox", { name: "Max cell half-width r_max [m]" }), { target: { value: "100" } });

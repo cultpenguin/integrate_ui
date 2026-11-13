@@ -294,7 +294,7 @@ describe("estimate and run", () => {
     expect(run.module).toBe("prior_model_layered");
     expect(run.output).toBeNull();
     expect((run.params as Record<string, unknown>).seed).toBe(Number(seedBefore));
-    expect(onWritten).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onWritten).toHaveBeenCalledTimes(1));
     expect(onWritten).toHaveBeenCalledWith("PRIOR_layered_N100000.h5");
     fireEvent.click(screen.getByRole("button", { name: "Open PRIOR_layered_N100000.h5" }));
     expect(onOpenFile).toHaveBeenCalledWith("PRIOR_layered_N100000.h5");
@@ -522,7 +522,7 @@ describe("Copy as Python", () => {
     button.focus();
     fireEvent.click(button);
     expect(await screen.findByText(/^The clipboard is not available: the Python is selected, press (Ctrl|Cmd)\+C to copy\.$/)).toBeTruthy();
-    expect(window.getSelection()?.toString()).toMatch(/^import numpy as np/);
+    await waitFor(() => expect(window.getSelection()?.toString()).toMatch(/^import numpy as np/));
     expect(document.activeElement).toBe(button);
     expect(screen.queryByRole("textbox", { name: /Python/ })).toBeNull();
   });
@@ -581,6 +581,7 @@ describe("keyboard path (module-form §7)", () => {
     const { container } = page();
     await screen.findByLabelText("Model");
     await screen.findByRole("button", { name: "Run" });
+    await screen.findByRole("img", { name: /^Preview: the library figure/ });
     // As in a browser: the content of a closed <details> (other than its summary) is not reachable.
     const inClosed = (el: HTMLElement) => {
       const d = el.closest("details");
