@@ -36,6 +36,7 @@ from integrate_ui.adapter import query_job
 from integrate_ui.adapter.library import library_error_detail, sanitize_error_text
 from integrate_ui.adapter.library_calls import (
     metric_call,
+    probability_comment,
     query_call,
     region_call,
     resolve_uncertainty_stat,
@@ -81,6 +82,7 @@ from integrate_ui.jobs.models import (
     VolumeResult,
     Voronoi3dJobRequest,
     Voronoi3dMeta,
+    Voronoi3dParams,
     Voronoi3dResult,
     Voronoi3dVtuJobRequest,
     VtuResult,
@@ -145,6 +147,12 @@ class Job:
         """Some soundings of the POST were not inverted in its run: the job leaves them out."""
         return self.plan.inverted is not None
 
+    def _probability_comment(self, params: Voronoi3dParams) -> list[str]:
+        """The comment line that ends the calls of a probability of a class (nothing for any other statistic)."""
+        if params.class_id is None or self.plan.class_index is None:
+            return []
+        return [probability_comment(params, self.plan.class_index, self.plan.class_name)]
+
     def calls(self) -> list[str]:
         """The exact library calls of the job (one source with the worker: `adapter/library_calls.py`)."""
         request = self.request
@@ -162,12 +170,17 @@ class Job:
                 key = resolve_uncertainty_stat(
                     request.uncertainty_stat, False, False, self.plan.voronoi_stats
                 )
-            calls = voronoi_calls(request, self.plan.n_soundings, self.subset, key)
-            return [c.text() for c in calls]
+            calls = voronoi_calls(
+                request, self.plan.n_soundings, self.subset, key, self.plan.voronoi_key
+            )
+            return [c.text() for c in calls] + self._probability_comment(request)
         if isinstance(request, Voronoi3dVtuJobRequest):
             assert self.source is not None
             return [
-                voronoi_call(self.source, self.plan.n_soundings, self.subset).text(),
+                voronoi_call(
+                    self.source, self.plan.n_soundings, self.subset, self.plan.voronoi_key
+                ).text(),
+                *self._probability_comment(self.source),
                 voronoi_grid_call().text(),
             ]
         lasso = request.region.indices is not None

@@ -252,13 +252,24 @@ class Voronoi3dParams(BaseModel):
     and optionally a second statistic of the same model for the per-cell uncertainty (`uncertainty_stat`)."""
 
     model_config = ConfigDict(
-        extra="forbid", strict=True, json_schema_extra=optional_in_contract("uncertainty_stat")
+        extra="forbid",
+        strict=True,
+        json_schema_extra=optional_in_contract("uncertainty_stat", "class_id"),
     )
 
     model: ModelIndex = Field(description="The model `/M{model}` (the library's `im`, 1-based).")
     stat: Annotated[str, Field(pattern=STAT_NAME)] = Field(
         description="A statistic of the model as stored in the POST file (`key`): `Median`, `Mean`, `Std`, "
-        "`Mode`, `Entropy`, ... (not the 3-D class probability `P`)."
+        "`Mode`, `Entropy`, ... or `P`, the probability of one class of a discrete model (then `class_id` is "
+        "required; for no other statistic is it allowed)."
+    )
+    class_id: ClassId | None = Field(
+        default=None,
+        description="With `stat` `P` only: the class (a value of the PRIOR's `class_id`, never an index) whose "
+        "probability `/M{model}/P[:, index, iz]` is shown. The library's `post_to_voronoi_columns` has no class "
+        "option: it gives the cells (with `Mode`, or `Entropy` without it), the app reads the probabilities. "
+        "`stat` `P` without it, or it with another statistic, is the constant 422; an id the model does not have "
+        "is refused (409).",
     )
     stride: Annotated[StrictInt, Field(ge=1, le=MAX_STRIDE)] = Field(
         default=1,
@@ -296,9 +307,16 @@ class Voronoi3dParams(BaseModel):
         "the library's message. Default none: the result is the same as without the field.",
     )
 
+    @model_validator(mode="after")
+    def _class_with_p(self) -> "Voronoi3dParams":
+        if (self.stat == "P") != (self.class_id is not None):
+            raise ValueError("`stat` P needs `class_id`, and only P takes one")
+        return self
+
     def describe(self) -> str:
         every = "every sounding" if self.stride == 1 else f"every {self.stride}th sounding"
-        text = f"3D M{self.model} {self.stat}, {every}"
+        stat = self.stat if self.class_id is None else f"P(class {self.class_id})"
+        text = f"3D M{self.model} {stat}, {every}"
         named = self.uncertainty_stat not in (None, "auto")  # `auto` is not a choice of the user's
         return f"{text}, uncertainty {self.uncertainty_stat}" if named else text
 
@@ -914,7 +932,10 @@ class Voronoi3dMeta(BaseModel):
     that call left out, being all NaN, is NaN), and the meta fields `uncertainty_stat` (the statistic used, never
     `auto`), `uncertainty_range` and `uncertainty_percentiles` (over the cells where both `values` and
     `uncertainty` are finite, computed on the float32 values as sent; null when there is none, the block is sent
-    all the same). Without `uncertainty_stat`, when `auto` found none, when a named statistic is not in the file,
+    all the same). Only for `stat` `P` (the probability of the class `class_id`): `values` are the app's read of
+    `/M{model}/P[:, index of class_id, iz]` on the cells of the library's call (key `Mode`, else `Entropy`), `clim`
+    [0, 1], `log` false, `is_discrete` true, the temperature colours, and the fields `class_id`, `class_name` and
+    `colour_source` (absent for every other statistic). Without `uncertainty_stat`, when `auto` found none, when a named statistic is not in the file,
     or when the library refused the second call (a `ValueError` or `KeyError`, e.g. the statistic is NaN for
     every selected sounding; `Voronoi3dResult.uncertainty_note` has its message) the body and the meta are
     exactly those of a job without the field.
@@ -923,6 +944,9 @@ class Voronoi3dMeta(BaseModel):
     model_config = ConfigDict(
         json_schema_extra=absent_when_none(
             "uncertainty_stat",
+            "class_id",
+            "class_name",
+            "colour_source",
             optional=(_NOT_INVERTED, "uncertainty_range", "uncertainty_percentiles"),
         )
     )
@@ -970,6 +994,18 @@ class Voronoi3dMeta(BaseModel):
         default=0,
         description="Selected soundings left out because the run of this POST did not invert them (no column; "
         "absent when 0).",
+    )
+    class_id: int | None = Field(
+        default=None,
+        description="Only for the probability of a class (`stat` `P`): the class id; absent for every other "
+        "statistic. The values are `/M{model}/P[:, index of class_id, iz]` read by the app (see `library_call`).",
+    )
+    class_name: str | None = Field(
+        default=None,
+        description="With `class_id`: the PRIOR's `class_name` of the class, empty when it has none.",
+    )
+    colour_source: str | None = Field(
+        default=None, description="With `class_id`: where the colours and limits come from."
     )
     uncertainty_stat: UncertaintyStat | None = Field(
         default=None,

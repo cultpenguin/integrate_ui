@@ -222,7 +222,11 @@ def test_estimate_above_the_cap_is_answered_and_the_start_refused(
     "change",
     [
         {"stat": "LogMean"},  # not in the file
-        {"stat": "P", "model": 2},  # (N, classes, layers): not a statistic per layer
+        {
+            "stat": "P",
+            "model": 1,
+            "class_id": 1,
+        },  # a continuous model has no P (a class is in test_jobs_voronoi3d_class)
         {"model": 3},
         {"model": 2, "stat": "Median"},
     ],
@@ -323,6 +327,7 @@ def test_columns_match_the_library_and_the_vtu_its_grid(
         "z_max": None,
         "r_max": 150.0,
         "uncertainty_stat": None,
+        "class_id": None,
     }
     assert status["question_text"] == "3D M1 Median, every sounding"
     call = (

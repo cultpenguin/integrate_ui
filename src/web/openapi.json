@@ -5812,6 +5812,20 @@
         "additionalProperties": false,
         "description": "Compute the 3D Voronoi columns of a statistic of a POST file of the open project (`path` is\nproject-relative); the result is served by `GET /api/jobs/{id}/voronoi3d`; a `voronoi3d_vtu` job on it\nwrites the `.vtu`.",
         "properties": {
+          "class_id": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `stat` `P` only: the class (a value of the PRIOR's `class_id`, never an index) whose probability `/M{model}/P[:, index, iz]` is shown. The library's `post_to_voronoi_columns` has no class option: it gives the cells (with `Mode`, or `Entropy` without it), the app reads the probabilities. `stat` `P` without it, or it with another statistic, is the constant 422; an id the model does not have is refused (409).",
+            "title": "Class Id"
+          },
           "iz_step": {
             "default": 1,
             "description": "Every `iz_step`-th layer of the PRIOR depth grid (`iz_step`).",
@@ -5845,7 +5859,7 @@
             "type": "number"
           },
           "stat": {
-            "description": "A statistic of the model as stored in the POST file (`key`): `Median`, `Mean`, `Std`, `Mode`, `Entropy`, ... (not the 3-D class probability `P`).",
+            "description": "A statistic of the model as stored in the POST file (`key`): `Median`, `Mean`, `Std`, `Mode`, `Entropy`, ... or `P`, the probability of one class of a discrete model (then `class_id` is required; for no other statistic is it allowed).",
             "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$",
             "title": "Stat",
             "type": "string"
@@ -5901,7 +5915,7 @@
         "type": "object"
       },
       "Voronoi3dMeta": {
-        "description": "`X-Array-Meta` of `GET /api/jobs/{id}/voronoi3d` (compact JSON).\n\nThe body is the concatenation of `blocks`, in this order: `xy` float32 `[Nc, 2]` and `poly_xy` float32\n`[Nv, 2]` relative to `origin[0:2]`, `elevation` float32 `[Nc]` relative to `origin[2]`, `poly_offset` uint32\n`[Nc + 1]` (the vertices of column c are `poly_xy[poly_offset[c]:poly_offset[c + 1]]`, counter-clockwise seen\nfrom above, convex), `values` float32 `[Nc, n_layers]` (NaN: no value or below the DOI), `sounding` uint32\n`[Nc]` (index of the column's sounding in the file). Layer k of column c spans the absolute heights\n`origin[2] + elevation[c] - z[k + 1]` to `origin[2] + elevation[c] - z[k]`. Soundings not inverted in the run\nof the POST (ADR-0015) have no column (`n_not_inverted`).\n\nOnly when the request has `uncertainty_stat` (and `auto` found one): a 7th block `uncertainty` float32\n`[Nc, n_layers]` after `sounding`, the statistic `/M{model}/{uncertainty_stat}` of the same columns and layers\n(the library's second `post_to_voronoi_columns` on `ii` = the columns' soundings, aligned by sounding: a column\nthat call left out, being all NaN, is NaN), and the meta fields `uncertainty_stat` (the statistic used, never\n`auto`), `uncertainty_range` and `uncertainty_percentiles` (over the cells where both `values` and\n`uncertainty` are finite, computed on the float32 values as sent; null when there is none, the block is sent\nall the same). Without `uncertainty_stat`, when `auto` found none, when a named statistic is not in the file,\nor when the library refused the second call (a `ValueError` or `KeyError`, e.g. the statistic is NaN for\nevery selected sounding; `Voronoi3dResult.uncertainty_note` has its message) the body and the meta are\nexactly those of a job without the field.",
+        "description": "`X-Array-Meta` of `GET /api/jobs/{id}/voronoi3d` (compact JSON).\n\nThe body is the concatenation of `blocks`, in this order: `xy` float32 `[Nc, 2]` and `poly_xy` float32\n`[Nv, 2]` relative to `origin[0:2]`, `elevation` float32 `[Nc]` relative to `origin[2]`, `poly_offset` uint32\n`[Nc + 1]` (the vertices of column c are `poly_xy[poly_offset[c]:poly_offset[c + 1]]`, counter-clockwise seen\nfrom above, convex), `values` float32 `[Nc, n_layers]` (NaN: no value or below the DOI), `sounding` uint32\n`[Nc]` (index of the column's sounding in the file). Layer k of column c spans the absolute heights\n`origin[2] + elevation[c] - z[k + 1]` to `origin[2] + elevation[c] - z[k]`. Soundings not inverted in the run\nof the POST (ADR-0015) have no column (`n_not_inverted`).\n\nOnly when the request has `uncertainty_stat` (and `auto` found one): a 7th block `uncertainty` float32\n`[Nc, n_layers]` after `sounding`, the statistic `/M{model}/{uncertainty_stat}` of the same columns and layers\n(the library's second `post_to_voronoi_columns` on `ii` = the columns' soundings, aligned by sounding: a column\nthat call left out, being all NaN, is NaN), and the meta fields `uncertainty_stat` (the statistic used, never\n`auto`), `uncertainty_range` and `uncertainty_percentiles` (over the cells where both `values` and\n`uncertainty` are finite, computed on the float32 values as sent; null when there is none, the block is sent\nall the same). Only for `stat` `P` (the probability of the class `class_id`): `values` are the app's read of\n`/M{model}/P[:, index of class_id, iz]` on the cells of the library's call (key `Mode`, else `Entropy`), `clim`\n[0, 1], `log` false, `is_discrete` true, the temperature colours, and the fields `class_id`, `class_name` and\n`colour_source` (absent for every other statistic). Without `uncertainty_stat`, when `auto` found none, when a named statistic is not in the file,\nor when the library refused the second call (a `ValueError` or `KeyError`, e.g. the statistic is NaN for\nevery selected sounding; `Voronoi3dResult.uncertainty_note` has its message) the body and the meta are\nexactly those of a job without the field.",
         "properties": {
           "blocks": {
             "items": {
@@ -5923,6 +5937,16 @@
             "title": "Bytealignment",
             "type": "integer"
           },
+          "class_id": {
+            "description": "Only for the probability of a class (`stat` `P`): the class id; absent for every other statistic. The values are `/M{model}/P[:, index of class_id, iz]` read by the app (see `library_call`).",
+            "title": "Class Id",
+            "type": "integer"
+          },
+          "class_name": {
+            "description": "With `class_id`: the PRIOR's `class_name` of the class, empty when it has none.",
+            "title": "Class Name",
+            "type": "string"
+          },
           "clim": {
             "description": "[low, high] colour limits in value units (the library's).",
             "items": {
@@ -5930,6 +5954,11 @@
             },
             "title": "Clim",
             "type": "array"
+          },
+          "colour_source": {
+            "description": "With `class_id`: where the colours and limits come from.",
+            "title": "Colour Source",
+            "type": "string"
           },
           "endianness": {
             "const": "little",
@@ -6121,6 +6150,20 @@
         "additionalProperties": false,
         "description": "The knobs of `post_to_voronoi_columns` (no file): which statistic, which soundings, which layers, cell size,\nand optionally a second statistic of the same model for the per-cell uncertainty (`uncertainty_stat`).",
         "properties": {
+          "class_id": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `stat` `P` only: the class (a value of the PRIOR's `class_id`, never an index) whose probability `/M{model}/P[:, index, iz]` is shown. The library's `post_to_voronoi_columns` has no class option: it gives the cells (with `Mode`, or `Entropy` without it), the app reads the probabilities. `stat` `P` without it, or it with another statistic, is the constant 422; an id the model does not have is refused (409).",
+            "title": "Class Id"
+          },
           "iz_step": {
             "default": 1,
             "description": "Every `iz_step`-th layer of the PRIOR depth grid (`iz_step`).",
@@ -6145,7 +6188,7 @@
             "type": "number"
           },
           "stat": {
-            "description": "A statistic of the model as stored in the POST file (`key`): `Median`, `Mean`, `Std`, `Mode`, `Entropy`, ... (not the 3-D class probability `P`).",
+            "description": "A statistic of the model as stored in the POST file (`key`): `Median`, `Mean`, `Std`, `Mode`, `Entropy`, ... or `P`, the probability of one class of a discrete model (then `class_id` is required; for no other statistic is it allowed).",
             "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$",
             "title": "Stat",
             "type": "string"

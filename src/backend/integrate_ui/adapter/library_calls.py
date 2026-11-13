@@ -87,14 +87,37 @@ def volumes_call() -> LibraryCall:
     return LibraryCall("region_volumes", (("pct", "pct"), (AREA_ARGUMENT, "area")), ())
 
 
-def voronoi_call(params: Voronoi3dParams, n_soundings: int, subset: bool = False) -> LibraryCall:
+def voronoi_key(params: Voronoi3dParams, stats: Iterable[str]) -> str | None:
+    """The `key` of the first `post_to_voronoi_columns` of a voronoi3d job: the statistic itself, except for the
+    probability of a class (`P`, which the library cannot take: a `(N, classes, layers)` array): `Mode`, else
+    `Entropy`, the statistics of the discrete model with the same rows and layers (None: the model has neither)."""
+    if params.class_id is None:
+        return params.stat
+    present = set(stats)
+    return next((key for key in ("Mode", "Entropy") if key in present), None)
+
+
+def probability_comment(params: Voronoi3dParams, index: int, name: str) -> str:
+    """The last line of the `library_call` of a probability (`class_id`): the values are not a library result."""
+    who = f"class_id {params.class_id}" + (f", {name}" if name else "")
+    return (
+        f"# values: /M{params.model}/P[:, {index}, iz] of POST.h5 ({who}), read by the app: "
+        "post_to_voronoi_columns has no class option yet"
+    )
+
+
+def voronoi_call(
+    params: Voronoi3dParams, n_soundings: int, subset: bool = False, key: str | None = None
+) -> LibraryCall:
     """`post_to_voronoi_columns` on every `stride`-th of the `n_soundings` soundings, with the DATA and PRIOR files
     the server resolved (never the raw attribute path); `data` holds `post`, `ii`, `data` and `prior`. `subset`:
     the POST is of a subset run, and `ii` keeps only the selected soundings that were inverted (`inverted`, bool
     [N], `post_arrays.inverted_soundings`)."""
     step = f"[::{params.stride}]" if params.stride > 1 else ""
     ii = f"np.arange({n_soundings}){step}" + (f"[inverted{step}]" if subset else "")
-    return _voronoi_columns(params, ii, params.stat)
+    if key is None and params.class_id is not None:
+        raise ValueError("the probability of a class needs the key of the library call")
+    return _voronoi_columns(params, ii, params.stat if key is None else key)
 
 
 def voronoi_uncertainty_call(params: Voronoi3dParams, key: str) -> LibraryCall:
@@ -123,13 +146,18 @@ def resolve_uncertainty_stat(
 
 
 def voronoi_calls(
-    params: Voronoi3dParams, n_soundings: int, subset: bool = False, uncertainty: str | None = None
+    params: Voronoi3dParams,
+    n_soundings: int,
+    subset: bool = False,
+    uncertainty: str | None = None,
+    key: str | None = None,
 ) -> list[LibraryCall]:
     """The library calls of a voronoi3d job, in order: the columns, then, when `uncertainty` names a statistic,
     the second call with it (the caller knows which: before the run a named statistic the file has, after it the
     statistic the result was sent with; None: the first call only, e.g. `auto` not resolved yet, resolved to
-    nothing, or a second call the library refused)."""
-    calls = [voronoi_call(params, n_soundings, subset)]
+    nothing, or a second call the library refused). `key`: the first call's, for the probability of a class
+    (`voronoi_key`)."""
+    calls = [voronoi_call(params, n_soundings, subset, key)]
     if uncertainty is not None:
         calls.append(voronoi_uncertainty_call(params, uncertainty))
     return calls

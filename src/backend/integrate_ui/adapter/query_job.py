@@ -48,6 +48,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from integrate_ui.adapter.h5 import _check_signature, _has_external_link
+from integrate_ui.adapter.library_calls import voronoi_key
 from integrate_ui.adapter.post_arrays import (
     COLUMNS_MAP,
     MAX_MAP_POINTS,
@@ -64,6 +65,7 @@ from integrate_ui.adapter.post_arrays import (
     _run,
     _usable_file,
     _vector,
+    class_of_probability,
     inverted_soundings,
 )
 from integrate_ui.jobs.models import MaskMeta, QueryMetric, QuerySpec, Voronoi3dParams
@@ -116,7 +118,9 @@ VORONOI_MAX_VTU_WEDGES = (
 )
 VORONOI_VTU_MEMORY_SHARE = 0.5  # at most this share of the physical memory for one export
 VORONOI_VERTICES_PER_CELL = 7  # a typical Voronoi cell, for the transfer size estimate
-VORONOI_STATS_EXCLUDED = frozenset({"P"})  # `(N, classes, layers)`: not a statistic per layer
+VORONOI_STATS_EXCLUDED = frozenset(
+    {"P"}
+)  # `(N, classes, layers)`: only with a `class_id` (see plan_voronoi3d)
 UNCERTAINTY_STATS = ("Entropy", "LogStd", "Std")  # what `uncertainty_stat` `auto` may resolve to
 
 
@@ -193,6 +197,11 @@ class QueryPlan:
     voronoi_stats: tuple[
         str, ...
     ] = ()  # voronoi3d jobs: the statistics of `/M{model}` (`uncertainty_stat` auto)
+    # voronoi3d jobs with `class_id` (the probability of a class): the first library call's `key`, the index of the
+    # class on the class axis of `P` and its name (`post_arrays.class_of_probability`)
+    voronoi_key: str | None = None
+    class_index: int | None = None
+    class_name: str = ""
     # bool [n_soundings]: the soundings the run inverted (`post_arrays.inverted_soundings`); None = all of them
     inverted: Any = field(default=None, compare=False, repr=False)
 
@@ -431,7 +440,9 @@ def voronoi_seconds(
 def plan_voronoi3d(post: Path, find_prior: FindPrior, params: Voronoi3dParams) -> QueryPlan:
     """Check that `post_to_voronoi_columns` can run on `post` with `params` and size it (shapes only).
 
-    The statistic must be a `(N, layers)` statistic of `/M{model}` (not `P`); the DATA (`f5_data`) and PRIOR
+    The statistic must be a `(N, layers)` statistic of `/M{model}`, or `P` of a discrete model with a `class_id` it
+    has (`NotPosterior` otherwise, as Explore's routes: the library's call then uses `Mode`, else `Entropy`, for the
+    cells, and the app reads `P[:, class index, iz]`; `P`'s bytes are counted); the DATA (`f5_data`) and PRIOR
     (`f5_prior`) files must be found by `find_prior` (regular, non-symlink HDF5 files inside the project, without
     external links); the DATA must hold `UTMX`, `UTMY` and `ELEVATION` for every sounding of the POST file and the
     PRIOR's `/M{model}` a depth grid `x`. `NotPosterior` otherwise; `QueryTooLarge` when a statistic array the
@@ -446,22 +457,26 @@ def plan_voronoi3d(post: Path, find_prior: FindPrior, params: Voronoi3dParams) -
         info = _info(h5py, post)
         if not info.geometry:
             raise NotPosterior("no geometry")
-        stats, layers, _, _ = _kind_of(info, params.model)
+        stats, layers, n_classes, is_discrete = _kind_of(info, params.model)
         requested = params.uncertainty_stat
         # the uncertainty statistics the worker may read: those the model has (a missing one: no second call)
         if requested == "auto":
             extra = [key for key in UNCERTAINTY_STATS if key in stats]
         else:
             extra = [] if requested is None or requested not in stats else [requested]
-        if params.stat not in stats or params.stat in VORONOI_STATS_EXCLUDED:
+        probability = params.class_id is not None  # (`stat` is `P` exactly then: the request model)
+        if params.stat not in stats or (params.stat in VORONOI_STATS_EXCLUDED and not probability):
             raise NotPosterior("statistic missing")
+        first_key = voronoi_key(params, stats)
+        if first_key is None or (probability and not is_discrete):
+            raise NotPosterior("no statistic for the cells of the probability")
         prior = _usable_file(h5py, info.f5_prior, find_prior)
         data = _usable_file(h5py, info.f5_data, find_prior)
         if prior is None or data is None:
             raise NotPosterior("the DATA or the PRIOR is not found")
         with h5py.File(str(post), "r") as f:
             ds = _dataset(h5py, f, f"M{params.model}", params.stat)
-            if ds is None:
+            if ds is None or (probability and (len(ds.shape) != 3 or ds.shape[1] != n_classes)):
                 raise NotPosterior("statistic missing")
             sizes = [int(ds.size * ds.dtype.itemsize)]
             for (
@@ -476,6 +491,11 @@ def plan_voronoi3d(post: Path, find_prior: FindPrior, params: Voronoi3dParams) -
             use = _dataset(h5py, f, "i_use")
             n_post = int(use.shape[1]) if use is not None and len(use.shape) == 2 else 0
             inverted = _inverted(h5py, np, post, f, info.n)
+        index, class_name = None, ""
+        if probability:
+            index, class_name = class_of_probability(
+                np, prior, params.model, n_classes, params.class_id
+            )
         with h5py.File(str(data), "r") as f:
             for name in ("UTMX", "UTMY", "ELEVATION"):
                 if not _is_vector(_dataset(h5py, f, name), info.n):
@@ -520,6 +540,9 @@ def plan_voronoi3d(post: Path, find_prior: FindPrior, params: Voronoi3dParams) -
             voronoi=size,
             inverted=inverted,
             voronoi_stats=tuple(stats),
+            voronoi_key=first_key if probability else None,
+            class_index=index,
+            class_name=class_name,
         )
 
     return _run(post, work)
