@@ -373,7 +373,9 @@ class Voronoi3dEstimate(BaseModel):
     suggested_stride: int = Field(
         description="The smallest stride with layer_cells <= default_layer_cells (same layers)."
     )
-    default_layer_cells: int = Field(description="The web default budget of layer cells.")
+    default_layer_cells: int = Field(
+        description="The default budget of layer cells (the 3D design target, about 100,000); suggested_stride keeps within it. The hard cap max_layer_cells is larger."
+    )
     max_layer_cells: int = Field(
         description="The server's hard cap: above it starting the job is refused (409 "
         "`too many cells for the 3D view`)."

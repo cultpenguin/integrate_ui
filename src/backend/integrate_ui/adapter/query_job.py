@@ -25,7 +25,7 @@ of the POST file, the coordinates and elevations of the DATA file and the depth 
 explore's resolver (`find_prior`, `_usable_file`) and the worker passes those files explicitly (`f_data_h5`,
 `f_prior_h5`), never the raw attribute path. Its size: columns about ceil(N / stride), layers as the library
 counts them (`voronoi_layers`), layer cells = columns x layers; above `VORONOI_MAX_LAYER_CELLS` a start is
-refused, and `suggested_stride` keeps the cells within the web default `VORONOI_DEFAULT_LAYER_CELLS`.
+refused, and `suggested_stride` keeps the cells within `VORONOI_DEFAULT_LAYER_CELLS` (the design target).
 
 `voronoi3d_vtu` jobs (`plan_vtu`): the library's grid (`voronoi_columns_to_grid`, pyvista) of a finished voronoi3d
 job's columns, saved as `.vtu` by a worker (never in the server process). Its size is the parent's `n_wedges`; the
@@ -94,9 +94,10 @@ COST = {
     "per_vtu_wedge": 1.1e-6,
 }
 
-VORONOI_DEFAULT_LAYER_CELLS = (
-    1_500_000  # the web's default budget: `suggested_stride` keeps within it
-)
+# The default budget follows the 3D design target (docs/design/view-3d.md §0: about 100,000 prisms; qa measured the
+# interactive frame times near budget at about 100,000 layer cells). `suggested_stride` keeps within it; the HARD cap
+# below is unchanged, so a smaller stride can still be chosen on purpose.
+VORONOI_DEFAULT_LAYER_CELLS = 100_000
 VORONOI_MAX_LAYER_CELLS = 12_000_000  # a start above it is refused (Voronoi3dTooLarge)
 # The .vtu export, measured with the runs of `COST["per_vtu_wedge"]`: the worker's peak memory grows by 428-469
 # bytes per wedge over the columns (points, wedges and cell data of the build, pyvista's copy, `clean`, the XML

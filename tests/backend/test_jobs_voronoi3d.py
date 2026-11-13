@@ -164,8 +164,8 @@ def test_suggested_stride_and_size_on_the_measured_file_shape():
     # 66,870 soundings x 126 layers (the file the library's timings were measured on)
     size = query_job.voronoi_size(66870, 126, 1)
     assert (size.n_columns, size.layer_cells, size.over_cap) == (66870, 66870 * 126, False)
-    assert size.suggested_stride == 6  # every 5th: 1,685,124 cells > 1.5 M; every 6th: 1,404,270
-    assert -(-66870 // 6) * 126 <= query_job.VORONOI_DEFAULT_LAYER_CELLS < -(-66870 // 5) * 126
+    assert size.suggested_stride == 85  # every 84th: 100,296 cells > 100,000; every 85th: 99,162
+    assert -(-66870 // 85) * 126 <= query_job.VORONOI_DEFAULT_LAYER_CELLS < -(-66870 // 84) * 126
     assert query_job.voronoi_size(66870, 126, 6).layer_cells == 11145 * 126
     assert query_job.voronoi_size(10, 5, 1).suggested_stride == 1
     assert query_job.suggested_stride(100, 10, budget=5) == 100  # nothing fits: one column
@@ -198,7 +198,7 @@ def test_estimate_counts_columns_and_layers_as_the_library(
     assert estimate["prior_bytes"] == 0
     assert estimate["post_bytes"] == N * (6 if change.get("model", 1) == 1 else 3) * 8
     assert v["suggested_stride"] == 1 and v["over_cap"] is False
-    assert v["default_layer_cells"] == 1_500_000 and v["max_layer_cells"] == 12_000_000
+    assert v["default_layer_cells"] == 100_000 and v["max_layer_cells"] == 12_000_000
     assert v["transfer_bytes"] >= 4 * columns * layers
     assert 0 < estimate["seconds_min"] < estimate["seconds_max"]
 
