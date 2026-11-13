@@ -29,7 +29,8 @@ import vtkRenderWindowInteractor from "@kitware/vtk.js/Rendering/Core/RenderWind
 import vtkRenderer from "@kitware/vtk.js/Rendering/Core/Renderer";
 import vtkOpenGLRenderWindow from "@kitware/vtk.js/Rendering/OpenGL/RenderWindow";
 import { parseCssColour, readTokens, type VizTokens } from "../tokens";
-import { buildTopology, buildVolume, columnExtent, VolumeTooLargeError, type Voronoi3dMesh, type Voronoi3dTopology } from "./geometry";
+import { buildTopology, buildVolume, columnExtent, VolumeTooLargeError, type FlatBuffers, type Voronoi3dMesh, type Voronoi3dTopology } from "./geometry";
+import { installFastUpload, markFlat } from "./vtkFastUpload";
 import { activeUncertaintyOpacity, cellDrawnOpacity, hoveredCellDrawn, UNCERTAINTY_LEVELS, uncertaintyLevelOpacity, uncertaintyLevels } from "./uncertainty";
 import { stepBuiltSounding } from "./navigation";
 import { sliceColumns, type SliceAxis } from "./slices";
@@ -108,6 +109,8 @@ export class Voronoi3dScene {
   /** Strength the level opacities were last set for (NaN: not yet). */
   private levelStrength = Number.NaN;
   private outsideFor = "";
+  /** Triangle buffers of the inside groups (level j at index j), reused by every rebuild (`buildVolume` `recycle`). */
+  private readonly levelBuffers: (FlatBuffers | undefined)[] = [];
   private disposed = false;
   private readonly cleanups: (() => void)[] = [];
 
@@ -125,6 +128,7 @@ export class Voronoi3dScene {
     this.renderer = vtkRenderer.newInstance();
     this.renderWindow.addRenderer(this.renderer);
     this.glWindow = vtkOpenGLRenderWindow.newInstance();
+    installFastUpload(this.glWindow);
     this.renderWindow.addView(this.glWindow);
     this.glWindow.setContainer(container);
     const canvas = this.glWindow.getCanvas();
@@ -386,7 +390,14 @@ export class Voronoi3dScene {
       return;
     }
     const pd = vtkPolyData.newInstance();
-    pd.getPoints().setData(mesh.positions, 3);
+    const points = pd.getPoints();
+    points.setData(mesh.positions, 3);
+    if (mesh.flat === true) {
+      // the whole model's extent, padded: the exact range would be three passes over ~10^6 points on every re-split
+      markFlat(points);
+      const b = this.relBounds(1);
+      for (let i = 0; i < 3; i++) points.setRange({ min: (b[2 * i] as number) - 1, max: (b[2 * i + 1] as number) + 1 }, i);
+    }
     pd.getPolys().setData(mesh.polys);
     pd.getCellData().setScalars(vtkDataArray.newInstance({ name: "colour", numberOfComponents: 3, values: mesh.colours }));
     p.mapper.setInputData(pd);
@@ -455,7 +466,7 @@ export class Voronoi3dScene {
     this.insideFor = key; // also on failure: the same threshold is not tried again
     try {
       const levels = uncertaintyLevels(this.data, v, UNCERTAINTY_LEVELS);
-      const vol = buildVolume(this.data, v.threshold, { topology: this.topo, outside: false, levels, nLevels: UNCERTAINTY_LEVELS });
+      const vol = buildVolume(this.data, v.threshold, { topology: this.topo, outside: false, levels, nLevels: UNCERTAINTY_LEVELS, flat: true, recycle: this.levelBuffers });
       this.setMesh("inside", vol.inside);
       for (let j = 1; j < UNCERTAINTY_LEVELS; j++) {
         const mesh = vol.levels[j];
@@ -495,7 +506,7 @@ export class Voronoi3dScene {
       if (this.disposed || v === null || this.frame !== 0 || thresholdKey(v.threshold) !== key) return; // a newer state is on its way
       this.outsideFor = key;
       try {
-        this.setMesh("outside", buildVolume(this.data, v.threshold, { topology: this.topo }).outside);
+        this.setMesh("outside", buildVolume(this.data, v.threshold, { topology: this.topo, flat: true }).outside);
         const outside = this.parts.get("outside");
         outside?.actor.getProperty().setOpacity(v.opacity_out);
         outside?.actor.setVisibility(v.show_volume && v.opacity_out > 0 && (outside.mesh?.nPolys ?? 0) > 0);

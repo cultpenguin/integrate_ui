@@ -200,6 +200,11 @@ export interface Voronoi3dMesh {
   /** Column and layer of each polygon (picking, hover). */
   readonly polyColumn: Uint32Array;
   readonly polyLayer: Uint32Array;
+  /**
+   * Set by `buildVolume({ flat: true })`: every polygon is one triangle with its own three points (`positions` holds
+   * 9 floats per triangle, `polys` is the sequential triangle list), so vtk.js can upload it without re-expanding it.
+   */
+  readonly flat?: true;
 }
 
 /** Growable typed buffers (amortised doubling), trimmed to views at the end. */
@@ -279,6 +284,219 @@ export class MeshWriter {
   }
 }
 
+/** What `buildVolume` needs from a face writer: convex planar polygons, one cap or one lateral quad at a time. */
+interface FaceWriter {
+  nTriangles: number;
+  /** A cap: the polygon `xy[a .. a + n)` at height h, in order (top, counter-clockwise from above) or reversed (bottom). */
+  cap(xy: ArrayLike<number>, a: number, n: number, reverse: boolean, h: number, ci: number, lut: Uint8Array, c: number, k: number): void;
+  /** A lateral quad bottom-p, bottom-q, top-q, top-p; `reuseTop`: the previous quad of this writer is the layer above (same edge). */
+  quad(px: number, py: number, qx: number, qy: number, top: number, bot: number, reuseTop: boolean, ci: number, lut: Uint8Array, c: number, k: number): void;
+  finish(): Voronoi3dMesh;
+}
+
+/** `MeshWriter` (polygon form, shared points between stacked quads) as a `FaceWriter`. */
+class PolygonFaces implements FaceWriter {
+  private readonly w: MeshWriter;
+  private lastP = 0;
+  private lastQ = 0;
+  constructor(points: number, polys: number) {
+    this.w = new MeshWriter(points, polys);
+  }
+  get nTriangles(): number {
+    return this.w.nTriangles;
+  }
+  cap(xy: ArrayLike<number>, a: number, n: number, reverse: boolean, h: number, ci: number, lut: Uint8Array, c: number, k: number): void {
+    const w = this.w;
+    const at = w.begin(n, ci, lut, c, k);
+    if (reverse) for (let j = 0; j < n; j++) w.polys[at + j] = w.point(xy[2 * (a + n - 1 - j)] as number, xy[2 * (a + n - 1 - j) + 1] as number, h);
+    else for (let j = 0; j < n; j++) w.polys[at + j] = w.point(xy[2 * (a + j)] as number, xy[2 * (a + j) + 1] as number, h);
+  }
+  quad(px: number, py: number, qx: number, qy: number, top: number, bot: number, reuseTop: boolean, ci: number, lut: Uint8Array, c: number, k: number): void {
+    const w = this.w;
+    let tp: number;
+    let tq: number;
+    if (reuseTop) {
+      tp = this.lastP;
+      tq = this.lastQ;
+    } else {
+      tp = w.point(px, py, top);
+      tq = w.point(qx, qy, top);
+    }
+    const bp = w.point(px, py, bot);
+    const bq = w.point(qx, qy, bot);
+    const at = w.begin(4, ci, lut, c, k);
+    w.polys[at] = bp;
+    w.polys[at + 1] = bq;
+    w.polys[at + 2] = tq;
+    w.polys[at + 3] = tp;
+    this.lastP = bp;
+    this.lastQ = bq;
+  }
+  finish(): Voronoi3dMesh {
+    return this.w.finish();
+  }
+}
+
+/** The buffers of one flat group; hand them back through `BuildVolumeOptions.recycle` to skip the allocation next time. */
+export interface FlatBuffers {
+  pos: Float32Array;
+  rgb: Uint8Array;
+  col: Uint32Array;
+  lay: Uint32Array;
+}
+
+/** `[3, 0, 1, 2, 3, 3, 4, 5, ...]`: the VTK cell array of `n` triangles on consecutive points (shared, grown on demand). */
+let sequentialTriangles = new Uint32Array(0);
+export function sequentialTrianglePolys(n: number): Uint32Array {
+  if (sequentialTriangles.length < 4 * n) {
+    const m = Math.max(4 * n, Math.floor(sequentialTriangles.length * 1.5));
+    const a = new Uint32Array(m - (m % 4));
+    for (let i = 0, p = 0; i < a.length; i += 4, p += 3) {
+      a[i] = 3;
+      a[i + 1] = p;
+      a[i + 2] = p + 1;
+      a[i + 3] = p + 2;
+    }
+    sequentialTriangles = a;
+  }
+  return sequentialTriangles.subarray(0, 4 * n);
+}
+
+/**
+ * Faces as independent triangles (9 floats each), fanned from the first vertex exactly as vtk.js fans a polygon
+ * (`polysToSurface`: v0, v(i+1), v(i+2)), so the drawn triangles equal those of `PolygonFaces`. Cell colours stay per
+ * triangle (a polygon's colour is repeated), which is the cell array vtk.js maps; the scene's fast path expands them
+ * to vertex colours with one 32-bit store per vertex. No point sharing, no index lookups.
+ */
+class FlatFaces implements FaceWriter {
+  pos: Float32Array;
+  rgb: Uint8Array;
+  col: Uint32Array;
+  lay: Uint32Array;
+  nTriangles = 0;
+  constructor(triangles: number, spare?: FlatBuffers) {
+    const n = Math.max(16, triangles);
+    if (spare !== undefined && spare.col.length >= n) {
+      this.pos = spare.pos;
+      this.rgb = spare.rgb;
+      this.col = spare.col;
+      this.lay = spare.lay;
+    } else {
+      this.pos = new Float32Array(n * 9);
+      this.rgb = new Uint8Array(n * 3);
+      this.col = new Uint32Array(n);
+      this.lay = new Uint32Array(n);
+    }
+  }
+  private grow(extra: number): void {
+    const m = Math.max(this.col.length * 2, this.nTriangles + extra);
+    const pos = new Float32Array(m * 9);
+    pos.set(this.pos.subarray(0, this.nTriangles * 9));
+    const rgb = new Uint8Array(m * 3);
+    rgb.set(this.rgb.subarray(0, this.nTriangles * 3));
+    const col = new Uint32Array(m);
+    col.set(this.col.subarray(0, this.nTriangles));
+    const lay = new Uint32Array(m);
+    lay.set(this.lay.subarray(0, this.nTriangles));
+    this.pos = pos;
+    this.rgb = rgb;
+    this.col = col;
+    this.lay = lay;
+  }
+  cap(xy: ArrayLike<number>, a: number, n: number, reverse: boolean, h: number, ci: number, lut: Uint8Array, c: number, k: number): void {
+    const t = n - 2;
+    if (this.nTriangles + t > this.col.length) this.grow(t);
+    const { pos, rgb, col, lay } = this;
+    const r = lut[3 * ci] as number;
+    const g = lut[3 * ci + 1] as number;
+    const b = lut[3 * ci + 2] as number;
+    const s = reverse ? -1 : 1;
+    const v0 = reverse ? a + n - 1 : a;
+    const x0 = xy[2 * v0] as number;
+    const y0 = xy[2 * v0 + 1] as number;
+    let tri = this.nTriangles;
+    let p = tri * 9;
+    for (let j = 0; j < t; j++, tri++) {
+      const v1 = v0 + s * (j + 1);
+      const v2 = v1 + s;
+      pos[p] = x0;
+      pos[p + 1] = y0;
+      pos[p + 2] = h;
+      pos[p + 3] = xy[2 * v1] as number;
+      pos[p + 4] = xy[2 * v1 + 1] as number;
+      pos[p + 5] = h;
+      pos[p + 6] = xy[2 * v2] as number;
+      pos[p + 7] = xy[2 * v2 + 1] as number;
+      pos[p + 8] = h;
+      p += 9;
+      rgb[3 * tri] = r;
+      rgb[3 * tri + 1] = g;
+      rgb[3 * tri + 2] = b;
+      col[tri] = c;
+      lay[tri] = k;
+    }
+    this.nTriangles = tri;
+  }
+  quad(px: number, py: number, qx: number, qy: number, top: number, bot: number, _reuseTop: boolean, ci: number, lut: Uint8Array, c: number, k: number): void {
+    if (this.nTriangles + 2 > this.col.length) this.grow(2);
+    const { pos, rgb, col, lay } = this;
+    const r = lut[3 * ci] as number;
+    const g = lut[3 * ci + 1] as number;
+    const b = lut[3 * ci + 2] as number;
+    const tri = this.nTriangles;
+    const p = tri * 9;
+    // (bp, bq, tq), (bp, tq, tp)
+    pos[p] = px;
+    pos[p + 1] = py;
+    pos[p + 2] = bot;
+    pos[p + 3] = qx;
+    pos[p + 4] = qy;
+    pos[p + 5] = bot;
+    pos[p + 6] = qx;
+    pos[p + 7] = qy;
+    pos[p + 8] = top;
+    pos[p + 9] = px;
+    pos[p + 10] = py;
+    pos[p + 11] = bot;
+    pos[p + 12] = qx;
+    pos[p + 13] = qy;
+    pos[p + 14] = top;
+    pos[p + 15] = px;
+    pos[p + 16] = py;
+    pos[p + 17] = top;
+    const q = 3 * tri;
+    rgb[q] = r;
+    rgb[q + 1] = g;
+    rgb[q + 2] = b;
+    rgb[q + 3] = r;
+    rgb[q + 4] = g;
+    rgb[q + 5] = b;
+    col[tri] = c;
+    col[tri + 1] = c;
+    lay[tri] = k;
+    lay[tri + 1] = k;
+    this.nTriangles = tri + 2;
+  }
+  /** The buffers, to recycle. */
+  buffers(): FlatBuffers {
+    return { pos: this.pos, rgb: this.rgb, col: this.col, lay: this.lay };
+  }
+  finish(): Voronoi3dMesh {
+    const t = this.nTriangles;
+    return {
+      positions: this.pos.subarray(0, t * 9),
+      polys: sequentialTrianglePolys(t),
+      nPoints: t * 3,
+      nPolys: t,
+      nTriangles: t,
+      colours: this.rgb.subarray(0, t * 3),
+      polyColumn: this.col.subarray(0, t),
+      polyLayer: this.lay.subarray(0, t),
+      flat: true,
+    };
+  }
+}
+
 export interface Voronoi3dVolume {
   /** Surface of the cells with `lo <= value <= hi` (drawn opaque); with `levels`, of the inside cells on level 0. */
   readonly inside: Voronoi3dMesh;
@@ -307,6 +525,17 @@ export interface BuildVolumeOptions {
   readonly levels?: Uint8Array | null;
   /** Number of levels K of `levels` (default `UNCERTAINTY_LEVELS`). */
   readonly nLevels?: number;
+  /**
+   * Emit every face as independent triangles (`Voronoi3dMesh.flat`): the same triangles, more points, but vtk.js can
+   * take them as they are (the scene's fast upload path). Default false (polygons, as the golden tests read them).
+   */
+  readonly flat?: boolean;
+  /**
+   * With `flat`: buffers of the previous build per group (index = level, the last = outside), reused when large enough
+   * and refreshed by this call. Only for one caller whose meshes are replaced by this call's (the old arrays are
+   * overwritten).
+   */
+  readonly recycle?: (FlatBuffers | undefined)[];
 }
 
 export class VolumeTooLargeError extends Error {
@@ -366,7 +595,9 @@ export function buildVolume(data: Voronoi3dData, threshold: readonly [number, nu
 
   // capacity guesses (they grow when needed): about one face and two points per cell, as measured on smooth fields
   groupCells[nLevels] = wantOutside ? outsideCells : 0;
-  const writers: MeshWriter[] = groupCells.map((n) => new MeshWriter(2 * n + 64, n + 64));
+  const flat = options.flat === true;
+  const recycle = options.recycle;
+  const writers: FaceWriter[] = groupCells.map((n, g) => (flat ? new FlatFaces(3 * n + 64, recycle?.[g]) : new PolygonFaces(2 * n + 64, n + 64)));
   const check = (): void => {
     let t = 0;
     for (const w of writers) t += w.nTriangles;
@@ -383,17 +614,9 @@ export function buildVolume(data: Voronoi3dData, threshold: readonly [number, nu
     for (let k = 0; k < nz; k++) {
       const g = group[base + k] as number;
       if (g === 0 || g > OUT) continue;
-      const w = writers[g - 1] as MeshWriter;
-      if (k === 0 || group[base + k - 1] !== g) {
-        const h = elev - (z[k] as number);
-        const at = w.begin(n, colour[base + k] as number, lut, c, k);
-        for (let j = 0; j < n; j++) w.polys[at + j] = w.point(polyXy[2 * (a + j)] as number, polyXy[2 * (a + j) + 1] as number, h);
-      }
-      if (k === nz - 1 || group[base + k + 1] !== g) {
-        const h = elev - (z[k + 1] as number);
-        const at = w.begin(n, colour[base + k] as number, lut, c, k);
-        for (let j = 0; j < n; j++) w.polys[at + j] = w.point(polyXy[2 * (b - 1 - j)] as number, polyXy[2 * (b - 1 - j) + 1] as number, h);
-      }
+      const w = writers[g - 1] as FaceWriter;
+      if (k === 0 || group[base + k - 1] !== g) w.cap(polyXy, a, n, false, elev - (z[k] as number), colour[base + k] as number, lut, c, k);
+      if (k === nz - 1 || group[base + k + 1] !== g) w.cap(polyXy, a, n, true, elev - (z[k + 1] as number), colour[base + k] as number, lut, c, k);
     }
     // lateral faces, edge by edge
     for (let p = a; p < b; p++) {
@@ -407,8 +630,6 @@ export function buildVolume(data: Voronoi3dData, threshold: readonly [number, nu
       const delta = nb >= 0 ? (elevation[nb] as number) - elev : 0;
       let kb = 0;
       let prevGroup = 0;
-      let prevP = 0;
-      let prevQ = 0;
       for (let k = 0; k < nz; k++) {
         const g = group[base + k] as number;
         if (g === 0 || g > OUT) {
@@ -433,34 +654,16 @@ export function buildVolume(data: Voronoi3dData, threshold: readonly [number, nu
             }
           }
         }
-        const w = writers[g - 1] as MeshWriter;
-        const top = elev - (z[k] as number);
-        const bot = elev - (z[k + 1] as number);
-        let tp: number;
-        let tq: number;
-        if (prevGroup === g) {
-          tp = prevP;
-          tq = prevQ;
-        } else {
-          tp = w.point(px, py, top);
-          tq = w.point(qx, qy, top);
-        }
-        const bp = w.point(px, py, bot);
-        const bq = w.point(qx, qy, bot);
-        const at = w.begin(4, colour[base + k] as number, lut, c, k);
-        w.polys[at] = bp;
-        w.polys[at + 1] = bq;
-        w.polys[at + 2] = tq;
-        w.polys[at + 3] = tp;
+        const w = writers[g - 1] as FaceWriter;
+        w.quad(px, py, qx, qy, elev - (z[k] as number), elev - (z[k + 1] as number), prevGroup === g, colour[base + k] as number, lut, c, k);
         prevGroup = g;
-        prevP = bp;
-        prevQ = bq;
       }
     }
     if ((c & 255) === 255) check();
   }
   check();
   const meshes = writers.map((w) => w.finish());
+  if (flat && recycle !== undefined) writers.forEach((w, g) => (recycle[g] = (w as FlatFaces).buffers()));
   const levelMeshes = meshes.slice(0, nLevels);
   return {
     inside: levelMeshes[0] as Voronoi3dMesh,
