@@ -1,7 +1,10 @@
 // Fetch and decode `GET /api/jobs/{id}/voronoi3d` (ADR-0011): raw little-endian blocks plus an `X-Array-Meta` header.
 // Nothing from the server is trusted: the header is validated field by field, the blocks must be exactly the six
-// documented ones (names, dtypes, shapes, contiguous 4-byte aligned offsets), the body is never read past the size
-// the header announces, and the decoded indices are checked (polygon offsets, sounding indices, finite coordinates).
+// documented ones (names, dtypes, shapes, contiguous 4-byte aligned offsets), optionally followed by the 7th block
+// `uncertainty` float32 [n_columns, n_layers] (design §0, §3.1), the body is never read past the size the header
+// announces, and the decoded indices are checked (polygon offsets, sounding indices, finite coordinates). The three
+// uncertainty meta fields (`uncertainty_stat`, `uncertainty_range`, `uncertainty_percentiles`) are all present with
+// the 7th block and all absent without it; anything else is refused.
 import { ArrayError, MAX_BODY_BYTES, jobVoronoi3dUrl, readExactly, wrapFetchError } from "../arrays";
 import type { Voronoi3dData, Voronoi3dFloats, Voronoi3dMeta } from "./types";
 
@@ -20,7 +23,11 @@ const BLOCKS: readonly { name: Block["name"]; dtype: Block["dtype"] }[] = [
   { name: "poly_xy", dtype: "float32" },
   { name: "values", dtype: "float32" },
   { name: "sounding", dtype: "uint32" },
+  { name: "uncertainty", dtype: "float32" }, // optional (the 7th block): only with the uncertainty meta fields
 ];
+const N_REQUIRED_BLOCKS = 6;
+const UNCERTAINTY_STATS: readonly string[] = ["Entropy", "LogStd", "Std"];
+const UNCERTAINTY_FIELDS = ["uncertainty_stat", "uncertainty_range", "uncertainty_percentiles"] as const;
 
 function fail(): never {
   throw new ArrayError("meta");
@@ -33,6 +40,14 @@ const isFiniteNumber = (v: unknown): v is number => typeof v === "number" && Num
 function finiteArray(v: unknown, length: number): number[] {
   if (!Array.isArray(v) || v.length !== length || !v.every(isFiniteNumber)) fail();
   return v as number[];
+}
+
+/** `null`, or a finite `[lo, hi]` with lo <= hi. */
+function rangeOrNull(v: unknown): [number, number] | null {
+  if (v === null) return null;
+  const r = finiteArray(v, 2);
+  if (!((r[0] as number) <= (r[1] as number))) fail();
+  return [r[0] as number, r[1] as number];
 }
 
 function shortText(v: unknown, max: number): string {
@@ -79,8 +94,21 @@ export function parseVoronoi3dMeta(header: string | null): Voronoi3dMeta {
   if (!((valueRange[0] as number) <= (valueRange[1] as number))) fail();
   const bounds = finiteArray(m.bounds, 6);
   const blocks = m.blocks;
-  if (!Array.isArray(blocks) || blocks.length !== BLOCKS.length) fail();
-  const shapes: number[][] = [[nc, 2], [nc], [nc + 1], [nv, 2], [nc, nz], [nc]];
+  if (!Array.isArray(blocks) || (blocks.length !== N_REQUIRED_BLOCKS && blocks.length !== BLOCKS.length)) fail();
+  const withUncertainty = blocks.length === BLOCKS.length;
+  // the uncertainty fields: all present with the 7th block, all absent without it
+  const present = UNCERTAINTY_FIELDS.filter((k) => Object.prototype.hasOwnProperty.call(m, k));
+  if (present.length !== (withUncertainty ? UNCERTAINTY_FIELDS.length : 0)) fail();
+  let uncertainty: Pick<Voronoi3dMeta, "uncertainty_stat" | "uncertainty_range" | "uncertainty_percentiles"> = {};
+  if (withUncertainty) {
+    const stat = m.uncertainty_stat;
+    if (typeof stat !== "string" || !UNCERTAINTY_STATS.includes(stat)) fail();
+    const range = rangeOrNull(m.uncertainty_range);
+    const percentiles = rangeOrNull(m.uncertainty_percentiles);
+    if ((range === null) !== (percentiles === null)) fail(); // both over the same cells: null together
+    uncertainty = { uncertainty_stat: stat as NonNullable<Voronoi3dMeta["uncertainty_stat"]>, uncertainty_range: range, uncertainty_percentiles: percentiles };
+  }
+  const shapes: number[][] = [[nc, 2], [nc], [nc + 1], [nv, 2], [nc, nz], [nc], [nc, nz]];
   let at = 0;
   const cleanBlocks: Block[] = blocks.map((b: unknown, i): Block => {
     const want = BLOCKS[i];
@@ -123,6 +151,7 @@ export function parseVoronoi3dMeta(header: string | null): Voronoi3dMeta {
     bounds,
     blocks: cleanBlocks,
     library_call: shortText(m.library_call, MAX_CALL_CHARS),
+    ...uncertainty,
     ...(typeof skipped === "number" && skipped > 0 ? { n_not_inverted: skipped } : {}),
   };
 }
@@ -151,7 +180,7 @@ export function decodeVoronoi3d(meta: Voronoi3dMeta, buffer: ArrayBuffer): Voron
   if (buffer.byteLength !== voronoi3dBodyBytes(meta)) throw new ArrayError("body");
   const f32 = (b: Block): Float32Array => view(buffer, b, Float32Array, (dv, o) => dv.getFloat32(o, true));
   const u32 = (b: Block): Uint32Array => view(buffer, b, Uint32Array, (dv, o) => dv.getUint32(o, true));
-  const [bXy, bElev, bOff, bPoly, bValues, bSounding] = meta.blocks as [Block, Block, Block, Block, Block, Block];
+  const [bXy, bElev, bOff, bPoly, bValues, bSounding, bUncertainty] = meta.blocks as [Block, Block, Block, Block, Block, Block, Block | undefined];
   const data: Voronoi3dData = {
     meta,
     xy: f32(bXy),
@@ -160,6 +189,7 @@ export function decodeVoronoi3d(meta: Voronoi3dMeta, buffer: ArrayBuffer): Voron
     polyXy: f32(bPoly),
     values: f32(bValues),
     sounding: u32(bSounding),
+    uncertainty: bUncertainty === undefined ? null : f32(bUncertainty),
   };
   const { polyOffset, sounding } = data;
   const nc = meta.n_columns;

@@ -92,6 +92,84 @@ describe("decodeVoronoi3d", () => {
   });
 });
 
+describe("the optional uncertainty block (design §0, §3.1)", () => {
+  const U_SPEC: FixtureSpec = {
+    ...SPEC,
+    columns: SPEC.columns.map((c, i) => ({ ...c, uncertainty: i === 0 ? [0.1, 0.2, Number.NaN] : [0.3, 0.4, 0.5] })),
+    uncertaintyStat: "LogStd",
+  };
+  const uMeta = (over: Record<string, unknown> = {}): Record<string, unknown> => ({ ...voronoiWire(U_SPEC).meta, ...over });
+  const without = (m: Record<string, unknown>, ...keys: string[]): Record<string, unknown> => Object.fromEntries(Object.entries(m).filter(([k]) => !keys.includes(k)));
+
+  it("decodes 7 blocks: the uncertainty of exactly the cells of values, and the three meta fields", () => {
+    const { meta, body } = voronoiWire(U_SPEC);
+    const m = parseVoronoi3dMeta(JSON.stringify(meta));
+    expect(m.blocks.map((b) => b.name)).toEqual(["xy", "elevation", "poly_offset", "poly_xy", "values", "sounding", "uncertainty"]);
+    expect(m.uncertainty_stat).toBe("LogStd");
+    // over the cells with a finite value and a finite uncertainty: (0, 0), (0, 1), (1, 0), (1, 2)
+    expect(m.uncertainty_range).toEqual([Math.fround(0.1), Math.fround(0.5)]);
+    expect(m.uncertainty_percentiles?.length).toBe(2);
+    const d = decodeVoronoi3d(m, body);
+    expect(d.uncertainty).toBeInstanceOf(Float32Array);
+    expect(Array.from(d.uncertainty ?? []).map((v) => (Number.isNaN(v) ? null : Number(v.toFixed(3))))).toEqual([0.1, 0.2, null, 0.3, 0.4, 0.5]);
+  });
+
+  it("decodes 6 blocks with uncertainty null and no uncertainty field", () => {
+    const { meta, body } = voronoiWire(SPEC);
+    const m = parseVoronoi3dMeta(JSON.stringify(meta));
+    expect("uncertainty_stat" in m || "uncertainty_range" in m || "uncertainty_percentiles" in m).toBe(false);
+    expect(decodeVoronoi3d(m, body).uncertainty).toBeNull();
+  });
+
+  it("accepts null ranges with the block (no cell has both values finite)", () => {
+    const m = parseVoronoi3dMeta(JSON.stringify(uMeta({ uncertainty_range: null, uncertainty_percentiles: null })));
+    expect(m.uncertainty_range).toBeNull();
+    expect(m.uncertainty_percentiles).toBeNull();
+    expect(m.uncertainty_stat).toBe("LogStd");
+  });
+
+  it.each([
+    ["the fields without the block", () => ({ ...voronoiWire(SPEC).meta, uncertainty_stat: "LogStd", uncertainty_range: [0, 1], uncertainty_percentiles: [0, 1] })],
+    ["one field without the block (even null)", () => ({ ...voronoiWire(SPEC).meta, uncertainty_range: null })],
+    ["the block without the fields", () => without(uMeta(), "uncertainty_stat", "uncertainty_range", "uncertainty_percentiles")],
+    ["the block without uncertainty_stat", () => without(uMeta(), "uncertainty_stat")],
+    ["the block without uncertainty_percentiles", () => without(uMeta(), "uncertainty_percentiles")],
+    ["stat auto", () => uMeta({ uncertainty_stat: "auto" })],
+    ["stat null", () => uMeta({ uncertainty_stat: null })],
+    ["stat Mean", () => uMeta({ uncertainty_stat: "Mean" })],
+    ["range lo > hi", () => uMeta({ uncertainty_range: [0.5, 0.1] })],
+    ["range of one number", () => uMeta({ uncertainty_range: [0.5] })],
+    ["range not finite", () => uMeta({ uncertainty_range: [0.1, "Infinity"] })],
+    ["percentiles lo > hi", () => uMeta({ uncertainty_percentiles: [0.4, 0.2] })],
+    ["range null but percentiles not", () => uMeta({ uncertainty_range: null })],
+    ["percentiles null but range not", () => uMeta({ uncertainty_percentiles: null })],
+  ])("rejects %s", (_name, make) => {
+    expect(() => parseVoronoi3dMeta(JSON.stringify(make()))).toThrow(ArrayError);
+  });
+
+  it("rejects a 7th block with another name, dtype, shape or offset, and an 8th block", () => {
+    const m = uMeta();
+    const blocks = m.blocks as { name: string; dtype: string; shape: number[]; offset_bytes: number; nbytes: number }[];
+    const last = blocks[6]!;
+    const swap = (b: Partial<typeof last>): unknown[] => [...blocks.slice(0, 6), { ...last, ...b }];
+    expect(() => parseVoronoi3dMeta(JSON.stringify({ ...m, blocks: swap({ name: "values" }) }))).toThrow(ArrayError);
+    expect(() => parseVoronoi3dMeta(JSON.stringify({ ...m, blocks: swap({ dtype: "uint32" }) }))).toThrow(ArrayError);
+    expect(() => parseVoronoi3dMeta(JSON.stringify({ ...m, blocks: swap({ shape: [3, 2] }) }))).toThrow(ArrayError);
+    expect(() => parseVoronoi3dMeta(JSON.stringify({ ...m, blocks: swap({ offset_bytes: last.offset_bytes + 4 }) }))).toThrow(ArrayError);
+    expect(() => parseVoronoi3dMeta(JSON.stringify({ ...m, blocks: [...blocks, { ...last, offset_bytes: last.offset_bytes + last.nbytes }] }))).toThrow(ArrayError);
+    // the uncertainty block in place of another one
+    const misplaced = blocks.map((b, i) => (i === 5 ? { ...b, name: "uncertainty" } : b));
+    expect(() => parseVoronoi3dMeta(JSON.stringify({ ...m, blocks: misplaced }))).toThrow(ArrayError);
+  });
+
+  it("needs the body of all seven blocks", () => {
+    const { meta, body } = voronoiWire(U_SPEC);
+    const m = parseVoronoi3dMeta(JSON.stringify(meta));
+    expect(() => decodeVoronoi3d(m, body.slice(0, body.byteLength - 4))).toThrow(ArrayError);
+    expect(() => decodeVoronoi3d(m, voronoiWire(SPEC).body)).toThrow(ArrayError);
+  });
+});
+
 describe("fetchVoronoi3d", () => {
   it("fetches the job route and decodes it", async () => {
     const { meta, body } = voronoiWire(SPEC);

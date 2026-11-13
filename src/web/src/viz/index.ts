@@ -81,6 +81,22 @@ export {
   voronoi3dColour,
 } from "./voronoi3d/colour";
 export type { ThresholdSliderScale } from "./voronoi3d/colour";
+// Transparency from uncertainty (view-3d.md §3.1), an app display option: the rule, the defaults and the σ slider.
+export {
+  activeUncertaintyOpacity,
+  cellDrawnOpacity,
+  countMissingUncertainty,
+  DEFAULT_UNCERTAINTY_STRENGTH,
+  defaultUncertaintyOpacity,
+  defaultUncertaintyRange,
+  UNCERTAINTY_LEVELS,
+  uncertaintyLevel,
+  uncertaintyLevelOpacity,
+  uncertaintyOpacity,
+  uncertaintySliderScale,
+  uncertaintyU,
+} from "./voronoi3d/uncertainty";
+export type { Voronoi3dUncertaintyOpacity } from "./voronoi3d/uncertainty";
 export { Voronoi3dView, VORONOI3D_KEY_HINT } from "./voronoi3d/Voronoi3dView";
 export { VORONOI3D_CONTEXT_LOST, VORONOI3D_NO_WEBGL, VORONOI3D_TOO_MANY_FACES } from "./voronoi3d/webgl";
 export type {
@@ -89,6 +105,7 @@ export type {
   Voronoi3dData,
   Voronoi3dHover,
   Voronoi3dMeta,
+  Voronoi3dUncertaintyStat,
   Voronoi3dViewProps,
   Voronoi3dViewState,
 } from "./voronoi3d/types";

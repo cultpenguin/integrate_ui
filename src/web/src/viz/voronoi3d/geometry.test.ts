@@ -139,6 +139,31 @@ describe("buildVolume", () => {
     expect(() => buildVolume(d, [0, 10], { maxTriangles: 10 })).toThrow(VolumeTooLargeError);
   });
 
+  it("splits the inside group into uncertainty levels, with faces only between different groups (design §3.1)", () => {
+    const d = makeVoronoi(twoColumns([1, 2, 3], [1, 2, 3]));
+    const off = buildVolume(d, [0, 10]);
+    // every cell on level 0: triangle for triangle the option-off geometry
+    const zero = buildVolume(d, [0, 10], { levels: new Uint8Array(6), nLevels: 16 });
+    expect(Array.from(zero.inside.polys)).toEqual(Array.from(off.inside.polys));
+    expect(Array.from(zero.inside.positions)).toEqual(Array.from(off.inside.positions));
+    expect(zero.levels.slice(1).every((m) => m.nPolys === 0)).toBe(true);
+    // A: layers 0, 1 on level 0, layer 2 on level 5; B: all on level 0
+    const lv = new Uint8Array([0, 0, 5, 0, 0, 0]);
+    const v = buildVolume(d, [0, 10], { levels: lv, nLevels: 16 });
+    expect(v.levelCells[0]).toBe(5);
+    expect(v.levelCells[5]).toBe(1);
+    const f0 = faces(v.inside);
+    const f5 = faces(v.levels[5]!);
+    // the wall between A's level-5 cell and B's level-0 cell exists on both sides; between two level-0 cells it is culled
+    expect(f5.filter(onSharedEdge).map((x) => x.layer)).toEqual([2]);
+    expect(f0.filter((x) => x.column === 1 && onSharedEdge(x)).map((x) => x.layer)).toEqual([2]);
+    expect(f0.filter((x) => x.column === 0 && onSharedEdge(x))).toHaveLength(0);
+    // caps: A level 0 run 0..1 (2 caps) + level 5 run 2 (2 caps); the face at z = -20 is in both groups
+    expect(f0.filter((x) => x.column === 0 && isCap(x))).toHaveLength(2);
+    expect(f5.filter(isCap)).toHaveLength(2);
+    expect(() => buildVolume(d, [0, 10], { levels: new Uint8Array(5) })).toThrow(RangeError);
+  });
+
   it("reports the extent of a column's finite layers", () => {
     const t = buildTopology(makeVoronoi(twoColumns([NaN_, 2, 3], [1, 2, NaN_], -5)));
     expect(columnExtent(t, 0)).toEqual([-10, -30]);

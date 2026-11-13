@@ -23,7 +23,17 @@ export interface Voronoi3dData {
   polyXy: Voronoi3dFloats;
   values: Voronoi3dFloats;
   sounding: Uint32Array;
+  /**
+   * The optional 7th block (design §0, §3.1): the statistic `meta.uncertainty_stat` (`/M{im}/Entropy`, `LogStd` or
+   * `Std`) of exactly the cells of `values` (same index `c * n_layers + k`; NaN: no uncertainty). `decodeVoronoi3d`
+   * always sets it: `null` when the job sent no block. Optional only so that arrays built without it (tests, older
+   * callers) still type-check; read it as `data.uncertainty ?? null`.
+   */
+  uncertainty?: Voronoi3dFloats | null;
 }
+
+/** The statistic of the uncertainty block (`meta.uncertainty_stat`, never `auto`). */
+export type Voronoi3dUncertaintyStat = "Entropy" | "LogStd" | "Std";
 
 /** The view state of design §7 (shared with a later native pyvistaqt viewer). Field names follow the upstream kwargs. */
 export interface Voronoi3dViewState {
@@ -59,6 +69,19 @@ export interface Voronoi3dViewState {
    * point by z_scale before `plotter.camera_position = ...`. The view up is a direction in the exaggerated scene.
    */
   camera_position?: [[number, number, number], [number, number, number], [number, number, number]];
+  /**
+   * Design §3.1 / §7: transparency from uncertainty, a display option of the app (NO `plot_voronoi_3d` kwarg).
+   * Absent = off; also treated as off when `stat` is not the build's `meta.uncertainty_stat`.
+   */
+  uncertainty_opacity?: {
+    on: boolean;
+    /** The dataset `/M{grid.im}/{stat}` the build read (= `meta.uncertainty_stat`). */
+    stat: Voronoi3dUncertaintyStat;
+    /** [σ_low, σ_high], lo <= hi, in the statistic's own units (LogStd: decades; Std: the model's unit); null iff Entropy. */
+    range: [number, number] | null;
+    /** 0..1, a multiple of 0.05. */
+    strength: number;
+  };
 }
 
 /** What is under the pointer. `top` / `bottom` are absolute (true) elevations [m] of the layer. */
@@ -69,6 +92,13 @@ export interface Voronoi3dHover {
   value: number;
   top: number;
   bottom: number;
+  /**
+   * Only while transparency from uncertainty is on (§3.1): the cell's stored uncertainty (`meta.uncertainty_stat`
+   * units; NaN when the cell has none: drawn opaque, owner decision 2026-11-13) ...
+   */
+  uncertainty?: number;
+  /** ... and the opacity the cell is drawn with in the volume: the quantised level's, or `opacity_out` outside the range. */
+  opacity?: number;
 }
 
 /** A camera preset; a new `nonce` triggers it again. */

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } fr
 import { useThemeVersion } from "../tokens";
 import "../viz.css";
 import type { Voronoi3dViewProps } from "./types";
+import { activeUncertaintyOpacity } from "./uncertainty";
 import { hasWebGL2, VORONOI3D_NO_WEBGL } from "./webgl";
 import type { Voronoi3dScene } from "./vtkScene";
 
@@ -27,6 +28,7 @@ export function Voronoi3dView(props: Voronoi3dViewProps): ReactElement {
   const nonce = useRef(camera?.nonce);
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
   const theme = useThemeVersion();
+  const faded = activeUncertaintyOpacity(data, view);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -163,9 +165,10 @@ export function Voronoi3dView(props: Voronoi3dViewProps): ReactElement {
     >
       <div ref={hostRef} className="viz3d__host" />
       <canvas ref={overlayRef} className="viz3d__overlay" aria-hidden="true" />
-      <span className="viz3d__badge" aria-hidden="true">
-        Vertical exaggeration {view.z_scale}×
-      </span>
+      <div className="viz3d__badges" aria-hidden="true">
+        <span className="viz3d__badge">Vertical exaggeration {view.z_scale}×</span>
+        {faded !== null ? <span className="viz3d__badge">Faded by {faded.stat} (app option)</span> : null}
+      </div>
       {status === "loading" ? (
         <p className="hint viz3d__loading" role="status">
           Loading the 3D view...

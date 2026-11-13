@@ -18,6 +18,14 @@
 //    region instead of pyvista's stack of internal walls (which, at opacity 0.05, turns opaque after ~50 columns
 //    and costs ~12 triangles per cell). That is the one deliberate visual difference to `plot_voronoi_3d`.
 //
+// 3. Uncertainty levels (design §3.1, an app display option). With `levels` (one byte per cell, the quantised u of
+//    `uncertaintyLevels`), the inside group is split into K groups, one per level j (drawn opacity 1 - s j / (K - 1),
+//    one actor each); the outside group is unchanged. Caps and lateral faces follow exactly the rules above with
+//    "group" = level: a face is emitted only between cells of different groups (both sides), so the opaque level keeps
+//    the exact culling and a translucent level shows the boundary of its region, not its internal walls (the
+//    difference to pyvista of point 2, extended to the levels). Without `levels`, or when every inside cell is on level
+//    0, the output is the two-group output, triangle for triangle (the goldens are unaffected).
+//
 // Without culling the faces would be ~2 x edges triangles per cell (~12 for hexagon-like cells): 12 M triangles for
 // 1 M cells. With it, a smooth field keeps the hull, the terrain steps and the group boundaries only (see the
 // numbers in geometry.test.ts). A texture-coordinate scheme (one lateral quad per run, colour looked up per depth in
@@ -29,6 +37,7 @@
 // clockwise seen from outside. Coordinates are origin-relative metres, z is the true (not exaggerated) elevation.
 import { lutRgb, voronoi3dColourIndex } from "./colour";
 import type { Voronoi3dData } from "./types";
+import { UNCERTAINTY_LEVELS } from "./uncertainty";
 
 /** Per-data precomputation shared by the volume, the slices and picking (built once per fetched model). */
 export interface Voronoi3dTopology {
@@ -271,8 +280,12 @@ export class MeshWriter {
 }
 
 export interface Voronoi3dVolume {
-  /** Surface of the cells with `lo <= value <= hi` (drawn opaque). */
+  /** Surface of the cells with `lo <= value <= hi` (drawn opaque); with `levels`, of the inside cells on level 0. */
   readonly inside: Voronoi3dMesh;
+  /** Per level j: the surface of the inside cells on that level (`levels[0] === inside`); `[inside]` without `levels`. */
+  readonly levels: readonly Voronoi3dMesh[];
+  /** Inside cells per level (sums to `insideCells`). */
+  readonly levelCells: readonly number[];
   /** Surface of the other finite cells (drawn with `opacity_out`); empty when `outside: false`. */
   readonly outside: Voronoi3dMesh;
   /** Number of finite cells in each group (equals pyvista's `grid.threshold(...)` / `invert=True` cell counts / wedges per prism). */
@@ -287,6 +300,13 @@ export interface BuildVolumeOptions {
   readonly outside?: boolean;
   /** Throw `VolumeTooLargeError` above this many triangles in total (default 20 M). */
   readonly maxTriangles?: number;
+  /**
+   * Per cell (`c * nz + k`): the uncertainty level 0..nLevels-1 of an inside cell (`uncertaintyLevels`, design §3.1);
+   * null / absent: one inside group (the option is off or its strength is 0).
+   */
+  readonly levels?: Uint8Array | null;
+  /** Number of levels K of `levels` (default `UNCERTAINTY_LEVELS`). */
+  readonly nLevels?: number;
 }
 
 export class VolumeTooLargeError extends Error {
@@ -311,19 +331,28 @@ export function buildVolume(data: Voronoi3dData, threshold: readonly [number, nu
   const { polyOffset, polyXy, values } = data;
   const lo = Math.min(threshold[0], threshold[1]);
   const hi = Math.max(threshold[0], threshold[1]);
+  const levels = options.levels ?? null;
+  const nLevels = levels === null ? 1 : Math.max(1, Math.min(254, Math.floor(options.nLevels ?? UNCERTAINTY_LEVELS)));
+  if (levels !== null && levels.length !== nc * nz) throw new RangeError("levels: one byte per cell");
 
-  // group per cell: 0 absent, 1 inside, 2 outside (3 = outside but not built: treated like absent for faces)
+  // group per cell: 0 absent, 1..K inside level 0..K-1, K + 1 outside (K + 2 = outside but not built: treated like
+  // absent for faces). Without levels K = 1: 1 inside, 2 outside, 3 not built.
+  const OUT = nLevels + 1;
+  const NOT_BUILT = nLevels + 2;
   const group = new Uint8Array(nc * nz);
+  const groupCells = new Array<number>(nLevels + 1).fill(0);
   let insideCells = 0;
   let outsideCells = 0;
   for (let i = 0; i < nc * nz; i++) {
     if (finite[i] === 0) continue;
     const v = values[i] as number;
     if (v >= lo && v <= hi) {
-      group[i] = 1;
+      const j = levels === null ? 0 : Math.min(nLevels - 1, levels[i] as number);
+      group[i] = 1 + j;
+      groupCells[j] = (groupCells[j] as number) + 1;
       insideCells++;
     } else {
-      group[i] = wantOutside ? 2 : 3;
+      group[i] = wantOutside ? OUT : NOT_BUILT;
       outsideCells++;
     }
   }
@@ -336,10 +365,12 @@ export function buildVolume(data: Voronoi3dData, threshold: readonly [number, nu
   }
 
   // capacity guesses (they grow when needed): about one face and two points per cell, as measured on smooth fields
-  const outsideBuilt = wantOutside ? outsideCells : 0;
-  const writers: [MeshWriter, MeshWriter] = [new MeshWriter(2 * insideCells + 64, insideCells + 64), new MeshWriter(2 * outsideBuilt + 64, outsideBuilt + 64)];
+  groupCells[nLevels] = wantOutside ? outsideCells : 0;
+  const writers: MeshWriter[] = groupCells.map((n) => new MeshWriter(2 * n + 64, n + 64));
   const check = (): void => {
-    if (writers[0].nTriangles + writers[1].nTriangles > maxTriangles) throw new VolumeTooLargeError();
+    let t = 0;
+    for (const w of writers) t += w.nTriangles;
+    if (t > maxTriangles) throw new VolumeTooLargeError();
   };
 
   for (let c = 0; c < nc; c++) {
@@ -351,7 +382,7 @@ export function buildVolume(data: Voronoi3dData, threshold: readonly [number, nu
     // caps
     for (let k = 0; k < nz; k++) {
       const g = group[base + k] as number;
-      if (g !== 1 && g !== 2) continue;
+      if (g === 0 || g > OUT) continue;
       const w = writers[g - 1] as MeshWriter;
       if (k === 0 || group[base + k - 1] !== g) {
         const h = elev - (z[k] as number);
@@ -380,7 +411,7 @@ export function buildVolume(data: Voronoi3dData, threshold: readonly [number, nu
       let prevQ = 0;
       for (let k = 0; k < nz; k++) {
         const g = group[base + k] as number;
-        if (g !== 1 && g !== 2) {
+        if (g === 0 || g > OUT) {
           prevGroup = 0;
           continue;
         }
@@ -429,7 +460,16 @@ export function buildVolume(data: Voronoi3dData, threshold: readonly [number, nu
     if ((c & 255) === 255) check();
   }
   check();
-  return { inside: writers[0].finish(), outside: writers[1].finish(), insideCells, outsideCells };
+  const meshes = writers.map((w) => w.finish());
+  const levelMeshes = meshes.slice(0, nLevels);
+  return {
+    inside: levelMeshes[0] as Voronoi3dMesh,
+    levels: levelMeshes,
+    levelCells: groupCells.slice(0, nLevels),
+    outside: meshes[nLevels] as Voronoi3dMesh,
+    insideCells,
+    outsideCells,
+  };
 }
 
 /** Top and bottom (origin-relative, true elevation) of a column's finite layers, or null. */
