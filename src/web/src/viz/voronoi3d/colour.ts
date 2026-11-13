@@ -8,6 +8,7 @@
 // Edge cases: clim0 == clim1 gives index 0; with `log` a value <= 0 counts as below the range (index 0); a non-finite
 // value has no cell (no colour, "").
 import type { Voronoi3dData, Voronoi3dMeta, Voronoi3dViewState } from "./types";
+import { defaultUncertaintyOpacity, rebaseUncertaintyOpacity } from "./uncertainty";
 
 export const LUT_SIZE = 256;
 
@@ -120,10 +121,14 @@ export function sliceSliderSpec(meta: Pick<Voronoi3dMeta, "bounds">, axis: "x" |
   return { min, max, step };
 }
 
-/** Default view state of freshly built columns (design §3, §7). Slices are off, at the centre of the bounds. */
+/**
+ * Default view state of freshly built columns (design §3, §5, §7). Slices are off, at the centre of the bounds.
+ * `uncertainty_opacity` is present exactly when the build has a usable uncertainty block (off, strength 0.8, §5).
+ */
 export function defaultVoronoi3dView(data: Voronoi3dData, file: string, grid: Voronoi3dViewState["grid"]): Voronoi3dViewState {
   const b = data.meta.bounds;
   const mid = (i: number): number => ((b[i] as number) + (b[i + 1] as number)) / 2;
+  const uo = defaultUncertaintyOpacity(data.meta);
   return {
     kind: "integrate_ui.voronoi3d_view",
     version: 1,
@@ -134,6 +139,7 @@ export function defaultVoronoi3dView(data: Voronoi3dData, file: string, grid: Vo
     z_scale: 10,
     show_volume: true,
     slices: { x: { on: false, pos: mid(0) }, y: { on: false, pos: mid(2) }, z: { on: false, pos: mid(4) } },
+    ...(uo === undefined ? {} : { uncertainty_opacity: uo }),
   };
 }
 
@@ -142,6 +148,8 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.m
 /**
  * The view state after a rebuild (design §5): with the same `im` and `key` the threshold is clamped to the new extent,
  * otherwise it resets to the full extent; slice positions are clamped; opacity, exaggeration, toggles and camera are kept.
+ * `uncertainty_opacity` follows `rebaseUncertaintyOpacity` (§5: `on` and `strength` kept, the range clamped when `im`
+ * and the statistic are unchanged, else the new default; absent without a usable block).
  */
 export function rebaseVoronoi3dView(prev: Voronoi3dViewState, data: Voronoi3dData, file: string, grid: Voronoi3dViewState["grid"]): Voronoi3dViewState {
   const fresh = defaultVoronoi3dView(data, file, grid);
@@ -158,5 +166,8 @@ export function rebaseVoronoi3dView(prev: Voronoi3dViewState, data: Voronoi3dDat
     slices: { x: slice(prev.slices.x, 0), y: slice(prev.slices.y, 2), z: slice(prev.slices.z, 4) },
   };
   if (prev.camera_position !== undefined) out.camera_position = prev.camera_position;
+  const uo = rebaseUncertaintyOpacity(prev.uncertainty_opacity, data.meta, prev.grid.im === grid.im);
+  if (uo === undefined) delete out.uncertainty_opacity;
+  else out.uncertainty_opacity = uo;
   return out;
 }

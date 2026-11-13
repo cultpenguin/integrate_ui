@@ -345,10 +345,19 @@
   pointer-events: none;
 }
 
-.viz3d__badge {
+.viz3d__badges {
   position: absolute;
   top: var(--space-2);
   right: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+/* Canvas overlay lines (design view-3d.md §2): "Vertical exaggeration 10×" and, while transparency from uncertainty
+   is on (§3.1), "Faded by {stat} (app option)" under it; token colours with a --color-surface halo. */
+.viz3d__badge {
   pointer-events: none;
   color: var(--color-text);
   font-size: var(--size-text-sm);

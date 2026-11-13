@@ -26,4 +26,21 @@ describe("Voronoi3dView", () => {
     expect(screen.queryByRole("status")).toBeNull();
     expect(wrapper.textContent).toContain("Vertical exaggeration 10×");
   });
+
+  it("shows 'Faded by {stat} (app option)' under the exaggeration only while transparency from uncertainty is on", () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const withBlock = makeVoronoi({ columns: [{ poly: square(0, 0), elevation: 0, values: [1, 2], uncertainty: [0.1, 0.3] }], z: [0, 1, 2], uncertaintyStat: "LogStd" });
+    const base = defaultVoronoi3dView(withBlock, "POST.h5", { im: 1, key: "Median", stride: 1, n_total: 1, iz_step: 1, z_max: null, r_max: 150 });
+    expect(base.uncertainty_opacity?.on).toBe(false);
+    const { container, rerender } = render(<Voronoi3dView data={withBlock} view={base} focus={null} />);
+    const badges = (): string[] => Array.from(container.querySelectorAll(".viz3d__badge")).map((b) => b.textContent ?? "");
+    expect(badges()).toEqual(["Vertical exaggeration 10×"]);
+    const on = { ...base, uncertainty_opacity: { ...base.uncertainty_opacity!, on: true } };
+    rerender(<Voronoi3dView data={withBlock} view={on} focus={null} />);
+    expect(badges()).toEqual(["Vertical exaggeration 10×", "Faded by LogStd (app option)"]);
+    expect(container.querySelector(".viz3d__badges")?.getAttribute("aria-hidden")).toBe("true");
+    // a state whose statistic is not the build's is treated as off (§7)
+    rerender(<Voronoi3dView data={withBlock} view={{ ...on, uncertainty_opacity: { ...on.uncertainty_opacity, stat: "Std" } }} focus={null} />);
+    expect(badges()).toEqual(["Vertical exaggeration 10×"]);
+  });
 });

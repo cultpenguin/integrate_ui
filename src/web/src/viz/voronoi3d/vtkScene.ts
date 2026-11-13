@@ -1,7 +1,10 @@
 // The vtk.js scene of the 3D view (lazy chunk: imported only through a dynamic import() in Voronoi3dView.tsx).
 //
 // Actors (all scaled [1, 1, z_scale] around the origin-relative coordinates, as pyvista's `set_scale`):
-// inside (opaque), outside (opacity_out; not pickable; hidden at 0; vtk.js order-independent translucency), one
+// inside (opaque), outside (opacity_out; not pickable; hidden at 0; vtk.js order-independent translucency), while
+// "Transparency from uncertainty" is on (design §3.1, an app option) one actor per uncertainty level j = 1..K-1 at
+// opacity 1 - s j / (K - 1) (level 0 is the inside actor; translucent levels are pickable like the inside actor, a
+// level at opacity 0 is hidden and not pickable; a strength change only sets these opacities), one
 // opaque actor per active slice (polygon offset towards the camera so it does not z-fight with prism faces) and the
 // bounding-box outline. Cell colours are direct RGB cell scalars, exactly `meta.lut`. The focused column, the hovered
 // prism and the axis triad are drawn on a 2D canvas over the WebGL canvas after every render (never depth tested), in
@@ -27,6 +30,7 @@ import vtkRenderer from "@kitware/vtk.js/Rendering/Core/Renderer";
 import vtkOpenGLRenderWindow from "@kitware/vtk.js/Rendering/OpenGL/RenderWindow";
 import { parseCssColour, readTokens, type VizTokens } from "../tokens";
 import { buildTopology, buildVolume, columnExtent, VolumeTooLargeError, type Voronoi3dMesh, type Voronoi3dTopology } from "./geometry";
+import { activeUncertaintyOpacity, cellDrawnOpacity, UNCERTAINTY_LEVELS, uncertaintyLevelOpacity, uncertaintyLevels } from "./uncertainty";
 import { stepBuiltSounding } from "./navigation";
 import { sliceColumns, type SliceAxis } from "./slices";
 import type { Voronoi3dCamera, Voronoi3dCameraCommand, Voronoi3dData, Voronoi3dHover, Voronoi3dViewState } from "./types";
@@ -41,7 +45,9 @@ export interface SceneCallbacks {
 }
 
 type Vec3 = [number, number, number];
-type Part = "inside" | "outside" | SliceAxis;
+/** "inside" is uncertainty level 0 (and the whole inside group while the option is off); `level{j}` are levels 1..K-1. */
+type Part = "inside" | "outside" | SliceAxis | `level${number}`;
+const levelPart = (j: number): Part => (j === 0 ? "inside" : `level${j}`);
 
 /** The few vtk.js members used here that the typings do not declare. */
 interface SelectorLike {
@@ -96,6 +102,8 @@ export class Voronoi3dScene {
   private down: [number, number] | null = null;
   private zScale = 10;
   private insideFor = "";
+  /** Strength the level opacities were last set for (NaN: not yet). */
+  private levelStrength = Number.NaN;
   private outsideFor = "";
   private disposed = false;
   private readonly cleanups: (() => void)[] = [];
@@ -156,7 +164,7 @@ export class Voronoi3dScene {
     selector.setCaptureZValues(false);
     this.selector = selector;
 
-    for (const part of ["inside", "outside", "x", "y", "z"] as const) this.parts.set(part, this.makePart(part));
+    for (const part of ["inside", "outside", "x", "y", "z"] as const) this.makePart(part);
     this.outline = this.makeOutline();
     this.applyTokens();
 
@@ -325,7 +333,18 @@ export class Voronoi3dScene {
     prop.setBackfaceCulling(false);
     if (part === "outside") prop.setOpacity(0.05);
     this.renderer.addActor(actor);
-    return { actor, mapper, mesh: null };
+    this.parts.set(part, { actor, mapper, mesh: null });
+    return this.parts.get(part) as PartState;
+  }
+
+  /** The actor of uncertainty level j (made on first use: a view that never fades has no extra actors). */
+  private level(j: number): PartState {
+    const part = levelPart(j);
+    const p = this.parts.get(part);
+    if (p !== undefined) return p;
+    const made = this.makePart(part);
+    made.actor.setScale(1, 1, this.zScale);
+    return made;
   }
 
   private makeOutline(): vtkActor {
@@ -359,6 +378,7 @@ export class Voronoi3dScene {
     const old = p.mapper.getInputData();
     p.mesh = mesh;
     if (mesh === null || mesh.nPolys === 0) {
+      if (p.actor.getVisibility()) this.invalidatePicks();
       p.actor.setVisibility(false);
       return;
     }
@@ -385,17 +405,22 @@ export class Voronoi3dScene {
       this.invalidatePicks();
     }
     const key = thresholdKey(v.threshold);
+    // the inside groups depend on the threshold and, while the option fades anything, on its statistic and range
+    // (and on strength > 0); a strength change between non-zero values only sets the level opacities
+    const fade = activeUncertaintyOpacity(this.data, v);
+    const strength = fade?.strength ?? 0;
+    const insideKey = fade !== null && strength > 0 ? `${key}|${fade.stat}|${fade.range === null ? "" : `${fade.range[0]},${fade.range[1]}`}` : key;
     const inside = this.parts.get("inside");
     const outside = this.parts.get("outside");
     if (inside === undefined || outside === undefined) return;
     if (!v.show_volume) {
-      inside.actor.setVisibility(false);
+      for (let j = 0; j < UNCERTAINTY_LEVELS; j++) this.parts.get(levelPart(j))?.actor.setVisibility(false);
       outside.actor.setVisibility(false);
       if (this.outsideTimer !== null) clearTimeout(this.outsideTimer);
       this.outsideTimer = null;
     } else {
-      if (this.insideFor !== key) this.buildInside(v, key);
-      else inside.actor.setVisibility((inside.mesh?.nPolys ?? 0) > 0);
+      if (this.insideFor !== insideKey) this.buildInside(v, insideKey);
+      this.showLevels(strength);
       outside.actor.getProperty().setOpacity(v.opacity_out);
       if (v.opacity_out <= 0) outside.actor.setVisibility(false);
       else if (this.outsideFor !== key) this.scheduleOutside(key);
@@ -411,16 +436,42 @@ export class Voronoi3dScene {
       if (was === undefined || !was.on || was.pos !== s.pos || this.parts.get(axis)?.mesh == null) this.setMesh(axis, sliceColumns(this.data, axis, s.pos, this.topo));
       else this.parts.get(axis)?.actor.setVisibility((this.parts.get(axis)?.mesh?.nPolys ?? 0) > 0);
     }
+    // the hovered cell's drawn opacity (and whether the readout carries it) follows these fields
+    if (prev !== null && this.hoverCell !== null && (prev.uncertainty_opacity !== v.uncertainty_opacity || prev.threshold !== v.threshold || prev.opacity_out !== v.opacity_out)) this.emitHover();
   }
 
   private buildInside(v: Voronoi3dViewState, key: string): void {
     this.insideFor = key; // also on failure: the same threshold is not tried again
     try {
-      this.setMesh("inside", buildVolume(this.data, v.threshold, { topology: this.topo, outside: false }).inside);
+      const levels = uncertaintyLevels(this.data, v, UNCERTAINTY_LEVELS);
+      const vol = buildVolume(this.data, v.threshold, { topology: this.topo, outside: false, levels, nLevels: UNCERTAINTY_LEVELS });
+      this.setMesh("inside", vol.inside);
+      for (let j = 1; j < UNCERTAINTY_LEVELS; j++) {
+        const mesh = vol.levels[j];
+        if (mesh !== undefined && mesh.nPolys > 0) this.level(j);
+        if (this.parts.has(levelPart(j))) this.setMesh(levelPart(j), mesh ?? null);
+      }
     } catch (e) {
-      this.setMesh("inside", null);
+      for (let j = 0; j < UNCERTAINTY_LEVELS; j++) if (this.parts.has(levelPart(j))) this.setMesh(levelPart(j), null);
       this.buildFailed(e);
     }
+    this.levelStrength = Number.NaN;
+  }
+
+  /** Visibility, opacity and pickability of the level actors (level 0 = inside: opaque). Opacity 0: hidden, not pickable. */
+  private showLevels(strength: number): void {
+    const changed = strength !== this.levelStrength;
+    this.levelStrength = strength;
+    for (let j = 0; j < UNCERTAINTY_LEVELS; j++) {
+      const p = this.parts.get(levelPart(j));
+      if (p === undefined) continue;
+      const alpha = j === 0 ? 1 : uncertaintyLevelOpacity(j, strength, UNCERTAINTY_LEVELS);
+      const drawn = alpha > 0 && (p.mesh?.nPolys ?? 0) > 0;
+      if (j > 0) p.actor.getProperty().setOpacity(alpha);
+      p.actor.setVisibility(drawn);
+      p.actor.setPickable(drawn);
+    }
+    if (changed) this.invalidatePicks();
   }
 
   /** The transparent group follows a little later, so the opaque one answers a dragged slider first. */
@@ -575,6 +626,12 @@ export class Voronoi3dScene {
     if (same) return;
     this.hoverCell = hit;
     this.drawOverlay();
+    this.emitHover();
+  }
+
+  /** Reports the hovered cell; while transparency from uncertainty is on, with its uncertainty and drawn opacity (§3.1). */
+  private emitHover(): void {
+    const hit = this.hoverCell;
     if (hit === null) {
       this.cb.onHover(null);
       return;
@@ -582,14 +639,22 @@ export class Voronoi3dScene {
     const [c, k] = hit;
     const z = this.topo.z;
     const e = (this.topo.elevation[c] as number) + (this.data.meta.origin[2] as number);
-    this.cb.onHover({
+    const cell = c * this.topo.nz + k;
+    const h: Voronoi3dHover = {
       sounding: this.data.sounding[c] as number,
       column: c,
       layer: k,
-      value: this.data.values[c * this.topo.nz + k] as number,
+      value: this.data.values[cell] as number,
       top: e - (z[k] as number),
       bottom: e - (z[k + 1] as number),
-    });
+    };
+    const v = this.view;
+    const unc = this.data.uncertainty ?? null;
+    if (v !== null && unc !== null && activeUncertaintyOpacity(this.data, v) !== null) {
+      h.uncertainty = unc[cell] as number;
+      h.opacity = cellDrawnOpacity(this.data, v, cell, UNCERTAINTY_LEVELS);
+    }
+    this.cb.onHover(h);
   }
 
   // ---- overlay (focus column, hovered prism, triad) -----------------------------------------------------------
