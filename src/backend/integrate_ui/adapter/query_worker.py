@@ -66,6 +66,7 @@ from integrate_ui.adapter.library import library_error_detail
 from integrate_ui.adapter.library_calls import (
     LibraryCall,
     metric_call,
+    probability_comment,
     query_call,
     region_call,
     resolve_uncertainty_stat,
@@ -73,8 +74,10 @@ from integrate_ui.adapter.library_calls import (
     volumes_call,
     voronoi_call,
     voronoi_grid_call,
+    voronoi_key,
     voronoi_uncertainty_call,
 )
+from integrate_ui.adapter.post_arrays import PROBABILITY_COLOUR_SOURCE, class_probability
 from integrate_ui.jobs.models import (
     HISTOGRAM_BINS,
     MAX_UNCERTAINTY_NOTE,
@@ -365,7 +368,11 @@ def _voronoi3d(
         raise ValueError("no soundings")
     files = raw["files"]
     inverted = _inverted(directory, np, n)
-    call = voronoi_call(request, n, inverted is not None)
+    stats = [str(name) for name in raw.get("stats", [])]
+    first_key = voronoi_key(request, stats)
+    if first_key is None:
+        raise ValueError("no statistic for the cells of the probability")
+    call = voronoi_call(request, n, inverted is not None, first_key)
     ii = np.arange(n)[:: request.stride]
     n_not_inverted = 0
     if inverted is not None:
@@ -385,7 +392,7 @@ def _voronoi3d(
         request.uncertainty_stat,
         bool(columns["is_discrete"]),
         bool(columns["log"]),
-        [str(name) for name in raw.get("stats", [])],
+        stats,
     )
     if key is not None:
         second = voronoi_uncertainty_call(request, key)
@@ -396,8 +403,29 @@ def _voronoi3d(
         else:
             uncertainty = align_uncertainty(columns, extra)
             texts.append(second.text())
+    probability = None
+    if request.class_id is not None:
+        # the library has no class option: its cells (the call above), the values read here from `/M{im}/P`
+        values, index, name, rgb = class_probability(
+            Path(post),
+            Path(data["prior"]),
+            request.model,
+            request.class_id,
+            columns["sounding"],
+            columns["iz"],
+        )
+        columns = {
+            **columns,
+            "key": "P",
+            "values": values,
+            "clim": [0.0, 1.0],
+            "log": False,
+            "cmap_rgb": rgb,
+        }
+        texts.append(probability_comment(request, index, name))
+        probability = (request.class_id, name, PROBABILITY_COLOUR_SOURCE)
     blocks, meta, result = pack_voronoi(
-        columns, request, n, "\n".join(texts), n_not_inverted, uncertainty, key
+        columns, request, n, "\n".join(texts), n_not_inverted, uncertainty, key, probability
     )
     if note is not None:
         result["uncertainty_note"] = note

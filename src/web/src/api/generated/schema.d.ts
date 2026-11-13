@@ -3604,7 +3604,7 @@ export interface components {
         Voronoi3dEstimate: {
             /**
              * Default Layer Cells
-             * @description The web default budget of layer cells.
+             * @description The default budget of layer cells (the 3D design target, about 100,000); suggested_stride keeps within it. The hard cap max_layer_cells is larger.
              */
             default_layer_cells: number;
             /**
@@ -3651,6 +3651,11 @@ export interface components {
          */
         Voronoi3dJobRequest: {
             /**
+             * Class Id
+             * @description With `stat` `P` only: the class (a value of the PRIOR's `class_id`, never an index) whose probability `/M{model}/P[:, index, iz]` is shown. The library's `post_to_voronoi_columns` has no class option: it gives the cells (with `Mode`, or `Entropy` without it), the app reads the probabilities. `stat` `P` without it, or it with another statistic, is the constant 422; an id the model does not have is refused (409).
+             */
+            class_id?: number | null;
+            /**
              * Iz Step
              * @description Every `iz_step`-th layer of the PRIOR depth grid (`iz_step`).
              * @default 1
@@ -3676,7 +3681,7 @@ export interface components {
             r_max: number;
             /**
              * Stat
-             * @description A statistic of the model as stored in the POST file (`key`): `Median`, `Mean`, `Std`, `Mode`, `Entropy`, ... (not the 3-D class probability `P`).
+             * @description A statistic of the model as stored in the POST file (`key`): `Median`, `Mean`, `Std`, `Mode`, `Entropy`, ... or `P`, the probability of one class of a discrete model (then `class_id` is required; for no other statistic is it allowed).
              */
             stat: string;
             /**
@@ -3714,7 +3719,10 @@ export interface components {
          *     that call left out, being all NaN, is NaN), and the meta fields `uncertainty_stat` (the statistic used, never
          *     `auto`), `uncertainty_range` and `uncertainty_percentiles` (over the cells where both `values` and
          *     `uncertainty` are finite, computed on the float32 values as sent; null when there is none, the block is sent
-         *     all the same). Without `uncertainty_stat`, when `auto` found none, when a named statistic is not in the file,
+         *     all the same). Only for `stat` `P` (the probability of the class `class_id`): `values` are the app's read of
+         *     `/M{model}/P[:, index of class_id, iz]` on the cells of the library's call (key `Mode`, else `Entropy`), `clim`
+         *     [0, 1], `log` false, `is_discrete` true, the temperature colours, and the fields `class_id`, `class_name` and
+         *     `colour_source` (absent for every other statistic). Without `uncertainty_stat`, when `auto` found none, when a named statistic is not in the file,
          *     or when the library refused the second call (a `ValueError` or `KeyError`, e.g. the statistic is NaN for
          *     every selected sounding; `Voronoi3dResult.uncertainty_note` has its message) the body and the meta are
          *     exactly those of a job without the field.
@@ -3733,10 +3741,25 @@ export interface components {
              */
             byteAlignment: number;
             /**
+             * Class Id
+             * @description Only for the probability of a class (`stat` `P`): the class id; absent for every other statistic. The values are `/M{model}/P[:, index of class_id, iz]` read by the app (see `library_call`).
+             */
+            class_id?: number;
+            /**
+             * Class Name
+             * @description With `class_id`: the PRIOR's `class_name` of the class, empty when it has none.
+             */
+            class_name?: string;
+            /**
              * Clim
              * @description [low, high] colour limits in value units (the library's).
              */
             clim: number[];
+            /**
+             * Colour Source
+             * @description With `class_id`: where the colours and limits come from.
+             */
+            colour_source?: string;
             /**
              * Endianness
              * @default little
@@ -3838,6 +3861,11 @@ export interface components {
          */
         Voronoi3dParams: {
             /**
+             * Class Id
+             * @description With `stat` `P` only: the class (a value of the PRIOR's `class_id`, never an index) whose probability `/M{model}/P[:, index, iz]` is shown. The library's `post_to_voronoi_columns` has no class option: it gives the cells (with `Mode`, or `Entropy` without it), the app reads the probabilities. `stat` `P` without it, or it with another statistic, is the constant 422; an id the model does not have is refused (409).
+             */
+            class_id?: number | null;
+            /**
              * Iz Step
              * @description Every `iz_step`-th layer of the PRIOR depth grid (`iz_step`).
              * @default 1
@@ -3856,7 +3884,7 @@ export interface components {
             r_max: number;
             /**
              * Stat
-             * @description A statistic of the model as stored in the POST file (`key`): `Median`, `Mean`, `Std`, `Mode`, `Entropy`, ... (not the 3-D class probability `P`).
+             * @description A statistic of the model as stored in the POST file (`key`): `Median`, `Mean`, `Std`, `Mode`, `Entropy`, ... or `P`, the probability of one class of a discrete model (then `class_id` is required; for no other statistic is it allowed).
              */
             stat: string;
             /**

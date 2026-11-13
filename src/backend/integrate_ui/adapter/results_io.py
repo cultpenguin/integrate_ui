@@ -236,6 +236,7 @@ def pack_voronoi(
     n_not_inverted: int = 0,
     uncertainty: Any = None,
     uncertainty_stat: str | None = None,
+    probability: tuple[int, str, str] | None = None,
 ) -> tuple[list[Any], dict[str, Any], dict[str, Any]]:
     """The wire blocks (numpy arrays, in `VORONOI3D_BLOCKS` order), the `Voronoi3dMeta` fields and the
     `Voronoi3dResult` fields (without `max_vtu_wedges`; `n_duplicate` 0 when the library does not report it) of the
@@ -247,7 +248,11 @@ def pack_voronoi(
     with `uncertainty_stat`, `uncertainty_range` and `uncertainty_percentiles` in the meta (over the float32 values
     as sent, on the cells where the value and the uncertainty are both finite: a flat range is exactly the cells'
     value; None when no cell is: the block is sent all the same). ValueError
-    when its shape differs. Without it the blocks and the meta are those of before."""
+    when its shape differs. Without it the blocks and the meta are those of before.
+
+    `probability` `(class_id, class_name, colour_source)`: `columns` hold the probability of that class (the app's
+    read of `/M{im}/P`, key `P`, clim [0, 1], the temperature colours): the meta gets `class_id`, `class_name` and
+    `colour_source`."""
     import numpy as np
 
     if (uncertainty is None) != (uncertainty_stat is None) or (
@@ -302,6 +307,12 @@ def pack_voronoi(
     ]
     names = list(VORONOI3D_BLOCKS)
     extra: dict[str, Any] = {}
+    if probability is not None:
+        extra = {
+            "class_id": probability[0],
+            "class_name": probability[1],
+            "colour_source": probability[2],
+        }
     if uncertainty is not None:
         spread = np.asarray(uncertainty, dtype=np.float64)
         if spread.shape != (nc, nz):
@@ -311,7 +322,7 @@ def pack_voronoi(
         known = sent[np.isfinite(sent) & finite].astype(np.float64)
         blocks.append(sent)
         names.append(VORONOI3D_UNCERTAINTY_BLOCK)
-        extra = {
+        extra |= {
             "uncertainty_stat": uncertainty_stat,
             "uncertainty_range": [float(known.min()), float(known.max())] if known.size else None,
             "uncertainty_percentiles": [

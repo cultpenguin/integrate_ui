@@ -329,6 +329,8 @@ def meta_json(meta: BaseModel) -> str:
         omit.add("inverted")
     if getattr(meta, "n_not_inverted", 1) == 0:
         omit.add("n_not_inverted")
+    if getattr(meta, "class_id", 0) is None:
+        omit.update(("class_id", "class_name", "colour_source"))
     if hasattr(meta, "uncertainty_stat") and meta.uncertainty_stat is None:
         omit.update(VORONOI3D_UNCERTAINTY_FIELDS)
     return meta.model_dump_json(exclude=omit or None)
@@ -1504,6 +1506,57 @@ def _class_index(table: _ClassTable, class_id: int | None) -> int:
     if class_id is None or class_id not in table.ids:
         raise NotPosterior("no such class")
     return table.ids.index(class_id)
+
+
+PROBABILITY_COLOUR_SOURCE = (
+    "get_colormap_and_limits('temperature'), 0 to 1 (probability of a class; the library has no 3D "
+    "probability colours)"
+)
+
+
+def class_of_probability(
+    np: Any, prior: Path | None, model: int, n_classes: int, class_id: int | None
+) -> tuple[int, str]:
+    """`(index on the class axis of P, class name)` of `class_id` of the discrete model, as Explore's routes take
+    them (`_class_table`, `_class_index`); `NotPosterior` for a class the model does not have. The name is the PRIOR's
+    `class_name`, empty when the PRIOR was not found (the ids are then assumed)."""
+    table = _class_table(np, prior, model, n_classes)
+    index = _class_index(table, class_id)
+    return index, table.names[index] if table.origin == "prior" else ""
+
+
+def class_probability(
+    path: Path, prior: Path, model: int, class_id: int, sounding: Any, iz: Any
+) -> tuple[Any, int, str, Any]:
+    """The probability of `class_id` at the cells of 3D columns: `(values, index, class_name, rgb)`.
+
+    `index` is the class's place on the class axis of `P`. `values` float64 `[len(sounding), len(iz)]` = `/M{model}/P[:, index of class_id, iz]` of the soundings in
+    `sounding` (any order), NaN where `P` is NaN or not finite; `rgb` float64 `[256, 3]` is the colour map Explore
+    draws `P` with (`get_colormap_and_limits('temperature')`, 0..1). `NotPosterior` when the model is not discrete or
+    has no `P`, or has no such class. The library has no 3D class option: the app reads this itself."""
+
+    def work(h5py: Any, np: Any) -> tuple[Any, int, str, Any]:
+        info = _info(h5py, path)
+        stats, layers, n_classes, discrete = _kind_of(info, model)
+        if not discrete or "P" not in stats:
+            raise NotPosterior("no probability")
+        index, name = class_of_probability(np, prior, model, n_classes, class_id)
+        rows = np.asarray(sounding, dtype=np.int64).ravel()
+        columns = np.asarray(iz, dtype=np.int64).ravel()
+        if rows.size and (rows.min() < 0 or rows.max() >= info.n):
+            raise NotPosterior("sounding outside the file")
+        if columns.size and (columns.min() < 0 or columns.max() >= layers):
+            raise NotPosterior("layer outside the model")
+        unique = np.unique(rows)
+        read = _read_rows(h5py, np, path, f"M{model}/P", unique, index)
+        if read is None or read.shape[1] != layers:
+            raise NotPosterior("array missing")
+        values = read[np.searchsorted(unique, rows)][:, columns]
+        colours = _colours(np, scalar=None, stat="P", model=model, values=np.zeros(0), prior=prior)
+        rgb = np.asarray(colours.cmap(np.linspace(0.0, 1.0, LUT_SIZE)), dtype=np.float64)[:, :3]
+        return values, index, name, rgb
+
+    return _run(path, work)
 
 
 # -- map and section --------------------------------------------------------------------------------------
