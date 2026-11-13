@@ -1,8 +1,52 @@
-// The control rail of the 3D tab (design §3): volume (opaque range, opacity outside, exaggeration), slices
-// and camera. Every change is a view-state change only: nothing here calls the server.
+// The control rail of the 3D tab (design §3): volume (opaque range, opacity outside, transparency from uncertainty,
+// exaggeration), slices and camera. Every change is a view-state change only: nothing here calls the server, except
+// the `Uncertainty statistic` select (§3.1 row 2), which asks the panel for a rebuild of the shown model.
 import { useId } from "react";
-import { sliceSliderSpec, thresholdSliderScale, type Voronoi3dCameraCommand, type Voronoi3dMeta, type Voronoi3dViewState } from "../viz";
-import { AXIS_NAME, clampThreshold, groupDigits, slicePositionText, type Axis } from "./voronoi3dForm";
+import {
+  defaultUncertaintyOpacity,
+  defaultUncertaintyRange,
+  DEFAULT_UNCERTAINTY_STRENGTH,
+  sliceSliderSpec,
+  thresholdSliderScale,
+  uncertaintySliderScale,
+  type Voronoi3dCameraCommand,
+  type Voronoi3dMeta,
+  type Voronoi3dUncertaintyOpacity,
+  type Voronoi3dUncertaintyStat,
+  type Voronoi3dViewState,
+} from "../viz";
+import {
+  AXIS_NAME,
+  UNCERTAINTY_CHECKBOX,
+  UNCERTAINTY_STAT_LABEL,
+  clampThreshold,
+  flatUncertaintyReason,
+  groupDigits,
+  noUncertaintyReason,
+  noUncertaintyValuesReason,
+  sigmaValueText,
+  slicePositionText,
+  strengthValueText,
+  uncertaintyHintText,
+  uncertaintyNumber,
+  uncertaintyRangeLegend,
+  type Axis,
+} from "./voronoi3dForm";
+
+/** What the rail needs for transparency from uncertainty (design §3.1). */
+export interface RailUncertainty {
+  /** The built model `M{k}` (the reason texts name it). */
+  model: number;
+  /** The built model's statistics in the file (the select is offered only when both LogStd and Std are among them). */
+  stats: readonly string[];
+  /** A build runs (Build or row 2): the select does not take a new choice. */
+  busy: boolean;
+  /** The statistic of a row-2 rebuild while it runs, else null (the select then shows the built one). */
+  pending: Voronoi3dUncertaintyStat | null;
+  onStat: (stat: Voronoi3dUncertaintyStat) => void;
+  /** `n_unc_missing`: built cells with a value and no uncertainty. */
+  nMissing: number;
+}
 
 export interface RailProps {
   meta: Voronoi3dMeta;
@@ -11,6 +55,7 @@ export interface RailProps {
   describe: (v: number) => string;
   setView: (update: (v: Voronoi3dViewState) => Voronoi3dViewState) => void;
   onCamera: (preset: Voronoi3dCameraCommand["preset"]) => void;
+  uncertainty: RailUncertainty;
 }
 
 const SLICE_LABEL: Record<Axis, string> = { x: "X slice (easting)", y: "Y slice (northing)", z: "Z slice (elevation)" };
@@ -22,7 +67,7 @@ const PRESETS: { preset: Voronoi3dCameraCommand["preset"]; label: string }[] = [
   { preset: "iso", label: "Isometric" },
 ];
 
-export default function Voronoi3dRail({ meta, view, label, describe, setView, onCamera }: RailProps) {
+export default function Voronoi3dRail({ meta, view, label, describe, setView, onCamera, uncertainty }: RailProps) {
   const ids = { volume: useId(), lo: useId(), hi: useId(), opacity: useId(), zscale: useId(), x: useId(), y: useId(), z: useId() };
   // The slider mapping is the viz layer's (log10-spaced when the library shows the values on a log scale).
   const scale = thresholdSliderScale(meta);
@@ -111,6 +156,7 @@ export default function Voronoi3dRail({ meta, view, label, describe, setView, on
         />
         <output htmlFor={ids.opacity}>{view.opacity_out.toFixed(2)}</output>
       </div>
+      <UncertaintyControls meta={meta} view={view} label={label} setView={setView} u={uncertainty} />
       <div className="view3d-slider">
         <label htmlFor={ids.zscale}>Vertical exaggeration</label>
         <input
@@ -179,6 +225,186 @@ export default function Voronoi3dRail({ meta, view, label, describe, setView, on
         <button type="button" className="button" onClick={() => onCamera("reset")}>
           Reset camera
         </button>
+      </div>
+    </div>
+  );
+}
+
+// ---- transparency from uncertainty (design §3.1) -------------------------------------------------
+
+interface UncertaintyControlsProps {
+  meta: Voronoi3dMeta;
+  view: Voronoi3dViewState;
+  label: string;
+  setView: (update: (v: Voronoi3dViewState) => Voronoi3dViewState) => void;
+  u: RailUncertainty;
+}
+
+const STRENGTH_STEP = 0.05;
+
+function UncertaintyControls({ meta, view, label, setView, u }: UncertaintyControlsProps) {
+  const ids = { reason: useId(), stat: useId(), lo: useId(), hi: useId(), strength: useId() };
+  const stat = meta.uncertainty_stat ?? null;
+  const extent = meta.uncertainty_range ?? null;
+
+  // No usable block: the checkbox is disabled and unticked, the rows are hidden, the reason says why.
+  if (stat === null || extent === null || extent.length !== 2) {
+    const reason = stat === null ? noUncertaintyReason(meta.is_discrete, u.model) : noUncertaintyValuesReason(stat);
+    return (
+      <div className="view3d-uncertainty">
+        <label className="check">
+          <input type="checkbox" checked={false} disabled aria-describedby={ids.reason} readOnly />
+          {UNCERTAINTY_CHECKBOX}
+        </label>
+        <p id={ids.reason} className="hint view3d-uncertainty-reason">
+          {reason}
+        </p>
+      </div>
+    );
+  }
+
+  const lowest = extent[0] as number;
+  const highest = extent[1] as number;
+  // The field belongs to this build (§7: another statistic is treated as off); a view without it starts from the defaults.
+  const fallback: Voronoi3dUncertaintyOpacity = defaultUncertaintyOpacity(meta) ?? {
+    on: false,
+    stat,
+    range: defaultUncertaintyRange(meta),
+    strength: DEFAULT_UNCERTAINTY_STRENGTH,
+  };
+  const current = (v: Voronoi3dViewState): Voronoi3dUncertaintyOpacity =>
+    v.uncertainty_opacity !== undefined && v.uncertainty_opacity.stat === stat ? v.uncertainty_opacity : fallback;
+  const uo = current(view);
+  const update = (patch: (o: Voronoi3dUncertaintyOpacity) => Partial<Voronoi3dUncertaintyOpacity>) =>
+    setView((v) => {
+      const o = current(v);
+      return { ...v, uncertainty_opacity: { ...o, ...patch(o) } };
+    });
+
+  const volumeOff = !view.show_volume;
+  const rowsOff = volumeOff || !uo.on;
+  const continuous = stat !== "Entropy";
+  const flat = continuous && lowest === highest;
+  const offerSelect = continuous && u.stats.includes("LogStd") && u.stats.includes("Std");
+  const scale = uncertaintySliderScale(meta);
+  const range: [number, number] = uo.range ?? defaultUncertaintyRange(meta) ?? [lowest, highest];
+  const setSigma = (which: 0 | 1, pos: number) =>
+    update((o) => {
+      const value = scale.fromSlider(pos);
+      const r = o.range ?? range;
+      // The handles cannot cross: each one stops at the other.
+      const next: [number, number] = which === 0 ? [Math.min(value, r[1]), r[1]] : [r[0], Math.max(value, r[0])];
+      return { range: next };
+    });
+  const rangeOff = rowsOff || flat;
+  const flatDescribedBy = flat ? ids.reason : undefined;
+
+  return (
+    <div className="view3d-uncertainty">
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={uo.on}
+          disabled={volumeOff}
+          onChange={(e) => {
+            const on = e.target.checked;
+            update(() => ({ on }));
+          }}
+        />
+        {UNCERTAINTY_CHECKBOX}
+      </label>
+      {flat && (
+        <p id={ids.reason} className="hint view3d-uncertainty-reason">
+          {flatUncertaintyReason(stat, lowest)}
+        </p>
+      )}
+      <div className="view3d-uncertainty-rows">
+        {offerSelect && (
+          <div className="field">
+            <label htmlFor={ids.stat}>Uncertainty statistic</label>
+            <select
+              id={ids.stat}
+              value={u.pending ?? stat}
+              disabled={rowsOff}
+              // While a build runs the select keeps the focus but takes no new choice (§3.1: focus stays on it).
+              aria-disabled={!rowsOff && u.busy ? true : undefined}
+              onChange={(e) => {
+                if (u.busy) return;
+                const next = e.target.value;
+                if (next === "LogStd" || next === "Std") u.onStat(next);
+              }}
+            >
+              <option value="LogStd">{UNCERTAINTY_STAT_LABEL.LogStd}</option>
+              <option value="Std">{UNCERTAINTY_STAT_LABEL.Std}</option>
+            </select>
+          </div>
+        )}
+        {continuous && !offerSelect && <p className="hint view3d-uncertainty-from">{`From ${stat}`}</p>}
+        {continuous && (
+          <fieldset className="view3d-range" disabled={rangeOff}>
+            <legend>{uncertaintyRangeLegend(stat, label)}</legend>
+            <div className="view3d-slider">
+              <label htmlFor={ids.lo}>Solid below</label>
+              <input
+                id={ids.lo}
+                type="range"
+                min={0}
+                max={scale.steps}
+                step={1}
+                value={scale.toSlider(range[0])}
+                disabled={rangeOff}
+                aria-describedby={flatDescribedBy}
+                onChange={(e) => setSigma(0, Number(e.target.value))}
+                aria-valuetext={sigmaValueText(stat, range[0])}
+              />
+              <output htmlFor={ids.lo}>{uncertaintyNumber(stat, range[0])}</output>
+            </div>
+            <div className="view3d-slider">
+              <label htmlFor={ids.hi}>Faded above</label>
+              <input
+                id={ids.hi}
+                type="range"
+                min={0}
+                max={scale.steps}
+                step={1}
+                value={scale.toSlider(range[1])}
+                disabled={rangeOff}
+                aria-describedby={flatDescribedBy}
+                onChange={(e) => setSigma(1, Number(e.target.value))}
+                aria-valuetext={sigmaValueText(stat, range[1])}
+              />
+              <output htmlFor={ids.hi}>{uncertaintyNumber(stat, range[1])}</output>
+            </div>
+            <button
+              type="button"
+              className="button"
+              disabled={rangeOff}
+              aria-describedby={flatDescribedBy}
+              onClick={() => update(() => ({ range: defaultUncertaintyRange(meta) }))}
+            >
+              Default range
+            </button>
+          </fieldset>
+        )}
+        <div className="view3d-slider">
+          <label htmlFor={ids.strength}>Strength</label>
+          <input
+            id={ids.strength}
+            type="range"
+            min={0}
+            max={1}
+            step={STRENGTH_STEP}
+            value={uo.strength}
+            disabled={rowsOff}
+            onChange={(e) => {
+              const s = Math.min(1, Math.max(0, Math.round(Number(e.target.value) / STRENGTH_STEP) * STRENGTH_STEP));
+              update(() => ({ strength: Math.round(s * 100) / 100 }));
+            }}
+            aria-valuetext={strengthValueText(uo.strength)}
+          />
+          <output htmlFor={ids.strength}>{uo.strength.toFixed(2)}</output>
+        </div>
+        <p className="hint view3d-uncertainty-hint">{uncertaintyHintText(uo, uo.on ? u.nMissing : 0)}</p>
       </div>
     </div>
   );

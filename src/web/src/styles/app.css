@@ -1078,13 +1078,39 @@ input:focus-visible {
   gap: var(--space-1);
 }
 
+/* Transparency from uncertainty (view-3d §3.1): the sub-controls indented under the checkbox. */
+.view3d-uncertainty {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.view3d-uncertainty-rows {
+  display: grid;
+  gap: var(--space-2);
+  padding-left: var(--space-3);
+}
+
+.view3d-uncertainty-rows select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.view3d-uncertainty-reason,
+.view3d-uncertainty-from,
+.view3d-uncertainty-hint {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .view3d-caption,
+.view3d-uncertainty-note,
 .view3d-duplicates {
   margin: 0;
   overflow-wrap: anywhere;
 }
 
-.view3d-caption code {
+.view3d-caption code,
+.view3d-uncertainty-note code {
   font-family: var(--font-mono);
 }
 

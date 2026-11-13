@@ -1,6 +1,15 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clear, getSelection, setFocus, type ExploreSummary, type Voronoi3dData, type Voronoi3dMeta, type Voronoi3dViewProps } from "../viz";
+import {
+  clear,
+  getSelection,
+  setFocus,
+  type ExploreSummary,
+  type Voronoi3dData,
+  type Voronoi3dHover,
+  type Voronoi3dMeta,
+  type Voronoi3dViewProps,
+} from "../viz";
 import { hexColour, rampLut } from "../viz/testUtils";
 import { jobStatus } from "./decision/fakeJobs";
 import { pollConfig, type JobEstimate, type JobStatus } from "./decision/useJobSlot";
@@ -10,6 +19,9 @@ import Voronoi3dPanel from "./Voronoi3dPanel";
 import type { Loaded } from "./useExplore";
 
 const fetchVoronoi3d = vi.fn<(jobId: string, signal?: AbortSignal) => Promise<Voronoi3dData>>();
+/** What the stand-in's "hover" button reports (a test may change it). */
+const HOVER: Voronoi3dHover = { sounding: 3, column: 1, layer: 1, value: 43.21, top: 0, bottom: 0 };
+let hoverPayload: Voronoi3dHover = HOVER;
 
 // vtk.js and WebGL do not run in jsdom: the 3D view is a labelled stand-in with buttons that call its callbacks;
 // the fetcher is a stub. The selection store is the real one.
@@ -22,11 +34,11 @@ vi.mock("../viz", async (importOriginal) => {
     Colorbar: ({ meta }: { meta: { label: string } }) => <div>{`colourbar ${meta.label}`}</div>,
     Voronoi3dView: (p: Voronoi3dViewProps) => (
       <div role="group" aria-label={p.ariaLabel}>
-        <span>{`view columns ${p.data.meta.n_columns} focus ${p.focus ?? "none"} zscale ${p.view.z_scale} threshold ${p.view.threshold.join("-")} camera ${p.camera?.preset ?? "none"}:${p.camera?.nonce ?? 0}`}</span>
+        <span>{`view columns ${p.data.meta.n_columns} focus ${p.focus ?? "none"} zscale ${p.view.z_scale} threshold ${p.view.threshold.join("-")} camera ${p.camera?.preset ?? "none"}:${p.camera?.nonce ?? 0} fade ${p.view.uncertainty_opacity?.on === true ? p.view.uncertainty_opacity.stat : "off"}`}</span>
         <button type="button" onClick={() => p.onPick?.(3)}>
           pick sounding 3
         </button>
-        <button type="button" onClick={() => p.onHover?.({ sounding: 3, column: 1, layer: 1, value: 43.21, top: 0, bottom: 0 })}>
+        <button type="button" onClick={() => p.onHover?.(hoverPayload)}>
           hover
         </button>
         <button type="button" onClick={() => p.onError?.("webgl", "no context")}>
@@ -92,6 +104,20 @@ const voronoiData = (over: Partial<Voronoi3dMeta> = {}): Voronoi3dData => ({
   polyXy: new Float32Array(16),
   values: new Float32Array([20, 30, 40, Number.NaN, 43.21, 50, 60, 70]),
   sounding: new Uint32Array([0, 3]),
+  uncertainty: null,
+});
+
+/** A build with a LogStd block (§0): cells 2 and 5 have a value and no LogStd (n_unc_missing 2); cell 3 has no value. */
+const CALL_UNC = "ig.post_to_voronoi_columns('post.h5', ii=columns['sounding'], im=1, key='LogStd', r_max=150, iz_step=1, z_max=None)";
+const LOGSTD_META: Partial<Voronoi3dMeta> = {
+  uncertainty_stat: "LogStd",
+  uncertainty_range: [0.02, 0.6],
+  uncertainty_percentiles: [0.05, 0.4],
+  library_call: `${CALL}\n${CALL_UNC}`,
+};
+const withUncertainty = (over: Partial<Voronoi3dMeta> = LOGSTD_META, u: number[] = [0.1, 0.2, Number.NaN, 0.3, 0.231, Number.NaN, 0.5, 0.6]): Voronoi3dData => ({
+  ...voronoiData(over),
+  uncertainty: new Float32Array(u),
 });
 
 const estimateOf = (over: Partial<NonNullable<JobEstimate["voronoi3d"]>> = {}, seconds_max = 2): JobEstimate => ({
@@ -160,7 +186,8 @@ const vtuRunning = (id: string): JobStatus =>
 function backend(
   opts: {
     estimate?: Handler;
-    done?: (body: Record<string, unknown>) => JobStatus;
+    /** The status of a build job (default: done at once with the posted parameters); undefined falls back to that. */
+    done?: (body: Record<string, unknown>, id: string) => JobStatus | undefined;
     result?: Partial<Result>;
     vtuEstimate?: Handler;
     /** The statuses of each .vtu job in turn (the last one repeats); default: done at once. */
@@ -200,7 +227,8 @@ function backend(
         polled[id] = k + 1;
         return json(steps[Math.min(k, steps.length - 1)]);
       }
-      if (opts.done) return json(opts.done(body));
+      const custom = opts.done?.(body, id);
+      if (custom !== undefined) return json(custom);
       const { kind: _k, path: _p, ...params } = body;
       return json(
         jobStatus({
@@ -230,8 +258,8 @@ const renderPanel = (summary: Loaded<ExploreSummary> = loaded(summaryData)) => r
 const strideInput = () => screen.getByRole("spinbutton", { name: "Every n-th sounding" }) as HTMLInputElement;
 const buildButton = () => screen.getByRole("button", { name: /Build 3D model|Build again/ }) as HTMLButtonElement;
 
-async function built() {
-  renderPanel();
+async function built(summary?: Loaded<ExploreSummary>) {
+  renderPanel(summary);
   await waitFor(() => expect(strideInput().value).toBe("3"));
   await screen.findByText(/2 columns × 4 layers \(8 prisms at most\)/);
   fireEvent.click(buildButton());
@@ -247,6 +275,7 @@ describe("Voronoi3dPanel", () => {
     pollConfig.ms = 10;
     fetchVoronoi3d.mockReset();
     fetchVoronoi3d.mockImplementation(async () => voronoiData());
+    hoverPayload = HOVER;
     errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
   });
 
@@ -267,7 +296,7 @@ describe("Voronoi3dPanel", () => {
     expect((screen.getByRole("textbox", { name: "Max cell half-width r_max [m]" }) as HTMLInputElement).value).toBe("150");
     expect((screen.getByRole("textbox", { name: "Max depth [m]" }) as HTMLInputElement).placeholder).toBe("full depth (20 m)");
     await waitFor(() => expect(strideInput().value).toBe("3"));
-    expect(bodies("/api/jobs/estimate")[0]).toEqual({ kind: "voronoi3d", path: "sub/POST.h5", model: 1, stat: "Median", stride: 1, iz_step: 1, z_max: null, r_max: 150 });
+    expect(bodies("/api/jobs/estimate")[0]).toEqual({ kind: "voronoi3d", path: "sub/POST.h5", model: 1, stat: "Median", stride: 1, iz_step: 1, z_max: null, r_max: 150, uncertainty_stat: "auto" });
     await waitFor(() => expect(bodies("/api/jobs/estimate").at(-1)?.stride).toBe(3));
     expect(await screen.findByText("2 columns × 4 layers (8 prisms at most), about 2.0 MB, about 2 s.")).toBeTruthy();
     expect(buildButton().disabled).toBe(false);
@@ -337,7 +366,7 @@ describe("Voronoi3dPanel", () => {
   it("builds on click, shows the model with the library call and follows the shared focus", async () => {
     const { bodies } = backend();
     await built();
-    expect(bodies("/api/jobs")[0]).toEqual({ kind: "voronoi3d", path: "sub/POST.h5", model: 1, stat: "Median", stride: 3, iz_step: 1, z_max: null, r_max: 150 });
+    expect(bodies("/api/jobs")[0]).toEqual({ kind: "voronoi3d", path: "sub/POST.h5", model: 1, stat: "Median", stride: 3, iz_step: 1, z_max: null, r_max: 150, uncertainty_stat: "auto" });
     expect(fetchVoronoi3d).toHaveBeenCalledWith("v1", expect.anything());
     expect(screen.getByRole("group", { name: "3D model of M1 resistivity Median" })).toBeTruthy();
     // ADR-0016 (view-3d §2): the function named; the call folded behind a closed Show Python, no Copy as Python.
@@ -724,6 +753,328 @@ describe("Voronoi3dPanel", () => {
       pending.resolve(json(vtuEstimateOf({ n_wedges: 30_000_000, over_cap: true })));
       await waitFor(() => expect(screen.getByText(text)).toBeTruthy());
       expect(download().disabled).toBe(true);
+    });
+  });
+
+  describe("transparency from uncertainty (§3.1)", () => {
+    const BOTH = loaded({
+      ...summaryData,
+      models: [{ ...models[0], stats: ["Median", "Mean", "LogStd", "Std"] }, models[1]],
+    } as unknown as ExploreSummary);
+    const checkbox = () => screen.getByRole("checkbox", { name: "Transparency from uncertainty" }) as HTMLInputElement;
+    const slider = (name: string) => screen.getByRole("slider", { name }) as HTMLInputElement;
+    const statSelect = () => screen.getByRole("combobox", { name: "Uncertainty statistic" }) as HTMLSelectElement;
+    const summaryText = () => document.querySelector(".viz-summary")?.textContent ?? "";
+    const NOTE =
+      "Transparency from LogStd (/M1/LogStd, integrate_posterior_stats) is a display option of this app: plot_voronoi_3d has no such option, " +
+      "so this picture is not the library figure. Faded colours mix with what is behind them; read values from the hover readout.";
+    const BASE_HOVER = "M1 resistivity Median: 43.2 (sounding #3, line -, layer 1: depth 2 to 5 m, elevation 18 to 15 m)";
+    const STD_DATA = () =>
+      withUncertainty(
+        { uncertainty_stat: "Std", uncertainty_range: [1, 300], uncertainty_percentiles: [2, 80], library_call: `${CALL}\n${CALL_UNC.replace("LogStd", "Std")}` },
+        [3, 5, 8, Number.NaN, 12, 40, 90, 300],
+      );
+
+    async function builtModel2(bodies: (path: string) => Record<string, unknown>[]) {
+      renderPanel();
+      await waitFor(() => expect(strideInput().value).toBe("3"));
+      fireEvent.change(screen.getByRole("combobox", { name: "Model" }), { target: { value: "2" } });
+      await waitFor(() => expect(bodies("/api/jobs/estimate").at(-1)?.model).toBe(2));
+      fireEvent.click(buildButton());
+      await screen.findByText(/view columns 2/);
+    }
+
+    async function copiedState(): Promise<Record<string, unknown>> {
+      const writeText = vi.fn(async () => undefined);
+      vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+      fireEvent.click(screen.getByRole("button", { name: "Copy view state" }));
+      await screen.findByText("Copied.");
+      return JSON.parse((writeText.mock.calls[0] as unknown as [string])[0]) as Record<string, unknown>;
+    }
+
+    it("asks for the statistic automatically and, without LogStd or Std, disables the checkbox with the reason", async () => {
+      const { bodies } = backend();
+      await built();
+      expect(bodies("/api/jobs")[0]?.uncertainty_stat).toBe("auto");
+      const box = checkbox();
+      expect(box.disabled).toBe(true);
+      expect(box.checked).toBe(false);
+      const reason = screen.getByText("This posterior has no LogStd or Std for M1: run integrate_posterior_stats to add them.");
+      expect(box.getAttribute("aria-describedby")).toBe(reason.id);
+      expect(screen.queryByRole("slider", { name: "Strength" })).toBeNull();
+      expect(screen.queryByRole("combobox", { name: "Uncertainty statistic" })).toBeNull();
+      expect(screen.queryByText(/display option of this app/)).toBeNull();
+      expect(await copiedState()).not.toHaveProperty("uncertainty_opacity");
+    });
+
+    it("names Entropy in the reason for a discrete model, and asks for it automatically", async () => {
+      fetchVoronoi3d.mockImplementation(async () => voronoiData({ is_discrete: true, model: 2, stat: "Mode" }));
+      const { bodies } = backend();
+      await builtModel2(bodies);
+      expect(bodies("/api/jobs")[0]).toMatchObject({ model: 2, stat: "Mode", uncertainty_stat: "auto" });
+      expect(checkbox().disabled).toBe(true);
+      const reason = screen.getByText("This posterior has no Entropy for M2: run integrate_posterior_stats to add it.");
+      expect(checkbox().getAttribute("aria-describedby")).toBe(reason.id);
+    });
+
+    it("disables the checkbox when the statistic has no value in the built cells", async () => {
+      fetchVoronoi3d.mockImplementation(async () =>
+        withUncertainty({ uncertainty_stat: "Std", uncertainty_range: null, uncertainty_percentiles: null }, Array(8).fill(Number.NaN) as number[]),
+      );
+      backend();
+      await built();
+      expect(checkbox().disabled).toBe(true);
+      expect(checkbox().checked).toBe(false);
+      expect(screen.getByText("Std has no values in the built cells, so nothing can fade.")).toBeTruthy();
+      expect(screen.queryByRole("slider", { name: "Strength" })).toBeNull();
+    });
+
+    it("disables the range when every built cell has the same value, and says so", async () => {
+      fetchVoronoi3d.mockImplementation(async () => withUncertainty({ uncertainty_stat: "LogStd", uncertainty_range: [0.1, 0.1], uncertainty_percentiles: [0.1, 0.1] }));
+      backend();
+      await built();
+      expect(checkbox().disabled).toBe(false);
+      fireEvent.click(checkbox());
+      const reason = screen.getByText("Every built cell has LogStd 0.1 decades: the range cannot be set.");
+      for (const name of ["Solid below", "Faded above"]) {
+        expect(slider(name).disabled).toBe(true);
+        expect(slider(name).getAttribute("aria-describedby")).toBe(reason.id);
+      }
+      expect((screen.getByRole("button", { name: "Default range" }) as HTMLButtonElement).disabled).toBe(true);
+      expect(slider("Strength").disabled).toBe(false);
+    });
+
+    it("toggles the option: rows, hint, caption note, summary, overlay; and nothing calls the server", async () => {
+      fetchVoronoi3d.mockImplementation(async () => withUncertainty());
+      const { calls, bodies } = backend();
+      await built();
+      // Every estimate is in: stride 1, the build's own, the form's debounced one of the suggested stride, the .vtu one.
+      await waitFor(() => expect(bodies("/api/jobs/estimate").filter((b) => b.kind === "voronoi3d")).toHaveLength(3));
+      await screen.findByText(/wedges, about/);
+      const before = calls.length;
+      // Both library calls, one per line, in the Show Python fold (§2).
+      expect((screen.getByText(/key='LogStd'/).closest("pre") as HTMLElement).textContent).toBe(`${CALL}\n${CALL_UNC}`);
+
+      // off: the rows are shown but disabled, the values kept; no note, no summary sentence, no fading
+      expect(checkbox().checked).toBe(false);
+      expect(slider("Strength").disabled).toBe(true);
+      expect(slider("Solid below").disabled).toBe(true);
+      expect(screen.getByText("From LogStd")).toBeTruthy(); // only LogStd in the file: no select
+      expect(screen.queryByRole("combobox", { name: "Uncertainty statistic" })).toBeNull();
+      expect(screen.getByText("Solid at LogStd 0.05 decades or less; opacity 0.20 at 0.4 decades or more.")).toBeTruthy();
+      expect(screen.queryByText(NOTE)).toBeNull();
+      expect(screen.getByText(/fade off/)).toBeTruthy();
+      await waitFor(() => expect(summaryText()).toContain("outside opacity 0.05. Vertical exaggeration 10×."));
+
+      fireEvent.click(checkbox());
+      expect(screen.getByText(/fade LogStd/)).toBeTruthy();
+      const note = screen.getByText((_, el) => el?.tagName === "P" && el.textContent === NOTE);
+      expect(note.querySelector("code")?.textContent).toBe("/M1/LogStd");
+      expect(screen.getByRole("group", { name: "Uncertainty range (LogStd, decades)" })).toBeTruthy();
+      expect(
+        screen.getByText(
+          "Solid at LogStd 0.05 decades or less; opacity 0.20 at 0.4 decades or more. 2 cells have no LogStd value and are never faded.",
+        ),
+      ).toBeTruthy();
+      await waitFor(() =>
+        expect(summaryText()).toContain(
+          "outside opacity 0.05. Transparency from LogStd 0.05 to 0.4 decades, strength 0.8. 2 cells have no LogStd value and are never faded. Vertical exaggeration 10×.",
+        ),
+      );
+
+      // the σ range: outputs and aria-valuetext in decades; Default range restores p5 / p95
+      expect(slider("Solid below").getAttribute("aria-valuetext")).toBe("LogStd 0.05 decades");
+      fireEvent.change(slider("Solid below"), { target: { value: "0" } });
+      expect(slider("Solid below").getAttribute("aria-valuetext")).toBe("LogStd 0.02 decades");
+      fireEvent.change(slider("Faded above"), { target: { value: "200" } });
+      expect(slider("Faded above").getAttribute("aria-valuetext")).toBe("LogStd 0.6 decades");
+      fireEvent.click(screen.getByRole("button", { name: "Default range" }));
+      expect(slider("Solid below").getAttribute("aria-valuetext")).toBe("LogStd 0.05 decades");
+      expect(slider("Faded above").getAttribute("aria-valuetext")).toBe("LogStd 0.4 decades");
+
+      // strength 0.8, 0 and 1
+      expect(slider("Strength").getAttribute("aria-valuetext")).toBe("strength 0.8");
+      fireEvent.change(slider("Strength"), { target: { value: "0" } });
+      expect(slider("Strength").getAttribute("aria-valuetext")).toBe("0, no fading");
+      expect(screen.getByText("Strength 0: nothing fades. 2 cells have no LogStd value and are never faded.")).toBeTruthy();
+      fireEvent.change(slider("Strength"), { target: { value: "1" } });
+      expect(screen.getByText(/^Solid at LogStd 0.05 decades or less; hidden at 0.4 decades or more\./)).toBeTruthy();
+
+      // Show volume off: the checkbox keeps its value, disabled
+      fireEvent.click(screen.getByRole("checkbox", { name: "Show volume" }));
+      expect(checkbox().disabled).toBe(true);
+      expect(checkbox().checked).toBe(true);
+      expect(slider("Strength").disabled).toBe(true);
+      fireEvent.click(screen.getByRole("checkbox", { name: "Show volume" }));
+
+      fireEvent.click(checkbox());
+      expect(screen.queryByText(NOTE)).toBeNull();
+      expect(screen.getByText(/fade off/)).toBeTruthy();
+      await waitFor(() => expect(summaryText()).not.toContain("Transparency"));
+      expect(calls.slice(before).map((c) => `${c.method} ${c.path}`)).toEqual([]);
+    });
+
+    it("reads the uncertainty and the drawn opacity in the hover readout and the column table", async () => {
+      fetchVoronoi3d.mockImplementation(async () => withUncertainty());
+      backend();
+      await built();
+      hoverPayload = { ...HOVER, uncertainty: 0.231, opacity: 0.54 };
+      fireEvent.click(screen.getByRole("button", { name: "hover" }));
+      expect(await screen.findByText(BASE_HOVER)).toBeTruthy(); // off: unchanged
+
+      fireEvent.click(checkbox());
+      expect(screen.getByText(`${BASE_HOVER}; LogStd 0.231 decades, opacity 0.54`)).toBeTruthy();
+      hoverPayload = { ...HOVER, value: 50, uncertainty: Number.NaN, opacity: 1 };
+      fireEvent.click(screen.getByRole("button", { name: "hover" }));
+      expect(await screen.findByText(/: 50 \(.*\); uncertainty \(LogStd\): no value \(drawn opaque\)$/)).toBeTruthy();
+      hoverPayload = { ...HOVER, value: 1000, uncertainty: Number.NaN, opacity: 0.05 };
+      fireEvent.click(screen.getByRole("button", { name: "hover" }));
+      expect(await screen.findByText(/; uncertainty \(LogStd\): no value \(outside the opaque range: opacity 0.05\)$/)).toBeTruthy();
+      hoverPayload = { ...HOVER, value: 1000, uncertainty: 0.3, opacity: 0.05 };
+      fireEvent.click(screen.getByRole("button", { name: "hover" }));
+      expect(await screen.findByText(/; LogStd 0.3 decades \(outside the opaque range: opacity 0.05\)$/)).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "pick sounding 3" }));
+      const table = await screen.findByRole("table");
+      expect(Array.from(table.querySelectorAll("thead th")).map((th) => th.textContent)).toEqual([
+        "Layer",
+        "Depth [m]",
+        "Elevation [m]",
+        "Value",
+        "LogStd",
+        "Opacity",
+      ]);
+      const rows = Array.from(table.querySelectorAll("tbody tr")).map((tr) => Array.from(tr.querySelectorAll("td")).slice(4).map((td) => td.textContent));
+      // u = (0.231 - 0.05) / 0.35 -> level 8 of 16 -> 1 - 0.8 * 8 / 15; NaN: opaque; above σ_high: 1 - 0.8
+      expect(rows).toEqual([
+        ["0.231", "0.57"],
+        ["no value", "1.00 (no value: opaque)"],
+        ["0.5", "0.20"],
+        ["0.6", "0.20"],
+      ]);
+
+      fireEvent.click(checkbox());
+      expect(Array.from(table.querySelectorAll("thead th")).map((th) => th.textContent)).toEqual(["Layer", "Depth [m]", "Elevation [m]", "Value"]);
+      expect(screen.queryByText(/no value \(outside the opaque range/)).toBeNull();
+    });
+
+    it("shows only the strength for a discrete model (Entropy)", async () => {
+      fetchVoronoi3d.mockImplementation(async () =>
+        withUncertainty({ is_discrete: true, model: 2, stat: "Mode", uncertainty_stat: "Entropy", uncertainty_range: [0, 0.9], uncertainty_percentiles: [0.1, 0.8] }),
+      );
+      const { bodies } = backend();
+      await builtModel2(bodies);
+      fireEvent.click(checkbox());
+      expect(screen.queryByRole("combobox", { name: "Uncertainty statistic" })).toBeNull();
+      expect(screen.queryByRole("slider", { name: "Solid below" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Default range" })).toBeNull();
+      expect(slider("Strength").disabled).toBe(false);
+      expect(screen.getByText("Opacity 1 at entropy 0, down to 0.20 at entropy 1. 2 cells have no Entropy value and are never faded.")).toBeTruthy();
+      await waitFor(() => expect(summaryText()).toContain(" Transparency from Entropy, strength 0.8. 2 cells have no Entropy value and are never faded. Vertical"));
+      hoverPayload = { ...HOVER, value: 20, uncertainty: 0.41, opacity: 0.67 };
+      fireEvent.click(screen.getByRole("button", { name: "hover" }));
+      expect(await screen.findByText(/; Entropy 0.41, opacity 0.67$/)).toBeTruthy();
+      expect(await copiedState()).toMatchObject({ uncertainty_opacity: { on: true, stat: "Entropy", range: null, strength: 0.8 } });
+    });
+
+    it("copies the option in the view state", async () => {
+      fetchVoronoi3d.mockImplementation(async () => withUncertainty());
+      backend();
+      await built();
+      fireEvent.click(checkbox());
+      expect((await copiedState()).uncertainty_opacity).toEqual({ on: true, stat: "LogStd", range: [0.05, 0.4], strength: 0.8 });
+    });
+
+    it("rebuilds the shown model with the chosen statistic and keeps the view; the form's edits stay unapplied", async () => {
+      fetchVoronoi3d.mockImplementation(async (id) => (id === "v1" ? withUncertainty() : STD_DATA()));
+      const { bodies } = backend();
+      await built(BOTH);
+      fireEvent.click(checkbox());
+      fireEvent.change(slider("Strength"), { target: { value: "0.5" } });
+      const select = statSelect();
+      expect(select.value).toBe("LogStd");
+      expect(Array.from(select.options).map((o) => o.textContent)).toEqual([
+        "LogStd (std of log10 of the realizations, decades)",
+        "Std (in the model's unit)",
+      ]);
+      // an unapplied edit of the form
+      fireEvent.change(screen.getByRole("textbox", { name: "Max cell half-width r_max [m]" }), { target: { value: "100" } });
+      expect(screen.getByText(/The settings changed since this model was built/)).toBeTruthy();
+
+      select.focus();
+      fireEvent.change(select, { target: { value: "Std" } });
+      await waitFor(() => expect(bodies("/api/jobs")).toHaveLength(2));
+      expect(bodies("/api/jobs")[1]).toEqual({
+        kind: "voronoi3d",
+        path: "sub/POST.h5",
+        model: 1,
+        stat: "Median",
+        stride: 3,
+        iz_step: 1,
+        z_max: null,
+        r_max: 150,
+        uncertainty_stat: "Std",
+      });
+      await screen.findByRole("group", { name: "Uncertainty range (Std, unit of M1 resistivity Median)" });
+      expect(statSelect().value).toBe("Std");
+      expect(document.activeElement).toBe(statSelect());
+      expect(checkbox().checked).toBe(true); // on and strength kept, the range from the new p5 / p95
+      expect(slider("Strength").getAttribute("aria-valuetext")).toBe("strength 0.5");
+      expect(slider("Solid below").getAttribute("aria-valuetext")).toBe("Std 2");
+      expect(slider("Faded above").getAttribute("aria-valuetext")).toBe("Std 80");
+      expect(screen.getByText(/fade Std/)).toBeTruthy();
+      expect((screen.getByRole("textbox", { name: "Max cell half-width r_max [m]" }) as HTMLInputElement).value).toBe("100");
+      expect(screen.getByText(/The settings changed since this model was built/)).toBeTruthy();
+
+      // Build again sends the shown statistic while the form asks for the same model
+      fireEvent.click(screen.getByRole("button", { name: "Build again" }));
+      await waitFor(() => expect(bodies("/api/jobs")).toHaveLength(3));
+      expect(bodies("/api/jobs")[2]).toMatchObject({ r_max: 100, uncertainty_stat: "Std" });
+    });
+
+    it("shows the shown statistic again after Cancel, and after a failure", async () => {
+      fetchVoronoi3d.mockImplementation(async () => withUncertainty());
+      backend({
+        done: (body, id) =>
+          body.uncertainty_stat === "Std"
+            ? jobStatus({ id, kind: "voronoi3d", state: "running", progress: { done: 0, total: 1, fraction: 0, indeterminate: true } })
+            : undefined,
+      });
+      const { unmount } = await (async () => {
+        const r = renderPanel(BOTH);
+        await waitFor(() => expect(strideInput().value).toBe("3"));
+        fireEvent.click(buildButton());
+        await screen.findByText(/view columns 2/);
+        return r;
+      })();
+      fireEvent.click(checkbox());
+      fireEvent.change(statSelect(), { target: { value: "Std" } });
+      const cancel = await screen.findByRole("button", { name: "Cancel" });
+      // while it runs: the select shows the choice, takes no other one, and the shown model stays usable
+      expect(statSelect().value).toBe("Std");
+      expect(statSelect().getAttribute("aria-disabled")).toBe("true");
+      expect(screen.getByText(/fade LogStd/)).toBeTruthy();
+      expect(slider("Strength").disabled).toBe(false);
+      fireEvent.click(cancel);
+      expect((await screen.findByRole("alert")).textContent).toBe("The run was cancelled");
+      expect(statSelect().value).toBe("LogStd");
+      expect(statSelect().getAttribute("aria-disabled")).toBeNull();
+      unmount();
+
+      forgetVoronoi3dBuilds();
+      backend({
+        done: (body, id) =>
+          body.uncertainty_stat === "Std" ? jobStatus({ id, kind: "voronoi3d", state: "failed", error_code: "library_error" }) : undefined,
+      });
+      renderPanel(BOTH);
+      await waitFor(() => expect(strideInput().value).toBe("3"));
+      fireEvent.click(buildButton());
+      await screen.findByText(/view columns 2/);
+      fireEvent.click(checkbox());
+      fireEvent.change(statSelect(), { target: { value: "Std" } });
+      expect(await screen.findByText("The library could not build the 3D model.")).toBeTruthy();
+      expect(statSelect().value).toBe("LogStd");
+      expect(screen.getByRole("group", { name: "Uncertainty range (LogStd, decades)" })).toBeTruthy();
     });
   });
 });

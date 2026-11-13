@@ -15,6 +15,7 @@ import {
   rebaseVoronoi3dView,
   type ExploreSummary,
   type Voronoi3dData,
+  type Voronoi3dUncertaintyStat,
   type Voronoi3dViewState,
 } from "../viz";
 import { detailOf, useJobSlot, type JobEstimate, type JobSlot } from "./decision/useJobSlot";
@@ -28,6 +29,7 @@ import {
   statusMessage,
 } from "./errors";
 import {
+  buildUncertaintyStat,
   initialBuildForm,
   isStale,
   modelsFor3d,
@@ -102,6 +104,13 @@ export interface Voronoi3dApi {
   stale: boolean;
   view: Voronoi3dViewState | null;
   setView: (update: (v: Voronoi3dViewState) => Voronoi3dViewState) => void;
+  /**
+   * Design §3.1 row 2: rebuild the shown model (its parameters, not the form's) with another uncertainty statistic.
+   * Runs in the build's job slot; the view is rebased when it is done.
+   */
+  rebuildWithUncertainty: (stat: Voronoi3dUncertaintyStat) => void;
+  /** The statistic of such a rebuild while it runs (the select shows it); null otherwise, also after Cancel or failure. */
+  pendingUncertaintyStat: Voronoi3dUncertaintyStat | null;
 }
 
 function arrayErrorText(error: unknown): string {
@@ -238,12 +247,30 @@ export function useVoronoi3d(path: string, summary: ExploreSummary | null): Voro
   const busy = BUSY.has(slot.phase);
   const canBuild = params !== null && !overCap && !busy && !jobsDisabled;
 
+  const [pendingUnc, setPendingUnc] = useState<Voronoi3dUncertaintyStat | null>(null);
+
   const build = useCallback(() => {
     if (!canBuild || params === null) return;
-    buildParams.current = params;
+    // `auto`, or the shown model's statistic while the form asks for the same model (design §0); not a form field.
+    const uncertainty = buildUncertaintyStat(params.model, built === null ? null : { params: built.params, meta: built.data.meta });
+    buildParams.current = { ...params, uncertainty_stat: uncertainty };
+    setPendingUnc(null);
     setDataError(null);
-    slot.begin(toRequest(params, path));
-  }, [canBuild, params, path, slot]);
+    slot.begin(toRequest(params, path, uncertainty));
+  }, [built, canBuild, params, path, slot]);
+
+  // Design §3.1 row 2: the shown model's parameters (unapplied form edits stay unapplied) and the chosen statistic.
+  const rebuildWithUncertainty = useCallback(
+    (stat: Voronoi3dUncertaintyStat) => {
+      if (built === null || busy || jobsDisabled || stat === built.data.meta.uncertainty_stat) return;
+      const p: Voronoi3dParams = { ...built.params, uncertainty_stat: stat };
+      buildParams.current = p;
+      setPendingUnc(stat);
+      setDataError(null);
+      slot.begin(toRequest(p, path, stat));
+    },
+    [built, busy, jobsDisabled, path, slot],
+  );
 
   // ---- the arrays of a finished job (or of the model remembered for this file) ----
   const adopt = useCallback(
@@ -326,7 +353,14 @@ export function useVoronoi3d(path: string, summary: ExploreSummary | null): Voro
     setViewState((v) => (v === null ? v : update(v)));
   }, []);
 
+  // The select shows a chosen statistic only while its build runs and its arrays load; after Cancel, a failure or a
+  // refusal it shows the shown model's statistic again (design §3.1).
+  const switching = busy || loadingData || (slot.phase === "done" && slot.status?.id !== built?.jobId && dataError === null);
+  const pendingUncertaintyStat = pendingUnc !== null && switching ? pendingUnc : null;
+
   return {
+    rebuildWithUncertainty,
+    pendingUncertaintyStat,
     models,
     model,
     form,
