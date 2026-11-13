@@ -5755,7 +5755,7 @@
         "description": "The size of a `voronoi3d` job, from shapes only (the PRIOR depth grid is read, no statistic values).",
         "properties": {
           "default_layer_cells": {
-            "description": "The web default budget of layer cells.",
+            "description": "The default budget of layer cells (the 3D design target, about 100,000); suggested_stride keeps within it. The hard cap max_layer_cells is larger.",
             "title": "Default Layer Cells",
             "type": "integer"
           },
