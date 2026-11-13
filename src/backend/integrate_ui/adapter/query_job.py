@@ -25,7 +25,13 @@ of the POST file, the coordinates and elevations of the DATA file and the depth 
 explore's resolver (`find_prior`, `_usable_file`) and the worker passes those files explicitly (`f_data_h5`,
 `f_prior_h5`), never the raw attribute path. Its size: columns about ceil(N / stride), layers as the library
 counts them (`voronoi_layers`), layer cells = columns x layers; above `VORONOI_MAX_LAYER_CELLS` a start is
-refused, and `suggested_stride` keeps the cells within the web default `VORONOI_DEFAULT_LAYER_CELLS`.
+refused, and `suggested_stride` keeps the cells within the web default `VORONOI_DEFAULT_LAYER_CELLS`. With
+`uncertainty_stat` the statistic `/M{im}/{uncertainty_stat}` must be in the POST file as well (the same check as
+`stat`, `NotPosterior` otherwise); the library reads it whole in a second call, so its bytes count in `post_bytes`,
+the limit and the seconds, and the transfer has 4 more bytes per layer cell (the block `uncertainty`). `auto` is
+resolved by the worker after the first call (its `is_discrete` and `log`, `library_calls.resolve_uncertainty_stat`);
+the plan only knows which of `Entropy`, `LogStd`, `Std` exist and counts, conservatively, the largest of them (no
+second call when none exists).
 
 `voronoi3d_vtu` jobs (`plan_vtu`): the library's grid (`voronoi_columns_to_grid`, pyvista) of a finished voronoi3d
 job's columns, saved as `.vtu` by a worker (never in the server process). Its size is the parent's `n_wedges`; the
@@ -110,6 +116,7 @@ VORONOI_MAX_VTU_WEDGES = (
 VORONOI_VTU_MEMORY_SHARE = 0.5  # at most this share of the physical memory for one export
 VORONOI_VERTICES_PER_CELL = 7  # a typical Voronoi cell, for the transfer size estimate
 VORONOI_STATS_EXCLUDED = frozenset({"P"})  # `(N, classes, layers)`: not a statistic per layer
+UNCERTAINTY_STATS = ("Entropy", "LogStd", "Std")  # what `uncertainty_stat` `auto` may resolve to
 
 
 class QueryTooLarge(NotPosterior):
@@ -182,6 +189,9 @@ class QueryPlan:
     data_stat: tuple[int, int] | None = None
     voronoi: VoronoiPlan | None = None  # voronoi3d jobs only
     vtu: VtuPlan | None = None  # voronoi3d_vtu jobs only
+    voronoi_stats: tuple[
+        str, ...
+    ] = ()  # voronoi3d jobs: the statistics of `/M{model}` (`uncertainty_stat` auto)
     # bool [n_soundings]: the soundings the run inverted (`post_arrays.inverted_soundings`); None = all of them
     inverted: Any = field(default=None, compare=False, repr=False)
 
@@ -375,16 +385,24 @@ def suggested_stride(n: int, n_layers: int, budget: int = VORONOI_DEFAULT_LAYER_
 
 
 def voronoi_size(
-    n: int, n_layers: int, stride: int, n_inverted: int | None = None, columns: int | None = None
+    n: int,
+    n_layers: int,
+    stride: int,
+    n_inverted: int | None = None,
+    columns: int | None = None,
+    uncertainty: bool = False,
 ) -> VoronoiPlan:
     """Columns, layer cells, the transfer bytes (float32 body) and the suggested stride of a voronoi3d job.
 
     `columns`: the selected soundings that were inverted (default ceil(n / stride), all inverted); `n_inverted`:
-    the inverted soundings of the file the suggested stride is based on (default n)."""
+    the inverted soundings of the file the suggested stride is based on (default n); `uncertainty`: the body has the
+    block `uncertainty` (4 bytes per cell)."""
     columns = -(-n // stride) if columns is None else columns
     cells = columns * n_layers
     # xy 8 + elevation 4 + poly_offset 4 + poly_xy 8 per vertex + sounding 4 per column, values 4 per cell
-    transfer = columns * (20 + 8 * VORONOI_VERTICES_PER_CELL) + 4 + 4 * cells
+    # (and uncertainty 4 per cell)
+    per_cell = 8 if uncertainty else 4
+    transfer = columns * (20 + 8 * VORONOI_VERTICES_PER_CELL) + 4 + per_cell * cells
     return VoronoiPlan(
         columns,
         n_layers,
@@ -395,12 +413,17 @@ def voronoi_size(
     )
 
 
-def voronoi_seconds(stat_bytes: int, size: VoronoiPlan) -> tuple[float, float]:
+def voronoi_seconds(
+    stat_bytes: int, size: VoronoiPlan, uncertainty_bytes: int | None = None
+) -> tuple[float, float]:
+    """The seconds of the library call(s): `uncertainty_bytes` (with `uncertainty_stat`) adds the second call, which
+    reads that array and builds the same columns again (the worker start is paid once)."""
+    calls = 1 if uncertainty_bytes is None else 2
     return _range(
         COST["fixed"]
-        + stat_bytes / COST["read_bytes_per_second"]
-        + size.n_columns * COST["per_voronoi_column"]
-        + size.layer_cells * COST["per_voronoi_cell"]
+        + (stat_bytes + (uncertainty_bytes or 0)) / COST["read_bytes_per_second"]
+        + calls * size.n_columns * COST["per_voronoi_column"]
+        + calls * size.layer_cells * COST["per_voronoi_cell"]
     )
 
 
@@ -410,9 +433,11 @@ def plan_voronoi3d(post: Path, find_prior: FindPrior, params: Voronoi3dParams) -
     The statistic must be a `(N, layers)` statistic of `/M{model}` (not `P`); the DATA (`f5_data`) and PRIOR
     (`f5_prior`) files must be found by `find_prior` (regular, non-symlink HDF5 files inside the project, without
     external links); the DATA must hold `UTMX`, `UTMY` and `ELEVATION` for every sounding of the POST file and the
-    PRIOR's `/M{model}` a depth grid `x`. `NotPosterior` otherwise; `QueryTooLarge` when the statistic array the
+    PRIOR's `/M{model}` a depth grid `x`. `NotPosterior` otherwise; `QueryTooLarge` when a statistic array the
     library loads whole is above the byte limit. Above the layer-cell cap the plan is returned with
-    `voronoi.over_cap` set (the estimate shows it; the start refuses it).
+    `voronoi.over_cap` set (the estimate shows it; the start refuses it). A named `uncertainty_stat` is checked
+    as `stat` is (the same `NotPosterior`); its bytes count in `post_bytes` and the seconds. `auto` is never refused:
+    it counts the largest of the uncertainty statistics the model has (none: no second call).
     """
 
     def work(h5py: Any, np: Any) -> QueryPlan:
@@ -420,17 +445,28 @@ def plan_voronoi3d(post: Path, find_prior: FindPrior, params: Voronoi3dParams) -
         if not info.geometry:
             raise NotPosterior("no geometry")
         stats, layers, _, _ = _kind_of(info, params.model)
-        if params.stat not in stats or params.stat in VORONOI_STATS_EXCLUDED:
+        requested = params.uncertainty_stat
+        if requested == "auto":
+            extra = [key for key in UNCERTAINTY_STATS if key in stats]
+        else:
+            extra = [] if requested is None else [requested]
+        wanted = [params.stat, *extra]
+        if any(key not in stats or key in VORONOI_STATS_EXCLUDED for key in wanted):
             raise NotPosterior("statistic missing")
         prior = _usable_file(h5py, info.f5_prior, find_prior)
         data = _usable_file(h5py, info.f5_data, find_prior)
         if prior is None or data is None:
             raise NotPosterior("the DATA or the PRIOR is not found")
         with h5py.File(str(post), "r") as f:
-            ds = _dataset(h5py, f, f"M{params.model}", params.stat)
-            if ds is None:
-                raise NotPosterior("statistic missing")
-            stat_bytes = int(ds.size * ds.dtype.itemsize)
+            sizes = []
+            for key in wanted:
+                ds = _dataset(h5py, f, f"M{params.model}", key)
+                if ds is None:
+                    raise NotPosterior("statistic missing")
+                sizes.append(int(ds.size * ds.dtype.itemsize))
+            stat_bytes = sizes[0]
+            # `auto`: the largest candidate, as the worker picks one only after the first call
+            uncertainty_bytes = max(sizes[1:]) if len(sizes) > 1 else None
             use = _dataset(h5py, f, "i_use")
             n_post = int(use.shape[1]) if use is not None and len(use.shape) == 2 else 0
             inverted = _inverted(h5py, np, post, f, info.n)
@@ -447,23 +483,26 @@ def plan_voronoi3d(post: Path, find_prior: FindPrior, params: Voronoi3dParams) -
             raise NotPosterior("no depth grid")
         n_layers = voronoi_layers(np, z, layers, params.z_max, params.iz_step)
         limit = max_query_bytes()
-        if stat_bytes > limit:
+        if max(sizes) > limit:  # one call after the other: one statistic array in memory at a time
             raise QueryTooLarge("statistic too large")
+        both = uncertainty_bytes is not None
         if inverted is None:
-            size = voronoi_size(info.n, n_layers, params.stride)
+            size = voronoi_size(info.n, n_layers, params.stride, uncertainty=both)
         else:
             columns = int(inverted[:: params.stride].sum())
             if columns == 0:
                 raise NothingInverted("no selected sounding was inverted")
-            size = voronoi_size(info.n, n_layers, params.stride, int(inverted.sum()), columns)
-        low, high = voronoi_seconds(stat_bytes, size)
+            size = voronoi_size(
+                info.n, n_layers, params.stride, int(inverted.sum()), columns, uncertainty=both
+            )
+        low, high = voronoi_seconds(stat_bytes, size, uncertainty_bytes)
         prior_info, data_info = prior.stat(), data.stat()
         return QueryPlan(
             info.n,
             n_post,
             n_layers,
             0,
-            stat_bytes,
+            stat_bytes + (uncertainty_bytes or 0),
             low,
             high,
             limit,
@@ -474,6 +513,7 @@ def plan_voronoi3d(post: Path, find_prior: FindPrior, params: Voronoi3dParams) -
             data_stat=(data_info.st_size, data_info.st_mtime_ns),
             voronoi=size,
             inverted=inverted,
+            voronoi_stats=tuple(stats),
         )
 
     return _run(post, work)

@@ -13,7 +13,9 @@ The Voronoi columns (`voronoi3d_columns.npz`, written by the worker) hold the di
 returned, unchanged: its arrays as stored (float64, int64), `key` as a 0-d string, `im` int64, `log` and
 `is_discrete` bool; `read_voronoi_columns` gives the same dict back (for `voronoi_columns_to_grid`).
 `pack_voronoi` turns it into the wire body of `GET /api/jobs/{id}/voronoi3d` (`Voronoi3dMeta`: float32 relative to
-an origin, uint32 indices, blocks 4-byte aligned) and the job's size summary (`Voronoi3dResult`).
+an origin, uint32 indices, blocks 4-byte aligned) and the job's size summary (`Voronoi3dResult`). With
+`uncertainty_stat`, `align_uncertainty` puts the values of the second library call on the rows of the first
+(by sounding) and `pack_voronoi` appends them as the 7th block `uncertainty`.
 
 Importable without `integrate`; numpy is imported lazily.
 """
@@ -27,6 +29,7 @@ from typing import IO, Any
 from integrate_ui.adapter.post_arrays import ArrayResult, NotPosterior
 from integrate_ui.jobs.models import (
     VORONOI3D_BLOCKS,
+    VORONOI3D_UNCERTAINTY_BLOCK,
     MaskMeta,
     RegionPolygon,
     Voronoi3dBlock,
@@ -161,6 +164,7 @@ VORONOI_ARRAYS = (
 )
 VORONOI_SCALARS = ("key", "im", "log", "is_discrete")
 LUT_SIZE = 256
+UNCERTAINTY_PERCENTILES = (5.0, 95.0)
 
 
 def write_voronoi_columns(target: Path, columns: dict[str, Any]) -> None:
@@ -195,18 +199,60 @@ def _hex(rgb: Any) -> list[str]:
     return [to_hex(c) for c in rgb]
 
 
+def align_uncertainty(columns: dict[str, Any], extra: dict[str, Any]) -> Any:
+    """The values of the second `post_to_voronoi_columns` (`extra`, called with `ii` = `columns["sounding"]`) on the
+    rows of `columns`: float64 `[Nc, nz]`, NaN for a column `extra` has no row for (the library leaves out soundings
+    that are all NaN, and cells without area). ValueError when the layers (`iz`) differ, or `extra` has a sounding
+    `columns` has not, or twice, or its shapes are not the documented ones."""
+    import numpy as np
+
+    sounding = np.asarray(columns["sounding"], dtype=np.int64).ravel()
+    iz = np.asarray(columns["iz"], dtype=np.int64).ravel()
+    other = np.asarray(extra["sounding"], dtype=np.int64).ravel()
+    other_iz = np.asarray(extra["iz"], dtype=np.int64).ravel()
+    values = np.asarray(extra["values"], dtype=np.float64)
+    if other_iz.shape != iz.shape or not np.array_equal(other_iz, iz):
+        raise ValueError("the uncertainty layers are not those of the statistic")
+    if values.shape != (other.size, iz.size):
+        raise ValueError("the uncertainty columns do not have the documented shapes")
+    if np.unique(other).size != other.size:
+        raise ValueError("a sounding twice in the uncertainty columns")
+    order = np.argsort(sounding, kind="stable")
+    at = np.searchsorted(sounding, other, sorter=order)
+    found = at < sounding.size
+    found[found] = sounding[order[at[found]]] == other[found]
+    if not found.all():
+        raise ValueError("an uncertainty column of a sounding without a column")
+    aligned = np.full((sounding.size, iz.size), np.nan)
+    aligned[order[at]] = values
+    return aligned
+
+
 def pack_voronoi(
     columns: dict[str, Any],
     params: Voronoi3dParams,
     n_soundings: int,
     call_text: str,
     n_not_inverted: int = 0,
+    uncertainty: Any = None,
+    uncertainty_stat: str | None = None,
 ) -> tuple[list[Any], dict[str, Any], dict[str, Any]]:
     """The wire blocks (numpy arrays, in `VORONOI3D_BLOCKS` order), the `Voronoi3dMeta` fields and the
     `Voronoi3dResult` fields (without `max_vtu_wedges`; `n_duplicate` 0 when the library does not report it) of the
     library's columns. `n_not_inverted`: selected soundings left out because their run did not invert them. ValueError
-    when the columns are not what the library documents (shapes, finite coordinates, indices inside the file)."""
+    when the columns are not what the library documents (shapes, finite coordinates, indices inside the file).
+
+    `uncertainty` (with `uncertainty_stat`, the statistic it is: named in the request, or what `auto` resolved
+    to): `[Nc, n_layers]` values on the rows of `columns` (`align_uncertainty`), sent as the 7th block `uncertainty`
+    with `uncertainty_stat`, `uncertainty_range` and `uncertainty_percentiles` in the meta (over the cells where the
+    value and the uncertainty are both finite; None when no cell is: the block is sent all the same). ValueError
+    when its shape differs. Without it the blocks and the meta are those of before."""
     import numpy as np
+
+    if (uncertainty is None) != (uncertainty_stat is None) or (
+        uncertainty_stat is not None and params.uncertainty_stat not in ("auto", uncertainty_stat)
+    ):
+        raise ValueError("the uncertainty does not match the request")
 
     xy = np.asarray(columns["xy"], dtype=np.float64)
     elevation = np.asarray(columns["elevation"], dtype=np.float64)
@@ -253,8 +299,26 @@ def pack_voronoi(
         values.astype("<f4"),
         sounding.astype("<u4"),
     ]
+    names = list(VORONOI3D_BLOCKS)
+    extra: dict[str, Any] = {}
+    if uncertainty is not None:
+        spread = np.asarray(uncertainty, dtype=np.float64)
+        if spread.shape != (nc, nz):
+            raise ValueError("the uncertainty does not have the shape of the values")
+        known = spread[np.isfinite(spread) & finite]  # the cells that are drawn and have one
+        blocks.append(spread.astype("<f4"))
+        names.append(VORONOI3D_UNCERTAINTY_BLOCK)
+        extra = {
+            "uncertainty_stat": uncertainty_stat,
+            "uncertainty_range": [float(known.min()), float(known.max())] if known.size else None,
+            "uncertainty_percentiles": [
+                float(v) for v in np.percentile(known, UNCERTAINTY_PERCENTILES)
+            ]
+            if known.size
+            else None,
+        }
     described, at = [], 0
-    for name, block in zip(VORONOI3D_BLOCKS, blocks, strict=True):
+    for name, block in zip(names, blocks, strict=True):
         dtype = "float32" if block.dtype.kind == "f" else "uint32"
         described.append(
             Voronoi3dBlock(
@@ -299,6 +363,7 @@ def pack_voronoi(
         blocks=described,
         library_call=call_text,
         n_not_inverted=n_not_inverted,
+        **extra,
     )
     result = {
         "n_columns": nc,
