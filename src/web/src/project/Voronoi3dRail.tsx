@@ -87,6 +87,8 @@ export default function Voronoi3dRail({ meta, view, label, describe, setView, on
   const extent: [number, number] = [scale.fromSlider(0), scale.fromSlider(scale.steps)];
   const [lo, hi] = view.threshold;
   const volumeOff = !view.show_volume;
+  // A class probability reads `probability 0.35` (design §3); every other statistic its value and the label.
+  const valueText = (v: number): string => (meta.class_id !== undefined ? `probability ${describe(v)}` : `${describe(v)} (${label})`);
   const setThreshold = (which: 0 | 1, pos: number) =>
     setView((v) => {
       const value = scale.fromSlider(pos);
@@ -123,7 +125,7 @@ export default function Voronoi3dRail({ meta, view, label, describe, setView, on
             value={scale.toSlider(lo)}
             disabled={volumeOff}
             onChange={(e) => setThreshold(0, Number(e.target.value))}
-            aria-valuetext={`${describe(lo)} (${label})`}
+            aria-valuetext={valueText(lo)}
           />
           <output htmlFor={ids.lo}>{describe(lo)}</output>
         </div>
@@ -138,7 +140,7 @@ export default function Voronoi3dRail({ meta, view, label, describe, setView, on
             value={scale.toSlider(hi)}
             disabled={volumeOff}
             onChange={(e) => setThreshold(1, Number(e.target.value))}
-            aria-valuetext={`${describe(hi)} (${label})`}
+            aria-valuetext={valueText(hi)}
           />
           <output htmlFor={ids.hi}>{describe(hi)}</output>
         </div>

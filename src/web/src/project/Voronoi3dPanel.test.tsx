@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clear,
@@ -303,12 +303,182 @@ describe("Voronoi3dPanel", () => {
     expect(bodies("/api/jobs")).toHaveLength(0); // a build starts only on the click
   });
 
-  it("never offers P and switches the statistic with the model", () => {
+  it("offers P for a discrete model and switches the statistic with the model", () => {
     backend();
     renderPanel();
+    expect(screen.queryByRole("combobox", { name: "Class" })).toBeNull();
     fireEvent.change(screen.getByRole("combobox", { name: "Model" }), { target: { value: "2" } });
     const stat = screen.getByRole("combobox", { name: "Statistic" }) as HTMLSelectElement;
-    expect(Array.from(stat.options).map((o) => o.textContent)).toEqual(["Mode (most probable class)"]);
+    expect(Array.from(stat.options).map((o) => o.textContent)).toEqual(["Mode (most probable class)", "Probability of class"]);
+    expect(stat.value).toBe("Mode");
+    expect(screen.queryByRole("combobox", { name: "Class" })).toBeNull();
+  });
+
+  describe("probability of a class (§0.1)", () => {
+    const PROB_CALL = "ig.post_to_voronoi_columns('post.h5', ii=np.arange(5)[::3], im=2, key='Mode', r_max=150, iz_step=1, z_max=None)\n# values: /M2/P[:, 1, iz] of POST.h5 (class_id 2, Sand), read by the app: post_to_voronoi_columns has no class option yet";
+    const probData = (over: Partial<Voronoi3dMeta> = {}): Voronoi3dData => ({
+      ...voronoiData({
+        is_discrete: true,
+        model: 2,
+        stat: "P",
+        clim: [0, 1],
+        log: false,
+        value_range: [0, 1],
+        class_id: 2,
+        class_name: "Sand",
+        colour_source: "get_colormap_and_limits('temperature'), 0 to 1",
+        library_call: PROB_CALL,
+        ...over,
+      }),
+      values: new Float32Array([0.2, 0.3, 0.4, Number.NaN, 0.623, 0.5, 0.6, 0.7]),
+    });
+    const classSelect = () => screen.getByRole("combobox", { name: "Class" }) as HTMLSelectElement;
+    const statSelect = () => screen.getByRole("combobox", { name: "Statistic" }) as HTMLSelectElement;
+    const summaryText = () => document.querySelector(".viz-summary")?.textContent ?? "";
+
+    async function builtProbability(bodies: (path: string) => Record<string, unknown>[], classId = "2") {
+      renderPanel();
+      await waitFor(() => expect(strideInput().value).toBe("3"));
+      fireEvent.change(screen.getByRole("combobox", { name: "Model" }), { target: { value: "2" } });
+      fireEvent.change(statSelect(), { target: { value: "P" } });
+      fireEvent.change(classSelect(), { target: { value: classId } });
+      await waitFor(() => expect(bodies("/api/jobs/estimate").at(-1)?.class_id).toBe(Number(classId)));
+      fireEvent.click(buildButton());
+      await screen.findByText(/view columns 2/);
+    }
+
+    async function copiedState(): Promise<Record<string, unknown>> {
+      const writeText = vi.fn(async () => undefined);
+      vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+      fireEvent.click(screen.getByRole("button", { name: "Copy view state" }));
+      await screen.findByText("Copied.");
+      return JSON.parse((writeText.mock.calls[0] as unknown as [string])[0]) as Record<string, unknown>;
+    }
+
+    it("shows the Class select after Statistic only for P, with ids and names, the first class by default", () => {
+      backend();
+      renderPanel();
+      fireEvent.change(screen.getByRole("combobox", { name: "Model" }), { target: { value: "2" } });
+      fireEvent.change(statSelect(), { target: { value: "P" } });
+      expect(Array.from(classSelect().options).map((o) => o.textContent)).toEqual(["1 Clay", "2 Sand"]);
+      expect(classSelect().value).toBe("1");
+      fireEvent.change(statSelect(), { target: { value: "Mode" } });
+      expect(screen.queryByRole("combobox", { name: "Class" })).toBeNull();
+      fireEvent.change(statSelect(), { target: { value: "P" } });
+      expect(classSelect().value).toBe("1"); // leaving P cleared it
+    });
+
+    it("says the class names are assumed when the PRIOR was not found", () => {
+      backend();
+      const assumed = loaded({ ...summaryData, models: [models[0], { ...models[1], class_source: "assumed" }] } as unknown as ExploreSummary);
+      renderPanel(assumed);
+      fireEvent.change(screen.getByRole("combobox", { name: "Model" }), { target: { value: "2" } });
+      expect(screen.queryByText("Class names and colours are assumed: the PRIOR file was not found.")).toBeNull();
+      fireEvent.change(statSelect(), { target: { value: "P" } });
+      expect(screen.getByText("Class names and colours are assumed: the PRIOR file was not found.")).toBeTruthy();
+    });
+
+    it("sends class_id with stat P, and none with another statistic", async () => {
+      fetchVoronoi3d.mockImplementation(async () => probData());
+      const { bodies } = backend();
+      await builtProbability(bodies);
+      expect(bodies("/api/jobs")[0]).toMatchObject({ kind: "voronoi3d", model: 2, stat: "P", class_id: 2 });
+      expect(bodies("/api/jobs/estimate").filter((b) => b.kind === "voronoi3d").at(-1)).toMatchObject({ stat: "P", class_id: 2 });
+      fireEvent.change(statSelect(), { target: { value: "Mode" } });
+      await waitFor(() => expect(bodies("/api/jobs/estimate").at(-1)?.stat).toBe("Mode"));
+      expect("class_id" in (bodies("/api/jobs/estimate").at(-1) ?? {})).toBe(false);
+    });
+
+    it("makes the model stale on a class change and Build again clears it", async () => {
+      fetchVoronoi3d.mockImplementation(async () => probData());
+      const { bodies } = backend();
+      await builtProbability(bodies);
+      expect(screen.queryByText(/The settings changed since this model was built/)).toBeNull();
+      fireEvent.change(classSelect(), { target: { value: "1" } });
+      expect(screen.getByText(/The settings changed since this model was built/)).toBeTruthy();
+      fetchVoronoi3d.mockImplementation(async () => probData({ class_id: 1, class_name: "Clay" }));
+      await waitFor(() => expect(bodies("/api/jobs/estimate").at(-1)?.class_id).toBe(1));
+      fireEvent.click(screen.getByRole("button", { name: "Build again" }));
+      await waitFor(() => expect(screen.queryByText(/The settings changed since this model was built/)).toBeNull());
+      expect(bodies("/api/jobs")[1]).toMatchObject({ stat: "P", class_id: 1 });
+    });
+
+    it("labels the colour bar, readout, summary and table with the class, with no class legend", async () => {
+      fetchVoronoi3d.mockImplementation(async () => probData());
+      const { bodies } = backend();
+      await builtProbability(bodies);
+      expect(screen.getByText("colourbar Probability of class 2 Sand")).toBeTruthy();
+      expect(screen.queryByText(/Classes of/)).toBeNull();
+      hoverPayload = { ...HOVER, value: 0.623 };
+      fireEvent.click(screen.getByRole("button", { name: "hover" }));
+      expect(await screen.findByText(/^M2 Lithology Probability of class 2 Sand: 0\.623 \(sounding #3/)).toBeTruthy();
+      await waitFor(() => expect(summaryText()).toContain("M2 Lithology Probability of class 2 Sand, 2 columns × 4 layers, values 0 to 1 (linear). Opaque: 0 to 1;"));
+      fireEvent.click(screen.getByText("pick sounding 3"));
+      expect(await screen.findByRole("columnheader", { name: "Probability of class 2 Sand" })).toBeTruthy();
+    });
+
+    it("uses a 0 to 1 linear opaque range read as a probability", async () => {
+      fetchVoronoi3d.mockImplementation(async () => probData());
+      const { bodies } = backend();
+      await builtProbability(bodies);
+      const lo = screen.getByRole("slider", { name: "Lowest value drawn opaque" }) as HTMLInputElement;
+      const hi = screen.getByRole("slider", { name: "Highest value drawn opaque" }) as HTMLInputElement;
+      expect(lo.max).toBe("200");
+      expect(lo.getAttribute("aria-valuetext")).toBe("probability 0");
+      expect(hi.getAttribute("aria-valuetext")).toBe("probability 1");
+      fireEvent.change(lo, { target: { value: "70" } });
+      expect(lo.getAttribute("aria-valuetext")).toBe("probability 0.35");
+    });
+
+    it("shows the caption with the app-read comment line and the visible hint, for P only", async () => {
+      fetchVoronoi3d.mockImplementation(async () => probData());
+      const { bodies } = backend();
+      await builtProbability(bodies);
+      expect(document.querySelector(".view3d-call pre")?.textContent ?? document.body.textContent).toContain("# values: /M2/P[:, 1, iz] of POST.h5 (class_id 2, Sand), read by the app");
+      const hint = document.querySelector(".view3d-probability-note");
+      expect(hint?.textContent).toBe(
+        "Probability of class 2 Sand: the cells come from post_to_voronoi_columns; the probabilities are read from /M2/P by this app, because the library has no class option yet. The picture is not a library figure.",
+      );
+      expect(hint?.querySelector("code")?.textContent).toBe("/M2/P");
+    });
+
+    it("has no probability hint for another statistic", async () => {
+      backend();
+      await built();
+      expect(document.querySelector(".view3d-probability-note")).toBeNull();
+    });
+
+    it("copies grid.class_id for P and none otherwise", async () => {
+      fetchVoronoi3d.mockImplementation(async () => probData());
+      const { bodies } = backend();
+      await builtProbability(bodies);
+      const state = await copiedState();
+      expect(state).toMatchObject({ version: 1, grid: { im: 2, key: "P", class_id: 2 }, threshold: [0, 1] });
+      cleanup();
+      forgetVoronoi3dBuilds();
+      fetchVoronoi3d.mockImplementation(async () => voronoiData());
+      backend();
+      await built();
+      expect((await copiedState()).grid).not.toHaveProperty("class_id");
+    });
+
+    it("uses Entropy for the uncertainty of a probability, with no Std/LogStd select", async () => {
+      fetchVoronoi3d.mockImplementation(async () => ({
+        ...probData({ uncertainty_stat: "Entropy", uncertainty_range: [0, 0.9], uncertainty_percentiles: [0.1, 0.8] }),
+        uncertainty: new Float32Array([0.1, 0.2, Number.NaN, 0.3, 0.41, Number.NaN, 0.5, 0.6]),
+      }));
+      const { bodies } = backend();
+      await builtProbability(bodies);
+      const box = screen.getByRole("checkbox", { name: "Transparency from uncertainty" }) as HTMLInputElement;
+      expect(box.disabled).toBe(false);
+      fireEvent.click(box);
+      expect(screen.queryByRole("combobox", { name: "Uncertainty statistic" })).toBeNull();
+      expect(screen.queryByRole("slider", { name: "Solid below" })).toBeNull();
+      expect((screen.getByRole("slider", { name: "Strength" }) as HTMLInputElement).disabled).toBe(false);
+      expect(screen.getByText(/^Opacity 1 at entropy 0, down to 0\.20 at entropy 1\./)).toBeTruthy();
+      await waitFor(() => expect(summaryText()).toContain("Transparency from Entropy, strength 0.8."));
+      expect(await copiedState()).toMatchObject({ grid: { key: "P", class_id: 2 }, uncertainty_opacity: { on: true, stat: "Entropy", range: null } });
+    });
   });
 
   it("marks invalid fields and disables Build", async () => {
