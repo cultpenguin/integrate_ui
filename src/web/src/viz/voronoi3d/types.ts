@@ -50,6 +50,8 @@ export interface Voronoi3dViewState {
     iz_step: number;
     z_max: number | null;
     r_max: number;
+    /** Present only for the probability of a class (design 3d §7, additive; `version` stays 1). */
+    class_id?: number | null;
   };
   /** `plot_voronoi_3d(threshold=)`, value units (never log10), lo <= hi. */
   threshold: [number, number];

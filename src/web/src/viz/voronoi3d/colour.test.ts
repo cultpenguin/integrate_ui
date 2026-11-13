@@ -115,6 +115,20 @@ describe("view state", () => {
     expect(other.threshold).toEqual([10, 30]);
   });
 
+  it("carries class_id and resets the threshold when it changes", () => {
+    const g = { ...grid, class_id: 2 };
+    const d = defaultVoronoi3dView(data, "POST.h5", g);
+    expect(d.grid.class_id).toBe(2);
+    expect(defaultVoronoi3dView(data, "POST.h5", grid).grid).not.toHaveProperty("class_id");
+    const prev = { ...d, threshold: [12, 99] as [number, number] };
+    const same = rebaseVoronoi3dView(prev, data, "POST.h5", g);
+    expect(same.threshold).toEqual([12, 30]);
+    expect(same.grid.class_id).toBe(2);
+    expect(rebaseVoronoi3dView(prev, data, "POST.h5", { ...grid, class_id: 3 }).threshold).toEqual([10, 30]);
+    expect(rebaseVoronoi3dView(prev, data, "POST.h5", grid).threshold).toEqual([10, 30]);
+    expect(rebaseVoronoi3dView({ ...prev, grid: { ...grid, class_id: null } }, data, "POST.h5", grid).threshold).toEqual([12, 30]);
+  });
+
   it("slice sliders span the bounds", () => {
     expect(sliceSliderSpec(data.meta, "x")).toEqual({ min: 1000, max: 1020, step: 1 });
     expect(sliceSliderSpec(data.meta, "z")).toEqual({ min: 36, max: 50, step: 0.1 });
