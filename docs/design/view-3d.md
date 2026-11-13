@@ -1,7 +1,8 @@
 # 3D tab: posterior statistic on Voronoi prisms (design contract)
 
 Status: design contract, 2026-11-02 (revised the same day: library message on failed jobs §5.1, duplicate locations line
-§2, .vtu export job §6; revised 2026-11-13: transparency from posterior uncertainty §3.1, owner-approved).
+§2, .vtu export job §6; revised 2026-11-13: transparency from posterior uncertainty §3.1, owner-approved; then a NaN uncertainty stays opaque,
+owner decision).
 Implementers: `web-dev` (tab, build form, rail, downloads), `viz-dev` (`src/web/src/viz/` 3D renderer, slicing,
 picking), `core-dev` (the `voronoi3d` job and its estimate). Tokens:
 `docs/design/tokens.json` only (no new token is needed, also not for §3.1; the canvas background is `--color-surface`).
@@ -71,8 +72,9 @@ created with `key={path}`).
     `[min, max]` and **`uncertainty_percentiles`** `[p5, p95]` (`np.nanpercentile`), both over the cells whose `value` is
     finite and whose uncertainty is finite; `null` when there is no such cell. They are sent for `Entropy` too (the UI
     does not use them there: Entropy is 0..1).
-  - A NaN uncertainty where the value is finite is **u = 1** (fully uncertain; never hidden as certain). A NaN value has
-    no cell, whatever its uncertainty.
+  - A NaN uncertainty where the value is finite is **u = 0**: the cell stays opaque (owner decision 2026-11-13; the
+    option only fades cells whose uncertainty is known). The UI says so wherever the cell is read (hover readout, column
+    table) and counts such cells (§3.1). A NaN value has no cell, whatever its uncertainty.
   - The estimate's `bytes` includes the block (`n_columns × n_layers × 4`).
 - **Failed jobs** (every kind, §5.1): `error_code` as before, plus an optional **`error_detail`** string (the library
   exception type and message, at most about 500 characters, written by the server).
@@ -219,9 +221,11 @@ Below the row:
   drawn with: `; {stat} {u_value}, opacity {alpha}`, for example `Resistivity: 43.2 (sounding #1204, line 101, layer 7:
   depth 12.0 to 15.5 m, elevation 30.1 to 26.6 m); LogStd 0.231 decades, opacity 0.54`. `{u_value}`: LogStd and Std with
   3 significant digits (`formatTick`), LogStd followed by ` decades`; Entropy with 2 decimals (`Entropy 0.41`). `{alpha}`
-  is the drawn (quantised, §3.1) opacity with 2 decimals. A NaN uncertainty reads `{stat} no value (drawn as fully
-  uncertain), opacity {alpha}`. An outside cell reads `; {stat} {u_value} (outside the opaque range: opacity
-  {opacity_out})`. When the option is off, the readout is as above, unchanged.
+  is the drawn (quantised, §3.1) opacity with 2 decimals. A cell with a NaN uncertainty states that explicitly instead:
+  `; uncertainty ({stat}): no value (drawn opaque)`, for example `...elevation 30.1 to 26.6 m); uncertainty (LogStd): no
+  value (drawn opaque)`. An outside cell reads `; {stat} {u_value} (outside the opaque range: opacity {opacity_out})`, or
+  with a NaN uncertainty `; uncertainty ({stat}): no value (outside the opaque range: opacity {opacity_out})`. When the
+  option is off, the readout is as above, unchanged.
 - **Focus line** (`aria-live=polite`, like Explore's `FocusLine`): `Focus: sounding #{s}, line {l}, x {x} m, y {y} m.`
 
 ### 3.1 Transparency from uncertainty (owner-approved display option, 2026-11-13)
@@ -236,13 +240,17 @@ With the checkbox off nothing in this section applies and the view is exactly as
 |---|---|---|
 | inside the opaque range (`lo <= value <= hi`), discrete model | `clamp(Entropy, 0, 1)` (the library's normalised Shannon entropy) | `1 - s * u` |
 | inside, continuous model | `clamp((σ - σ_low) / (σ_high - σ_low), 0, 1)`; when `σ_high == σ_low`: 0 for `σ <= σ_low`, else 1 | `1 - s * u` |
-| inside, uncertainty NaN | 1 (fully uncertain, never shown as certain) | `1 - s` |
+| inside, uncertainty NaN | 0 (no uncertainty to fade by: the cell stays opaque, owner decision 2026-11-13) | 1 |
 | outside the opaque range | not used | `opacity_out` (unchanged) |
 
 - σ is the block of `meta.uncertainty_stat`: `LogStd` (std of log10 of the realizations, in decades) or `Std` (in the
   model's unit), chosen as in §0. σ, `σ_low` and `σ_high` are always in the statistic's own units (never log10 of Std,
   even when the slider is log-spaced).
 - A cell with opacity 0 (`s = 1`, `u = 1`) is not drawn and cannot be picked, like the outside group at opacity 0.
+- A NaN uncertainty never fades a cell, so an opaque cell is not proof of a known, low uncertainty. Therefore the browser
+  counts, once per build, the built cells with a finite value and a NaN uncertainty (`n_unc_missing`, a plain count of
+  cells). When it is above 0 and the option is on, the hint line (row 5) and the summary (§4) name it, and the hover
+  readout and the column table show `no value` for each such cell.
 - Colours never change: each cell keeps its LUT colour (the library's); only its opacity changes. The colour bar is
   unchanged. Slices stay opaque and ignore this option, as they ignore the threshold.
 
@@ -273,7 +281,7 @@ The sub-controls are indented by `--space-3` under the checkbox. Top to bottom:
 | 3b | `input type=range` | `Faded above` (σ_high) | as 3a | `uncertainty_percentiles[1]` (p95), clamped | `{σ_high}` | as 3a |
 | 3c | button | `Default range` (sets both to p5 / p95) | | | | |
 | 4 | `input type=range` | `Strength` | 0 to 1, step 0.05 | 0.8 | `0.80` (2 decimals, as the opacity output) | `strength 0.8`; at 0: `0, no fading` |
-| 5 | `hint` line (plain text, not a live region; follows the sliders) | continuous: `Solid at {stat} {σ_low} or less; opacity {1 - s} at {σ_high} or more.` (LogStd values followed by ` decades`); discrete: `Opacity 1 at entropy 0, down to {1 - s} at entropy 1.` At `s = 1` the ends read `hidden at {σ_high} or more.` / `down to hidden at entropy 1.`; at `s = 0` the line is `Strength 0: nothing fades.` | | | | |
+| 5 | `hint` line (plain text, not a live region; follows the sliders) | continuous: `Solid at {stat} {σ_low} or less; opacity {1 - s} at {σ_high} or more.` (LogStd values followed by ` decades`); discrete: `Opacity 1 at entropy 0, down to {1 - s} at entropy 1.` At `s = 1` the ends read `hidden at {σ_high} or more.` / `down to hidden at entropy 1.`; at `s = 0` the line is `Strength 0: nothing fades.` When `n_unc_missing > 0` a second sentence follows in every case: `{n_unc_missing} cells have no {stat} value and are never faded.` (`1 cell has no {stat} value and is never faded.` for one; thousands separators as in the caption). | | | | |
 
 - **Range handles:** as the opaque range, two stacked inputs with a dual-handle look; they cannot cross, each clamps at
   the other.
@@ -301,7 +309,7 @@ The sub-controls are indented by `--space-3` under the checkbox. Top to bottom:
 | `Show volume` off | disabled (value kept) | disabled | none (as the opacity control) |
 | no uncertainty block (`meta.uncertainty_stat` null) | disabled, unticked | hidden | discrete: `This posterior has no Entropy for M{k}: run integrate_posterior_stats to add it.` Continuous: `This posterior has no LogStd or Std for M{k}: run integrate_posterior_stats to add them.` |
 | block present, `uncertainty_range` null (no finite uncertainty in the built cells) | disabled, unticked | hidden | `{stat} has no values in the built cells, so nothing can fade.` |
-| continuous, `uncertainty_range[0] == uncertainty_range[1]` | enabled | 3a, 3b, 3c disabled | `Every built cell has {stat} {v}: the range cannot be set.` (the rule gives u = 0, so only cells with a NaN uncertainty fade) |
+| continuous, `uncertainty_range[0] == uncertainty_range[1]` | enabled | 3a, 3b, 3c disabled | `Every built cell has {stat} {v}: the range cannot be set.` (the rule gives u = 0 for every cell, and a NaN uncertainty also gives u = 0, so nothing fades) |
 | a build runs (Build or row 2) | enabled | row 2 disabled; the others act on the shown model | none |
 
 **Rendering intent** (`viz-dev`; the exact K and the technique are theirs, within the budgets and tests of §8):
@@ -343,10 +351,12 @@ The sub-controls are indented by `--space-3` under the checkbox. Top to bottom:
   `{transparency}` is empty while §3.1 is off (the summary is then exactly as before); while it is on it is a sentence
   with a leading space: discrete ` Transparency from Entropy, strength 0.8.`; continuous ` Transparency from LogStd 0.05
   to 0.40 decades, strength 0.8.` (Std: ` Transparency from Std 2.1 to 85.0, strength 0.8.`; values as the slider
-  outputs, strength as in its `aria-valuetext`).
+  outputs, strength as in its `aria-valuetext`). When `n_unc_missing > 0` (§3.1) the hint's sentence follows, for example
+  ` Transparency from LogStd 0.05 to 0.40 decades, strength 0.8. 312 cells have no LogStd value and are never faded.`
 - **Text alternative to the picture:** `<details>` `Values of the focused column` with a `data-table`: Layer, Depth [m]
   (top to bottom), Elevation [m], Value; while §3.1 is on also `{stat}` and `Opacity` (the drawn opacity, 2 decimals; a
-  NaN uncertainty reads `no value`). Empty state: `Focus a sounding to list its values.`
+  NaN uncertainty reads `no value` in the `{stat}` column and `1.00 (no value: opaque)` in the `Opacity` column). Empty
+  state: `Focus a sounding to list its values.`
 - Every slider has a visible `<label>`, an `<output>` and an `aria-valuetext` with units, for example
   `easting 543210 metres`, `opacity 0.05`, `0, hidden`, `10 times`, `43.2 (resistivity)`, `LogStd 0.05 decades`,
   `Std 12.3`, `strength 0.8`.
@@ -518,8 +528,8 @@ interface Voronoi3dViewState {
 
 `uncertainty_opacity` precisely: when it is present and `on` is true, every cell with a finite value inside `threshold`
 (inclusive) is drawn with opacity `1 - strength * u`, where u is `clamp(Entropy, 0, 1)` for `"Entropy"`, else
-`clamp((σ - range[0]) / (range[1] - range[0]), 0, 1)` (`range[0] == range[1]`: 0 for `σ <= range[0]`, else 1), and u = 1
-where the uncertainty is NaN; cells outside `threshold` keep `opacity_out`. The app draws u quantised (§3.1); the state
+`clamp((σ - range[0]) / (range[1] - range[0]), 0, 1)` (`range[0] == range[1]`: 0 for `σ <= range[0]`, else 1), and u = 0
+(opaque) where the uncertainty is NaN; cells outside `threshold` keep `opacity_out`. The app draws u quantised (§3.1); the state
 stores the exact parameters, not the levels. It is absent when the build has no usable uncertainty block. A reader that
 does not know the field draws the view without fading, which is the library-equivalent view, so the field is optional and
 additive and the state stays `version: 1`. A reader whose build has a different `stat` (or none) treats the field as
@@ -551,8 +561,10 @@ the ADR-0010 pattern later.
     Extra memory: the float32 block (`n_columns × n_layers × 4` bytes) plus one byte per cell for the level.
   - **Unit tests of the rule** (`viz-dev`, a pure function beside `colour.ts`): discrete u = clamp(Entropy) (−0.01 → 0,
     1.2 → 1); continuous u linear between the bounds, 0 at and below σ_low, 1 at and above σ_high; `σ_low == σ_high` gives
-    0 / 1 by `σ <= σ_low`; NaN uncertainty with a finite value gives u = 1; NaN value gives no cell; opacity `1 - s * u`;
-    outside cells keep `opacity_out` whatever their uncertainty; opacity 0 is not drawn and not pickable; quantisation
+    0 / 1 by `σ <= σ_low`; NaN uncertainty with a finite value gives u = 0 and opacity 1 at every strength (also at
+    `s = 1`, and also when `σ_low == σ_high`); `n_unc_missing` counts exactly the built cells with a finite value and a
+    NaN uncertainty (inside and outside the opaque range); NaN value gives no cell; opacity `1 - s * u`; outside cells
+    keep `opacity_out` whatever their uncertainty; opacity 0 is not drawn and not pickable; quantisation
     `j = round(u (K - 1))` with `|alpha_drawn - alpha_rule| <= s / (2 (K - 1))`.
   - **Unit tests of the defaults** (`viz-dev`, `web-dev`): the default range is `uncertainty_percentiles` clamped to
     `uncertainty_range`; `range` is null for Entropy; `Default range` restores it; the Std slider is log-spaced exactly
@@ -563,12 +575,15 @@ the ADR-0010 pattern later.
     reference file, no regenerated one).
   - **Unit-level check instead of a golden, option on** (`viz-dev`; there is no Tier-1 reference): on the golden fixture
     with an uncertainty array (the fixture's `/M{im}/LogStd` or `Std`, and `Entropy` for a discrete model; a seeded
-    synthetic array with some NaN where the fixture has none), an
+    synthetic array with some NaN where the fixture has none; the array must contain NaN at some finite-value cells), an
     independent float64 implementation of the §3.1 rule in the test assigns each cell its level; then (1) every drawn
     inside cell belongs to exactly one group, whose opacity equals the cell's drawn opacity; (2) the cells of all groups
     plus the outside group equal the option-off cells minus the cells at opacity 0; (3) every cell keeps its option-off
     colour (the LUT is untouched); (4) no cap or lateral face lies between two cells of the same group; (5) at `s = 0`,
-    and with every u = 0, the geometry equals the option-off geometry triangle for triangle.
+    and with every u = 0, the geometry equals the option-off geometry triangle for triangle; (6) every inside cell with a
+    NaN uncertainty is in the opaque group (opacity 1) at `s = 0.8` and at `s = 1`, and the hover readout of such a cell
+    reads `uncertainty ({stat}): no value (drawn opaque)`. A view with every uncertainty NaN therefore equals the
+    option-off view.
   - **Backend** (`core-dev`, needs of §0): the `uncertainty` block equals the library's read of `/M{im}/{stat}` for the
     same cells (same order, same NaN mask), `uncertainty_range` and `uncertainty_percentiles` are over the cells with a
     finite value and a finite uncertainty, both null when there is none, no block and `uncertainty_stat` null when the
@@ -576,7 +591,8 @@ the ADR-0010 pattern later.
   - **Web** (`web-dev`): every row of the disabled-state table of §3.1 (including both reason texts), the hint line at
     s = 0, 0.8 and 1, the statistic select starting a build with the shown model's `grid` and the new stat (and showing the
     shown stat again after Cancel), the summary sentence, the caption note and the overlay line present only while on,
-    the hover readout and column table additions, the view state JSON with and without `uncertainty_opacity`, and the
+    the hover readout and column table additions (including the `no value (drawn opaque)` texts for a NaN uncertainty,
+    inside and outside the range), the `n_unc_missing` sentence in the hint and the summary at 0, 1 and 312, the view state JSON with and without `uncertainty_opacity`, and the
     build request's automatic `uncertainty_stat` for a discrete, a log-scale and a linear-scale model and for a model
     without any of them.
   - **qa:** axe on the built state with the option on (continuous and discrete) and with the checkbox disabled (reason
