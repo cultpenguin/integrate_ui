@@ -5,7 +5,8 @@ Status: design contract, 2026-11-02 (revised the same day: library message on fa
 owner decision; then synced with the implementation: server-resolved `"auto"` statistic §0, 3 significant digits,
 `aria-disabled` select during a build, panel label in the range legend, K = 16 and the measured triangle counts §8;
 then a refused uncertainty read never fails the build, `uncertainty_note` in the rail, focus after a statistic rebuild
-without a block §0, §3.1, §4, §8).
+without a block §0, §3.1, §4, §8; revised 2026-11-13: probability of one class of a discrete model, owner-approved,
+"one class at a time", §0.1, §1, §2, §3, §4, §5, §7, §8).
 Implementers: `web-dev` (tab, build form, rail, downloads), `viz-dev` (`src/web/src/viz/` 3D renderer, slicing,
 picking), `core-dev` (the `voronoi3d` job and its estimate). Tokens:
 `docs/design/tokens.json` only (no new token is needed, also not for §3.1; the canvas background is `--color-surface`).
@@ -36,6 +37,40 @@ created with `key={path}`).
   (positions not on layer boundaries). The LUT equals `cmap_rgb`, and `clim` is the same. The golden runs with
   `Transparency from uncertainty` off and is unchanged by §3.1; with it on there is no Tier-1 reference, and §8 gives the
   unit-level check that replaces it.
+
+### 0.1 Probability of one class (discrete models, owner decision 2026-11-13)
+
+A discrete model's statistic list gains **`Probability of class`** (the `P` of `/M{im}/P`, `[N, classes, layers]`, values 0
+to 1), shown **one class at a time**: choosing it adds the `Class` select (§1), and the prisms are coloured by the
+probability of that class, 0 to 1, with the colour map Explore uses for `P` (`get_colormap_and_limits('temperature')`,
+sequential and linear, `post_arrays.py` header). `P` is not a class id, so the categorical class colours are never used for it.
+
+- **Library status (honest):** `post_to_voronoi_columns` has no class option today (its `key` is a column array
+  `/M{im}/{key}`). Until upstream has one (`parity-scout` drafts the request), `core-dev` builds the cells with the library
+  and reads the values of `/M{im}/P[:, class_index, iz]` itself (the same labelled deviation as the Explore arrays,
+  `post_arrays.py`: the library has no array accessor). The cell geometry, `iz`, the layer depths and the order are always
+  the library's. The browser cannot tell the difference: it receives the same `values` block, and computes no probability.
+- **What is reused unchanged:** the whole Tier-2 renderer, the opaque range (§3), `Opacity outside the range`, slices,
+  picking, `Transparency from uncertainty` (§3.1: Entropy is the discrete model's uncertainty, rows 1, 4, 5 only), the
+  `.vtu` export, the focus model. **What is new:** the form's `Class` select and request field, the probability meta, the
+  colour bar text, the caption's note, the readout and summary wording, the view state field.
+- **Needs of the view (core-dev defines the schema):**
+  - The build and estimate requests gain **`class_id: int | null`** (a value of the PRIOR's `class_id`, never an index).
+    Rule as in Explore's routes: `(key == "P") != (class_id is not None)` is a malformed request (constant 422); a
+    `class_id` that is not one of the model's `class_ids` is refused the same way. `key` is `"P"`.
+  - The result is the same float32 `values` `[n_columns, n_layers]`, here the probability, NaN where `/M{im}/P` is NaN; a
+    cell exists only where the value is finite (the §0 rule). A build where every selected cell is NaN is `all_nan`.
+    The `uncertainty` block (Entropy; `"auto"` resolves to it for a discrete model) has exactly the cells of `values`.
+  - The meta, in addition to §0: `key: "P"`, **`class_id`** (int; null for every other key), **`class_name`** (string, may
+    be empty: the PRIOR's `class_name`, `""` when the PRIOR was not found), `clim: [0, 1]`, `log: false`,
+    `is_discrete: true` (the model's kind, used for the uncertainty), `classes` null (no class legend: **the UI is
+    categorical only when `classes` is non-null, not when `is_discrete` is true**, and it is a probability when `class_id`
+    is non-null), `lut` = 256 colours of the temperature map, `colour_source` (text: `get_colormap_and_limits('temperature'),
+    0 to 1 (probability of a class; the library has no 3D probability colours)`), and a `library_call` of the form given
+    in §2 (the real library call(s), then one comment line for the app's read).
+  - The class table order is the PRIOR's `class_id` order (as `P`'s class axis); without the PRIOR the ids are assumed
+    `1..n` and the form says so (Explore's note, §1).
+  - The estimate is unchanged (`n_prisms`, `bytes`).
 
 ### Data the view needs (core-dev defines the schema; these are the needs)
 
@@ -106,11 +141,16 @@ One row of `field field--row` controls, as in `explore-controls` (wraps on narro
 | Field | Control | Default | Validation (inline `field-error`, `aria-invalid`, `aria-describedby`) |
 |---|---|---|---|
 | Model | `<select>` `M{i} {name}` (shown only when there is more than one model, as in Explore) | M1 | the summary's models |
-| Statistic | `<select>`: the model's `stats` except `P` (per class, not a `/M{i}/{key}` column array); labels as in Explore (`Mode (most probable class)`) | `Median` if present, else `Mode` (the library default), else the first | |
+| Statistic | `<select>`: the model's `stats`, labels as in Explore (`Mode (most probable class)`, `Probability of class` for `P`). `P` is offered for a discrete model (it was hidden before 2026-11-13, §0.1) | `Median` if present, else `Mode` (the library default), else the first; never `P` | |
+| Class | `<select>`, shown only for a discrete model while Statistic is `Probability of class`; directly after Statistic in the DOM and the Tab order; options `{id} {name}` (`{id}` alone when the name is empty), the PRIOR's `class_id` order, exactly as Explore's `Class` select | the first class (Explore's `defaultClass`); a model change keeps the class when the new model has that id, else the first; leaving `Probability of class` clears it | required, one of the model's ids: else `Choose a class.` |
 | Every n-th sounding | `<input type=number min=1 step=1>` | `suggested_stride` from the first estimate, until the user edits the field | integer, 1 to `n_total` |
 | Every n-th layer | number, min 1 | 1 | integer, 1 to the number of layers |
 | Max depth [m] | text `inputMode=decimal`, placeholder `full depth ({D} m)` | empty (full depth) | empty, or a number above the depth of the first layer |
 | Max cell half-width r_max [m] | text `inputMode=decimal` | 150 (the library default) | number > 0 |
+
+When the model is discrete and its PRIOR was not found, the `hint` `Class names and colours are assumed: the PRIOR file was
+not found.` (Explore's text) follows the row. The `Class` field is part of the stale check (§5): a class different from
+the built one makes the model stale like any other field.
 
 Below the row:
 
@@ -156,7 +196,9 @@ Below the row:
   The rail is `--color-surface-raised` with a `--color-border` border, `--radius-md` and `--space-3` padding.
   Headings use `inspection-subheading`.
 - **Colour bar:** `<Colorbar meta={...}>` unchanged (log ticks when `log`, ClassLegend when categorical, source text from
-  `colour_source`). Optional extension (viz-dev): a bracket under the ramp that marks the opaque range.
+  `colour_source`). For a probability (`meta.class_id` not null) it is the continuous ramp, linear ticks 0 to 1, no class
+  legend, and its label is exactly `Probability of class {id} {name}` (`Probability of class {id}` when the name is empty),
+  for example `Probability of class 2 sand`. Optional extension (viz-dev): a bracket under the ramp that marks the opaque range.
 - **Caption, folded** (ADR-0016; the pattern of `module-form.md` §5 "Folded Python"): the visible label `Library call:
   integrate.post_to_voronoi_columns` (function name in `--font-mono`) + the closed disclosure `Show Python` (summary
   `aria-label="Show Python for the 3D build"`), holding `{meta.library_call}` in the `<pre>` and nothing else (no Copy
@@ -167,6 +209,16 @@ Below the row:
   Under it, visible, the **build result line** (`hint`): `{n_columns} columns × {n_layers} layers, {n_prisms} prisms
   (cells without a value are left out).` Tab order: the `Show Python` summary comes after the colour bar and before the
   downloads row.
+- **Probability of a class: caption** (§0.1; only when `meta.class_id` is not null). The visible label stays `Library call:
+  integrate.post_to_voronoi_columns`. `meta.library_call` holds, one per line: the library call that gave the cells (the
+  `key` is the server's choice, for example `key='Mode'`, written as it was called), then the Entropy call when there is
+  an uncertainty block (as in the uncertainty note below), then **one comment line** that is always last, for example
+  `# values: /M1/P[:, 1, iz] of POST.h5 (class_id 2, sand), read by the app: post_to_voronoi_columns has no class option
+  yet`. The `<pre>` shows all of it; the comment is part of the text so a copied call stays honest and nobody mistakes
+  the values for a library result. A visible `hint` under the build result line says the same in a sentence:
+  `Probability of class {id} {name}: the cells come from post_to_voronoi_columns; the probabilities are read from
+  /M{im}/P by this app, because the library has no class option yet. The picture is not a library figure.` (`{name}`
+  omitted when empty; the dataset in `--font-mono`). It is not shown for any other statistic.
 - **Uncertainty note** (§3.1; only while `Transparency from uncertainty` is on, removed as soon as it is off): a
   visible `hint` paragraph directly under the build result line (the dataset in `--font-mono`): `Transparency from
   {stat} (/M{im}/{stat}, integrate_posterior_stats) is a display option of this app: plot_voronoi_3d has no such option,
@@ -200,8 +252,11 @@ Below the row:
   look; the handles cannot cross, each clamps at the other): `Lowest value drawn opaque` and `Highest value drawn opaque`,
   each with an `<output>` `{value}` (3 significant digits, `formatTick`). Extent: `[min(clim0, vmin), max(clim1, vmax)]`
   over the finite values, so nothing is hidden by default. Default: the full extent. Log (`meta.log`): the slider runs in
-  log10 over 200 steps and shows and stores value units. Linear: 200 steps. Categorical: integer class ids, step 1, output
-  `{id} {class name}`. Then a `Full range` button.
+  log10 over 200 steps and shows and stores value units. Linear: 200 steps. Categorical (`meta.classes` non-null, the Mode statistic): integer class ids, step 1, output
+  `{id} {class name}`. **Probability** (`meta.class_id` non-null): linear, 200 steps, extent exactly `[0, 1]`, output
+  `{value}` with 3 significant digits, `aria-valuetext` `probability {value}`. Default: the full range, so nothing is
+  hidden at first; raising `Lowest value drawn opaque` (for example to 0.5) is how the likely region is isolated. Then a
+  `Full range` button.
   A prism is **inside** when `lo <= value <= hi`. Inside prisms are drawn opaque; the others belong to the outside group.
 - `Opacity outside the range` range 0 to 1, step 0.05, default 0.05 (the library default), output `0.05`. At 0 the outside
   group is not drawn. Translucency uses vtk.js order-independent translucency.
@@ -236,6 +291,9 @@ Below the row:
 - `region` is not shown in 3D (out of scope here).
 - **Hover readout** (a fixed line under the canvas, updated once per animation frame, not a live region):
   `{label}: {value} (sounding #{s}, line {l}, layer {iz}: depth {z_top} to {z_bot} m, elevation {e_top} to {e_bot} m)`.
+  For a probability `{label}` is the colour bar text with the model in front and `{value}` has 3 significant digits
+  (`formatTick`), for example `M1 lithology Probability of class 2 sand: 0.623 (sounding #1204, line 101, layer 7: depth
+  12.0 to 15.5 m, elevation 30.1 to 26.6 m)`; with §3.1 on, the Entropy suffix follows unchanged (`; Entropy 0.41, opacity 0.59`).
   The hovered prism gets a thin `--color-text` outline. With nothing under the pointer: `Point at a prism to read its value.`
   While `Transparency from uncertainty` is on (§3.1), the readout appends the cell's uncertainty and the opacity it is
   drawn with: `; {stat} {u_value}, opacity {alpha}`, for example `Resistivity: 43.2 (sounding #1204, line 101, layer 7:
@@ -389,19 +447,24 @@ The sub-controls are indented by `--space-3` under the checkbox. Top to bottom:
   `{label}, {n_columns} columns × {n_layers} layers, values {clim0} to {clim1} ({log ? "logarithmic" : "linear"}). Opaque:
   {lo} to {hi}; outside {opacity_out === 0 ? "hidden" : "opacity " + opacity_out}.{transparency} Vertical exaggeration
   {z_scale}×. Slices: {list or "none"}. Volume {shown|hidden}. Focus: sounding #{s}, {value at the layer under the
-  surface}|no sounding is focused.` When `n_duplicate > 0`, the duplicate locations sentence of §2 follows.
+  surface}|no sounding is focused.` When `n_duplicate > 0`, the duplicate locations sentence of §2 follows. For a probability
+  the label carries the class (§0.1) and the values read `0 to 1 (linear)`, for example `M1 lithology Probability of class 2
+  sand, 1,200 columns × 30 layers, values 0 to 1 (linear). Opaque: 0.5 to 1; ...`.
   `{transparency}` is empty while §3.1 is off (the summary is then exactly as before); while it is on it is a sentence
   with a leading space: discrete ` Transparency from Entropy, strength 0.8.`; continuous ` Transparency from LogStd 0.05
   to 0.4 decades, strength 0.8.` (Std: ` Transparency from Std 2.1 to 85, strength 0.8.`; values with 3 significant
   digits as the slider outputs, strength as in its `aria-valuetext`). When `n_unc_missing > 0` (§3.1) the hint's sentence follows, for example
   ` Transparency from LogStd 0.05 to 0.4 decades, strength 0.8. 312 cells have no LogStd value and are never faded.`
 - **Text alternative to the picture:** `<details>` `Values of the focused column` with a `data-table`: Layer, Depth [m]
-  (top to bottom), Elevation [m], Value; while §3.1 is on also `{stat}` and `Opacity` (the drawn opacity, 2 decimals; a
+  (top to bottom), Elevation [m], Value (`Probability` for a probability, for example `0.623`); while §3.1 is on also `{stat}` and `Opacity` (the drawn opacity, 2 decimals; a
   NaN uncertainty reads `no value` in the `{stat}` column and `1.00 (no value: opaque)` in the `Opacity` column). Empty
   state: `Focus a sounding to list its values.`
 - Every slider has a visible `<label>`, an `<output>` and an `aria-valuetext` with units, for example
   `easting 543210 metres`, `opacity 0.05`, `0, hidden`, `10 times`, `43.2 (resistivity)`, `LogStd 0.05 decades`,
   `Std 12.3`, `strength 0.8`.
+- **Probability colour honesty (§0.1):** a sequential, perceptually uniform, colourblind-safe ramp (the library's
+  `temperature` map) for a quantity from 0 to 1; the class colours are never used for it, so a probability is not read as
+  a class. The class is stated in text (label, readout, summary, table), never by colour alone.
 - **Transparency and colour honesty (§3.1):** a faded cell's colour mixes with what is behind it, so it no longer matches
   the colour bar exactly; the caption says so and the values stay readable in the hover readout and the column table. The
   option never changes a colour, and it is off by default.
@@ -426,8 +489,8 @@ The sub-controls are indented by `--space-3` under the checkbox. Top to bottom:
 | error | `role=alert` constant text (below) as the headline, then the library message of §5.1 when the job carries `error_detail`; the last good model stays |
 | WebGL unavailable / context lost | `3D needs WebGL, which this browser does not provide (or it is switched off). You can still build the model and download it as .vtu.` Context lost: `The 3D view lost its graphics context.` + `Redraw` button (rebuilds from the kept arrays) |
 
-After a rebuild with the same `im` and `key`, the threshold is clamped to the new extent; with another statistic it resets to
-the full extent. Slice positions are clamped and the camera is kept. The first build fits the camera.
+After a rebuild with the same `im` and `key` (and, for `P`, the same `class_id`), the threshold is clamped to the new extent;
+with another statistic or another class it resets to the full extent (`[0, 1]` for a probability). Slice positions are clamped and the camera is kept. The first build fits the camera.
 
 `uncertainty_opacity` (§3.1, §7) after a build:
 - **First build:** present exactly when the build has a usable block (`meta.uncertainty_stat` not null and
@@ -438,7 +501,8 @@ the full extent. Slice positions are clamped and the camera is kept. The first b
   the previous range clamped to the new `uncertainty_range` when `im` and `stat` are unchanged (a new `key` alone keeps
   it: σ belongs to the model, not to the shown statistic), else the new p5 / p95. When the new build has no usable block,
   the field is absent (the checkbox shows the reason of §3.1).
-- **Stale detection** (above) does not compare `uncertainty_stat`: it is not a form field.
+- **Stale detection** (above) does not compare `uncertainty_stat`: it is not a form field. It does compare `class_id`
+  (the form's `Class` against `grid.class_id`, `null` equal to `null`): the build request's `class_id` is a build parameter.
 
 Constant error texts (UI-chosen, R67; `core-dev` maps library errors to codes):
 - estimate or start 409: `The 3D model cannot be built from this file (the coordinates, the elevation in the DATA file or
@@ -544,6 +608,8 @@ interface Voronoi3dViewState {
   grid: {                              // post_to_voronoi_columns kwargs; ii = np.arange(n_total)[::stride]
     im: number; key: string; stride: number; n_total: number;
     iz_step: number; z_max: number | null; r_max: number;
+    class_id?: number | null;          // additive (2026-11-13): the PRIOR class id when key is "P", else null or absent.
+                                       // NO upstream kwarg yet (post_to_voronoi_columns has no class option, §0.1)
   };
   threshold: [number, number];         // plot_voronoi_3d(threshold=), value units (never log10), lo <= hi
   opacity_out: number;                 // plot_voronoi_3d(opacity_out=), 0..1
@@ -569,6 +635,13 @@ interface Voronoi3dViewState {
 }
 ```
 
+`grid.class_id` precisely: an integer exactly when `grid.key` is `"P"` (the probability of that class,
+`/M{im}/P[:, class index, :]`; `threshold` is then in probability, 0..1, linear), else `null` or absent. It is additive, so the
+state stays `version: 1`, but **a reader that does not know `class_id` and reads `key: "P"` cannot reproduce the view** (the
+library has no `P` key): it refuses the state with `This view state shows a class probability, which this version cannot
+draw.` rather than building another statistic. A reader whose model lacks that id refuses with `The class {id} is not in
+this model.` When upstream gets a class option, the field name follows it (a new `version` only if that breaks this one).
+
 `uncertainty_opacity` precisely: when it is present and `on` is true, every cell with a finite value inside `threshold`
 (inclusive) is drawn with opacity `1 - strength * u`, where u is `clamp(Entropy, 0, 1)` for `"Entropy"`, else
 `clamp((σ - range[0]) / (range[1] - range[0]), 0, 1)` (`range[0] == range[1]`: 0 for `σ <= range[0]`, else 1), and u = 0
@@ -589,6 +662,29 @@ the ADR-0010 pattern later.
 - Tests: the golden geometry and slices (§0, `qa`); unit tests for extrusion, the inside/outside split (inclusive bounds),
   the slice cuts and log slider mapping (`viz-dev`); form validation, stale detection, state texts, the view state JSON
   (`web-dev`); axe on the built and empty states, and the keyboard path for build → focus → slice (`qa`).
+- Added for the probability of a class (§0.1):
+  - **Backend** (`core-dev`): `key="P"` with `class_id` returns `values` equal to `/M{im}/P[:, index(class_id), iz]` for the
+    same cells in the same order (fixture with 3 classes: each class gives its own array; the sum over classes at a cell is 1
+    within 1e-6); `clim [0, 1]`, `log` false, `classes` null, `class_id`, `class_name` (`""` without a PRIOR), `lut` equals the
+    temperature map; the cell geometry (`sounding`, `xy`, `poly_*`, `z`, `iz`) equals the library's for the same `ii`;
+    `key="P"` without `class_id`, `class_id` with another key, and an id not in the model are 422; a class whose `P` is NaN
+    for every selected sounding is `all_nan`; the Entropy block has the same cells; `library_call` has the library call(s)
+    and, last, the `#` comment line; the estimate accepts the field; a model without `P` refuses `key="P"`.
+  - **Golden** (`qa`): there is no Tier-1 reference for a class (the library has no option), so the test is two-sided: the
+    cells equal `post_to_voronoi_columns` on the same file, and the value of each cell at layer `iz` equals the Explore map's
+    `P` (`explore_map(stat="P", class_id, layer=iz)`) for the same sounding, within float32; the LUT equals `cmap_rgb` of the
+    temperature map and `clim` is `[0, 1]`. When upstream adds the option, this golden is replaced by the library figure.
+  - **Web** (`web-dev`): `statsFor3d` keeps `P` for a discrete model and `modelsFor3d` accepts a discrete model whose only
+    statistic is `P`; the `Class` select appears only for `Probability of class` (not for Mode, Entropy or a continuous
+    model), options `{id} {name}`, default the first class, kept on a model change when valid, cleared on leaving `P`,
+    `Choose a class.` when empty; the request carries `key: "P"` and `class_id` (`null` otherwise); a class change makes the
+    build stale and `Build again` clears it; the colour bar label `Probability of class 2 sand` (and without a name), no class
+    legend; the opaque range `[0, 1]` linear with `probability 0.35` as `aria-valuetext`; the hover readout, summary sentence
+    and table header; the caption's comment line and the visible `hint`, absent for other statistics; the view state JSON with
+    `grid.class_id` for `P` and without it otherwise, and the refusal texts of §7; `Transparency from uncertainty` uses
+    Entropy for a probability (rows 1, 4 and 5).
+  - **qa:** axe on the built state with a probability (light and dark); the keyboard path Statistic → Class → Build → opaque
+    range; visual regression of the colour bar and canvas with a probability.
 - Added for the library message, duplicates and the .vtu export: `JobStatusView` shows `error_detail` in the `<pre>` below
   the alert, only when present, unchanged and as text (a `<b>` in the detail stays literal), with `Copy message` and the
   clipboard fallback (`web-dev`, also in the Decision tab's slots); the duplicate locations line with n = 0, 1 and 77, and its
