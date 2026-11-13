@@ -3,7 +3,9 @@
 Status: design contract, 2026-11-02 (revised the same day: library message on failed jobs §5.1, duplicate locations line
 §2, .vtu export job §6; revised 2026-11-13: transparency from posterior uncertainty §3.1, owner-approved; then a NaN uncertainty stays opaque,
 owner decision; then synced with the implementation: server-resolved `"auto"` statistic §0, 3 significant digits,
-`aria-disabled` select during a build, panel label in the range legend, K = 16 and the measured triangle counts §8).
+`aria-disabled` select during a build, panel label in the range legend, K = 16 and the measured triangle counts §8;
+then a refused uncertainty read never fails the build, `uncertainty_note` in the rail, focus after a statistic rebuild
+without a block §0, §3.1, §4, §8).
 Implementers: `web-dev` (tab, build form, rail, downloads), `viz-dev` (`src/web/src/viz/` 3D renderer, slicing,
 picking), `core-dev` (the `voronoi3d` job and its estimate). Tokens:
 `docs/design/tokens.json` only (no new token is needed, also not for §3.1; the canvas background is `--color-surface`).
@@ -68,11 +70,24 @@ created with `key={path}`).
     flag before the first build, and the summary's model has none. While the form's model is the shown model, the Build
     button sends the shown model's `meta.uncertainty_stat` instead (the rail's `Uncertainty statistic`, §3.1, which
     always shows the built one), so an explicit choice survives `Build again`; with another model, or no shown model, it
-    sends `"auto"`. An explicit statistic is read as given (no block when the dataset is missing).
+    sends `"auto"`. An explicit statistic is read as given: when `/M{im}` does not hold it, the build succeeds with no
+    block (never a 409, never a failed job).
   - The result gains an optional block **`uncertainty`** float32 `[n_columns, n_layers]` with exactly the cells of
     `values` (the same columns, the same layers `iz`, the same `iz_step` and `z_max`, the same order). Preferably it is
     the library's own read: `post_to_voronoi_columns(..., key=uncertainty_stat, ...)` `values`, so the cell order cannot
-    drift. Present exactly when `uncertainty_stat` is not null and `/M{im}/{uncertainty_stat}` exists.
+    drift. Present exactly when `uncertainty_stat` is not null (after `"auto"` is resolved), `/M{im}/{uncertainty_stat}`
+    exists and the library's second call returns it.
+  - **The second library call never fails the build.** When the library refuses it (it raises, for example because the
+    statistic is NaN for every selected sounding: `ValueError: /M1/Std is NaN for all selected soundings`, or a
+    `KeyError`), the job **succeeds** with the result of the first call alone: no `uncertainty` block, `uncertainty_stat`
+    null, no uncertainty fields, one call in `library_call`. Only a failure that is not the library's refusal (out of
+    memory, time-out, cancel) fails the job, as it would in the first call. No text of this contract makes a missing or
+    unreadable uncertainty a failed build or an error state.
+  - The job status gains an optional **`voronoi3d_result.uncertainty_note`** (beside `n_duplicate`): the library's
+    message of that refused second call, written by the server, at most 200 characters, one line, file paths replaced.
+    Absent when the second call ran without error, when there was no second call (no statistic, `"auto"` resolved to
+    none, or a named statistic missing from the file) and on every other job kind. The UI shows it only in the rail's
+    reason (§3.1) and never in a toast, the caption, the summary or the document title.
   - The meta gains **`uncertainty_stat`** (the dataset read, `null` when there is no block), **`uncertainty_range`**
     `[min, max]` and **`uncertainty_percentiles`** `[p5, p95]` (`np.nanpercentile`), both over the cells whose `value` is
     finite and whose uncertainty is finite; `null` when there is no such cell. They are sent for `Entropy` too (the UI
@@ -312,10 +327,28 @@ The sub-controls are indented by `--space-3` under the checkbox. Top to bottom:
 |---|---|---|---|
 | option off | enabled | disabled (shown, values kept) | none |
 | `Show volume` off | disabled (value kept) | disabled | none (as the opacity control) |
-| no uncertainty block (`meta.uncertainty_stat` null) | disabled, unticked | hidden | discrete: `This posterior has no Entropy for M{k}: run integrate_posterior_stats to add it.` Continuous: `This posterior has no LogStd or Std for M{k}: run integrate_posterior_stats to add them.` |
+| no uncertainty block (`meta.uncertainty_stat` null) | disabled, unticked | hidden | discrete: `This posterior has no Entropy for M{k}: run integrate_posterior_stats to add it.` Continuous: `This posterior has no LogStd or Std for M{k}: run integrate_posterior_stats to add them.` When the job status has `uncertainty_note`, a second `hint` line follows under it: `The library could not read the uncertainty: {uncertainty_note}` (below). |
 | block present, `uncertainty_range` null (no finite uncertainty in the built cells) | disabled, unticked | hidden | `{stat} has no values in the built cells, so nothing can fade.` |
 | continuous, `uncertainty_range[0] == uncertainty_range[1]` | enabled | 3a, 3b, 3c disabled | `Every built cell has {stat} {v}: the range cannot be set.` (the rule gives u = 0 for every cell, and a NaN uncertainty also gives u = 0, so nothing fades) |
 | a build runs (Build or row 2) | enabled | row 2 `aria-disabled="true"` (not `disabled`: it stays focusable, so focus is not lost when the select itself started the build; a change is ignored while it runs); the others act on the shown model | none |
+
+- **The library's note** (no-block row only): the second line is a separate `<p class="hint">` (muted,
+  `--color-text-muted` as every `hint`) directly under the reason, its text exactly `The library could not read the
+  uncertainty: ` followed by `voronoi3d_result.uncertainty_note` unchanged, set as text (never as HTML: a `<b>` in the
+  note stays literal; no monospace, no truncation in the UI, the server already caps it at 200 characters). It is
+  rendered only when the note is present and non-empty, and only in the no-block row (a build with a block has no
+  note). The checkbox's `aria-describedby` lists both ids, reason first then note (`"{reasonId} {noteId}"`), so the
+  note is read after the reason; without a note it lists the reason alone. Neither line is a live region. A new build
+  replaces both with the new build's state.
+- **Focus when the block disappears:** when a rebuild started from row 2 comes back done **without** a usable block
+  (the no-block row or the no-finite-value row), row 2 is no longer rendered, so the focused control vanishes. Focus
+  then moves to the reason paragraph (the first `hint` under the checkbox), which has `tabIndex=-1` (focusable by
+  script only, never in the Tab order) and receives `focus()` once, when that build is applied. It shows only the
+  shared `:focus-visible` outline every focusable element has (no other style change). Being focused, its text is
+  announced, and focus is never lost to the page body. The move happens only when focus is still on row 2 at that
+  moment (the user may have moved on while the build ran: then focus is left where it is); a build from the Build
+  button, and a row-2 rebuild that keeps a block, move no focus (row 2 keeps it, as above). The reason paragraph has
+  `tabIndex=-1` in every disabled row.
 
 **Rendering intent** (`viz-dev`; the exact K and the technique are theirs, within the budgets and tests of §8):
 
@@ -342,7 +375,11 @@ The sub-controls are indented by `--space-3` under the checkbox. Top to bottom:
   uncertainty, Uncertainty statistic, Solid below, Faded above, Default range, Strength (disabled and hidden ones are
   skipped); exaggeration, then each slice toggle and position, the four presets, Reset camera), downloads (Download .vtu, Copy view state), then the .vtu line (Run anyway / Do
   not run, Cancel, Save, or Copy message), the column table. Focus is never moved by a state change, except: after `Do not
-  run` or `Cancel` of the export, focus returns to `Download .vtu`.
+  run` or `Cancel` of the export, focus returns to `Download .vtu`; and when a rebuild started from `Uncertainty
+  statistic` comes back without a usable block, focus moves to the §3.1 reason paragraph (`tabIndex=-1`, the shared
+  focus outline), because the select it was on is no longer rendered.
+- **Disabled `Transparency from uncertainty`:** its `aria-describedby` is the reason `hint`, plus the library's note
+  line when the job status has `uncertainty_note` (§3.1), in that order.
 - **Canvas wrapper:** `tabIndex=0`, `role="group"`, `aria-roledescription="3D view"`, `aria-label="3D model of {label}"`,
   `aria-describedby` = summary + key hint (both visible text, as in MapView). Keys: arrows orbit 5° (Shift: 15°), `+` / `-`
   zoom, `0` reset camera, `T` / `S` / `E` / `I` presets, `F` centres on the focused column, `Enter` focuses the column at the
@@ -602,7 +639,12 @@ the ADR-0010 pattern later.
     finite value and a finite uncertainty, both null when there is none, no block and `uncertainty_stat` null when the
     request has null or the dataset is missing, `"auto"` resolved after the first library call for a discrete (Entropy),
     a log-scale (LogStd) and a linear-scale (Std) model, with the fallback in the order of §0 and to none for a model
-    without any of them, and the estimate's `bytes` includes the block.
+    without any of them, and the estimate's `bytes` includes the block. The second call never fails the build: a
+    library refusal there (`ValueError` for a statistic NaN in every selected sounding, `KeyError`) gives a done job with
+    the first call's result, no block, `uncertainty_stat` null, one call in `library_call` and
+    `voronoi3d_result.uncertainty_note` set (one line, at most 200 characters, no file path); a named `uncertainty_stat`
+    missing from `/M{im}` gives a done job with no block and no note (no 409 at estimate or start); a successful second
+    call gives no note.
   - **Web** (`web-dev`): every row of the disabled-state table of §3.1 (including both reason texts), the hint line at
     s = 0, 0.8 and 1, the statistic select starting a build with the shown model's `grid` and the new stat (and showing the
     shown stat again after Cancel), the summary sentence, the caption note and the overlay line present only while on,
@@ -610,7 +652,15 @@ the ADR-0010 pattern later.
     inside and outside the range), the `n_unc_missing` sentence in the hint and the summary at 0, 1 and 312, the view state JSON with and without `uncertainty_opacity`, the
     build request's `uncertainty_stat` (`"auto"` on a first build and for another model than the shown one, the shown
     `meta.uncertainty_stat` while the form's model is the shown one, so `Build again` keeps an explicit choice), and the
-    statistic select `aria-disabled` (not `disabled`, focus kept, a change ignored) while a build runs.
+    statistic select `aria-disabled` (not `disabled`, focus kept, a change ignored) while a build runs. The library's
+    note: in the no-block row with `uncertainty_note`, the second `hint` line reads exactly `The library could not read
+    the uncertainty: {uncertainty_note}`, a note containing `<b>` renders literally, and the checkbox's
+    `aria-describedby` is `"{reasonId} {noteId}"`; without the note there is no second line and `aria-describedby` is the
+    reason id alone; with a block there is never a note line. Focus: a rebuild from the statistic select that returns
+    without a block leaves `document.activeElement` on the reason paragraph (`tabIndex` -1), not on `body`; one that
+    returns with a block keeps focus on the select; a Build-button build without a block moves no focus.
   - **qa:** axe on the built state with the option on (continuous and discrete) and with the checkbox disabled (reason
-    shown); the keyboard path Transparency from uncertainty → Solid below → Faded above → Strength with `aria-valuetext`;
+    shown, with and without the library's note line); the keyboard path Transparency from uncertainty → Solid below →
+    Faded above → Strength with `aria-valuetext`; the statistic select → rebuild returning without a block → focus on
+    the reason paragraph (announced, not on the page body);
     visual regression of the rail and of the canvas with the option on and off, light and dark.
