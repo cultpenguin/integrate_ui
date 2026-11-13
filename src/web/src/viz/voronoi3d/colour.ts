@@ -147,14 +147,14 @@ export function defaultVoronoi3dView(data: Voronoi3dData, file: string, grid: Vo
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
 /**
- * The view state after a rebuild (design §5): with the same `im` and `key` the threshold is clamped to the new extent,
+ * The view state after a rebuild (design §5): with the same `im`, `key` and `class_id` the threshold is clamped to the new extent,
  * otherwise it resets to the full extent; slice positions are clamped; opacity, exaggeration, toggles and camera are kept.
  * `uncertainty_opacity` follows `rebaseUncertaintyOpacity` (§5: `on` and `strength` kept, the range clamped when `im`
  * and the statistic are unchanged, else the new default; absent without a usable block).
  */
 export function rebaseVoronoi3dView(prev: Voronoi3dViewState, data: Voronoi3dData, file: string, grid: Voronoi3dViewState["grid"]): Voronoi3dViewState {
   const fresh = defaultVoronoi3dView(data, file, grid);
-  const same = prev.grid.im === grid.im && prev.grid.key === grid.key;
+  const same = prev.grid.im === grid.im && prev.grid.key === grid.key && (prev.grid.class_id ?? null) === (grid.class_id ?? null);
   const [lo, hi] = fresh.threshold;
   const b = data.meta.bounds;
   const slice = (s: { on: boolean; pos: number }, i: number): { on: boolean; pos: number } => ({ on: s.on, pos: clamp(s.pos, b[i] as number, b[i + 1] as number) });
