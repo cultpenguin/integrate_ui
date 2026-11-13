@@ -1090,6 +1090,11 @@ input:focus-visible {
   padding-left: var(--space-3);
 }
 
+.view3d-uncertainty-rows .field label {
+  font-weight: inherit;
+  font-size: var(--size-text-sm);
+}
+
 .view3d-uncertainty-rows select {
   min-width: 0;
   max-width: 100%;
