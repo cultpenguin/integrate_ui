@@ -1,9 +1,10 @@
 # 3D tab: posterior statistic on Voronoi prisms (design contract)
 
 Status: design contract, 2026-11-02 (revised the same day: library message on failed jobs §5.1, duplicate locations line
-§2, .vtu export job §6). Implementers: `web-dev` (tab, build form, rail, downloads), `viz-dev`
-(`src/web/src/viz/` 3D renderer, slicing, picking), `core-dev` (the `voronoi3d` job and its estimate). Tokens:
-`docs/design/tokens.json` only (no new token is needed; the canvas background is `--color-surface`).
+§2, .vtu export job §6; revised 2026-11-13: transparency from posterior uncertainty §3.1, owner-approved).
+Implementers: `web-dev` (tab, build form, rail, downloads), `viz-dev` (`src/web/src/viz/` 3D renderer, slicing,
+picking), `core-dev` (the `voronoi3d` job and its estimate). Tokens:
+`docs/design/tokens.json` only (no new token is needed, also not for §3.1; the canvas background is `--color-surface`).
 
 ## 0. What it is and where the science lives
 
@@ -18,10 +19,19 @@ created with `key={path}`).
   `elevation[c] - z[k+1]`), splits the prisms into the opaque and the outside groups, and cuts planar slices. That is the same
   geometry as `ig.voronoi_columns_to_grid` and `grid.slice`. Changing the threshold, opacity, exaggeration and slices is
   instant and never calls the server.
+- **Browser, display option without a library counterpart (§3.1):** when the user ticks `Transparency from uncertainty`
+  (off by default), the inside cells fade by the library's stored per-cell uncertainty (`/M{im}/Entropy`, `LogStd` or
+  `Std`, written by `integrate_posterior_stats`). It computes no statistic: u is the stored Entropy, or the stored LogStd
+  / Std rescaled linearly between two bounds the user sets, and the opacity is `1 - strength * u`. `plot_voronoi_3d` has
+  no such kwarg, so this is a Tier-2 display option of the app; the picture is then not the library figure and the
+  caption says so (§2). `parity-scout` drafts an upstream proposal. With the option off the view is exactly the
+  library-equivalent view of this contract.
 - **Golden test (AGENT.md rule 2, owner `qa`):** on a fixture POST file, the browser geometry has the same prism count (NaN
   cells left out), the same vertex positions (within 1e-6 relative) and the same value per prism as
   `ig.post_to_voronoi_grid(...)`. Each slice polygon set has the same area-weighted values as `grid.slice(normal, origin)`
-  (positions not on layer boundaries). The LUT equals `cmap_rgb`, and `clim` is the same.
+  (positions not on layer boundaries). The LUT equals `cmap_rgb`, and `clim` is the same. The golden runs with
+  `Transparency from uncertainty` off and is unchanged by §3.1; with it on there is no Tier-1 reference, and §8 gives the
+  unit-level check that replaces it.
 
 ### Data the view needs (core-dev defines the schema; these are the needs)
 
@@ -44,6 +54,26 @@ created with `key={path}`).
   The file is downloaded with `GET /api/jobs/{id}/vtu`, a plain link the browser follows (so a file of several hundred MB
   streams to disk and is not held in memory); the server names it `<POST stem>_<stat>_voronoi3d.vtu` in
   `Content-Disposition`.
+- **Uncertainty for §3.1** (needs of the view; core-dev defines the schema):
+  - The build request gains **`uncertainty_stat: "Entropy" | "LogStd" | "Std" | null`**. The build form fills it from the
+    chosen model and never shows it as a field: discrete model: `Entropy` when the model's stats have it; continuous
+    model: `LogStd` when the model is on a log scale and has `LogStd`, else `Std`, else `LogStd`; `null` when none of them
+    exists. This is the region panel's source rule (`adapter/post_region.py`: Entropy for discrete, LogStd else Std for
+    continuous), except that a linear-scale continuous model prefers `Std`. The form needs the model's log flag before
+    the first build: the summary's model gains `log` (the flag that becomes `meta.log`); until it has it, the form sends
+    `LogStd` before `Std` (the region rule; the same choice for every log-scale model). After a build, the rail's
+    `Uncertainty statistic` choice (§3.1) is sent instead while the form's model is the built model.
+  - The result gains an optional block **`uncertainty`** float32 `[n_columns, n_layers]` with exactly the cells of
+    `values` (the same columns, the same layers `iz`, the same `iz_step` and `z_max`, the same order). Preferably it is
+    the library's own read: `post_to_voronoi_columns(..., key=uncertainty_stat, ...)` `values`, so the cell order cannot
+    drift. Present exactly when `uncertainty_stat` is not null and `/M{im}/{uncertainty_stat}` exists.
+  - The meta gains **`uncertainty_stat`** (the dataset read, `null` when there is no block), **`uncertainty_range`**
+    `[min, max]` and **`uncertainty_percentiles`** `[p5, p95]` (`np.nanpercentile`), both over the cells whose `value` is
+    finite and whose uncertainty is finite; `null` when there is no such cell. They are sent for `Entropy` too (the UI
+    does not use them there: Entropy is 0..1).
+  - A NaN uncertainty where the value is finite is **u = 1** (fully uncertain; never hidden as certain). A NaN value has
+    no cell, whatever its uncertainty.
+  - The estimate's `bytes` includes the block (`n_columns × n_layers × 4`).
 - **Failed jobs** (every kind, §5.1): `error_code` as before, plus an optional **`error_detail`** string (the library
   exception type and message, at most about 500 characters, written by the server).
 
@@ -69,7 +99,8 @@ Below the row:
   When `n_prisms > max_prisms`, show the hint `Too large to draw in the browser: use every {suggested_stride}th sounding
   or more, or every n-th layer.` and disable Build.
 - **Build button** (`button button--primary`): `Build 3D model`. In the stale state it reads `Build again`. It is disabled
-  while the form is invalid or a build runs. A build starts only on this click, never by itself. If `seconds_max` is above
+  while the form is invalid or a build runs. A build starts only on this click, never by itself (the one other explicit
+  build request is a change of the rail's `Uncertainty statistic`, §3.1). If `seconds_max` is above
   `AUTO_SECONDS` (10 s), the confirm step of `JobStatusView` applies (`Run anyway` / `Do not run`).
 - **Progress and Cancel:** reuse `JobStatusView` (`useJobSlot`), with label `3D model`
   (`Running: 3D model: {done} of {total} soundings`, `<progress>`, `Cancel`).
@@ -83,9 +114,11 @@ Below the row:
 +------------------------------------------+---------------------+
 | 3D canvas (fills; height clamp(480px,    | control rail        |
 | 70vh, 900px)), overlay top right:        | (280px)             |
-| "Vertical exaggeration 10×"; triad       | Volume              |
-| (E, N, Up) bottom left; bounding box     | Slices              |
-| outline with axis titles                 | Camera              |
+| "Vertical exaggeration 10×" (and, when   | Volume              |
+| §3.1 is on, "Faded by LogStd (app        |  (+ Transparency    |
+| option)"); triad (E, N, Up) bottom left; |   from uncertainty) |
+| bounding box outline with axis titles    | Slices              |
+|                                          | Camera              |
 +------------------------------------------+---------------------+
 [ Colorbar (the existing component, full canvas width)            ]
 [ Library call: integrate.post_to_voronoi_columns  ▸ Show Python   ]
@@ -112,6 +145,14 @@ Below the row:
   Under it, visible, the **build result line** (`hint`): `{n_columns} columns × {n_layers} layers, {n_prisms} prisms
   (cells without a value are left out).` Tab order: the `Show Python` summary comes after the colour bar and before the
   downloads row.
+- **Uncertainty note** (§3.1; only while `Transparency from uncertainty` is on, removed as soon as it is off): a
+  visible `hint` paragraph directly under the build result line (the dataset in `--font-mono`): `Transparency from
+  {stat} (/M{im}/{stat}, integrate_posterior_stats) is a display option of this app: plot_voronoi_3d has no such option,
+  so this picture is not the library figure. Faded colours mix with what is behind them; read values from the hover
+  readout.` With an uncertainty block, `meta.library_call` holds both `post_to_voronoi_columns` calls (statistic, then
+  `key='{stat}'` with `ii=columns['sounding']`), one per line, and the `Show Python` `<pre>` shows both. The canvas
+  overlay (top right, under `Vertical exaggeration 10×`, same `--color-surface` halo) reads `Faded by {stat} (app
+  option)` while it is on, so a screenshot carries the note too.
 - **Duplicate locations line** (only when `voronoi3d_result.n_duplicate > 0`, from the job status, not the meta; nothing at all when it is 0). A plain `hint` paragraph
   directly under the caption (`--color-text-muted`, `--size-text-sm`): no icon, no warning or danger colour, no `role=alert`
   and no live region, because it is a fact about the result, not a problem to fix. Exact copy, `{n}` with thousands
@@ -142,6 +183,7 @@ Below the row:
   A prism is **inside** when `lo <= value <= hi`. Inside prisms are drawn opaque; the others belong to the outside group.
 - `Opacity outside the range` range 0 to 1, step 0.05, default 0.05 (the library default), output `0.05`. At 0 the outside
   group is not drawn. Translucency uses vtk.js order-independent translucency.
+- `Transparency from uncertainty` (checkbox, default off) and its controls: §3.1.
 - `Vertical exaggeration` range 1 to 50, step 1, default 10, output `10×`.
 
 **Slices** (one row each for X, Y, Z)
@@ -173,13 +215,119 @@ Below the row:
 - **Hover readout** (a fixed line under the canvas, updated once per animation frame, not a live region):
   `{label}: {value} (sounding #{s}, line {l}, layer {iz}: depth {z_top} to {z_bot} m, elevation {e_top} to {e_bot} m)`.
   The hovered prism gets a thin `--color-text` outline. With nothing under the pointer: `Point at a prism to read its value.`
+  While `Transparency from uncertainty` is on (§3.1), the readout appends the cell's uncertainty and the opacity it is
+  drawn with: `; {stat} {u_value}, opacity {alpha}`, for example `Resistivity: 43.2 (sounding #1204, line 101, layer 7:
+  depth 12.0 to 15.5 m, elevation 30.1 to 26.6 m); LogStd 0.231 decades, opacity 0.54`. `{u_value}`: LogStd and Std with
+  3 significant digits (`formatTick`), LogStd followed by ` decades`; Entropy with 2 decimals (`Entropy 0.41`). `{alpha}`
+  is the drawn (quantised, §3.1) opacity with 2 decimals. A NaN uncertainty reads `{stat} no value (drawn as fully
+  uncertain), opacity {alpha}`. An outside cell reads `; {stat} {u_value} (outside the opaque range: opacity
+  {opacity_out})`. When the option is off, the readout is as above, unchanged.
 - **Focus line** (`aria-live=polite`, like Explore's `FocusLine`): `Focus: sounding #{s}, line {l}, x {x} m, y {y} m.`
+
+### 3.1 Transparency from uncertainty (owner-approved display option, 2026-11-13)
+
+Cells inside the opaque range fade by the posterior uncertainty of the cell, so that a well-resolved structure stays solid
+and a poorly resolved one turns see-through. It is a display option of the app (Tier 2, no `plot_voronoi_3d` kwarg, §0).
+With the checkbox off nothing in this section applies and the view is exactly as without it.
+
+**Rule** (per cell whose value is finite; `s` = strength):
+
+| Cell | u | Opacity |
+|---|---|---|
+| inside the opaque range (`lo <= value <= hi`), discrete model | `clamp(Entropy, 0, 1)` (the library's normalised Shannon entropy) | `1 - s * u` |
+| inside, continuous model | `clamp((σ - σ_low) / (σ_high - σ_low), 0, 1)`; when `σ_high == σ_low`: 0 for `σ <= σ_low`, else 1 | `1 - s * u` |
+| inside, uncertainty NaN | 1 (fully uncertain, never shown as certain) | `1 - s` |
+| outside the opaque range | not used | `opacity_out` (unchanged) |
+
+- σ is the block of `meta.uncertainty_stat`: `LogStd` (std of log10 of the realizations, in decades) or `Std` (in the
+  model's unit), chosen as in §0. σ, `σ_low` and `σ_high` are always in the statistic's own units (never log10 of Std,
+  even when the slider is log-spaced).
+- A cell with opacity 0 (`s = 1`, `u = 1`) is not drawn and cannot be picked, like the outside group at opacity 0.
+- Colours never change: each cell keeps its LUT colour (the library's); only its opacity changes. The colour bar is
+  unchanged. Slices stay opaque and ignore this option, as they ignore the threshold.
+
+**Rail** (in the Volume group, directly after `Opacity outside the range`, before `Vertical exaggeration`):
+
+```
+Continuous (both LogStd and Std in the file)          Discrete
+[x] Transparency from uncertainty                      [x] Transparency from uncertainty
+    Uncertainty statistic [LogStd (std of log10... ▾]      Strength      [--------o--]  0.80
+    Uncertainty range (LogStd, decades)                    Opacity 1 at entropy 0, down to 0.20
+      Solid below  [--o---------]  0.0500                  at entropy 1.
+      Faded above  [--------o---]  0.400
+      [Default range]
+    Strength       [--------o--]  0.80
+    Solid at LogStd 0.0500 decades or less; opacity
+    0.20 at 0.400 decades or more.
+```
+
+The sub-controls are indented by `--space-3` under the checkbox. Top to bottom:
+
+| # | Control | Label (visible `<label>` / legend) | Range, step | Default | `<output>` | `aria-valuetext` |
+|---|---|---|---|---|---|---|
+| 1 | checkbox | `Transparency from uncertainty` | | off | | |
+| 2 | `<select>` (continuous only, only when both `LogStd` and `Std` are among the built model's stats) | `Uncertainty statistic`; options `LogStd (std of log10 of the realizations, decades)`, `Std (in the model's unit)` | | `meta.uncertainty_stat` | | |
+| 2' | text (continuous with only one of them) | a `hint` line `From {stat}` instead of the select | | | | |
+| 3 | `<fieldset>`, continuous only | legend `Uncertainty range (LogStd, decades)` or `Uncertainty range (Std, unit of {meta.label})` | | | | |
+| 3a | `input type=range` | `Solid below` (σ_low) | extent `meta.uncertainty_range`, 200 steps (scale below) | `uncertainty_percentiles[0]` (p5), clamped to the extent | `{σ_low}` (3 significant digits, `formatTick`) | `LogStd 0.05 decades` / `Std 12.3` |
+| 3b | `input type=range` | `Faded above` (σ_high) | as 3a | `uncertainty_percentiles[1]` (p95), clamped | `{σ_high}` | as 3a |
+| 3c | button | `Default range` (sets both to p5 / p95) | | | | |
+| 4 | `input type=range` | `Strength` | 0 to 1, step 0.05 | 0.8 | `0.80` (2 decimals, as the opacity output) | `strength 0.8`; at 0: `0, no fading` |
+| 5 | `hint` line (plain text, not a live region; follows the sliders) | continuous: `Solid at {stat} {σ_low} or less; opacity {1 - s} at {σ_high} or more.` (LogStd values followed by ` decades`); discrete: `Opacity 1 at entropy 0, down to {1 - s} at entropy 1.` At `s = 1` the ends read `hidden at {σ_high} or more.` / `down to hidden at entropy 1.`; at `s = 0` the line is `Strength 0: nothing fades.` | | | | |
+
+- **Range handles:** as the opaque range, two stacked inputs with a dual-handle look; they cannot cross, each clamps at
+  the other.
+- **Slider scale:** `LogStd`: linear over 200 steps (it is already in decades). `Std`: log10 over 200 steps when
+  `uncertainty_range[0] > 0` and `uncertainty_range[1] / uncertainty_range[0] >= 100` (two decades or more: Std is
+  unbounded, and a few extreme cells would otherwise squeeze the useful part of the range into a few steps), else linear
+  over 200 steps. Both ends map exactly to the extent (the `thresholdSliderScale` pattern). The slider shows and stores
+  σ units.
+- **Discrete:** only rows 1, 4 and 5 (Entropy is already 0..1; no statistic choice, no range).
+- **Changing the uncertainty statistic** (row 2) is itself the request for a new build, the only build that does not
+  start from the Build button: a `voronoi3d` job with the **shown model's** build parameters (`grid` of §7, not the
+  form's fields: unapplied edits of the form stay unapplied, and the stale banner is unaffected) and the new
+  `uncertainty_stat`. It runs in the build form's `JobStatusView` (progress, Cancel, and the confirm step when the shown
+  build's `seconds_max` is above `AUTO_SECONDS`). The shown model stays visible and usable while it runs. When it is done
+  the view state is rebased (`rebaseVoronoi3dView`, §5): `on` and `strength` are kept, the range resets to the new p5 /
+  p95, threshold, slices and camera are kept. On cancel or failure the select shows the shown model's
+  `meta.uncertainty_stat` again (it always reflects the shown model, never a pending choice). Focus stays on the select.
+
+**Disabled and hidden states** (a disabled control keeps its value; the reason is visible text tied with
+`aria-describedby`, because Tab skips a disabled control):
+
+| Condition | Checkbox | Rows 2 to 5 | Reason (`hint`, directly under the checkbox) |
+|---|---|---|---|
+| option off | enabled | disabled (shown, values kept) | none |
+| `Show volume` off | disabled (value kept) | disabled | none (as the opacity control) |
+| no uncertainty block (`meta.uncertainty_stat` null) | disabled, unticked | hidden | discrete: `This posterior has no Entropy for M{k}: run integrate_posterior_stats to add it.` Continuous: `This posterior has no LogStd or Std for M{k}: run integrate_posterior_stats to add them.` |
+| block present, `uncertainty_range` null (no finite uncertainty in the built cells) | disabled, unticked | hidden | `{stat} has no values in the built cells, so nothing can fade.` |
+| continuous, `uncertainty_range[0] == uncertainty_range[1]` | enabled | 3a, 3b, 3c disabled | `Every built cell has {stat} {v}: the range cannot be set.` (the rule gives u = 0, so only cells with a NaN uncertainty fade) |
+| a build runs (Build or row 2) | enabled | row 2 disabled; the others act on the shown model | none |
+
+**Rendering intent** (`viz-dev`; the exact K and the technique are theirs, within the budgets and tests of §8):
+
+- `buildVolume` today makes the surfaces of two groups (inside opaque, outside at `opacity_out`) and culls the faces
+  between cells of one group (header of `src/web/src/viz/voronoi3d/geometry.ts`). Recommended: **quantise u** into K
+  levels (suggested K = 16), level `j = round(u * (K - 1))`, drawn opacity `alpha_j = 1 - s * j / (K - 1)`. Each level is
+  one region surface with a uniform opacity (one actor); the outside group stays as today; faces are emitted only between
+  cells of different groups (both sides, as the inside / outside caps today). The opaque level keeps the exact culling;
+  translucent levels show the boundary of their region, not internal walls (the deliberate difference to pyvista that the
+  header already documents, extended to the levels).
+- Quantising u (not the opacity) means that, for `s > 0`, `Strength` only changes the actor opacities (no geometry: the
+  K levels keep distinct opacities, and at `s = 1` the top level is only hidden); the toggle, the range sliders and a
+  strength change to or from 0 re-split the groups. The drawn opacity differs from the rule by at most `s / (2 (K - 1))` (0.027 at K = 16, s = 0.8).
+- Groups are keyed by drawn opacity: levels with the same opacity are one group. So at `s = 0`, or when every inside cell
+  has `j = 0`, the geometry is identical, triangle for triangle, to the option off. Levels at opacity 0 (`s = 1`,
+  `j = K - 1`) are not drawn.
+- Translucency stays vtk.js order-independent translucency; picking keeps the cell → (column, layer) map.
+- The column table (`<details>`, §4) gains the columns `{stat}` and `Opacity` (the drawn one) while the option is on.
 
 ## 4. Keyboard and accessibility
 
 - **Focus order:** tablist, build form fields, Build / Run anyway / Cancel, `Copy message` of a failed build (§5.1), canvas
-  wrapper, rail (Show volume, low, high, Full range, opacity, exaggeration, then each slice toggle and position, the four
-  presets, Reset camera), downloads (Download .vtu, Copy view state), then the .vtu line (Run anyway / Do
+  wrapper, rail (Show volume, low, high, Full range, opacity, then the §3.1 controls in their order: Transparency from
+  uncertainty, Uncertainty statistic, Solid below, Faded above, Default range, Strength (disabled and hidden ones are
+  skipped); exaggeration, then each slice toggle and position, the four presets, Reset camera), downloads (Download .vtu, Copy view state), then the .vtu line (Run anyway / Do
   not run, Cancel, Save, or Copy message), the column table. Focus is never moved by a state change, except: after `Do not
   run` or `Cancel` of the export, focus returns to `Download .vtu`.
 - **Canvas wrapper:** `tabIndex=0`, `role="group"`, `aria-roledescription="3D view"`, `aria-label="3D model of {label}"`,
@@ -189,13 +337,22 @@ Below the row:
   The hint text lists exactly these keys.
 - **Screen-reader summary** (visible `viz-summary`, refreshed 300 ms after a change):
   `{label}, {n_columns} columns × {n_layers} layers, values {clim0} to {clim1} ({log ? "logarithmic" : "linear"}). Opaque:
-  {lo} to {hi}; outside {opacity_out === 0 ? "hidden" : "opacity " + opacity_out}. Vertical exaggeration {z_scale}×. Slices:
-  {list or "none"}. Volume {shown|hidden}. Focus: sounding #{s}, {value at the layer under the surface}|no sounding is
-  focused.` When `n_duplicate > 0`, the duplicate locations sentence of §2 follows.
+  {lo} to {hi}; outside {opacity_out === 0 ? "hidden" : "opacity " + opacity_out}.{transparency} Vertical exaggeration
+  {z_scale}×. Slices: {list or "none"}. Volume {shown|hidden}. Focus: sounding #{s}, {value at the layer under the
+  surface}|no sounding is focused.` When `n_duplicate > 0`, the duplicate locations sentence of §2 follows.
+  `{transparency}` is empty while §3.1 is off (the summary is then exactly as before); while it is on it is a sentence
+  with a leading space: discrete ` Transparency from Entropy, strength 0.8.`; continuous ` Transparency from LogStd 0.05
+  to 0.40 decades, strength 0.8.` (Std: ` Transparency from Std 2.1 to 85.0, strength 0.8.`; values as the slider
+  outputs, strength as in its `aria-valuetext`).
 - **Text alternative to the picture:** `<details>` `Values of the focused column` with a `data-table`: Layer, Depth [m]
-  (top to bottom), Elevation [m], Value. Empty state: `Focus a sounding to list its values.`
+  (top to bottom), Elevation [m], Value; while §3.1 is on also `{stat}` and `Opacity` (the drawn opacity, 2 decimals; a
+  NaN uncertainty reads `no value`). Empty state: `Focus a sounding to list its values.`
 - Every slider has a visible `<label>`, an `<output>` and an `aria-valuetext` with units, for example
-  `easting 543210 metres`, `opacity 0.05`, `0, hidden`, `10 times`, `43.2 (resistivity)`.
+  `easting 543210 metres`, `opacity 0.05`, `0, hidden`, `10 times`, `43.2 (resistivity)`, `LogStd 0.05 decades`,
+  `Std 12.3`, `strength 0.8`.
+- **Transparency and colour honesty (§3.1):** a faded cell's colour mixes with what is behind it, so it no longer matches
+  the colour bar exactly; the caption says so and the values stay readable in the hover readout and the column table. The
+  option never changes a colour, and it is off by default.
 - **Contrast:** all text and controls use the tokens (AA in light and dark). The overlay text has a `--color-surface` halo.
   The colours are the library's (from `meta.lut`) and are never substituted (see risks).
 - **Reduced motion** (`prefers-reduced-motion: reduce`): presets, reset and `F` jump with no animation. Otherwise they
@@ -219,6 +376,17 @@ Below the row:
 
 After a rebuild with the same `im` and `key`, the threshold is clamped to the new extent; with another statistic it resets to
 the full extent. Slice positions are clamped and the camera is kept. The first build fits the camera.
+
+`uncertainty_opacity` (§3.1, §7) after a build:
+- **First build:** present exactly when the build has a usable block (`meta.uncertainty_stat` not null and
+  `meta.uncertainty_range` not null): `{ on: false, stat: meta.uncertainty_stat, range, strength: 0.8 }`, with `range` =
+  `uncertainty_percentiles` clamped to `uncertainty_range` (continuous) or `null` (Entropy). Absent otherwise.
+- **Rebuild** (`rebaseVoronoi3dView`, also after a change of the uncertainty statistic): when the new build has a usable
+  block, `on` and `strength` come from the previous state's field when it had one (else the defaults above); `range` is
+  the previous range clamped to the new `uncertainty_range` when `im` and `stat` are unchanged (a new `key` alone keeps
+  it: σ belongs to the model, not to the shown statistic), else the new p5 / p95. When the new build has no usable block,
+  the field is absent (the checkbox shows the reason of §3.1).
+- **Stale detection** (above) does not compare `uncertainty_stat`: it is not a form field.
 
 Constant error texts (UI-chosen, R67; `core-dev` maps library errors to codes):
 - estimate or start 409: `The 3D model cannot be built from this file (the coordinates, the elevation in the DATA file or
@@ -313,7 +481,8 @@ progress. While an export runs, the 3D view, the build form and the other downlo
 
 ## 7. View state (shared with a later native pyvistaqt viewer)
 
-Field names follow the upstream kwargs. Readers ignore unknown fields and refuse another `version`.
+Field names follow the upstream kwargs (except `uncertainty_opacity`, which has no upstream counterpart, §3.1). Readers
+ignore unknown fields and refuse another `version`.
 
 ```ts
 interface Voronoi3dViewState {
@@ -336,8 +505,25 @@ interface Voronoi3dViewState {
   camera_position?: [[number, number, number], [number, number, number], [number, number, number]];
   // pyvista order (position, focal point, view up); absolute metres, true elevation:
   // multiply z of position and focal point by z_scale before plotter.camera_position = ...
+  uncertainty_opacity?: {              // §3.1, a display option of the app: NO plot_voronoi_3d kwarg. Absent = off.
+    on: boolean;
+    stat: "Entropy" | "LogStd" | "Std"; // the dataset /M{grid.im}/{stat} the build read (= meta.uncertainty_stat;
+                                        // the build request's uncertainty_stat)
+    range: [number, number] | null;     // [σ_low, σ_high], lo <= hi, in the stat's own units (LogStd: decades;
+                                        // Std: the model's unit, never log10); null if and only if stat is "Entropy"
+    strength: number;                   // 0..1, multiple of 0.05
+  };
 }
 ```
+
+`uncertainty_opacity` precisely: when it is present and `on` is true, every cell with a finite value inside `threshold`
+(inclusive) is drawn with opacity `1 - strength * u`, where u is `clamp(Entropy, 0, 1)` for `"Entropy"`, else
+`clamp((σ - range[0]) / (range[1] - range[0]), 0, 1)` (`range[0] == range[1]`: 0 for `σ <= range[0]`, else 1), and u = 1
+where the uncertainty is NaN; cells outside `threshold` keep `opacity_out`. The app draws u quantised (§3.1); the state
+stores the exact parameters, not the levels. It is absent when the build has no usable uncertainty block. A reader that
+does not know the field draws the view without fading, which is the library-equivalent view, so the field is optional and
+additive and the state stays `version: 1`. A reader whose build has a different `stat` (or none) treats the field as
+off. Readers clamp `range` to their `uncertainty_range` and `strength` to 0..1.
 
 The state lives per file in the tab (not in the project). "Copy view state" is its record. Saving to the project can follow
 the ADR-0010 pattern later.
@@ -356,3 +542,43 @@ the ADR-0010 pattern later.
   sentence in the summary (`web-dev`); each .vtu state of §6 including confirm above `AUTO_SECONDS`, cancel, refused and
   expired (`web-dev`); axe on a failed state with a detail and on the .vtu running and refused states, and the keyboard
   path Download .vtu → Run anyway → Cancel → focus back on Download .vtu (`qa`).
+- Added for transparency from uncertainty (§3.1):
+  - **Budgets:** toggling the option, moving `Solid below` / `Faded above` and moving `Strength`: < 100 ms to the next
+    frame at the suggested stride (software WebGL included). With u quantised, a strength change between non-zero values
+    is expected to touch no geometry. `viz-dev` reports the triangle count with the option on (K levels, default range,
+    s = 0.8) next to the option-off count in `geometry.test.ts` for the smooth and the rough fixture; target at most 2×
+    the option-off count. If a fixture misses a budget, `viz-dev` lowers K (not below 8) and notes the K used here.
+    Extra memory: the float32 block (`n_columns × n_layers × 4` bytes) plus one byte per cell for the level.
+  - **Unit tests of the rule** (`viz-dev`, a pure function beside `colour.ts`): discrete u = clamp(Entropy) (−0.01 → 0,
+    1.2 → 1); continuous u linear between the bounds, 0 at and below σ_low, 1 at and above σ_high; `σ_low == σ_high` gives
+    0 / 1 by `σ <= σ_low`; NaN uncertainty with a finite value gives u = 1; NaN value gives no cell; opacity `1 - s * u`;
+    outside cells keep `opacity_out` whatever their uncertainty; opacity 0 is not drawn and not pickable; quantisation
+    `j = round(u (K - 1))` with `|alpha_drawn - alpha_rule| <= s / (2 (K - 1))`.
+  - **Unit tests of the defaults** (`viz-dev`, `web-dev`): the default range is `uncertainty_percentiles` clamped to
+    `uncertainty_range`; `range` is null for Entropy; `Default range` restores it; the Std slider is log-spaced exactly
+    when `min > 0` and `max / min >= 100`, linear otherwise, LogStd always linear, both ends exact; the rebuild rules of
+    §5 (same `im` and `stat` clamps the range, another `stat` resets it, `on` and `strength` kept, field absent without a
+    usable block).
+  - **Golden, option off** (`qa`): the existing goldens of §0 run with the option off and stay unchanged (no new
+    reference file, no regenerated one).
+  - **Unit-level check instead of a golden, option on** (`viz-dev`; there is no Tier-1 reference): on the golden fixture
+    with an uncertainty array (the fixture's `/M{im}/LogStd` or `Std`, and `Entropy` for a discrete model; a seeded
+    synthetic array with some NaN where the fixture has none), an
+    independent float64 implementation of the §3.1 rule in the test assigns each cell its level; then (1) every drawn
+    inside cell belongs to exactly one group, whose opacity equals the cell's drawn opacity; (2) the cells of all groups
+    plus the outside group equal the option-off cells minus the cells at opacity 0; (3) every cell keeps its option-off
+    colour (the LUT is untouched); (4) no cap or lateral face lies between two cells of the same group; (5) at `s = 0`,
+    and with every u = 0, the geometry equals the option-off geometry triangle for triangle.
+  - **Backend** (`core-dev`, needs of §0): the `uncertainty` block equals the library's read of `/M{im}/{stat}` for the
+    same cells (same order, same NaN mask), `uncertainty_range` and `uncertainty_percentiles` are over the cells with a
+    finite value and a finite uncertainty, both null when there is none, no block and `uncertainty_stat` null when the
+    request has null or the dataset is missing, and the estimate's `bytes` includes the block.
+  - **Web** (`web-dev`): every row of the disabled-state table of §3.1 (including both reason texts), the hint line at
+    s = 0, 0.8 and 1, the statistic select starting a build with the shown model's `grid` and the new stat (and showing the
+    shown stat again after Cancel), the summary sentence, the caption note and the overlay line present only while on,
+    the hover readout and column table additions, the view state JSON with and without `uncertainty_opacity`, and the
+    build request's automatic `uncertainty_stat` for a discrete, a log-scale and a linear-scale model and for a model
+    without any of them.
+  - **qa:** axe on the built state with the option on (continuous and discrete) and with the checkbox disabled (reason
+    shown); the keyboard path Transparency from uncertainty → Solid below → Faded above → Strength with `aria-valuetext`;
+    visual regression of the rail and of the canvas with the option on and off, light and dark.
