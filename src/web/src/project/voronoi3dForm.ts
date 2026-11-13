@@ -422,7 +422,9 @@ export function transparencySentence(uo: Voronoi3dUncertaintyOpacity, nMissing: 
     range = ` ${uncertaintyNumber(uo.stat, lo)} to ${uncertaintyWithUnit(uo.stat, hi)}`;
   }
   const missing = missingUncertaintyText(nMissing, uo.stat);
-  return ` Transparency from ${uo.stat}${range}, strength ${strengthNumber(uo.strength)}.${missing === null ? "" : ` ${missing}`}`;
+  // At strength 0 the sentence says so, as the slider's `aria-valuetext` does (`0, no fading`).
+  const strength = uo.strength > 0 ? strengthNumber(uo.strength) : "0, no fading";
+  return ` Transparency from ${uo.stat}${range}, strength ${strength}.${missing === null ? "" : ` ${missing}`}`;
 }
 
 /**
