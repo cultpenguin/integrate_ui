@@ -2,7 +2,14 @@
 // stale detection, the estimate texts, the threshold slider mapping and the text of the view state. No
 // science here: the values, the colour scale and the cells come from the library through the job.
 import type { components } from "../api/generated/schema";
-import { notInvertedJobSentence, type ExploreSummary, type Voronoi3dMeta, type Voronoi3dViewState } from "../viz";
+import {
+  notInvertedJobSentence,
+  type ExploreSummary,
+  type Voronoi3dMeta,
+  type Voronoi3dUncertaintyOpacity,
+  type Voronoi3dUncertaintyStat,
+  type Voronoi3dViewState,
+} from "../viz";
 import { formatSeconds } from "./decision/question";
 import { notInvertedEstimateSentence } from "./notInverted";
 import { AUTO_SECONDS, type JobEstimate } from "./decision/useJobSlot";
@@ -120,7 +127,14 @@ export function toParams(form: BuildForm, errors: BuildErrors): Voronoi3dParams 
   return { model: form.model, stat: form.stat, stride: Number(form.stride), iz_step: Number(form.izStep), z_max: zMax, r_max: Number(form.rMax) };
 }
 
-export function toRequest(params: Voronoi3dParams, path: string): Voronoi3dRequest {
+/** What a build asks for the per-cell uncertainty (design §0): `auto` (resolved by the server) or a named statistic. */
+export type UncertaintyRequest = NonNullable<Voronoi3dRequest["uncertainty_stat"]>;
+
+/**
+ * The request body of a build. `uncertaintyStat` defaults to the one of `params` (a finished job's parameters), else
+ * `auto`: the server resolves it (discrete: Entropy; log scale: LogStd; else Std; else none, design §0).
+ */
+export function toRequest(params: Voronoi3dParams, path: string, uncertaintyStat?: UncertaintyRequest): Voronoi3dRequest {
   return {
     kind: "voronoi3d",
     path,
@@ -130,10 +144,21 @@ export function toRequest(params: Voronoi3dParams, path: string): Voronoi3dReque
     iz_step: params.iz_step,
     z_max: params.z_max ?? null,
     r_max: params.r_max,
+    uncertainty_stat: uncertaintyStat ?? params.uncertainty_stat ?? "auto",
   };
 }
 
-/** The build fields of two parameter sets agree (the model is stale otherwise). */
+/**
+ * The `uncertainty_stat` of a Build-button build (design §0): `auto`, except while the form's model is the shown
+ * model's: then the shown model's statistic (the rail's `Uncertainty statistic`, which always shows the built one).
+ * It is not a form field and never makes the model stale (§5).
+ */
+export function buildUncertaintyStat(formModel: number, shown: { params: Voronoi3dParams; meta: Voronoi3dMeta } | null): UncertaintyRequest {
+  if (shown === null || shown.params.model !== formModel) return "auto";
+  return shown.meta.uncertainty_stat ?? "auto";
+}
+
+/** The build fields of two parameter sets agree (the model is stale otherwise). `uncertainty_stat` is not one (§5). */
 export function sameParams(a: Voronoi3dParams, b: Voronoi3dParams): boolean {
   return (
     a.model === b.model &&
@@ -303,9 +328,11 @@ export interface SummaryInput {
   focus: { sounding: number; value: number | null } | null;
   /** Selected soundings left out for a shared location (the §2 sentence follows when > 0). */
   nDuplicate?: number;
+  /** Transparency from uncertainty while it is on (§3.1, §4), with `n_unc_missing`; null or absent while off. */
+  uncertainty?: { uo: Voronoi3dUncertaintyOpacity; nMissing: number } | null;
 }
 
-export function summaryText({ label, meta, view, describe, focus, nDuplicate = 0 }: SummaryInput): string {
+export function summaryText({ label, meta, view, describe, focus, nDuplicate = 0, uncertainty = null }: SummaryInput): string {
   const [c0 = 0, c1 = 0] = meta.clim;
   const slices = (["x", "y", "z"] as const).filter((a) => view.slices[a].on).map((a) => slicePositionText(a, view.slices[a].pos));
   const outside = view.opacity_out === 0 ? "hidden" : `opacity ${view.opacity_out}`;
@@ -315,10 +342,133 @@ export function summaryText({ label, meta, view, describe, focus, nDuplicate = 0
       : `sounding #${focus.sounding}, ${focus.value === null ? "no value at the top layer" : describe(focus.value)}`;
   return (
     `${label}, ${count(meta.n_columns)} columns × ${count(meta.n_layers)} layers, values ${fmt3(c0)} to ${fmt3(c1)} (${meta.log ? "logarithmic" : "linear"}). ` +
-    `Opaque: ${describe(view.threshold[0])} to ${describe(view.threshold[1])}; outside ${outside}. ` +
-    `Vertical exaggeration ${view.z_scale}×. Slices: ${slices.length === 0 ? "none" : slices.join(", ")}. ` +
+    `Opaque: ${describe(view.threshold[0])} to ${describe(view.threshold[1])}; outside ${outside}.` +
+    (uncertainty === null ? "" : transparencySentence(uncertainty.uo, uncertainty.nMissing)) +
+    ` Vertical exaggeration ${view.z_scale}×. Slices: ${slices.length === 0 ? "none" : slices.join(", ")}. ` +
     `Volume ${view.show_volume ? "shown" : "hidden"}. Focus: ${focusText}.` +
     (duplicatesText(nDuplicate) === null ? "" : ` ${duplicatesText(nDuplicate)}`) +
     (notInverted3dText(meta) === null ? "" : ` ${notInverted3dText(meta)}`)
   );
+}
+
+// ---- transparency from uncertainty (design §3.1, a display option of the app) ---------------------
+
+export const UNCERTAINTY_CHECKBOX = "Transparency from uncertainty";
+
+/** The options of the `Uncertainty statistic` select (§3.1 row 2). */
+export const UNCERTAINTY_STAT_LABEL: Record<"LogStd" | "Std", string> = {
+  LogStd: "LogStd (std of log10 of the realizations, decades)",
+  Std: "Std (in the model's unit)",
+};
+
+/** An uncertainty value as shown: LogStd and Std with 3 significant digits, Entropy with 2 decimals. */
+export function uncertaintyNumber(stat: Voronoi3dUncertaintyStat, v: number): string {
+  return stat === "Entropy" ? v.toFixed(2) : fmt3(v);
+}
+
+/** The value with its unit: LogStd values are followed by ` decades`. */
+export function uncertaintyWithUnit(stat: Voronoi3dUncertaintyStat, v: number): string {
+  const n = uncertaintyNumber(stat, v);
+  return stat === "LogStd" ? `${n} decades` : n;
+}
+
+/** `aria-valuetext` of `Solid below` / `Faded above`: `LogStd 0.05 decades`, `Std 12.3`. */
+export const sigmaValueText = (stat: Voronoi3dUncertaintyStat, v: number): string => `${stat} ${uncertaintyWithUnit(stat, v)}`;
+
+/** The legend of the σ range (§3.1 row 3). */
+export const uncertaintyRangeLegend = (stat: Voronoi3dUncertaintyStat, label: string): string =>
+  stat === "LogStd" ? "Uncertainty range (LogStd, decades)" : `Uncertainty range (${stat}, unit of ${label})`;
+
+/** A strength (a multiple of 0.05) without float noise: `0.8`, `0.15`. */
+export const strengthNumber = (s: number): string => String(Math.round(s * 100) / 100);
+
+/** `aria-valuetext` of `Strength`: `strength 0.8`; at 0: `0, no fading`. */
+export const strengthValueText = (s: number): string => (s > 0 ? `strength ${strengthNumber(s)}` : "0, no fading");
+
+/** An opacity with 2 decimals (as the opacity output). */
+export const opacityText = (a: number): string => a.toFixed(2);
+
+/** `{n} cells have no {stat} value and are never faded.`; null when there is none. */
+export function missingUncertaintyText(n: number, stat: Voronoi3dUncertaintyStat): string | null {
+  if (!(n > 0)) return null;
+  if (n === 1) return `1 cell has no ${stat} value and is never faded.`;
+  return `${count(n)} cells have no ${stat} value and are never faded.`;
+}
+
+/** The hint line under `Strength` (§3.1 row 5); `nMissing` above 0 adds its sentence. */
+export function uncertaintyHintText(uo: Voronoi3dUncertaintyOpacity, nMissing: number): string {
+  const s = uo.strength;
+  let line: string;
+  if (!(s > 0)) line = "Strength 0: nothing fades.";
+  else if (uo.stat === "Entropy" || uo.range === null) {
+    line = `Opacity 1 at entropy 0, down to ${s >= 1 ? "hidden" : opacityText(1 - s)} at entropy 1.`;
+  } else {
+    const lo = Math.min(uo.range[0], uo.range[1]);
+    const hi = Math.max(uo.range[0], uo.range[1]);
+    line =
+      `Solid at ${uo.stat} ${uncertaintyWithUnit(uo.stat, lo)} or less; ` +
+      `${s >= 1 ? "hidden" : `opacity ${opacityText(1 - s)}`} at ${uncertaintyWithUnit(uo.stat, hi)} or more.`;
+  }
+  const missing = missingUncertaintyText(nMissing, uo.stat);
+  return missing === null ? line : `${line} ${missing}`;
+}
+
+/** The summary's `{transparency}` sentence (§4), with a leading space, then the missing-count sentence when above 0. */
+export function transparencySentence(uo: Voronoi3dUncertaintyOpacity, nMissing: number): string {
+  let range = "";
+  if (uo.stat !== "Entropy" && uo.range !== null) {
+    const lo = Math.min(uo.range[0], uo.range[1]);
+    const hi = Math.max(uo.range[0], uo.range[1]);
+    range = ` ${uncertaintyNumber(uo.stat, lo)} to ${uncertaintyWithUnit(uo.stat, hi)}`;
+  }
+  const missing = missingUncertaintyText(nMissing, uo.stat);
+  return ` Transparency from ${uo.stat}${range}, strength ${strengthNumber(uo.strength)}.${missing === null ? "" : ` ${missing}`}`;
+}
+
+/**
+ * The hover readout's addition while the option is on (§3): `; LogStd 0.231 decades, opacity 0.54`, and the outside
+ * and no-value variants. `u` NaN: the cell has no uncertainty (drawn opaque inside the range, owner decision).
+ */
+export function hoverUncertaintyText(stat: Voronoi3dUncertaintyStat, u: number, opacity: number, inside: boolean, opacityOut: number): string {
+  const known = Number.isFinite(u);
+  if (inside) return known ? `; ${stat} ${uncertaintyWithUnit(stat, u)}, opacity ${opacityText(opacity)}` : `; uncertainty (${stat}): no value (drawn opaque)`;
+  const outside = `(outside the opaque range: opacity ${opacityOut})`;
+  return known ? `; ${stat} ${uncertaintyWithUnit(stat, u)} ${outside}` : `; uncertainty (${stat}): no value ${outside}`;
+}
+
+/** The `{stat}` and `Opacity` cells of the column table (§4); `-` for a layer without a value (it has no cell). */
+export function columnUncertaintyCells(stat: Voronoi3dUncertaintyStat, value: number, u: number, opacity: number, inside: boolean): [string, string] {
+  if (!Number.isFinite(value)) return ["-", "-"];
+  if (Number.isFinite(u)) return [uncertaintyNumber(stat, u), opacityText(opacity)];
+  return ["no value", inside ? `${opacityText(1)} (no value: opaque)` : opacityText(opacity)];
+}
+
+/** The reason under the disabled checkbox when the build has no uncertainty block (§3.1). */
+export function noUncertaintyReason(isDiscrete: boolean, model: number): string {
+  return isDiscrete
+    ? `This posterior has no Entropy for M${model}: run integrate_posterior_stats to add it.`
+    : `This posterior has no LogStd or Std for M${model}: run integrate_posterior_stats to add them.`;
+}
+
+/** The reason when the block has no finite value in the built cells (`uncertainty_range` null). */
+export const noUncertaintyValuesReason = (stat: Voronoi3dUncertaintyStat): string => `${stat} has no values in the built cells, so nothing can fade.`;
+
+/** The reason under the checkbox when every built cell has the same σ (the range controls are disabled). */
+export const flatUncertaintyReason = (stat: Voronoi3dUncertaintyStat, v: number): string =>
+  `Every built cell has ${stat} ${uncertaintyWithUnit(stat, v)}: the range cannot be set.`;
+
+/** The caption note while the option is on (§2): the text before and after the dataset (shown in the mono font). */
+export function uncertaintyNoteParts(stat: Voronoi3dUncertaintyStat, im: number): { before: string; dataset: string; after: string } {
+  return {
+    before: `Transparency from ${stat} (`,
+    dataset: `/M${im}/${stat}`,
+    after:
+      ", integrate_posterior_stats) is a display option of this app: plot_voronoi_3d has no such option, so this picture is not the library figure. " +
+      "Faded colours mix with what is behind them; read values from the hover readout.",
+  };
+}
+
+/** The library call text made safe line by line: with a block, the second call is on its own line (§2). */
+export function libraryCallLines(call: string, safe: (line: string) => string): string {
+  return call.split("\n").map(safe).join("\n");
 }

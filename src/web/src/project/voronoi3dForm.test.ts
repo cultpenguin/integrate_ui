@@ -3,22 +3,36 @@ import type { ExploreSummary, Voronoi3dMeta, Voronoi3dViewState } from "../viz";
 import { rampLut } from "../viz/testUtils";
 import type { JobEstimate } from "./decision/useJobSlot";
 import {
+  buildUncertaintyStat,
   clampThreshold,
+  columnUncertaintyCells,
   defaultStat3d,
   duplicatesText,
   estimateText,
+  flatUncertaintyReason,
   groupDigits,
+  hoverUncertaintyText,
   initialBuildForm,
   isStale,
+  libraryCallLines,
+  missingUncertaintyText,
   modelsFor3d,
+  noUncertaintyReason,
+  noUncertaintyValuesReason,
   notInverted3dText,
   ordinal,
   overCapHint,
+  sigmaValueText,
   slicePositionText,
   slowHint,
+  strengthValueText,
   summaryText,
   toParams,
   toRequest,
+  transparencySentence,
+  uncertaintyHintText,
+  uncertaintyNumber,
+  uncertaintyRangeLegend,
   validateBuild,
   viewStateJson,
   vtuConfirmText,
@@ -118,7 +132,7 @@ describe("build form", () => {
     const f = form({ stride: "5", zMax: "", rMax: "150" });
     const params = toParams(f, validateBuild(f, continuous, 100));
     expect(params).not.toBeNull();
-    expect(toRequest(params!, "sub/POST.h5")).toEqual({ kind: "voronoi3d", path: "sub/POST.h5", model: 1, stat: "Median", stride: 5, iz_step: 1, z_max: null, r_max: 150 });
+    expect(toRequest(params!, "sub/POST.h5")).toEqual({ kind: "voronoi3d", path: "sub/POST.h5", model: 1, stat: "Median", stride: 5, iz_step: 1, z_max: null, r_max: 150, uncertainty_stat: "auto" });
     const g = form({ zMax: "12.5", rMax: "75.5", izStep: "2" });
     expect(toRequest(toParams(g, {})!, "p.h5")).toMatchObject({ z_max: 12.5, r_max: 75.5, iz_step: 2 });
     expect(toParams(form({ stride: "x" }), { stride: "bad" })).toBeNull();
@@ -290,5 +304,118 @@ describe("duplicates and the .vtu export texts", () => {
     expect(vtuConfirmText(vtu(30, 345_600_000))).toBe("Writing the .vtu file takes 1 s to 30 s and makes a file of about 346 MB.");
     expect(vtuFileName("sub dir/My POST.h5", "Median")).toBe("My_POST_Median_voronoi3d.vtu");
     expect(vtuFileName("..h5", "Mode")).toBe("posterior_Mode_voronoi3d.vtu");
+  });
+});
+
+describe("transparency from uncertainty (§3.1)", () => {
+  const params = { model: 1, stat: "Median", stride: 5, iz_step: 1, z_max: null, r_max: 150 };
+  const LOGSTD = { on: true, stat: "LogStd" as const, range: [0.05, 0.4] as [number, number], strength: 0.8 };
+  const STD = { on: true, stat: "Std" as const, range: [2.1, 85] as [number, number], strength: 0.8 };
+  const ENTROPY = { on: true, stat: "Entropy" as const, range: null, strength: 0.8 };
+
+  it("asks the server to choose the statistic (auto) for every kind of model, and keeps the shown one for the same model", () => {
+    // Discrete, log-scale, linear-scale and a model without any of them: the web sends `auto`; the server resolves it
+    // (Entropy, LogStd, Std or none, design §0), so no model flag is needed in the browser.
+    for (const model of [1, 2, 3, 4]) expect(buildUncertaintyStat(model, null)).toBe("auto");
+    expect(toRequest(params, "p.h5").uncertainty_stat).toBe("auto");
+    expect(toRequest({ ...params, uncertainty_stat: "Std" }, "p.h5").uncertainty_stat).toBe("Std");
+    expect(toRequest({ ...params, uncertainty_stat: "auto" }, "p.h5", "LogStd").uncertainty_stat).toBe("LogStd");
+    const shown = { params, meta: { ...META, uncertainty_stat: "Std" as const, uncertainty_range: [1, 9], uncertainty_percentiles: [2, 8] } };
+    expect(buildUncertaintyStat(1, shown)).toBe("Std"); // the rail's choice, while the form's model is the shown one
+    expect(buildUncertaintyStat(2, shown)).toBe("auto");
+    expect(buildUncertaintyStat(1, { params, meta: META })).toBe("auto"); // the shown build had no block
+  });
+
+  it("never makes the model stale for the uncertainty statistic", () => {
+    expect(isStale({ ...params, uncertainty_stat: "Std" }, { ...params })).toBe(false);
+    expect(isStale({ ...params, uncertainty_stat: "LogStd" }, { ...params, uncertainty_stat: "auto" })).toBe(false);
+  });
+
+  it("writes the hint line at strength 0, 0.8 and 1, continuous and discrete", () => {
+    expect(uncertaintyHintText(LOGSTD, 0)).toBe("Solid at LogStd 0.05 decades or less; opacity 0.20 at 0.4 decades or more.");
+    expect(uncertaintyHintText({ ...LOGSTD, strength: 1 }, 0)).toBe("Solid at LogStd 0.05 decades or less; hidden at 0.4 decades or more.");
+    expect(uncertaintyHintText({ ...LOGSTD, strength: 0 }, 0)).toBe("Strength 0: nothing fades.");
+    expect(uncertaintyHintText(STD, 0)).toBe("Solid at Std 2.1 or less; opacity 0.20 at 85 or more.");
+    expect(uncertaintyHintText(ENTROPY, 0)).toBe("Opacity 1 at entropy 0, down to 0.20 at entropy 1.");
+    expect(uncertaintyHintText({ ...ENTROPY, strength: 1 }, 0)).toBe("Opacity 1 at entropy 0, down to hidden at entropy 1.");
+    expect(uncertaintyHintText({ ...ENTROPY, strength: 0 }, 0)).toBe("Strength 0: nothing fades.");
+  });
+
+  it("adds the missing-count sentence at 1 and 312, never at 0, in every case", () => {
+    expect(missingUncertaintyText(0, "LogStd")).toBeNull();
+    expect(missingUncertaintyText(1, "LogStd")).toBe("1 cell has no LogStd value and is never faded.");
+    expect(missingUncertaintyText(312, "LogStd")).toBe("312 cells have no LogStd value and are never faded.");
+    expect(missingUncertaintyText(12345, "Std")).toBe("12,345 cells have no Std value and are never faded.");
+    expect(uncertaintyHintText({ ...LOGSTD, strength: 0 }, 312)).toBe("Strength 0: nothing fades. 312 cells have no LogStd value and are never faded.");
+    expect(uncertaintyHintText(ENTROPY, 1)).toBe("Opacity 1 at entropy 0, down to 0.20 at entropy 1. 1 cell has no Entropy value and is never faded.");
+  });
+
+  it("formats the slider outputs and aria-valuetext", () => {
+    expect(sigmaValueText("LogStd", 0.05)).toBe("LogStd 0.05 decades");
+    expect(sigmaValueText("Std", 12.34)).toBe("Std 12.3");
+    expect(uncertaintyNumber("Entropy", 0.413)).toBe("0.41");
+    expect(strengthValueText(0.8)).toBe("strength 0.8");
+    expect(strengthValueText(0.15000000000000002)).toBe("strength 0.15");
+    expect(strengthValueText(0)).toBe("0, no fading");
+    expect(uncertaintyRangeLegend("LogStd", "M1 rho Median")).toBe("Uncertainty range (LogStd, decades)");
+    expect(uncertaintyRangeLegend("Std", "M1 rho Median")).toBe("Uncertainty range (Std, unit of M1 rho Median)");
+  });
+
+  it("words the reasons of the disabled states", () => {
+    expect(noUncertaintyReason(true, 2)).toBe("This posterior has no Entropy for M2: run integrate_posterior_stats to add it.");
+    expect(noUncertaintyReason(false, 1)).toBe("This posterior has no LogStd or Std for M1: run integrate_posterior_stats to add them.");
+    expect(noUncertaintyValuesReason("Std")).toBe("Std has no values in the built cells, so nothing can fade.");
+    expect(flatUncertaintyReason("LogStd", 0.1)).toBe("Every built cell has LogStd 0.1 decades: the range cannot be set.");
+    expect(flatUncertaintyReason("Std", 12.3)).toBe("Every built cell has Std 12.3: the range cannot be set.");
+  });
+
+  it("adds the uncertainty and the drawn opacity to the hover readout, with the no-value texts inside and outside", () => {
+    expect(hoverUncertaintyText("LogStd", 0.231, 0.54, true, 0.05)).toBe("; LogStd 0.231 decades, opacity 0.54");
+    expect(hoverUncertaintyText("Entropy", 0.41, 0.67, true, 0.05)).toBe("; Entropy 0.41, opacity 0.67");
+    expect(hoverUncertaintyText("LogStd", Number.NaN, 1, true, 0.05)).toBe("; uncertainty (LogStd): no value (drawn opaque)");
+    expect(hoverUncertaintyText("Std", 12.3, 0.05, false, 0.05)).toBe("; Std 12.3 (outside the opaque range: opacity 0.05)");
+    expect(hoverUncertaintyText("Std", Number.NaN, 0.05, false, 0.05)).toBe("; uncertainty (Std): no value (outside the opaque range: opacity 0.05)");
+  });
+
+  it("fills the column table cells", () => {
+    expect(columnUncertaintyCells("LogStd", 43, 0.231, 0.54, true)).toEqual(["0.231", "0.54"]);
+    expect(columnUncertaintyCells("LogStd", 43, Number.NaN, 1, true)).toEqual(["no value", "1.00 (no value: opaque)"]);
+    expect(columnUncertaintyCells("LogStd", 43, Number.NaN, 0.05, false)).toEqual(["no value", "0.05"]);
+    expect(columnUncertaintyCells("LogStd", Number.NaN, 0.2, 0.05, false)).toEqual(["-", "-"]);
+  });
+
+  it("adds the transparency sentence to the summary only while on, with the missing count", () => {
+    const base = {
+      label: "L",
+      meta: META,
+      view: {
+        kind: "integrate_ui.voronoi3d_view" as const,
+        version: 1 as const,
+        file: "p.h5",
+        grid: { im: 1, key: "Median", stride: 1, n_total: 5, iz_step: 1, z_max: null, r_max: 150 },
+        threshold: [5, 800] as [number, number],
+        opacity_out: 0.05,
+        z_scale: 10,
+        show_volume: true,
+        slices: { x: { on: false, pos: 0 }, y: { on: false, pos: 0 }, z: { on: false, pos: 0 } },
+      },
+      describe: String,
+      focus: null,
+    };
+    const off = summaryText(base);
+    expect(off).toContain("outside opacity 0.05. Vertical exaggeration 10×.");
+    expect(summaryText({ ...base, uncertainty: null })).toBe(off);
+    expect(summaryText({ ...base, uncertainty: { uo: LOGSTD, nMissing: 0 } })).toContain(
+      "outside opacity 0.05. Transparency from LogStd 0.05 to 0.4 decades, strength 0.8. Vertical exaggeration 10×.",
+    );
+    expect(summaryText({ ...base, uncertainty: { uo: STD, nMissing: 1 } })).toContain(
+      "Transparency from Std 2.1 to 85, strength 0.8. 1 cell has no Std value and is never faded. Vertical",
+    );
+    expect(transparencySentence(ENTROPY, 0)).toBe(" Transparency from Entropy, strength 0.8.");
+    expect(transparencySentence(LOGSTD, 312)).toBe(" Transparency from LogStd 0.05 to 0.4 decades, strength 0.8. 312 cells have no LogStd value and are never faded.");
+  });
+
+  it("keeps both library calls on their own lines", () => {
+    expect(libraryCallLines("a(1)\nb(2)", (l) => `[${l}]`)).toBe("[a(1)]\n[b(2)]");
   });
 });

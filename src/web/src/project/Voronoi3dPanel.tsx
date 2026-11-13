@@ -4,7 +4,10 @@
 // selection (rule 6): the 3D view and Explore follow the same focus.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import {
+  activeUncertaintyOpacity,
+  cellDrawnOpacity,
   Colorbar,
+  countMissingUncertainty,
   VORONOI3D_CONTEXT_LOST,
   VORONOI3D_KEY_HINT,
   VORONOI3D_TOO_MANY_FACES,
@@ -18,6 +21,8 @@ import {
   type Voronoi3dCameraCommand,
   type Voronoi3dData,
   type Voronoi3dHover,
+  type Voronoi3dUncertaintyOpacity,
+  type Voronoi3dUncertaintyStat,
   type Voronoi3dViewState,
 } from "../viz";
 import JobStatusView from "./decision/JobStatusView";
@@ -35,11 +40,14 @@ import {
   STALE_TEXT,
   STAT_LABEL_3D,
   WEBGL_TEXT,
+  columnUncertaintyCells,
   confirmText,
   duplicatesText,
   estimateText,
   fmt3,
   fullDepth,
+  hoverUncertaintyText,
+  libraryCallLines,
   megabytes,
   notInverted3dText,
   ordinal,
@@ -47,6 +55,7 @@ import {
   slowHint,
   statsFor3d,
   summaryText,
+  uncertaintyNoteParts,
   viewStateJson,
   vtuConfirmText,
   vtuFileName,
@@ -122,7 +131,17 @@ function Voronoi3dContent({ path, summary, map }: { path: string; summary: Explo
       )}
       {v.built === null && !v.loadingData && <p className="hint view3d-empty">{EMPTY_TEXT}</p>}
       {v.built !== null && v.view !== null && (
-        <BuiltView path={path} built={v.built} view={v.view} setView={v.setView} models={v.models} map={map} />
+        <BuiltView
+          path={path}
+          built={v.built}
+          view={v.view}
+          setView={v.setView}
+          models={v.models}
+          map={map}
+          busy={v.busy}
+          pendingUncertaintyStat={v.pendingUncertaintyStat}
+          onUncertaintyStat={v.rebuildWithUncertainty}
+        />
       )}
     </>
   );
@@ -351,9 +370,13 @@ interface BuiltProps {
   setView: (update: (v: Voronoi3dViewState) => Voronoi3dViewState) => void;
   models: readonly SummaryModel[];
   map: MapArray | null;
+  /** A build runs (Build or a change of the uncertainty statistic). */
+  busy: boolean;
+  pendingUncertaintyStat: Voronoi3dUncertaintyStat | null;
+  onUncertaintyStat: (stat: Voronoi3dUncertaintyStat) => void;
 }
 
-function BuiltView({ path, built, view, setView, models, map }: BuiltProps) {
+function BuiltView({ path, built, view, setView, models, map, busy, pendingUncertaintyStat, onUncertaintyStat }: BuiltProps) {
   const { data } = built;
   const { meta } = data;
   const selection = useSelection();
@@ -383,6 +406,10 @@ function BuiltView({ path, built, view, setView, models, map }: BuiltProps) {
     for (let i = 0; i < data.values.length; i++) if (Number.isFinite(data.values[i])) n++;
     return n;
   }, [data.values]);
+  // Transparency from uncertainty (§3.1): the option as it applies to this build (null while off), and
+  // `n_unc_missing`, counted once per build.
+  const uo = activeUncertaintyOpacity(data, view);
+  const nUncMissing = useMemo(() => countMissingUncertainty(data), [data]);
 
   const [camera, setCamera] = useState<Voronoi3dCameraCommand | undefined>(undefined);
   const nonce = useRef(0);
@@ -422,6 +449,7 @@ function BuiltView({ path, built, view, setView, models, map }: BuiltProps) {
     view,
     describe,
     focus: focus === null ? null : { sounding: focus, value: focusTop === null || !Number.isFinite(focusTop) ? null : focusTop },
+    uncertainty: uo === null ? null : { uo, nMissing: nUncMissing },
   });
   const [summary, setSummary] = useState(text);
   useEffect(() => {
@@ -481,7 +509,22 @@ function BuiltView({ path, built, view, setView, models, map }: BuiltProps) {
             />
           )}
         </div>
-        <Voronoi3dRail meta={meta} view={view} label={label} describe={describe} setView={setView} onCamera={onCamera} />
+        <Voronoi3dRail
+          meta={meta}
+          view={view}
+          label={label}
+          describe={describe}
+          setView={setView}
+          onCamera={onCamera}
+          uncertainty={{
+            model: built.params.model,
+            stats: model?.stats ?? [],
+            busy,
+            pending: pendingUncertaintyStat,
+            onStat: onUncertaintyStat,
+            nMissing: nUncMissing,
+          }}
+        />
       </div>
       <p id={ids.summary} className="viz-summary">
         {summary}
@@ -491,10 +534,12 @@ function BuiltView({ path, built, view, setView, models, map }: BuiltProps) {
       </p>
       <Colorbar meta={colourMeta} />
       {/* view-3d §2 (ADR-0016): the function named, the call folded behind Show Python (no Copy as Python, §6). */}
-      <PythonFold code={safeText(meta.library_call, 600)} subject="the 3D build" className="view3d-call" />
+      {/* With an uncertainty block the call text has a second call on its own line (§2): made safe line by line. */}
+      <PythonFold code={libraryCallLines(meta.library_call, (line) => safeText(line, 600))} subject="the 3D build" className="view3d-call" />
       <p className="hint view3d-caption">
         {`${meta.n_columns.toLocaleString("en-US")} columns × ${meta.n_layers.toLocaleString("en-US")} layers, ${nPrisms.toLocaleString("en-US")} prisms (cells without a value are left out).`}
       </p>
+      {uo !== null && <UncertaintyNote stat={uo.stat} im={meta.model} />}
       {duplicates !== null && <p className="hint view3d-duplicates">{duplicates}</p>}
       {notInverted3dText(meta) !== null && <p className="hint view3d-not-inverted">{notInverted3dText(meta)}</p>}
       <FocusLine
@@ -504,7 +549,7 @@ function BuiltView({ path, built, view, setView, models, map }: BuiltProps) {
         stride={built.params.stride}
         line={focus === null ? null : (selection.line ?? null)}
       />
-      <p className="hint view3d-hover">{hoverText(hover, data, label, describe, map)}</p>
+      <p className="hint view3d-hover">{hoverText(hover, data, label, describe, map, view, uo)}</p>
       <Downloads path={path} built={built} view={view} cameraPosition={cameraPosition} />
       <details className="view3d-column">
         <summary>Values of the focused column</summary>
@@ -520,6 +565,12 @@ function BuiltView({ path, built, view, setView, models, map }: BuiltProps) {
                   <th scope="col">Depth [m]</th>
                   <th scope="col">Elevation [m]</th>
                   <th scope="col">Value</th>
+                  {uo !== null && (
+                    <>
+                      <th scope="col">{uo.stat}</th>
+                      <th scope="col">Opacity</th>
+                    </>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -529,6 +580,7 @@ function BuiltView({ path, built, view, setView, models, map }: BuiltProps) {
                     <td>{`${fmt3(meta.z[k] ?? NaN)} to ${fmt3(meta.z[k + 1] ?? NaN)}`}</td>
                     <td>{`${fmt3(elevationTop(focusColumn, k))} to ${fmt3(elevationTop(focusColumn, k + 1))}`}</td>
                     <td>{describe(valueAt(focusColumn, k))}</td>
+                    {uo !== null && <UncertaintyCells data={data} view={view} uo={uo} cell={focusColumn * meta.n_layers + k} />}
                   </tr>
                 ))}
               </tbody>
@@ -572,7 +624,21 @@ function FocusLine({
   );
 }
 
-function hoverText(h: Voronoi3dHover | null, data: Voronoi3dData, label: string, describe: (v: number) => string, map: MapArray | null): string {
+const insideThreshold = (value: number, view: Voronoi3dViewState): boolean =>
+  value >= Math.min(view.threshold[0], view.threshold[1]) && value <= Math.max(view.threshold[0], view.threshold[1]);
+
+/** The stored uncertainty of a cell (NaN when it has none). */
+const uncertaintyAt = (data: Voronoi3dData, cell: number): number => (data.uncertainty ?? null)?.[cell] ?? NaN;
+
+function hoverText(
+  h: Voronoi3dHover | null,
+  data: Voronoi3dData,
+  label: string,
+  describe: (v: number) => string,
+  map: MapArray | null,
+  view: Voronoi3dViewState,
+  uo: Voronoi3dUncertaintyOpacity | null,
+): string {
   if (h === null) return "Point at a prism to read its value.";
   const { meta } = data;
   const k = h.layer;
@@ -580,7 +646,37 @@ function hoverText(h: Voronoi3dHover | null, data: Voronoi3dData, label: string,
   const zBot = meta.z[k + 1] ?? NaN;
   const surface = (meta.origin[2] ?? 0) + (data.elevation[h.column] ?? NaN);
   const line = lineOf(map, h.sounding);
-  return `${label}: ${describe(h.value)} (sounding #${h.sounding}, line ${line ?? "-"}, layer ${meta.iz[k] ?? k}: depth ${fmt3(zTop)} to ${fmt3(zBot)} m, elevation ${fmt3(surface - zTop)} to ${fmt3(surface - zBot)} m)`;
+  const base = `${label}: ${describe(h.value)} (sounding #${h.sounding}, line ${line ?? "-"}, layer ${meta.iz[k] ?? k}: depth ${fmt3(zTop)} to ${fmt3(zBot)} m, elevation ${fmt3(surface - zTop)} to ${fmt3(surface - zBot)} m)`;
+  if (uo === null) return base;
+  // While §3.1 is on: the cell's uncertainty and its drawn opacity (the renderer's, else the same rule from the arrays).
+  const cell = h.column * meta.n_layers + k;
+  const u = h.uncertainty ?? uncertaintyAt(data, cell);
+  const opacity = h.opacity ?? cellDrawnOpacity(data, view, cell);
+  return base + hoverUncertaintyText(uo.stat, u, opacity, insideThreshold(h.value, view), view.opacity_out);
+}
+
+/** The caption note while transparency from uncertainty is on (§2); the dataset in the mono font. */
+function UncertaintyNote({ stat, im }: { stat: Voronoi3dUncertaintyStat; im: number }) {
+  const parts = uncertaintyNoteParts(stat, im);
+  return (
+    <p className="hint view3d-uncertainty-note">
+      {parts.before}
+      <code>{parts.dataset}</code>
+      {parts.after}
+    </p>
+  );
+}
+
+/** The `{stat}` and `Opacity` cells of one layer of the column table while §3.1 is on (§4). */
+function UncertaintyCells({ data, view, uo, cell }: { data: Voronoi3dData; view: Voronoi3dViewState; uo: Voronoi3dUncertaintyOpacity; cell: number }) {
+  const value = data.values[cell] ?? NaN;
+  const [u, opacity] = columnUncertaintyCells(uo.stat, value, uncertaintyAt(data, cell), cellDrawnOpacity(data, view, cell), insideThreshold(value, view));
+  return (
+    <>
+      <td>{u}</td>
+      <td>{opacity}</td>
+    </>
+  );
 }
 
 // ---- downloads -----------------------------------------------------------------------------------
