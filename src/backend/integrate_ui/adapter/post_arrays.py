@@ -79,6 +79,7 @@ from integrate_ui.adapter.h5 import (
 )
 from integrate_ui.adapter.library import library_info, sanitize_error_text
 from integrate_ui.contract import optional_in_contract
+from integrate_ui.jobs.models import VORONOI3D_UNCERTAINTY_FIELDS
 
 logger = logging.getLogger("integrate_ui.adapter")
 _T = TypeVar("_T")
@@ -321,12 +322,15 @@ class ArrayResult:
 
 def meta_json(meta: BaseModel) -> str:
     """The `X-Array-Meta` text of `meta`. The "not inverted" fields appear only when they say something (`inverted`
-    false, `n_not_inverted` > 0), so metas of ordinary posteriors are unchanged (optional in the contract)."""
+    false, `n_not_inverted` > 0), so metas of ordinary posteriors are unchanged (optional in the contract). The same
+    for the uncertainty fields of a 3D meta: only with its `uncertainty_stat` (its ranges may then be null)."""
     omit = set()
     if getattr(meta, "inverted", False) is None:
         omit.add("inverted")
     if getattr(meta, "n_not_inverted", 1) == 0:
         omit.add("n_not_inverted")
+    if hasattr(meta, "uncertainty_stat") and meta.uncertainty_stat is None:
+        omit.update(VORONOI3D_UNCERTAINTY_FIELDS)
     return meta.model_dump_json(exclude=omit or None)
 
 

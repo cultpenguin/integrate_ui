@@ -14,7 +14,8 @@
 - `voronoi3d` jobs (a POST file's statistic on exact 3D Voronoi columns, `post_to_voronoi_columns`): the estimate
   carries `voronoi3d` (columns, layers, layer cells, transfer bytes, a suggested stride; above the cap of layer
   cells the estimate answers with `over_cap` and a start is the constant `409`). `GET /api/jobs/{id}/voronoi3d`
-  serves the columns as raw little-endian blocks with `X-Array-Meta` = `Voronoi3dMeta`.
+  serves the columns as raw little-endian blocks with `X-Array-Meta` = `Voronoi3dMeta`; with `uncertainty_stat` a
+  second library call adds the 7th block `uncertainty` (that statistic on the same cells).
 - `voronoi3d_vtu` jobs (`parent`: a finished voronoi3d job): a worker writes the library's grid
   (`voronoi_columns_to_grid`) as a ParaView `.vtu` file; the estimate carries `vtu` (wedges, file and memory bytes,
   the cap), a start above the cap is the constant `409`, and `GET /api/jobs/{id}/vtu` downloads the file of the done
@@ -132,7 +133,7 @@ _START_ERRORS = {
         "not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model "
         "too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a "
         "finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the "
-        "statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, "
+        "statistic `stat` (or `uncertainty_stat`) is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, "
         "with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells "
         "are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished "
         "voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). "
@@ -275,8 +276,10 @@ def estimate_job(
     From array shapes only (nothing is computed). The seconds come from a calibration on the library's examples
     (see `adapter/query_job.py`): a range, not a promise. The same checks as starting the job. A `region` job
     needs no PRIOR (its bytes are 0): its cost is the Voronoi scaffold of the library's `find_coherent_area`.
-    A `voronoi3d` job reads the whole statistic array (`post_bytes`) and no PRIOR array; its `voronoi3d` field
-    has the columns, layers, layer cells, transfer bytes and `suggested_stride` (the smallest stride within the
+    A `voronoi3d` job reads the whole statistic array (`post_bytes`; with `uncertainty_stat` that array as well,
+    for `auto` the largest of the candidates the model has)
+    and no PRIOR array; its `voronoi3d` field has the columns, layers, layer cells, transfer bytes (with the block
+    `uncertainty` when requested) and `suggested_stride` (the smallest stride within the
     web default of layer cells). Unlike the start, the estimate of a job above the cap of layer cells is answered
     (`over_cap` true), so that the client can show the suggested stride. A `voronoi3d_vtu` job reads nothing; its
     `vtu` field has the wedges, the approximate file size and peak memory, and the cap (`over_cap` true above it;
@@ -360,7 +363,11 @@ def start_job(
     - `kind: voronoi3d`: `post_to_voronoi_columns` of the statistic `stat` of `/M{model}` of the POST file `path`
       on every `stride`-th sounding (`iz_step`, `z_max`, `r_max` as the library's), with the DATA and PRIOR files
       the POST file names, found inside the project. Result: `GET /api/jobs/{id}/voronoi3d`. Refused (`409`)
-      above the cap of layer cells (see the estimate).
+      above the cap of layer cells (see the estimate). `uncertainty_stat` (`Entropy`, `LogStd` or `Std`, when the
+      file holds it under `/M{model}`, else the same `409` as a missing `stat`; or `auto`, chosen after the first
+      call, never refused): a second `post_to_voronoi_columns` with that key on the soundings of the first call's
+      columns, sent as the block `uncertainty`; the job fails (`library_error`) when the library refuses that
+      statistic (NaN for every selected sounding).
     - `kind: voronoi3d_vtu`: `voronoi_columns_to_grid` of the columns of the finished voronoi3d job `parent`,
       saved as `.vtu` by a worker (the file stays with the job). Download: `GET /api/jobs/{id}/vtu`. Refused
       (`409`) above the wedge cap (see the estimate, `Voronoi3dResult.max_vtu_wedges`).
@@ -537,7 +544,8 @@ def job_polygon(job_id: JobPath, registry: Registry, response: Response) -> Regi
 VORONOI_HEADER_TEXT = (
     "Compact JSON: `Voronoi3dMeta` (see components.schemas): the blocks of the body (name, dtype, shape, "
     "offset_bytes, nbytes), origin, z, iz, stat, model, log, is_discrete, clim, lut, value_range, bounds and the "
-    "exact library call. Never a path."
+    "exact library call(s); with `uncertainty_stat` also uncertainty_stat, uncertainty_range and "
+    "uncertainty_percentiles. Never a path."
 )
 
 
@@ -549,7 +557,8 @@ VORONOI_HEADER_TEXT = (
             "description": "Blocks, each little-endian, C order, 4-byte aligned, in this order: `xy` float32 "
             "[Nc, 2] and `elevation` float32 [Nc] relative to `origin`, `poly_offset` uint32 [Nc + 1], "
             "`poly_xy` float32 [Nv, 2] relative to `origin`, `values` float32 [Nc, n_layers] (NaN kept), "
-            "`sounding` uint32 [Nc].",
+            "`sounding` uint32 [Nc]; only with `uncertainty_stat`: `uncertainty` float32 [Nc, n_layers] (NaN "
+            "kept).",
             "content": {
                 "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}
             },

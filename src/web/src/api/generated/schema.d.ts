@@ -113,7 +113,11 @@ export interface paths {
          *     - `kind: voronoi3d`: `post_to_voronoi_columns` of the statistic `stat` of `/M{model}` of the POST file `path`
          *       on every `stride`-th sounding (`iz_step`, `z_max`, `r_max` as the library's), with the DATA and PRIOR files
          *       the POST file names, found inside the project. Result: `GET /api/jobs/{id}/voronoi3d`. Refused (`409`)
-         *       above the cap of layer cells (see the estimate).
+         *       above the cap of layer cells (see the estimate). `uncertainty_stat` (`Entropy`, `LogStd` or `Std`, when the
+         *       file holds it under `/M{model}`, else the same `409` as a missing `stat`; or `auto`, chosen after the first
+         *       call, never refused): a second `post_to_voronoi_columns` with that key on the soundings of the first call's
+         *       columns, sent as the block `uncertainty`; the job fails (`library_error`) when the library refuses that
+         *       statistic (NaN for every selected sounding).
          *     - `kind: voronoi3d_vtu`: `voronoi_columns_to_grid` of the columns of the finished voronoi3d job `parent`,
          *       saved as `.vtu` by a worker (the file stays with the job). Download: `GET /api/jobs/{id}/vtu`. Refused
          *       (`409`) above the wedge cap (see the estimate, `Voronoi3dResult.max_vtu_wedges`).
@@ -161,8 +165,10 @@ export interface paths {
          *     From array shapes only (nothing is computed). The seconds come from a calibration on the library's examples
          *     (see `adapter/query_job.py`): a range, not a promise. The same checks as starting the job. A `region` job
          *     needs no PRIOR (its bytes are 0): its cost is the Voronoi scaffold of the library's `find_coherent_area`.
-         *     A `voronoi3d` job reads the whole statistic array (`post_bytes`) and no PRIOR array; its `voronoi3d` field
-         *     has the columns, layers, layer cells, transfer bytes and `suggested_stride` (the smallest stride within the
+         *     A `voronoi3d` job reads the whole statistic array (`post_bytes`; with `uncertainty_stat` that array as well,
+         *     for `auto` the largest of the candidates the model has)
+         *     and no PRIOR array; its `voronoi3d` field has the columns, layers, layer cells, transfer bytes (with the block
+         *     `uncertainty` when requested) and `suggested_stride` (the smallest stride within the
          *     web default of layer cells). Unlike the start, the estimate of a job above the cap of layer cells is answered
          *     (`over_cap` true), so that the client can show the suggested stride. A `voronoi3d_vtu` job reads nothing; its
          *     `vtu` field has the wedges, the approximate file size and peak memory, and the cap (`over_cap` true above it;
@@ -1827,12 +1833,18 @@ export interface components {
             n_layers: number;
             /**
              * N Not Inverted
-             * @description Soundings of the POST not inverted in its run (ADR-0015): the job leaves them out.
+             * @description Soundings of the POST not inverted in its run (ADR-0015): the job leaves them out; the file has `n_soundings + n_not_inverted` soundings.
              */
             n_not_inverted?: number;
-            /** N Post */
+            /**
+             * N Post
+             * @description Realizations per sounding (`/i_use` columns).
+             */
             n_post: number;
-            /** N Soundings */
+            /**
+             * N Soundings
+             * @description Soundings the job gives a result for: those inverted in the run of the POST (the file's soundings minus `n_not_inverted`; 0 for `module` jobs). The seconds of `query`, `region` and `volume` jobs still cover every sounding of the file: the library's `query` evaluates all `/i_use` rows and `find_coherent_area` builds its Voronoi scaffold over all of them.
+             */
             n_soundings: number;
             /**
              * Post Bytes
@@ -2892,11 +2904,14 @@ export interface components {
             mean: number;
             /** Min */
             min: number;
-            /** N */
+            /**
+             * N
+             * @description Soundings of the POST file: the length of P (`GET /api/jobs/{id}/map`, the saved array), including the `n_not_inverted` ones whose P is NaN.
+             */
             n: number;
             /**
              * N Above Half
-             * @description Soundings with P > 0.5.
+             * @description Inverted soundings with P > 0.5.
              */
             n_above_half: number;
             /**
@@ -3571,7 +3586,7 @@ export interface components {
              * Name
              * @enum {string}
              */
-            name: "xy" | "elevation" | "poly_offset" | "poly_xy" | "values" | "sounding";
+            name: "xy" | "elevation" | "poly_offset" | "poly_xy" | "values" | "sounding" | "uncertainty";
             /** Nbytes */
             nbytes: number;
             /** Offset Bytes */
@@ -3621,7 +3636,7 @@ export interface components {
             suggested_stride: number;
             /**
              * Transfer Bytes
-             * @description About the size of the binary result (float32, ~7 vertices per cell).
+             * @description About the size of the binary result (float32, ~7 vertices per cell; with `uncertainty_stat` 4 more bytes per layer cell).
              */
             transfer_bytes: number;
         };
@@ -3668,6 +3683,11 @@ export interface components {
              */
             stride: number;
             /**
+             * Uncertainty Stat
+             * @description Also send this statistic of the same model `/M{model}/{uncertainty_stat}` per cell (the block `uncertainty` of `GET /api/jobs/{id}/voronoi3d`, e.g. for a transparency): a second `post_to_voronoi_columns` on the columns of the first. A named statistic must be in the POST file (else the constant 409 `not a posterior file with the needed arrays`); any of the three is allowed for any model when the file holds it. `auto`: chosen after the first call from its `is_discrete` and `log` (discrete and `Entropy` in the file: `Entropy`; else `log` and `LogStd` in the file: `LogStd`; else `Std` when in the file; else none: no block and no uncertainty fields, not an error); the meta's `uncertainty_stat` names the statistic used. Default none: the result is the same as without the field.
+             */
+            uncertainty_stat?: ("auto" | "Entropy" | "LogStd" | "Std") | null;
+            /**
              * Z Max
              * @description Maximum depth [m] (`z_max`); default: the full depth of the PRIOR.
              */
@@ -3684,6 +3704,16 @@ export interface components {
          *     `[Nc]` (index of the column's sounding in the file). Layer k of column c spans the absolute heights
          *     `origin[2] + elevation[c] - z[k + 1]` to `origin[2] + elevation[c] - z[k]`. Soundings not inverted in the run
          *     of the POST (ADR-0015) have no column (`n_not_inverted`).
+         *
+         *     Only when the request has `uncertainty_stat` (and `auto` found one): a 7th block `uncertainty` float32
+         *     `[Nc, n_layers]` after `sounding`, the statistic `/M{model}/{uncertainty_stat}` of the same columns and layers
+         *     (the library's second `post_to_voronoi_columns` on `ii` = the columns' soundings, aligned by sounding: a column
+         *     that call left out, being all NaN, is NaN), and the meta fields `uncertainty_stat` (the statistic used, never
+         *     `auto`), `uncertainty_range` and `uncertainty_percentiles` (over the cells where both `values` and
+         *     `uncertainty` are finite; null when there is none, the block is sent all the same). When the uncertainty
+         *     statistic is NaN for every selected sounding the library itself refuses and the job fails (`library_error`,
+         *     the library's message). Without `uncertainty_stat` (or when `auto` found none) the body and the meta are
+         *     exactly those of a job without the field.
          */
         Voronoi3dMeta: {
             /** Blocks */
@@ -3720,7 +3750,7 @@ export interface components {
             iz_step: number;
             /**
              * Library Call
-             * @description The exact library call that computed the columns.
+             * @description The exact library call that computed the columns; with `uncertainty_stat`, a newline and the second call that computed the uncertainty.
              */
             library_call: string;
             /**
@@ -3769,6 +3799,22 @@ export interface components {
             /** Stride */
             stride: number;
             /**
+             * Uncertainty Percentiles
+             * @description [p5, p95] of `uncertainty` over the same cells (`numpy.percentile`, linear); null when no cell is; absent without the block.
+             */
+            uncertainty_percentiles?: number[] | null;
+            /**
+             * Uncertainty Range
+             * @description [min, max] of `uncertainty` over the cells where `values` and `uncertainty` are both finite; null when no cell is; absent without the block.
+             */
+            uncertainty_range?: number[] | null;
+            /**
+             * Uncertainty Stat
+             * @description The statistic of the block `uncertainty`, as resolved (never `auto`); absent without the block.
+             * @enum {string}
+             */
+            uncertainty_stat?: "LogStd" | "Std" | "Entropy";
+            /**
              * Value Range
              * @description [min, max] of the finite values.
              */
@@ -3783,7 +3829,8 @@ export interface components {
         };
         /**
          * Voronoi3dParams
-         * @description The knobs of `post_to_voronoi_columns` (no file): which statistic, which soundings, which layers, cell size.
+         * @description The knobs of `post_to_voronoi_columns` (no file): which statistic, which soundings, which layers, cell size,
+         *     and optionally a second statistic of the same model for the per-cell uncertainty (`uncertainty_stat`).
          */
         Voronoi3dParams: {
             /**
@@ -3814,6 +3861,11 @@ export interface components {
              * @default 1
              */
             stride: number;
+            /**
+             * Uncertainty Stat
+             * @description Also send this statistic of the same model `/M{model}/{uncertainty_stat}` per cell (the block `uncertainty` of `GET /api/jobs/{id}/voronoi3d`, e.g. for a transparency): a second `post_to_voronoi_columns` on the columns of the first. A named statistic must be in the POST file (else the constant 409 `not a posterior file with the needed arrays`); any of the three is allowed for any model when the file holds it. `auto`: chosen after the first call from its `is_discrete` and `log` (discrete and `Entropy` in the file: `Entropy`; else `log` and `LogStd` in the file: `LogStd`; else `Std` when in the file; else none: no block and no uncertainty fields, not an error); the meta's `uncertainty_stat` names the statistic used. Default none: the result is the same as without the field.
+             */
+            uncertainty_stat?: ("auto" | "Entropy" | "LogStd" | "Std") | null;
             /**
              * Z Max
              * @description Maximum depth [m] (`z_max`); default: the full depth of the PRIOR.
@@ -4254,7 +4306,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). Subset runs (ADR-0015): no sounding of the POST (`voronoi3d`: of the stride's selection) was inverted (`no sounding was inverted in this run`), or a region seed was not inverted (`the seed was not inverted in this run`). `module` (start only): `not enough free disk space`, `not enough memory for this run`, `no free file name`, or `.integrate-ui-staging` is not a real directory (`the staging folder cannot be used`). */
+            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic `stat` (or `uncertainty_stat`) is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). Subset runs (ADR-0015): no sounding of the POST (`voronoi3d`: of the stride's selection) was inverted (`no sounding was inverted in this run`), or a region seed was not inverted (`the seed was not inverted in this run`). `module` (start only): `not enough free disk space`, `not enough memory for this run`, `no free file name`, or `.integrate-ui-staging` is not a real directory (`the staging folder cannot be used`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4359,7 +4411,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). Subset runs (ADR-0015): no sounding of the POST (`voronoi3d`: of the stride's selection) was inverted (`no sounding was inverted in this run`), or a region seed was not inverted (`the seed was not inverted in this run`). `module` (start only): `not enough free disk space`, `not enough memory for this run`, `no free file name`, or `.integrate-ui-staging` is not a real directory (`the staging folder cannot be used`). */
+            /** @description The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic `stat` (or `uncertainty_stat`) is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). Subset runs (ADR-0015): no sounding of the POST (`voronoi3d`: of the stride's selection) was inverted (`no sounding was inverted in this run`), or a region seed was not inverted (`the seed was not inverted in this run`). `module` (start only): `not enough free disk space`, `not enough memory for this run`, `no free file name`, or `.integrate-ui-staging` is not a real directory (`the staging folder cannot be used`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4877,10 +4929,10 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Blocks, each little-endian, C order, 4-byte aligned, in this order: `xy` float32 [Nc, 2] and `elevation` float32 [Nc] relative to `origin`, `poly_offset` uint32 [Nc + 1], `poly_xy` float32 [Nv, 2] relative to `origin`, `values` float32 [Nc, n_layers] (NaN kept), `sounding` uint32 [Nc]. */
+            /** @description Blocks, each little-endian, C order, 4-byte aligned, in this order: `xy` float32 [Nc, 2] and `elevation` float32 [Nc] relative to `origin`, `poly_offset` uint32 [Nc + 1], `poly_xy` float32 [Nv, 2] relative to `origin`, `values` float32 [Nc, n_layers] (NaN kept), `sounding` uint32 [Nc]; only with `uncertainty_stat`: `uncertainty` float32 [Nc, n_layers] (NaN kept). */
             200: {
                 headers: {
-                    /** @description Compact JSON: `Voronoi3dMeta` (see components.schemas): the blocks of the body (name, dtype, shape, offset_bytes, nbytes), origin, z, iz, stat, model, log, is_discrete, clim, lut, value_range, bounds and the exact library call. Never a path. */
+                    /** @description Compact JSON: `Voronoi3dMeta` (see components.schemas): the blocks of the body (name, dtype, shape, offset_bytes, nbytes), origin, z, iz, stat, model, log, is_discrete, clim, lut, value_range, bounds and the exact library call(s); with `uncertainty_stat` also uncertainty_stat, uncertainty_range and uncertainty_percentiles. Never a path. */
                     "X-Array-Meta"?: string;
                     [name: string]: unknown;
                 };

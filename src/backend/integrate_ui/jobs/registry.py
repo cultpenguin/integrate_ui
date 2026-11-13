@@ -41,6 +41,7 @@ from integrate_ui.adapter.library_calls import (
     scaffold_call,
     volumes_call,
     voronoi_call,
+    voronoi_calls,
     voronoi_grid_call,
 )
 from integrate_ui.adapter.post_arrays import NotPosterior
@@ -151,7 +152,10 @@ class Job:
         if isinstance(request, RegionJobRequest):
             return [region_call(request).text()]
         if isinstance(request, Voronoi3dJobRequest):
-            return [voronoi_call(request, self.plan.n_soundings, self.subset).text()]
+            meta = self.voronoi3d_meta  # once done: the statistic `auto` resolved to
+            resolved = None if meta is None else meta.uncertainty_stat
+            calls = voronoi_calls(request, self.plan.n_soundings, self.subset, resolved)
+            return [c.text() for c in calls]
         if isinstance(request, Voronoi3dVtuJobRequest):
             assert self.source is not None
             return [
@@ -285,6 +289,7 @@ class JobRegistry:
         extra = {
             "files": {"data": str(plan.data_target), "prior": str(plan.prior_target)},
             "n_soundings": plan.n_soundings,
+            "stats": list(plan.voronoi_stats),  # of `/M{model}`, for `uncertainty_stat` `auto`
         }
         with self._lock:
             return self._submit(request, post, relative, plan, None, {}, extra=extra)
@@ -311,7 +316,8 @@ class JobRegistry:
                 plan,
                 parent,
                 {VORONOI_COLUMNS: parent.private / VORONOI_COLUMNS},
-                extra={"library_calls": parent.calls()},
+                # the stored columns are those of the first call only (the uncertainty is not in the .vtu)
+                extra={"library_calls": parent.calls()[:1]},
                 source=parent.request,
             )
 

@@ -322,6 +322,7 @@ def test_columns_match_the_library_and_the_vtu_its_grid(
         "iz_step": 1,
         "z_max": None,
         "r_max": 150.0,
+        "uncertainty_stat": None,
     }
     assert status["question_text"] == "3D M1 Median, every sounding"
     call = (

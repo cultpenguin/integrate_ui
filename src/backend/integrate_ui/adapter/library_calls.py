@@ -7,6 +7,7 @@ arguments of a run with `text()`). No heavy imports here.
 """
 
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -88,10 +89,51 @@ def voronoi_call(params: Voronoi3dParams, n_soundings: int, subset: bool = False
     [N], `post_arrays.inverted_soundings`)."""
     step = f"[::{params.stride}]" if params.stride > 1 else ""
     ii = f"np.arange({n_soundings}){step}" + (f"[inverted{step}]" if subset else "")
+    return _voronoi_columns(params, ii, params.stat)
+
+
+def voronoi_uncertainty_call(params: Voronoi3dParams, key: str) -> LibraryCall:
+    """The second `post_to_voronoi_columns` of a voronoi3d job with `uncertainty_stat`: the same model, cells and
+    layers on the soundings of the first call's columns (`data["ii"]` = `columns["sounding"]`), with `key` (the
+    named statistic, or what `auto` resolved to). A stand-in for a library option that returns several statistics
+    in one call."""
+    return _voronoi_columns(params, 'columns["sounding"]', key)
+
+
+def resolve_uncertainty_stat(
+    requested: str | None, is_discrete: bool, log: bool, stats: Iterable[str]
+) -> str | None:
+    """The uncertainty statistic of a voronoi3d job: a named one as is; `auto` from the first call's
+    `is_discrete` and `log` and the statistics of `/M{im}` in the POST file (`stats`): discrete and `Entropy` ->
+    `Entropy`; else `log` and `LogStd` -> `LogStd`; else `Std` when present; else None (no uncertainty)."""
+    if requested != "auto":
+        return requested
+    present = set(stats)
+    if is_discrete and "Entropy" in present:
+        return "Entropy"
+    if log and "LogStd" in present:
+        return "LogStd"
+    return "Std" if "Std" in present else None
+
+
+def voronoi_calls(
+    params: Voronoi3dParams, n_soundings: int, subset: bool = False, resolved: str | None = None
+) -> list[LibraryCall]:
+    """The library calls of a voronoi3d job, in order: the columns, then the uncertainty (a named
+    `uncertainty_stat`, or `resolved`: what `auto` resolved to once the job ran; `auto` before that, or resolved to
+    nothing, shows the first call only)."""
+    calls = [voronoi_call(params, n_soundings, subset)]
+    key = resolved if params.uncertainty_stat == "auto" else params.uncertainty_stat
+    if key is not None:
+        calls.append(voronoi_uncertainty_call(params, key))
+    return calls
+
+
+def _voronoi_columns(params: Voronoi3dParams, ii: str, key: str) -> LibraryCall:
     kwargs: list[tuple[str, Any]] = [
         ("ii", Data(ii, "ii")),
         ("im", params.model),
-        ("key", params.stat),
+        ("key", key),
         ("r_max", params.r_max),
         ("iz_step", params.iz_step),
     ]

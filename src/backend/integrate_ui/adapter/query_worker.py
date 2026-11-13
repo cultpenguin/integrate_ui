@@ -18,6 +18,12 @@ as the working directory and a scrubbed environment. Kinds (`<private dir>/spec.
   absolute) and `N` = `spec.json` `n_soundings` -> `voronoi3d_columns.npz` (the columns unchanged,
   `results_io.write_voronoi_columns`), `voronoi3d.bin` (the wire body, `results_io.pack_voronoi`) and `meta.json`
   `{"result": <Voronoi3dResult fields>, "meta": <Voronoi3dMeta>}`. No progress steps (the job is indeterminate).
+  With `uncertainty_stat`, a second `ig.post_to_voronoi_columns(post, ii=columns["sounding"], ...,
+  key=<uncertainty_stat>)` (same model, cells, layers and files) whose values `results_io.align_uncertainty` puts on
+  the rows of the first (by sounding; NaN where it left a column out; ValueError when its `iz` differ): the 7th block
+  `uncertainty`. `auto` is resolved from the first call's `is_discrete` and `log` and the model's statistics the
+  parent listed (`spec.json` `stats`; `library_calls.resolve_uncertainty_stat`); resolved to none, there is no second
+  call. The stored columns stay those of the first call (the `.vtu` has no uncertainty).
 - `voronoi3d_vtu`: `ig.voronoi_columns_to_grid(columns)` of the parent's `voronoi3d_columns.npz` (linked or copied
   into this directory by the parent) saved as `voronoi3d.vtu`, with the provenance as field data
   `integrate_ui_provenance` (one JSON string: app and library versions, the library calls, UTC time; never a
@@ -57,10 +63,12 @@ from integrate_ui.adapter.library_calls import (
     metric_call,
     query_call,
     region_call,
+    resolve_uncertainty_stat,
     scaffold_call,
     volumes_call,
     voronoi_call,
     voronoi_grid_call,
+    voronoi_uncertainty_call,
 )
 from integrate_ui.jobs.models import (
     HISTOGRAM_BINS,
@@ -323,7 +331,11 @@ def _voronoi3d(
 ) -> None:
     import integrate
 
-    from integrate_ui.adapter.results_io import pack_voronoi, write_voronoi_columns
+    from integrate_ui.adapter.results_io import (
+        align_uncertainty,
+        pack_voronoi,
+        write_voronoi_columns,
+    )
 
     n = int(raw["n_soundings"])
     if n < 1:
@@ -345,7 +357,22 @@ def _voronoi3d(
         "prior": _absolute_file(files["prior"]),
     }
     columns = _call(call, integrate, data)
-    blocks, meta, result = pack_voronoi(columns, request, n, call.text(), n_not_inverted)
+    texts, uncertainty = [call.text()], None
+    key = resolve_uncertainty_stat(
+        request.uncertainty_stat,
+        bool(columns["is_discrete"]),
+        bool(columns["log"]),
+        [str(name) for name in raw.get("stats", [])],
+    )
+    if key is not None:
+        second = voronoi_uncertainty_call(request, key)
+        ii_columns = np.asarray(columns["sounding"], dtype=np.int64)
+        extra = _call(second, integrate, {**data, "ii": ii_columns})
+        uncertainty = align_uncertainty(columns, extra)
+        texts.append(second.text())
+    blocks, meta, result = pack_voronoi(
+        columns, request, n, "\n".join(texts), n_not_inverted, uncertainty, key
+    )
     write_voronoi_columns(directory / "voronoi3d_columns.tmp.npz", columns)
     os.replace(directory / "voronoi3d_columns.tmp.npz", directory / VORONOI_COLUMNS)
     with (directory / "voronoi3d.tmp.bin").open("wb") as body:
