@@ -70,10 +70,11 @@ export interface ThresholdSliderScale {
 
 export const THRESHOLD_STEPS = 200;
 
-export function thresholdSliderScale(meta: Pick<Voronoi3dMeta, "clim" | "value_range" | "log" | "is_discrete">): ThresholdSliderScale {
+export function thresholdSliderScale(meta: Pick<Voronoi3dMeta, "clim" | "value_range" | "log" | "is_discrete" | "class_id">): ThresholdSliderScale {
   const [min, max] = thresholdExtent(meta);
   const clampS = (s: number, steps: number): number => Math.min(steps, Math.max(0, Math.round(s)));
-  if (meta.is_discrete) {
+  // the probability of one class (`class_id` present) is discrete data but a continuous 0..1 value
+  if (meta.is_discrete && meta.class_id === undefined) {
     const lo = Math.floor(min);
     const hi = Math.ceil(max);
     const steps = Math.max(1, hi - lo);
