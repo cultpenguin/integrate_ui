@@ -332,7 +332,7 @@ export function buildVolume(data: Voronoi3dData, threshold: readonly [number, nu
   const lo = Math.min(threshold[0], threshold[1]);
   const hi = Math.max(threshold[0], threshold[1]);
   const levels = options.levels ?? null;
-  const nLevels = levels === null ? 1 : Math.max(1, Math.min(254, Math.floor(options.nLevels ?? UNCERTAINTY_LEVELS)));
+  const nLevels = levels === null ? 1 : Math.max(1, Math.min(253, Math.floor(options.nLevels ?? UNCERTAINTY_LEVELS)));
   if (levels !== null && levels.length !== nc * nz) throw new RangeError("levels: one byte per cell");
 
   // group per cell: 0 absent, 1..K inside level 0..K-1, K + 1 outside (K + 2 = outside but not built: treated like
