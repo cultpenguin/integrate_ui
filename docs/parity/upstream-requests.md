@@ -562,3 +562,28 @@ code.
   it as integrate-ui's display option with no library counterpart (ledger row `plot_voronoi_3d`); its golden test
   covers the option off only. A NaN `u` stays opaque today; that and the defaults for `s_low` / `s_high` will follow
   what upstream chooses.
+
+## 17. Feature request: class probability (`key='P'`, `ic=`) in `post_to_voronoi_columns`
+
+Draft, not filed: the owner has not approved filing anything upstream. Found while the owner asked for the class
+probability `/M{k}/P` (shape `[N, classes, layers]`) of a discrete model in the 3D tab. Line numbers refer to the
+`../integrate_module` checkout at `d63cb83` (`post_to_voronoi_columns` at P:5780).
+
+- Now: `post_to_voronoi_columns` reads one 2-D statistic `/M{im}/{key}` (`[N, layers]`), for example Median, Mode or
+  Entropy. `/M{im}/P` has a class axis, so it cannot be used, and there is no `ic` argument. `plot_feature_2d` already
+  does this for the map: `key='P'` takes `ic` (default 0, with a printed note) and reads `f_post[dstr][key][:, ic, iz]`
+  (P:954 to P:956; the elevation path goes through `extract_feature_at_elevation(..., ic=ic)`, P:924).
+  `plot_voronoi_3d` and `post_to_voronoi_grid` build on `post_to_voronoi_columns`, so they inherit the gap.
+- Request: `post_to_voronoi_columns(..., key='P', ic=<class index>)` returns the probability of that class as
+  `values`: linear 0..1 (not log, `columns['log']` False), `clim=[0, 1]`, a sequential colormap (not the categorical
+  class colormap), `is_discrete` kept so callers know the model is discrete. `ic` indexes the PRIOR's `class_id`
+  order (`class_id` attribute of `/M{im}`, read at P:825), not the class value itself; please document that and
+  raise a clear error when `ic` is out of range. Same row filters as today (all-NaN, duplicate X/Y, cells without
+  area), applied to the selected class. `post_to_voronoi_grid(..., ic=...)` and `plot_voronoi_3d` (through the
+  grid) pass it on, and the title or colour bar says "P(class_id=...)". Mirror `plot_feature_2d`: `ic=None` with
+  `key='P'` may default to 0 as there, though an error is clearer.
+- Composes with request 16: `extra_keys` could name `P` with `ic` (for example a per-key `ic`), and `opacity_by`
+  would work unchanged on a P cell array.
+- What integrate-ui does meanwhile: a workaround adapter in the backend reads `/M{im}/P[:, ic, :]` itself for the same
+  soundings and layers the library chose in a normal `post_to_voronoi_columns` call, and calls the library only for the
+  geometry (ledger rows of the three Voronoi functions).
