@@ -834,8 +834,11 @@ describe("Voronoi3dPanel", () => {
       backend();
       await built();
       expect(checkbox().disabled).toBe(false);
-      fireEvent.click(checkbox());
       const reason = screen.getByText("Every built cell has LogStd 0.1 decades: the range cannot be set.");
+      // Tab skips the disabled range controls, so the focusable checkbox carries the reason too (on and off)
+      expect(checkbox().getAttribute("aria-describedby")).toBe(reason.id);
+      fireEvent.click(checkbox());
+      expect(checkbox().getAttribute("aria-describedby")).toBe(reason.id);
       for (const name of ["Solid below", "Faded above"]) {
         expect(slider(name).disabled).toBe(true);
         expect(slider(name).getAttribute("aria-describedby")).toBe(reason.id);
@@ -866,6 +869,7 @@ describe("Voronoi3dPanel", () => {
       expect(screen.getByText(/fade off/)).toBeTruthy();
       await waitFor(() => expect(summaryText()).toContain("outside opacity 0.05. Vertical exaggeration 10×."));
 
+      expect(checkbox().getAttribute("aria-describedby")).toBeNull(); // no reason when the range can be set
       fireEvent.click(checkbox());
       expect(screen.getByText(/fade LogStd/)).toBeTruthy();
       const note = screen.getByText((_, el) => el?.tagName === "P" && el.textContent === NOTE);
@@ -897,6 +901,11 @@ describe("Voronoi3dPanel", () => {
       fireEvent.change(slider("Strength"), { target: { value: "0" } });
       expect(slider("Strength").getAttribute("aria-valuetext")).toBe("0, no fading");
       expect(screen.getByText("Strength 0: nothing fades. 2 cells have no LogStd value and are never faded.")).toBeTruthy();
+      await waitFor(() =>
+        expect(summaryText()).toContain(
+          "Transparency from LogStd 0.05 to 0.4 decades, strength 0, no fading. 2 cells have no LogStd value and are never faded. Vertical",
+        ),
+      );
       fireEvent.change(slider("Strength"), { target: { value: "1" } });
       expect(screen.getByText(/^Solid at LogStd 0.05 decades or less; hidden at 0.4 decades or more\./)).toBeTruthy();
 
@@ -1075,6 +1084,43 @@ describe("Voronoi3dPanel", () => {
       expect(await screen.findByText("The library could not build the 3D model.")).toBeTruthy();
       expect(statSelect().value).toBe("LogStd");
       expect(screen.getByRole("group", { name: "Uncertainty range (LogStd, decades)" })).toBeTruthy();
+    });
+
+    it("shows the no-uncertainty state when the rebuilt model comes back without a block, and can switch again later", async () => {
+      // The server may answer a statistic it could not read with no block at all (no failure, no refusal).
+      fetchVoronoi3d.mockImplementation(async (id) => (id === "v1" ? withUncertainty() : id === "v2" ? voronoiData() : STD_DATA()));
+      const { bodies } = backend();
+      await built(BOTH);
+      fireEvent.click(checkbox());
+      const select = statSelect();
+      select.focus();
+      fireEvent.change(select, { target: { value: "Std" } });
+      await waitFor(() => expect(bodies("/api/jobs")).toHaveLength(2));
+      expect(bodies("/api/jobs")[1]).toMatchObject({ uncertainty_stat: "Std" });
+
+      // the no-block state of §3.1: checkbox disabled and unticked, the reason, no rows, no fading, no note
+      const reason = await screen.findByText("This posterior has no LogStd or Std for M1: run integrate_posterior_stats to add them.");
+      expect(checkbox().disabled).toBe(true);
+      expect(checkbox().checked).toBe(false);
+      expect(checkbox().getAttribute("aria-describedby")).toBe(reason.id);
+      expect(screen.queryByRole("combobox", { name: "Uncertainty statistic" })).toBeNull();
+      expect(screen.queryByRole("slider", { name: "Strength" })).toBeNull();
+      expect(screen.getByText(/fade off/)).toBeTruthy();
+      expect(screen.queryByText(/display option of this app/)).toBeNull();
+      await waitFor(() => expect(summaryText()).not.toContain("Transparency"));
+      // not stuck: no build is pending, and Build is offered again (it asks for "auto": the shown model has no statistic)
+      expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+      expect(await copiedState()).not.toHaveProperty("uncertainty_opacity");
+      const again = screen.getByRole("button", { name: /^Build/ }) as HTMLButtonElement;
+      expect(again.disabled).toBe(false);
+      fireEvent.click(again);
+      await waitFor(() => expect(bodies("/api/jobs")).toHaveLength(3));
+      expect(bodies("/api/jobs")[2]).toMatchObject({ uncertainty_stat: "auto" });
+      // a later build with a block brings the controls back, with the select usable
+      await screen.findByRole("group", { name: "Uncertainty range (Std, unit of M1 resistivity Median)" });
+      expect(checkbox().disabled).toBe(false);
+      expect(statSelect().value).toBe("Std");
+      expect(statSelect().getAttribute("aria-disabled")).toBeNull();
     });
   });
 });

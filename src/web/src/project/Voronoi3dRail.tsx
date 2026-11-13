@@ -306,6 +306,9 @@ function UncertaintyControls({ meta, view, label, setView, u }: UncertaintyContr
           type="checkbox"
           checked={uo.on}
           disabled={volumeOff}
+          // The flat-range reason is tied to the disabled range controls too, but Tab skips those: the checkbox (focusable
+          // whenever the volume is shown) carries it as well (§3.1).
+          aria-describedby={flatDescribedBy}
           onChange={(e) => {
             const on = e.target.checked;
             update(() => ({ on }));
