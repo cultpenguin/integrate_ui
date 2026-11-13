@@ -76,18 +76,19 @@ export function entries(folder: string): string[] {
 
 /**
  * `projectScript`: a Python script in tests/e2e run with the project folder as its argument before the server starts
- * (e.g. `make_explore_project.py`); null leaves the project empty.
+ * (e.g. `make_explore_project.py`); null leaves the project empty. `projectArgs` follow the folder on its command line.
  */
-type Options = { serverArgs: string[]; theme: "light" | "dark"; projectScript: string | null };
+type Options = { serverArgs: string[]; theme: "light" | "dark"; projectScript: string | null; projectArgs: string[] };
 type Fixtures = { server: Server };
 
 export const test = base.extend<Options & Fixtures>({
   serverArgs: [[], { option: true }],
   theme: ["light", { option: true }],
   projectScript: [null, { option: true }],
-  server: async ({ serverArgs, projectScript }, use) => {
+  projectArgs: [[], { option: true }],
+  server: async ({ serverArgs, projectScript, projectArgs }, use) => {
     const project = mkdtempSync(join(tmpdir(), "integrate-ui-e2e-"));
-    if (projectScript !== null) runPython(join(REPO, "tests/e2e", projectScript), project);
+    if (projectScript !== null) runPython(join(REPO, "tests/e2e", projectScript), project, ...projectArgs);
     const { server, stop } = await startServer(project, serverArgs);
     try {
       await use(server);

@@ -8,6 +8,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["*.ts", "**/*.ts", "../a11y/**/*.ts", "../visual/**/*.ts"],
+  "include": ["*.ts", "**/*.ts", "../a11y/**/*.ts", "../visual/**/*.ts", "../perf/browser/**/*.ts"],
   "exclude": ["node_modules"]
 }

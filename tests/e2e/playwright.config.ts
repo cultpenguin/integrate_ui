@@ -5,7 +5,7 @@
 //   npm --prefix tests/e2e run e2e                       # all three projects
 //   npm --prefix tests/e2e run e2e -- --project=a11y     # one of them
 //
-// The specs live in tests/e2e, tests/a11y and tests/visual; each test starts its own server (fixtures.ts).
+// The specs live in tests/e2e, tests/a11y, tests/visual and tests/perf/browser; each test starts its own server (fixtures.ts).
 import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
@@ -37,5 +37,7 @@ export default defineConfig({
     { name: "e2e", testMatch: "e2e/**/*.spec.ts" },
     { name: "a11y", testMatch: "a11y/**/*.spec.ts" },
     { name: "visual", testMatch: "visual/**/*.spec.ts" },
+    // real-browser frame budgets (tests/perf/browser); not run by CI
+    { name: "perf", testMatch: "perf/browser/**/*.spec.ts" },
   ],
 });
