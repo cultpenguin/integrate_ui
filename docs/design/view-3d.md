@@ -702,6 +702,7 @@ the ADR-0010 pattern later.
     92 ms (tight); a 4x model 122 to 134 ms (over, out of scope: the suggested stride now keeps models near 100,000 layer
     cells); SwiftShader 164 to 177 ms (not a gate). Strength between non-zero values and camera rotation: 17 to 49 ms on
     real GPUs. Optional next lever: move `buildVolume` to a worker.
+  - **K = 16 levels** (as implemented). Triangle count with the option on (K = 16, default range p5 / p95, s = 0.8), at
     about 71,000 cells, reported in the geometry tests: smooth fixture 81,518 → 986,842, rough fixture 81,582 →
     1,160,840, that is **12 to 14×** the option-off count. This is recorded, not a target (an earlier "at most 2×" target
     is withdrawn). The option-off count is not a fair yardstick: with the option off all inside cells are one group, so
