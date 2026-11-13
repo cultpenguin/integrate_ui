@@ -22,8 +22,13 @@ as the working directory and a scrubbed environment. Kinds (`<private dir>/spec.
   key=<uncertainty_stat>)` (same model, cells, layers and files) whose values `results_io.align_uncertainty` puts on
   the rows of the first (by sounding; NaN where it left a column out; ValueError when its `iz` differ): the 7th block
   `uncertainty`. `auto` is resolved from the first call's `is_discrete` and `log` and the model's statistics the
-  parent listed (`spec.json` `stats`; `library_calls.resolve_uncertainty_stat`); resolved to none, there is no second
-  call. The stored columns stay those of the first call (the `.vtu` has no uncertainty).
+  parent listed (`spec.json` `stats`; `library_calls.resolve_uncertainty_stat`); resolved to none, or a named
+  statistic not among them, there is no second call. The second call never fails the job: a `ValueError` or
+  `KeyError` the library raises there (e.g. `/M1/Std is NaN for all selected soundings`) leaves the result of the
+  first call alone (no block, no uncertainty fields, one call in `library_call`) with `uncertainty_note` in the
+  result (`library.library_error_detail`, at most `MAX_UNCERTAINTY_NOTE` characters); any other exception of it
+  fails the job as a first call's would. The stored columns stay those of the first call (the `.vtu` has no
+  uncertainty).
 - `voronoi3d_vtu`: `ig.voronoi_columns_to_grid(columns)` of the parent's `voronoi3d_columns.npz` (linked or copied
   into this directory by the parent) saved as `voronoi3d.vtu`, with the provenance as field data
   `integrate_ui_provenance` (one JSON string: app and library versions, the library calls, UTC time; never a
@@ -72,6 +77,7 @@ from integrate_ui.adapter.library_calls import (
 )
 from integrate_ui.jobs.models import (
     HISTOGRAM_BINS,
+    MAX_UNCERTAINTY_NOTE,
     JobRequest,
     QueryJobRequest,
     RegionJobRequest,
@@ -117,6 +123,23 @@ def _call(call: LibraryCall, module: Any, data: dict[str, Any]) -> Any:
         return call.run(module, data)
     except MemoryError:
         raise
+    except Exception as exc:
+        raise LibraryFailed(f"{type(exc).__name__}: {exc}") from exc
+
+
+def _refusable_call(call: LibraryCall, module: Any, data: dict[str, Any]) -> tuple[Any, str | None]:
+    """`_call` for a call the job can do without: `(result, None)`, or `(None, note)` when the library raised a
+    ValueError or KeyError (`note`: its type and message, made safe and short); any other exception as `_call`.
+    The arguments are taken from `data` before the call, so a KeyError of this module is never taken for one of
+    the library."""
+    args, kwargs = call.arguments(data)
+    function = getattr(module, call.function)
+    try:
+        return function(*args, **kwargs), None
+    except MemoryError:
+        raise
+    except (ValueError, KeyError) as exc:
+        return None, library_error_detail(f"{type(exc).__name__}: {exc}", MAX_UNCERTAINTY_NOTE)
     except Exception as exc:
         raise LibraryFailed(f"{type(exc).__name__}: {exc}") from exc
 
@@ -357,7 +380,7 @@ def _voronoi3d(
         "prior": _absolute_file(files["prior"]),
     }
     columns = _call(call, integrate, data)
-    texts, uncertainty = [call.text()], None
+    texts, uncertainty, note = [call.text()], None, None
     key = resolve_uncertainty_stat(
         request.uncertainty_stat,
         bool(columns["is_discrete"]),
@@ -367,12 +390,17 @@ def _voronoi3d(
     if key is not None:
         second = voronoi_uncertainty_call(request, key)
         ii_columns = np.asarray(columns["sounding"], dtype=np.int64)
-        extra = _call(second, integrate, {**data, "ii": ii_columns})
-        uncertainty = align_uncertainty(columns, extra)
-        texts.append(second.text())
+        extra, note = _refusable_call(second, integrate, {**data, "ii": ii_columns})
+        if extra is None:  # refused by the library: the result of the first call alone
+            key = None
+        else:
+            uncertainty = align_uncertainty(columns, extra)
+            texts.append(second.text())
     blocks, meta, result = pack_voronoi(
         columns, request, n, "\n".join(texts), n_not_inverted, uncertainty, key
     )
+    if note is not None:
+        result["uncertainty_note"] = note
     write_voronoi_columns(directory / "voronoi3d_columns.tmp.npz", columns)
     os.replace(directory / "voronoi3d_columns.tmp.npz", directory / VORONOI_COLUMNS)
     with (directory / "voronoi3d.tmp.bin").open("wb") as body:

@@ -50,6 +50,7 @@ MAX_PERCENTILES = 7
 MAX_NOTES = 2000
 HISTOGRAM_BINS = 20
 MAX_ERROR_DETAIL = 500  # characters of `JobStatus.error_detail`
+MAX_UNCERTAINTY_NOTE = 200  # characters of `Voronoi3dResult.uncertainty_note`
 # ADR-0015 "not inverted in this run": optional in the contract until the web reads it
 _NOT_INVERTED = "n_not_inverted"
 
@@ -284,22 +285,22 @@ class Voronoi3dParams(BaseModel):
         default=None,
         description="Also send this statistic of the same model `/M{model}/{uncertainty_stat}` per cell (the "
         "block `uncertainty` of `GET /api/jobs/{id}/voronoi3d`, e.g. for a transparency): a second "
-        "`post_to_voronoi_columns` on the columns of the first. A named statistic must be in the POST file (else "
-        "the constant 409 `not a posterior file with the needed arrays`); any of the three is allowed for any "
-        "model when the file holds it. `auto`: chosen after the first call from its `is_discrete` and `log` "
-        "(discrete and `Entropy` in the file: `Entropy`; else `log` and `LogStd` in the file: `LogStd`; else "
-        "`Std` when in the file; else none: no block and no uncertainty fields, not an error); the meta's "
-        "`uncertainty_stat` names the statistic used. Default none: the result is the same as without the field.",
+        "`post_to_voronoi_columns` on the columns of the first. A named statistic is read as given; any of the "
+        "three is allowed for any model, and when the POST file does not hold it there is no second call and no "
+        "block (not an error: the estimate and the start answer as without the field). `auto`: chosen after the "
+        "first call from its `is_discrete` and `log` (discrete and `Entropy` in the file: `Entropy`; else `log` "
+        "and `LogStd` in the file: `LogStd`; else `Std` when in the file; else none: no block and no uncertainty "
+        "fields, not an error); the meta's `uncertainty_stat` names the statistic used. The second call never "
+        "fails the job: when the library refuses it (e.g. the statistic is NaN for every selected sounding) the "
+        "result is that of the first call alone, without the block, and `Voronoi3dResult.uncertainty_note` has "
+        "the library's message. Default none: the result is the same as without the field.",
     )
 
     def describe(self) -> str:
         every = "every sounding" if self.stride == 1 else f"every {self.stride}th sounding"
         text = f"3D M{self.model} {self.stat}, {every}"
-        return (
-            text
-            if self.uncertainty_stat is None
-            else f"{text}, uncertainty {self.uncertainty_stat}"
-        )
+        named = self.uncertainty_stat not in (None, "auto")  # `auto` is not a choice of the user's
+        return f"{text}, uncertainty {self.uncertainty_stat}" if named else text
 
 
 class Voronoi3dJobRequest(Voronoi3dParams):
@@ -770,7 +771,9 @@ class VolumeResult(BaseModel):
 class Voronoi3dResult(BaseModel):
     """The size of the computed columns (the arrays: `GET /api/jobs/{id}/voronoi3d`)."""
 
-    model_config = ConfigDict(json_schema_extra=optional_in_contract(_NOT_INVERTED))
+    model_config = ConfigDict(
+        json_schema_extra=optional_in_contract(_NOT_INVERTED, "uncertainty_note")
+    )
 
     n_columns: int
     n_vertices: int
@@ -793,6 +796,14 @@ class Voronoi3dResult(BaseModel):
         default=0,
         description="Selected soundings (every `stride`-th) left out because the run of this POST did not invert "
         "them (ADR-0015): no column.",
+    )
+    uncertainty_note: str | None = Field(
+        default=None,
+        description="Only when the library refused the second call of `uncertainty_stat` (a `ValueError` or "
+        "`KeyError` it raised, e.g. `ValueError: post_to_voronoi_columns: /M1/Std is NaN for all selected "
+        "soundings`): its type and message, one line, absolute paths replaced by `<path>`, at most "
+        f"{MAX_UNCERTAINTY_NOTE} characters. The job is done all the same, with the result of the first call "
+        "alone: no block `uncertainty`, no uncertainty fields in the meta, one library call. Null otherwise.",
     )
 
 
@@ -868,7 +879,7 @@ class MaskMeta(BaseModel):
 
 
 VORONOI3D_BLOCKS = ("xy", "elevation", "poly_offset", "poly_xy", "values", "sounding")
-# the 7th block, only when the request has `uncertainty_stat` (and `auto` found a statistic)
+# the 7th block, only when the request has `uncertainty_stat` and the second library call gave its values
 VORONOI3D_UNCERTAINTY_BLOCK = "uncertainty"
 # the meta fields of the uncertainty: all absent when the meta's `uncertainty_stat` is None
 VORONOI3D_UNCERTAINTY_FIELDS = ("uncertainty_stat", "uncertainty_range", "uncertainty_percentiles")
@@ -900,9 +911,10 @@ class Voronoi3dMeta(BaseModel):
     (the library's second `post_to_voronoi_columns` on `ii` = the columns' soundings, aligned by sounding: a column
     that call left out, being all NaN, is NaN), and the meta fields `uncertainty_stat` (the statistic used, never
     `auto`), `uncertainty_range` and `uncertainty_percentiles` (over the cells where both `values` and
-    `uncertainty` are finite; null when there is none, the block is sent all the same). When the uncertainty
-    statistic is NaN for every selected sounding the library itself refuses and the job fails (`library_error`,
-    the library's message). Without `uncertainty_stat` (or when `auto` found none) the body and the meta are
+    `uncertainty` are finite, computed on the float32 values as sent; null when there is none, the block is sent
+    all the same). Without `uncertainty_stat`, when `auto` found none, when a named statistic is not in the file,
+    or when the library refused the second call (a `ValueError` or `KeyError`, e.g. the statistic is NaN for
+    every selected sounding; `Voronoi3dResult.uncertainty_note` has its message) the body and the meta are
     exactly those of a job without the field.
     """
 
@@ -949,8 +961,8 @@ class Voronoi3dMeta(BaseModel):
     )
     blocks: list[Voronoi3dBlock]
     library_call: str = Field(
-        description="The exact library call that computed the columns; with `uncertainty_stat`, a newline and "
-        "the second call that computed the uncertainty."
+        description="The exact library call that computed the columns; with the block `uncertainty`, a newline "
+        "and the second call that computed it."
     )
     n_not_inverted: int = Field(
         default=0,
@@ -964,8 +976,8 @@ class Voronoi3dMeta(BaseModel):
     )
     uncertainty_range: list[float] | None = Field(
         default=None,
-        description="[min, max] of `uncertainty` over the cells where `values` and `uncertainty` are both finite; "
-        "null when no cell is; absent without the block.",
+        description="[min, max] of `uncertainty` (the float32 values of the block) over the cells where `values` "
+        "and `uncertainty` are both finite; null when no cell is; absent without the block.",
     )
     uncertainty_percentiles: list[float] | None = Field(
         default=None,

@@ -38,6 +38,7 @@ from integrate_ui.adapter.library_calls import (
     metric_call,
     query_call,
     region_call,
+    resolve_uncertainty_stat,
     scaffold_call,
     volumes_call,
     voronoi_call,
@@ -152,9 +153,16 @@ class Job:
         if isinstance(request, RegionJobRequest):
             return [region_call(request).text()]
         if isinstance(request, Voronoi3dJobRequest):
-            meta = self.voronoi3d_meta  # once done: the statistic `auto` resolved to
-            resolved = None if meta is None else meta.uncertainty_stat
-            calls = voronoi_calls(request, self.plan.n_soundings, self.subset, resolved)
+            meta = self.voronoi3d_meta
+            if meta is not None:  # done: the statistic of the block (None: none was sent)
+                key = meta.uncertainty_stat
+            elif request.uncertainty_stat == "auto":  # resolved after the first call only
+                key = None
+            else:  # a named statistic the file has (none: no second call)
+                key = resolve_uncertainty_stat(
+                    request.uncertainty_stat, False, False, self.plan.voronoi_stats
+                )
+            calls = voronoi_calls(request, self.plan.n_soundings, self.subset, key)
             return [c.text() for c in calls]
         if isinstance(request, Voronoi3dVtuJobRequest):
             assert self.source is not None
