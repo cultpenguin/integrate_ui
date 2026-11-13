@@ -288,9 +288,11 @@ export function useVoronoi3d(path: string, summary: ExploreSummary | null): Voro
       rememberedView: Voronoi3dViewState | null,
       fromUncertaintySelect: boolean,
     ) => {
-      const grid = {
+      // `class_id` (design §7, additive) exactly with `P`: the probability of that class
+      const grid: Voronoi3dViewState["grid"] & { class_id?: number | null } = {
         im: p.model,
         key: p.stat,
+        ...(p.stat === "P" && p.class_id !== null && p.class_id !== undefined ? { class_id: p.class_id } : {}),
         stride: p.stride,
         n_total: data.meta.n_soundings,
         iz_step: p.iz_step,
@@ -301,7 +303,11 @@ export function useVoronoi3d(path: string, summary: ExploreSummary | null): Voro
       // The first build takes the defaults; a rebuild keeps what it can (design §5).
       setViewState((prev) => {
         const before = prev ?? rememberedView;
-        return before === null ? defaultVoronoi3dView(data, path, grid) : rebaseVoronoi3dView(before, data, path, grid);
+        if (before === null) return defaultVoronoi3dView(data, path, grid);
+        const next = rebaseVoronoi3dView(before, data, path, grid);
+        // Another class is another quantity: the opaque range resets to the full extent (design §5).
+        const was = (before.grid as { class_id?: number | null }).class_id ?? null;
+        return was === (grid.class_id ?? null) ? next : { ...next, threshold: defaultVoronoi3dView(data, path, grid).threshold };
       });
     },
     [path],

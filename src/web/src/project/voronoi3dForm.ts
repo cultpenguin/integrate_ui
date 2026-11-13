@@ -13,6 +13,7 @@ import {
 import { formatSeconds } from "./decision/question";
 import { notInvertedEstimateSentence } from "./notInverted";
 import { AUTO_SECONDS, type JobEstimate } from "./decision/useJobSlot";
+import { defaultClass } from "./useExplore";
 
 export type Voronoi3dRequest = components["schemas"]["Voronoi3dJobRequest"];
 export type Voronoi3dParams = components["schemas"]["Voronoi3dParams"];
@@ -22,13 +23,19 @@ export type SummaryModel = ExploreSummary["models"][number];
 /** The library default of `r_max` [m]. */
 export const R_MAX_DEFAULT = 150;
 
-export const STAT_LABEL_3D: Record<string, string> = { Mode: "Mode (most probable class)" };
+/** The labels of Explore (`STAT_LABEL` of ExplorePanel): the statistic list reads the same in both tabs. */
+export const STAT_LABEL_3D: Record<string, string> = { Mode: "Mode (most probable class)", P: "Probability of class" };
+
+export const CHOOSE_CLASS = "Choose a class.";
+export const CLASS_ASSUMED_NOTE = "Class names and colours are assumed: the PRIOR file was not found.";
 
 // ---- build form ----------------------------------------------------------------------------------
 
 export interface BuildForm {
   model: number;
   stat: string;
+  /** The class of the probability (`stat` `P`, design §0.1, §1): a value of the model's `class_ids`; null for every other statistic. */
+  classId: number | null;
   /** Text of the inputs, validated on every change. */
   stride: string;
   izStep: string;
@@ -39,39 +46,55 @@ export interface BuildForm {
 }
 
 export interface BuildErrors {
+  classId?: string;
   stride?: string;
   izStep?: string;
   zMax?: string;
   rMax?: string;
 }
 
-/** The statistics a 3D model can show: every `/M{i}/{key}` column array, not the per-class probability `P`. */
+/** A discrete model that stores `P` and knows its classes: the probability of one class can be shown (design §0.1). */
+export const hasClassProbability = (model: SummaryModel): boolean => model.is_discrete && model.stats.includes("P") && model.class_ids.length > 0;
+
+/** The statistics a 3D model can show: every `/M{i}/{key}` column array, and `P` (one class at a time) of a discrete model that stores it. */
 export function statsFor3d(model: SummaryModel): string[] {
-  return model.stats.filter((s) => s !== "P");
+  return model.stats.filter((s) => s !== "P" || hasClassProbability(model));
 }
 
 export function modelsFor3d(summary: ExploreSummary | null): SummaryModel[] {
   return (summary?.models ?? []).filter((m) => statsFor3d(m).length > 0);
 }
 
-/** `Median` if present, else `Mode` (the library default), else the first statistic. */
+/** `Median` if present, else `Mode` (the library default), else the first statistic; `P` only when it is the only one. */
 export function defaultStat3d(model: SummaryModel): string {
   const stats = statsFor3d(model);
   if (stats.includes("Median")) return "Median";
   if (stats.includes("Mode")) return "Mode";
-  return stats[0] ?? "Median";
+  return stats.find((s) => s !== "P") ?? stats[0] ?? "Median";
+}
+
+/** The class a form has with `stat`: for `P` the current one when the model has it, else the first class (Explore's rule); else null. */
+export function classFor(model: SummaryModel, stat: string, current: number | null): number | null {
+  if (stat !== "P") return null;
+  return current !== null && model.class_ids.includes(current) ? current : defaultClass(model, stat);
+}
+
+/** The form after a change of statistic: `P` brings the class, any other statistic drops it. */
+export function withStat(form: BuildForm, model: SummaryModel, stat: string): BuildForm {
+  return { ...form, stat, classId: classFor(model, stat, form.classId) };
 }
 
 export function initialBuildForm(models: readonly SummaryModel[]): BuildForm | null {
   const first = models[0];
   if (first === undefined) return null;
-  return { model: first.index, stat: defaultStat3d(first), stride: "1", izStep: "1", zMax: "", rMax: String(R_MAX_DEFAULT), strideEdited: false };
+  const stat = defaultStat3d(first);
+  return { model: first.index, stat, classId: classFor(first, stat, null), stride: "1", izStep: "1", zMax: "", rMax: String(R_MAX_DEFAULT), strideEdited: false };
 }
 
-/** A new model keeps the statistic when it has it, else takes its default. */
+/** A new model keeps the statistic when it has it, else takes its default; for `P` it keeps the class when it has it, else the first. */
 export function withModel(form: BuildForm, model: SummaryModel): BuildForm {
   const stat = statsFor3d(model).includes(form.stat) ? form.stat : defaultStat3d(model);
-  return { ...form, model: model.index, stat };
+  return { ...form, model: model.index, stat, classId: classFor(model, stat, form.classId) };
 }
 
 const INTEGER = /^\s*\d+\s*$/;
@@ -102,6 +125,7 @@ export function fullDepth(model: SummaryModel | undefined): number | null {
 
 export function validateBuild(form: BuildForm, model: SummaryModel | undefined, nTotal: number): BuildErrors {
   const errors: BuildErrors = {};
+  if (form.stat === "P" && (form.classId === null || !(model?.class_ids.includes(form.classId) ?? false))) errors.classId = CHOOSE_CLASS;
   const total = Math.max(1, nTotal);
   const stride = parseInteger(form.stride);
   if (stride === null || stride < 1 || stride > total) errors.stride = `Every n-th sounding must be a whole number from 1 to ${total}`;
@@ -124,7 +148,16 @@ export const isValidBuild = (errors: BuildErrors): boolean => Object.keys(errors
 export function toParams(form: BuildForm, errors: BuildErrors): Voronoi3dParams | null {
   if (!isValidBuild(errors)) return null;
   const zMax = form.zMax.trim() === "" ? null : Number(form.zMax);
-  return { model: form.model, stat: form.stat, stride: Number(form.stride), iz_step: Number(form.izStep), z_max: zMax, r_max: Number(form.rMax) };
+  return {
+    model: form.model,
+    stat: form.stat,
+    // `class_id` exactly with `P` (the server refuses either one alone)
+    ...(form.stat === "P" && form.classId !== null ? { class_id: form.classId } : {}),
+    stride: Number(form.stride),
+    iz_step: Number(form.izStep),
+    z_max: zMax,
+    r_max: Number(form.rMax),
+  };
 }
 
 /** What a build asks for the per-cell uncertainty (design §0): `auto` (resolved by the server) or a named statistic. */
@@ -140,6 +173,7 @@ export function toRequest(params: Voronoi3dParams, path: string, uncertaintyStat
     path,
     model: params.model,
     stat: params.stat,
+    ...(params.stat === "P" && params.class_id !== null && params.class_id !== undefined ? { class_id: params.class_id } : {}),
     stride: params.stride,
     iz_step: params.iz_step,
     z_max: params.z_max ?? null,
@@ -158,11 +192,12 @@ export function buildUncertaintyStat(formModel: number, shown: { params: Voronoi
   return shown.meta.uncertainty_stat ?? "auto";
 }
 
-/** The build fields of two parameter sets agree (the model is stale otherwise). `uncertainty_stat` is not one (§5). */
+/** The build fields of two parameter sets agree (the model is stale otherwise; the class is one, §5). `uncertainty_stat` is not one (§5). */
 export function sameParams(a: Voronoi3dParams, b: Voronoi3dParams): boolean {
   return (
     a.model === b.model &&
     a.stat === b.stat &&
+    (a.class_id ?? null) === (b.class_id ?? null) &&
     a.stride === b.stride &&
     a.iz_step === b.iz_step &&
     (a.z_max ?? null) === (b.z_max ?? null) &&
@@ -216,6 +251,33 @@ export function estimateText(e: JobEstimate): string | null {
 export function notInverted3dText(meta: Voronoi3dMeta): string | null {
   const k = meta.n_not_inverted;
   return typeof k === "number" && k > 0 ? notInvertedJobSentence(k) : null;
+}
+
+// ---- probability of a class (design §0.1) ---------------------------------------------------------
+
+/** The class of a built probability: `meta` first (the server's), else the build's own parameters; null for every other statistic. */
+export function probabilityClass(
+  meta: Voronoi3dMeta,
+  params: Voronoi3dParams,
+  model: SummaryModel | undefined,
+): { id: number; name: string } | null {
+  const id = meta.class_id ?? (params.stat === "P" ? (params.class_id ?? undefined) : undefined);
+  if (id === undefined || id === null) return null;
+  const i = model?.class_ids.indexOf(id) ?? -1;
+  const name = meta.class_name ?? (i >= 0 ? model?.class_names[i] : undefined) ?? "";
+  return { id, name };
+}
+
+/** The colour bar label: `Probability of class 2 sand`, `Probability of class 2` without a name. */
+export const probabilityLabel = (id: number, name: string): string => `Probability of class ${id}${name === "" ? "" : ` ${name}`}`;
+
+/** The caption's visible `hint` (§2): the dataset in the mono font between `before` and `after`. */
+export function probabilityNoteParts(id: number, name: string, im: number): { before: string; dataset: string; after: string } {
+  return {
+    before: `${probabilityLabel(id, name)}: the cells come from post_to_voronoi_columns; the probabilities are read from `,
+    dataset: `/M${im}/P`,
+    after: " by this app, because the library has no class option yet. The picture is not a library figure.",
+  };
 }
 
 export const slowHint = (suggested: number): string =>

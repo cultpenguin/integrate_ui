@@ -53,8 +53,13 @@ import {
   ordinal,
   overCapHint,
   slowHint,
+  CLASS_ASSUMED_NOTE,
+  probabilityClass,
+  probabilityLabel,
+  probabilityNoteParts,
   statsFor3d,
   summaryText,
+  withStat,
   uncertaintyNoteParts,
   viewStateJson,
   vtuConfirmText,
@@ -162,6 +167,8 @@ function BuildFormView({ v, nTotal }: { v: Voronoi3dApi; nTotal: number }) {
   const ids = {
     model: useId(),
     stat: useId(),
+    cls: useId(),
+    clsErr: useId(),
     stride: useId(),
     strideErr: useId(),
     iz: useId(),
@@ -202,7 +209,14 @@ function BuildFormView({ v, nTotal }: { v: Voronoi3dApi; nTotal: number }) {
         )}
         <div className="field field--row">
           <label htmlFor={ids.stat}>Statistic</label>
-          <select id={ids.stat} value={form.stat} onChange={(ev) => v.setField({ stat: ev.target.value })}>
+          <select
+            id={ids.stat}
+            value={form.stat}
+            onChange={(ev) => {
+              const next = withStat(form, model, ev.target.value);
+              v.setField({ stat: next.stat, classId: next.classId });
+            }}
+          >
             {statsFor3d(model).map((s) => (
               <option key={s} value={s}>
                 {safeText(STAT_LABEL_3D[s] ?? s, 40)}
@@ -210,6 +224,26 @@ function BuildFormView({ v, nTotal }: { v: Voronoi3dApi; nTotal: number }) {
             ))}
           </select>
         </div>
+        {form.stat === "P" && (
+          <div className="field field--row">
+            <label htmlFor={ids.cls}>Class</label>
+            <select
+              id={ids.cls}
+              value={form.classId ?? ""}
+              onChange={(ev) => v.setField({ classId: Number(ev.target.value) })}
+              aria-invalid={errors.classId !== undefined}
+              aria-describedby={describedBy(errors.classId !== undefined, ids.clsErr)}
+            >
+              {model.class_ids.map((id, i) => (
+                <option key={id} value={id}>
+                  {`${id} ${safeText(model.class_names[i] ?? "", 60)}`.trim()}
+                </option>
+              ))}
+            </select>
+            <FieldError id={ids.clsErr} text={errors.classId} />
+          </div>
+        )}
+        {form.stat === "P" && model.class_source === "assumed" && <p className="hint explore-note">{CLASS_ASSUMED_NOTE}</p>}
         <div className="field field--row">
           <label htmlFor={ids.stride}>Every n-th sounding</label>
           <input
@@ -309,6 +343,8 @@ function modelLabel(built: Built, models: readonly SummaryModel[]): string {
 }
 
 function classesOf(data: Voronoi3dData, model: SummaryModel | undefined): ClassInfo[] | null {
+  // The probability of a class is discrete data but a continuous 0..1 ramp: no class legend (design §0.1).
+  if (data.meta.class_id !== undefined) return null;
   if (!data.meta.is_discrete || model === undefined || model.class_ids.length === 0) return null;
   return model.class_ids.map((id, i) => ({
     id,
@@ -382,17 +418,20 @@ function BuiltView({ path, built, view, setView, models, map, busy, pendingUncer
   const selection = useSelection();
   const focus = selection.focus;
   const model = models.find((m) => m.index === built.params.model);
-  const label = modelLabel(built, models);
+  const prob = probabilityClass(meta, built.params, model);
+  const probText = prob === null ? null : probabilityLabel(prob.id, safeText(prob.name, 60));
+  // `M1 lithology Probability of class 2 sand` for a probability, else `M1 lithology Mode`
+  const label = probText === null ? modelLabel(built, models) : `${modelLabel({ ...built, params: { ...built.params, stat: "" } }, models).trimEnd()} ${probText}`;
   const classes = useMemo(() => classesOf(data, model), [data, model]);
   const describe = useCallback(
     (v: number): string => {
       if (!Number.isFinite(v)) return "no value";
-      if (!meta.is_discrete) return fmt3(v);
+      if (!meta.is_discrete || prob !== null) return fmt3(v);
       const i = model?.class_ids.indexOf(Math.round(v)) ?? -1;
       const name = i >= 0 ? model?.class_names[i] : undefined;
       return name === undefined ? String(Math.round(v)) : `${Math.round(v)} ${safeText(name, 40)}`;
     },
-    [meta.is_discrete, model],
+    [meta.is_discrete, model, prob],
   );
 
   const columnOf = useMemo(() => {
@@ -459,7 +498,8 @@ function BuiltView({ path, built, view, setView, models, map, busy, pendingUncer
 
   const ids = { summary: useId(), keys: useId() };
   const colourMeta = {
-    label,
+    label: probText ?? label,
+    colourSource: meta.colour_source,
     clim: [meta.clim[0] ?? 0, meta.clim[1] ?? 1] as [number, number],
     log: meta.log,
     lut: meta.lut,
@@ -541,6 +581,7 @@ function BuiltView({ path, built, view, setView, models, map, busy, pendingUncer
       <p className="hint view3d-caption">
         {`${meta.n_columns.toLocaleString("en-US")} columns × ${meta.n_layers.toLocaleString("en-US")} layers, ${nPrisms.toLocaleString("en-US")} prisms (cells without a value are left out).`}
       </p>
+      {prob !== null && <ProbabilityNote id={prob.id} name={safeText(prob.name, 60)} im={meta.model} />}
       {uo !== null && <UncertaintyNote stat={uo.stat} im={meta.model} />}
       {duplicates !== null && <p className="hint view3d-duplicates">{duplicates}</p>}
       {notInverted3dText(meta) !== null && <p className="hint view3d-not-inverted">{notInverted3dText(meta)}</p>}
@@ -566,7 +607,7 @@ function BuiltView({ path, built, view, setView, models, map, busy, pendingUncer
                   <th scope="col">Layer</th>
                   <th scope="col">Depth [m]</th>
                   <th scope="col">Elevation [m]</th>
-                  <th scope="col">Value</th>
+                  <th scope="col">{probText ?? "Value"}</th>
                   {uo !== null && (
                     <>
                       <th scope="col">{uo.stat}</th>
@@ -655,6 +696,18 @@ function hoverText(
   const u = h.uncertainty ?? uncertaintyAt(data, cell);
   const opacity = h.opacity ?? cellDrawnOpacity(data, view, cell);
   return base + hoverUncertaintyText(uo.stat, u, opacity, insideThreshold(h.value, view), view.opacity_out);
+}
+
+/** The caption hint of a class probability (§2): the app reads `/M{im}/P`, so this is not a library figure. */
+function ProbabilityNote({ id, name, im }: { id: number; name: string; im: number }) {
+  const parts = probabilityNoteParts(id, name, im);
+  return (
+    <p className="hint view3d-probability-note">
+      {parts.before}
+      <code>{parts.dataset}</code>
+      {parts.after}
+    </p>
+  );
 }
 
 /** The caption note while transparency from uncertainty is on (§2); the dataset in the mono font. */

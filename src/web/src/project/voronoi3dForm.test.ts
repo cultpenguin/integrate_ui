@@ -22,9 +22,13 @@ import {
   notInverted3dText,
   ordinal,
   overCapHint,
+  probabilityClass,
+  probabilityLabel,
+  probabilityNoteParts,
   sigmaValueText,
   slicePositionText,
   slowHint,
+  statsFor3d,
   strengthValueText,
   summaryText,
   toParams,
@@ -40,6 +44,7 @@ import {
   vtuIdleText,
   vtuNeedsConfirm,
   withModel,
+  withStat,
   type BuildForm,
   type SummaryModel,
 } from "./voronoi3dForm";
@@ -101,17 +106,65 @@ const META: Voronoi3dMeta = {
 const form = (over: Partial<BuildForm> = {}): BuildForm => ({ ...(initialBuildForm([continuous]) as BuildForm), ...over });
 
 describe("build form", () => {
-  it("offers the models with a column statistic and never P", () => {
+  it("offers P for a discrete model that stores it, and the models whose only statistic is P", () => {
     const summary = { models: [continuous, discrete, onlyP] } as unknown as ExploreSummary;
-    expect(modelsFor3d(summary).map((m) => m.index)).toEqual([1, 2]);
+    expect(modelsFor3d(summary).map((m) => m.index)).toEqual([1, 2, 3]);
+    expect(statsFor3d(discrete)).toEqual(["Entropy", "Mode", "P"]);
+    // a continuous model, or a discrete one without classes, never offers P
+    expect(statsFor3d({ ...continuous, stats: ["Median", "P"] } as SummaryModel)).toEqual(["Median"]);
+    expect(statsFor3d({ ...discrete, class_ids: [] } as unknown as SummaryModel)).toEqual(["Entropy", "Mode"]);
     expect(defaultStat3d(continuous)).toBe("Median");
     expect(defaultStat3d(discrete)).toBe("Mode");
+    expect(defaultStat3d(onlyP)).toBe("P");
     expect(defaultStat3d({ ...continuous, stats: ["Std", "Mean"] } as SummaryModel)).toBe("Std");
-    expect(withModel(form(), discrete)).toMatchObject({ model: 2, stat: "Mode" });
+    expect(withModel(form(), discrete)).toMatchObject({ model: 2, stat: "Mode", classId: null });
+  });
+
+  it("keeps the class of P on a model change when the model has it, else takes the first; leaving P drops it", () => {
+    const p = withStat(form({ model: 2, stat: "Mode" }), discrete, "P");
+    expect(p).toMatchObject({ stat: "P", classId: 1 });
+    const two = { ...p, classId: 2 };
+    expect(withModel(two, { ...discrete, index: 4 } as SummaryModel)).toMatchObject({ stat: "P", classId: 2 });
+    expect(withModel(two, { ...discrete, index: 4, class_ids: [5, 6] } as SummaryModel)).toMatchObject({ stat: "P", classId: 5 });
+    expect(withModel(two, continuous)).toMatchObject({ stat: "Median", classId: null });
+    expect(withStat(two, discrete, "Mode")).toMatchObject({ stat: "Mode", classId: null });
+    expect(initialBuildForm([onlyP])).toMatchObject({ stat: "P", classId: 1 });
+  });
+
+  it("requires a class of the model with P and sends class_id exactly with P", () => {
+    const f = form({ model: 2, stat: "P", classId: 2 });
+    expect(validateBuild(f, discrete, 100)).toEqual({});
+    expect(validateBuild({ ...f, classId: null }, discrete, 100).classId).toBe("Choose a class.");
+    expect(validateBuild({ ...f, classId: 9 }, discrete, 100).classId).toBe("Choose a class.");
+    expect(validateBuild(form({ model: 2, stat: "Mode" }), discrete, 100).classId).toBeUndefined();
+    const params = toParams(f, {})!;
+    expect(params).toMatchObject({ stat: "P", class_id: 2 });
+    expect(toRequest(params, "p.h5")).toMatchObject({ stat: "P", class_id: 2 });
+    const mode = toRequest(toParams(form({ model: 2, stat: "Mode" }), {})!, "p.h5");
+    expect(mode.stat).toBe("Mode");
+    expect("class_id" in mode).toBe(false);
+  });
+
+  it("makes the model stale when the class changes", () => {
+    const built = toParams(form({ model: 2, stat: "P", classId: 1 }), {})!;
+    expect(isStale(built, { ...built })).toBe(false);
+    expect(isStale(built, { ...built, class_id: 2 })).toBe(true);
+  });
+
+  it("words the class probability", () => {
+    const m = { ...META, class_id: 2, class_name: "sand" } as Voronoi3dMeta;
+    expect(probabilityClass(m, toParams(form(), {})!, discrete)).toEqual({ id: 2, name: "sand" });
+    expect(probabilityClass(META, toParams(form(), {})!, discrete)).toBeNull();
+    expect(probabilityLabel(2, "sand")).toBe("Probability of class 2 sand");
+    expect(probabilityLabel(2, "")).toBe("Probability of class 2");
+    const n = probabilityNoteParts(2, "sand", 1);
+    expect(n.before + n.dataset + n.after).toBe(
+      "Probability of class 2 sand: the cells come from post_to_voronoi_columns; the probabilities are read from /M1/P by this app, because the library has no class option yet. The picture is not a library figure.",
+    );
   });
 
   it("starts with the library defaults", () => {
-    expect(initialBuildForm([continuous])).toEqual({ model: 1, stat: "Median", stride: "1", izStep: "1", zMax: "", rMax: "150", strideEdited: false });
+    expect(initialBuildForm([continuous])).toEqual({ model: 1, stat: "Median", classId: null, stride: "1", izStep: "1", zMax: "", rMax: "150", strideEdited: false });
     expect(initialBuildForm([])).toBeNull();
   });
 
