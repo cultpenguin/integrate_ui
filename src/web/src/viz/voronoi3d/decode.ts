@@ -133,6 +133,13 @@ export function parseVoronoi3dMeta(header: string | null): Voronoi3dMeta {
   });
   if (at > MAX_BODY_BYTES) fail();
   // selected soundings left out because the run of this POST did not invert them (ADR-0015; sent only when > 0)
+  const classFields = ["class_id", "class_name", "colour_source"].filter((k) => Object.prototype.hasOwnProperty.call(m, k));
+  if (classFields.length !== 0 && classFields.length !== 3) fail(); // all three together or none
+  let classMeta: Pick<Voronoi3dMeta, "class_id" | "class_name" | "colour_source"> = {};
+  if (classFields.length === 3) {
+    if (m.stat !== "P" || !isInt(m.class_id, -2e9, 2e9)) fail();
+    classMeta = { class_id: m.class_id, class_name: shortText(m.class_name, 200), colour_source: shortText(m.colour_source, 200) };
+  }
   const skipped = m.n_not_inverted;
   if (skipped !== undefined && skipped !== null && !isInt(skipped, 0, 2e9)) fail();
   return {
@@ -161,6 +168,7 @@ export function parseVoronoi3dMeta(header: string | null): Voronoi3dMeta {
     blocks: cleanBlocks,
     library_call: multilineText(m.library_call, MAX_CALL_CHARS),
     ...uncertainty,
+    ...classMeta,
     ...(typeof skipped === "number" && skipped > 0 ? { n_not_inverted: skipped } : {}),
   };
 }

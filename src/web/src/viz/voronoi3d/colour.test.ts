@@ -120,3 +120,11 @@ describe("view state", () => {
     expect(sliceSliderSpec(data.meta, "z")).toEqual({ min: 36, max: 50, step: 0.1 });
   });
 });
+
+describe("thresholdSliderScale for a class probability", () => {
+  it("is linear 0..1 (not one step per class) when class_id is present", () => {
+    const sc = thresholdSliderScale({ clim: [0, 1], value_range: [0, 0.9], log: false, is_discrete: true, class_id: 1 });
+    expect([sc.kind, sc.min, sc.max, sc.steps]).toEqual(["linear", 0, 1, 200]);
+    expect(thresholdSliderScale({ clim: [0, 1], value_range: [0, 1], log: false, is_discrete: true }).kind).toBe("class");
+  });
+});

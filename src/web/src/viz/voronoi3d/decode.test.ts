@@ -27,6 +27,29 @@ describe("parseVoronoi3dMeta", () => {
     expect("extra" in m).toBe(false);
   });
 
+  it("keeps class_id, class_name and colour_source of a class probability, and none otherwise", () => {
+    const P = { stat: "P", is_discrete: true, log: false, clim: [0, 1], class_id: 2, class_name: "Sand\n", colour_source: "explore" };
+    const m = parseVoronoi3dMeta(metaOf(P));
+    expect([m.class_id, m.class_name, m.colour_source]).toEqual([2, "Sand ", "explore"]);
+    expect(parseVoronoi3dMeta(metaOf({ ...P, class_name: "" })).class_name).toBe("");
+    const none = parseVoronoi3dMeta(metaOf());
+    expect(["class_id", "class_name", "colour_source"].some((k) => k in none)).toBe(false);
+  });
+
+  it("refuses partial, wrong-stat and badly typed class fields", () => {
+    const P = { stat: "P", class_id: 2, class_name: "Sand", colour_source: "explore" };
+    for (const k of Object.keys(P).slice(1)) {
+      const { [k]: _drop, ...rest } = P as Record<string, unknown>;
+      expect(() => parseVoronoi3dMeta(metaOf(rest))).toThrow(ArrayError);
+    }
+    expect(() => parseVoronoi3dMeta(metaOf({ ...P, stat: "Mode" }))).toThrow(ArrayError);
+    expect(() => parseVoronoi3dMeta(metaOf({ ...P, class_id: 1.5 }))).toThrow(ArrayError);
+    expect(() => parseVoronoi3dMeta(metaOf({ ...P, class_id: "2" }))).toThrow(ArrayError);
+    expect(() => parseVoronoi3dMeta(metaOf({ ...P, class_name: 3 }))).toThrow(ArrayError);
+    expect(() => parseVoronoi3dMeta(metaOf({ ...P, class_name: "x".repeat(201) }))).toThrow(ArrayError);
+    expect(() => parseVoronoi3dMeta(metaOf({ ...P, colour_source: null }))).toThrow(ArrayError);
+  });
+
   it("keeps n_not_inverted (soundings the run did not invert, ADR-0015) only when the backend sends it above 0", () => {
     expect(parseVoronoi3dMeta(metaOf({ n_not_inverted: 3 })).n_not_inverted).toBe(3);
     expect("n_not_inverted" in parseVoronoi3dMeta(metaOf())).toBe(false);
