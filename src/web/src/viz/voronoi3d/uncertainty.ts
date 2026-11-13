@@ -12,6 +12,7 @@
 // (|alpha_j - (1 - s u)| <= s / (2 (K - 1))). Each level is one surface group of `buildVolume` (geometry.ts), so a
 // strength change between non-zero values only changes actor opacities. Pure TS, no vtk.
 import type { ThresholdSliderScale } from "./colour";
+import type { SliceAxis } from "./slices";
 import type { Voronoi3dData, Voronoi3dMeta, Voronoi3dUncertaintyStat, Voronoi3dViewState } from "./types";
 
 export type Voronoi3dUncertaintyOpacity = NonNullable<Voronoi3dViewState["uncertainty_opacity"]>;
@@ -214,4 +215,14 @@ export function cellDrawnOpacity(data: Pick<Voronoi3dData, "meta" | "uncertainty
   if (uo === null) return 1;
   const u = uncertaintyU((data.uncertainty as NonNullable<Voronoi3dData["uncertainty"]>)[cell] as number, uo.stat, uo.range);
   return uncertaintyLevelOpacity(uncertaintyLevel(u, levels), uo.strength, levels);
+}
+
+/**
+ * Whether a hovered cell is still drawn where it was picked (the hover readout is cleared when not): a slice cell
+ * while its slice is on; a volume cell while the volume is shown and the cell's drawn opacity is above 0 (a level
+ * hidden at strength 1, or the outside group at `opacity_out` 0, is not drawn).
+ */
+export function hoveredCellDrawn(data: Pick<Voronoi3dData, "meta" | "uncertainty" | "values">, view: Pick<Voronoi3dViewState, "uncertainty_opacity" | "threshold" | "opacity_out" | "show_volume" | "slices">, cell: number, source: "volume" | SliceAxis, levels: number = UNCERTAINTY_LEVELS): boolean {
+  if (source !== "volume") return view.slices[source].on;
+  return view.show_volume && cellDrawnOpacity(data, view, cell, levels) > 0;
 }
