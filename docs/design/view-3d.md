@@ -77,12 +77,12 @@ created with `key={path}`).
     the library's own read: `post_to_voronoi_columns(..., key=uncertainty_stat, ...)` `values`, so the cell order cannot
     drift. Present exactly when `uncertainty_stat` is not null (after `"auto"` is resolved), `/M{im}/{uncertainty_stat}`
     exists and the library's second call returns it.
-  - **The second library call never fails the build.** When the library refuses it (it raises, for example because the
+  - **A library refusal in the second call never fails the build.** When the library refuses it (it raises, for example because the
     statistic is NaN for every selected sounding: `ValueError: /M1/Std is NaN for all selected soundings`, or a
     `KeyError`), the job **succeeds** with the result of the first call alone: no `uncertainty` block, `uncertainty_stat`
-    null, no uncertainty fields, one call in `library_call`. Only a failure that is not the library's refusal (out of
-    memory, time-out, cancel) fails the job, as it would in the first call. No text of this contract makes a missing or
-    unreadable uncertainty a failed build or an error state.
+    null, no uncertainty fields, one call in `library_call`. Only a `ValueError` or `KeyError` raised by the library
+    counts as a refusal; any other error in that call (out of memory, time-out, cancel) still fails the job, as it would
+    in the first call. No text of this contract makes a missing or unreadable uncertainty a failed build.
   - The job status gains an optional **`voronoi3d_result.uncertainty_note`** (beside `n_duplicate`): the library's
     message of that refused second call, written by the server, at most 200 characters, one line, file paths replaced.
     Absent when the second call ran without error, when there was no second call (no statistic, `"auto"` resolved to
@@ -327,7 +327,7 @@ The sub-controls are indented by `--space-3` under the checkbox. Top to bottom:
 |---|---|---|---|
 | option off | enabled | disabled (shown, values kept) | none |
 | `Show volume` off | disabled (value kept) | disabled | none (as the opacity control) |
-| no uncertainty block (`meta.uncertainty_stat` null) | disabled, unticked | hidden | discrete: `This posterior has no Entropy for M{k}: run integrate_posterior_stats to add it.` Continuous: `This posterior has no LogStd or Std for M{k}: run integrate_posterior_stats to add them.` When the job status has `uncertainty_note`, a second `hint` line follows under it: `The library could not read the uncertainty: {uncertainty_note}` (below). |
+| no uncertainty block (`meta.uncertainty_stat` null) | disabled, unticked | hidden | without `uncertainty_note`: discrete: `This posterior has no Entropy for M{k}: run integrate_posterior_stats to add it.` Continuous: `This posterior has no LogStd or Std for M{k}: run integrate_posterior_stats to add them.` With `uncertainty_note` (the file has the statistic, the library refused to read it): `No uncertainty for this build.`, then a second `hint` line `The library could not read the uncertainty: {uncertainty_note}` (below). |
 | block present, `uncertainty_range` null (no finite uncertainty in the built cells) | disabled, unticked | hidden | `{stat} has no values in the built cells, so nothing can fade.` |
 | continuous, `uncertainty_range[0] == uncertainty_range[1]` | enabled | 3a, 3b, 3c disabled | `Every built cell has {stat} {v}: the range cannot be set.` (the rule gives u = 0 for every cell, and a NaN uncertainty also gives u = 0, so nothing fades) |
 | a build runs (Build or row 2) | enabled | row 2 `aria-disabled="true"` (not `disabled`: it stays focusable, so focus is not lost when the select itself started the build; a change is ignored while it runs); the others act on the shown model | none |
@@ -653,7 +653,8 @@ the ADR-0010 pattern later.
     build request's `uncertainty_stat` (`"auto"` on a first build and for another model than the shown one, the shown
     `meta.uncertainty_stat` while the form's model is the shown one, so `Build again` keeps an explicit choice), and the
     statistic select `aria-disabled` (not `disabled`, focus kept, a change ignored) while a build runs. The library's
-    note: in the no-block row with `uncertainty_note`, the second `hint` line reads exactly `The library could not read
+    note: in the no-block row with `uncertainty_note`, the reason reads exactly `No uncertainty for this build.` (not the
+    `run integrate_posterior_stats` text, which stays when there is no note) and the second `hint` line reads exactly `The library could not read
     the uncertainty: {uncertainty_note}`, a note containing `<b>` renders literally, and the checkbox's
     `aria-describedby` is `"{reasonId} {noteId}"`; without the note there is no second line and `aria-describedby` is the
     reason id alone; with a block there is never a note line. Focus: a rebuild from the statistic select that returns
