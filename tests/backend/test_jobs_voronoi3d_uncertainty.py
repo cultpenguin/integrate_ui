@@ -4,10 +4,11 @@ The library returns one statistic per `post_to_voronoi_columns` call, so the wor
 `ii` = the soundings of the first call's columns and `key` = the uncertainty statistic, and puts the values on the
 rows of the first call by sounding (`results_io.align_uncertainty`; the second call leaves out a sounding that is all
 NaN in that statistic: its row is NaN). `auto` is resolved after the first call (`is_discrete`, `log`, the
-statistics in the file). Covered here: the request model, the constant 409 of a named statistic the file does not
-hold, the estimate (bytes, transfer), the resolution of `auto`, the alignment and its refusals (other layers,
-unknown soundings), the 7th block and the meta fields (ranges over the cells where value and uncertainty are both
-finite, null when none), the library's refusal of an all-NaN uncertainty, and that a job without the option serves
+statistics in the file). Covered here: the request model, a named statistic the file does not hold (no second call,
+no block, estimate and start agree), the estimate (bytes, transfer), the resolution of `auto`, the alignment and its
+refusals (other layers, unknown soundings), the 7th block and the meta fields (ranges over the float32 cells where
+value and uncertainty are both finite, null when none), a second call the library refuses (the first call's result
+alone, with `uncertainty_note`; any other exception still fails the job), and that a job without the option serves
 exactly what it served before (body and `X-Array-Meta`). Fixtures: `test_jobs_voronoi3d`.
 """
 
@@ -160,7 +161,9 @@ def test_an_unknown_uncertainty_stat_is_the_constant_422(opened: TestClient, val
 def test_the_uncertainty_stats_are_valid_requests(value: str):
     request = Voronoi3dJobRequest.model_validate(body(uncertainty_stat=value))
     assert request.uncertainty_stat == value
-    assert request.describe() == f"3D M1 Median, every sounding, uncertainty {value}"
+    # only a statistic the user named is told (the web sends `auto` on every build)
+    named = "" if value == "auto" else f", uncertainty {value}"
+    assert request.describe() == f"3D M1 Median, every sounding{named}"
     assert Voronoi3dJobRequest.model_validate(body()).uncertainty_stat is None
     assert Voronoi3dJobRequest.model_validate(body(uncertainty_stat=None)).uncertainty_stat is None
     with pytest.raises(ValidationError):
@@ -182,22 +185,28 @@ def test_the_second_call_text_and_the_calls_of_a_job():
         "iz_step=2, z_max=300.0, f_data_h5=<DATA>, f_prior_h5=<PRIOR>)"
     )
     first = voronoi_call(params, 66870).text()
-    assert [c.text() for c in voronoi_calls(params, 66870)] == [
+    assert [c.text() for c in voronoi_calls(params, 66870, uncertainty="Entropy")] == [
         first,
         voronoi_uncertainty_call(params, "Entropy").text(),
     ]
+    assert [c.text() for c in voronoi_calls(params, 66870)] == [first]  # missing or refused
     plain = Voronoi3dParams(model=1, stat="Median")
     assert [c.text() for c in voronoi_calls(plain, 12)] == [CALL]
     auto = Voronoi3dParams(model=1, stat="Median", uncertainty_stat="auto")
     assert [c.text() for c in voronoi_calls(auto, 12)] == [CALL]  # not resolved yet
-    assert [c.text() for c in voronoi_calls(auto, 12, resolved="Std")] == [CALL, second_call("Std")]
+    assert [c.text() for c in voronoi_calls(auto, 12, uncertainty="Std")] == [
+        CALL,
+        second_call("Std"),
+    ]
 
 
 @pytest.mark.parametrize(
     ("requested", "is_discrete", "log", "stats", "expected"),
     [
         (None, False, True, ["Median", "Std"], None),
-        ("Std", True, False, ["Mode"], "Std"),  # named: as is (the plan checked it)
+        ("Std", True, False, ["Mode", "Std"], "Std"),  # named: as is when the file has it
+        ("Std", True, False, ["Mode", "Entropy"], None),  # named, missing: no second call
+        ("LogStd", False, True, ["Median", "Std"], None),
         ("auto", True, False, ["Mode", "Entropy", "Std"], "Entropy"),
         ("auto", True, False, ["Mode", "Std"], "Std"),
         ("auto", True, False, ["Mode", "P"], None),
@@ -215,24 +224,44 @@ def test_auto_resolves_from_the_first_call(
     assert resolve_uncertainty_stat(requested, is_discrete, log, stats) == expected
 
 
-# -- the estimate and the refusal of a statistic the file does not hold --------------------------------------
+# -- the estimate, and a named statistic the file does not hold -----------------------------------------------
+
+MISSING = [
+    {"uncertainty_stat": "LogStd"},  # M1 has Median, Mean, Std only
+    {"uncertainty_stat": "Entropy"},
+    {"model": 2, "stat": "Mode", "uncertainty_stat": "Std"},  # M2 has Mode, Entropy, P
+]
 
 
-@pytest.mark.parametrize(
-    "change",
-    [
-        {"uncertainty_stat": "LogStd"},  # M1 has Median, Mean, Std only
-        {"uncertainty_stat": "Entropy"},
-        {"model": 2, "stat": "Mode", "uncertainty_stat": "Std"},  # M2 has Mode, Entropy, P
-    ],
-)
-def test_a_named_uncertainty_stat_the_file_does_not_hold_is_the_constant_409(
+@pytest.mark.parametrize("change", MISSING)
+def test_a_named_uncertainty_stat_the_file_does_not_hold_is_not_refused_and_counts_nothing(
     opened: TestClient, change: dict
 ):
-    for route in ("/api/jobs/estimate", "/api/jobs"):
-        response = opened.post(route, json=body(**change))
-        assert response.status_code == 409, response.text
-        assert response.json() == NOT_POSTERIOR  # the same constant as a missing `stat`
+    plain_change = {k: v for k, v in change.items() if k != "uncertainty_stat"}
+    plain = opened.post("/api/jobs/estimate", json=body(**plain_change)).json()
+    response = opened.post("/api/jobs/estimate", json=body(**change))
+    assert response.status_code == 200, response.text
+    assert response.json() == plain  # no second array, no block: the estimate of the plain job
+    # a missing `stat` is still the constant 409
+    missing = opened.post("/api/jobs/estimate", json=body(stat="LogStd", uncertainty_stat="Std"))
+    assert missing.status_code == 409 and missing.json() == NOT_POSTERIOR
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("change", MISSING)
+def test_a_named_uncertainty_stat_the_file_does_not_hold_gives_no_block(
+    opened: TestClient, change: dict
+):
+    status = run(opened, **change)  # the start agrees with the estimate: not refused
+    assert status["state"] == "done", status
+    model, stat = change.get("model", 1), change.get("stat", "Median")
+    first = CALL.replace("im=1", f"im={model}").replace('"Median"', f'"{stat}"')
+    assert status["library_calls"] == [first]  # no second call
+    assert status["voronoi3d_params"]["uncertainty_stat"] == change["uncertainty_stat"]
+    assert status["voronoi3d_result"]["uncertainty_note"] is None
+    meta, parts = raw_blocks(opened.get(f"/api/jobs/{status['id']}/voronoi3d"))
+    assert set(meta) == PLAIN_META_KEYS and len(parts) == 6
+    assert meta["library_call"] == first
 
 
 @pytest.mark.parametrize(
@@ -271,7 +300,7 @@ def test_auto_without_an_uncertainty_statistic_is_not_refused_and_counts_nothing
     assert auto.status_code == 200, auto.text
     assert auto.json() == plain
     named = client.post("/api/jobs/estimate", json=body(uncertainty_stat="Std"))
-    assert named.status_code == 409 and named.json() == NOT_POSTERIOR
+    assert named.status_code == 200 and named.json() == plain
 
 
 # -- the alignment -------------------------------------------------------------------------------------------
@@ -339,8 +368,10 @@ def test_pack_appends_the_uncertainty_block_and_its_meta_fields():
     assert blocks[-1].dtype == np.dtype("<f4")
     np.testing.assert_array_equal(blocks[-1], spread.astype("f4"))  # sent whole, NaN kept
     assert meta["uncertainty_stat"] == "Std"  # resolved, never "auto"
-    assert meta["uncertainty_range"] == [0.1, 0.2]
-    assert meta["uncertainty_percentiles"] == pytest.approx(np.percentile([0.1, 0.2], [5, 95]))
+    # over the float32 values as sent
+    sent = [float(np.float32(0.1)), float(np.float32(0.2))]
+    assert meta["uncertainty_range"] == sent
+    assert meta["uncertainty_percentiles"] == pytest.approx(np.percentile(sent, [5, 95]))
     assert meta["library_call"] == "ig.a()\nig.b()"
     header = json.loads(meta_json(Voronoi3dMeta(**meta)))
     assert set(VORONOI3D_UNCERTAINTY_FIELDS) <= set(header)
@@ -359,6 +390,21 @@ def test_pack_appends_the_uncertainty_block_and_its_meta_fields():
         "library_call": "ig.a()\nig.b()",
         "blocks": header["blocks"],
     }
+
+
+@pytest.mark.parametrize("flat", [0.1, 1 / 3, 123.456789, 1e-7])
+def test_a_flat_uncertainty_range_equals_the_float32_cell_value_exactly(flat: float):
+    columns = small_columns()  # values [[1, 2], [3, NaN]]
+    params = Voronoi3dParams(model=1, stat="Median", uncertainty_stat="Std")
+    spread = np.full((2, 2), flat)  # not representable in float32: float64 and float32 differ
+    assert float(np.float32(flat)) != flat
+    blocks, meta, _ = pack_voronoi(columns, params, 3, "ig.x()", 0, spread, "Std")
+    cell = float(blocks[-1][0, 0])  # what the client reads
+    assert meta["uncertainty_range"] == [cell, cell]
+    assert meta["uncertainty_percentiles"] == [cell, cell]
+    header = json.loads(meta_json(Voronoi3dMeta(**meta)))
+    assert header["uncertainty_range"] == [cell, cell]  # the JSON round trip keeps it
+    assert np.float32(header["uncertainty_range"][0]) == blocks[-1][0, 0]
 
 
 def test_no_cell_with_both_values_gives_null_ranges_and_the_block_all_the_same():
@@ -562,21 +608,131 @@ def test_auto_without_a_statistic_serves_the_plain_result(
 
 
 @pytest.mark.slow
-def test_an_all_nan_uncertainty_fails_the_job_with_the_library_message(
-    make_app: MakeApp, make_client: MakeClient, folder: Path
+@pytest.mark.parametrize("requested", ["Std", "auto"])
+def test_an_all_nan_uncertainty_keeps_the_first_call_and_notes_the_library_message(
+    make_app: MakeApp, make_client: MakeClient, folder: Path, requested: str
 ):
     def all_nan(f: Any) -> None:
         f["M1/Std"][...] = np.nan
 
     edit_post(folder, all_nan)
     client = open_client(make_app, make_client, folder)
-    status = run(client, uncertainty_stat="Std")
-    assert status["state"] == "failed"
-    assert (status["error_code"], status["error"]) == ("library_error", "library error")
-    assert status["error_detail"] == (
+    plain = run(client)
+    status = run(client, uncertainty_stat=requested)
+    assert status["state"] == "done", status  # the second call never fails the build
+    assert status["error_code"] is None and status["error_detail"] is None
+    assert status["library_calls"] == [CALL]  # the refused call is not listed
+    result = status["voronoi3d_result"]
+    assert result["uncertainty_note"] == (
         "ValueError: post_to_voronoi_columns: /M1/Std is NaN for all selected soundings"
     )
-    assert client.get(f"/api/jobs/{status['id']}/voronoi3d").status_code == 409
+    assert {**result, "uncertainty_note": None} == plain["voronoi3d_result"]
+    meta, parts = raw_blocks(client.get(f"/api/jobs/{status['id']}/voronoi3d"))
+    plain_meta, plain_parts = raw_blocks(client.get(f"/api/jobs/{plain['id']}/voronoi3d"))
+    assert set(meta) == PLAIN_META_KEYS and meta == plain_meta and parts == plain_parts
+
+
+def worker_with_uncertainty(tmp_path: Path, folder: Path, requested: str = "Std") -> Path:
+    """A worker directory of a job with `uncertainty_stat` (the statistics of M1 as the parent lists them)."""
+    directory = worker_dir(tmp_path, folder)
+    spec = json.loads((directory / "spec.json").read_text())
+    spec["request"]["uncertainty_stat"] = requested
+    spec["stats"] = ["Median", "Mean", "Std"]
+    (directory / "spec.json").write_text(json.dumps(spec))
+    return directory
+
+
+def refusing(monkeypatch: pytest.MonkeyPatch, error: BaseException, keys: list[str]) -> None:
+    """The library's `post_to_voronoi_columns`, raising `error` for the key `Std` (the second call)."""
+    ig = importlib.import_module("integrate")
+    real = ig.post_to_voronoi_columns
+
+    def call(*args: Any, **kwargs: Any) -> dict:
+        keys.append(kwargs["key"])
+        if kwargs["key"] == "Std":
+            raise error
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ig, "post_to_voronoi_columns", call)
+
+
+@pytest.mark.parametrize("requested", ["Std", "auto"])
+@pytest.mark.parametrize(
+    ("error", "note"),
+    [
+        (
+            ValueError("post_to_voronoi_columns: /M1/Std is NaN for all selected soundings"),
+            "ValueError: post_to_voronoi_columns: /M1/Std is NaN for all selected soundings",
+        ),
+        (KeyError("Std"), "KeyError: 'Std'"),
+    ],
+)
+def test_the_worker_keeps_the_first_call_when_the_library_refuses_the_second(
+    tmp_path: Path,
+    folder: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    requested: str,
+    error: BaseException,
+    note: str,
+):
+    from integrate_ui.adapter import query_worker
+
+    keys: list[str] = []
+    refusing(monkeypatch, error, keys)
+    directory = worker_with_uncertainty(tmp_path, folder, requested)
+    assert run_worker(directory, monkeypatch) == query_worker.EXIT_OK
+    assert keys == ["Median", "Std"]  # M1 is on a log scale without LogStd: auto is Std
+    assert not (directory / "error.json").exists()
+    written = json.loads((directory / query_worker.META).read_text())
+    assert written["result"]["uncertainty_note"] == note
+    header = json.loads(meta_json(Voronoi3dMeta(**written["meta"])))
+    assert set(header) == PLAIN_META_KEYS  # no uncertainty field, one call
+    assert header["library_call"] == CALL
+    assert [b["name"] for b in header["blocks"]] == list(VORONOI3D_BLOCKS)
+    body_bytes = (directory / query_worker.VORONOI_BODY).stat().st_size
+    assert body_bytes == written["result"]["body_bytes"]
+
+
+def test_the_note_is_one_short_line_without_a_path(
+    tmp_path: Path, folder: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from integrate_ui.adapter import query_worker
+    from integrate_ui.jobs.models import MAX_UNCERTAINTY_NOTE
+
+    refusing(monkeypatch, ValueError(f"cannot read {folder}/post.h5\n" + "x" * 1000), [])
+    directory = worker_with_uncertainty(tmp_path, folder, "auto")
+    assert run_worker(directory, monkeypatch) == query_worker.EXIT_OK
+    note = json.loads((directory / query_worker.META).read_text())["result"]["uncertainty_note"]
+    assert note.startswith("ValueError: cannot read <path> x")
+    assert len(note) <= MAX_UNCERTAINTY_NOTE and "\n" not in note and str(folder) not in note
+
+
+def test_any_other_exception_of_the_second_call_still_fails_the_job(
+    tmp_path: Path, folder: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from integrate_ui.adapter import query_worker
+
+    refusing(monkeypatch, RuntimeError("something else"), [])
+    directory = worker_with_uncertainty(tmp_path, folder)
+    assert run_worker(directory, monkeypatch) == query_worker.EXIT_ERROR
+    detail = json.loads((directory / "error.json").read_text())["detail"]
+    assert detail == "RuntimeError: something else"
+    assert not (directory / query_worker.META).exists()
+
+
+def test_a_named_statistic_the_parent_did_not_list_makes_no_second_call(
+    tmp_path: Path, folder: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from integrate_ui.adapter import query_worker
+
+    keys: list[str] = []
+    refusing(monkeypatch, AssertionError("never called"), keys)
+    directory = worker_with_uncertainty(tmp_path, folder, "LogStd")
+    assert run_worker(directory, monkeypatch) == query_worker.EXIT_OK
+    assert keys == ["Median"]
+    written = json.loads((directory / query_worker.META).read_text())
+    assert "uncertainty_note" not in written["result"]
+    assert written["meta"]["library_call"] == CALL
 
 
 def test_the_worker_refuses_an_iz_mismatch_of_the_second_call(
@@ -596,10 +752,7 @@ def test_the_worker_refuses_an_iz_mismatch_of_the_second_call(
         return out
 
     monkeypatch.setattr(ig, "post_to_voronoi_columns", shifted)
-    directory = worker_dir(tmp_path, folder)
-    spec = json.loads((directory / "spec.json").read_text())
-    spec["request"]["uncertainty_stat"] = "Std"
-    (directory / "spec.json").write_text(json.dumps(spec))
+    directory = worker_with_uncertainty(tmp_path, folder)
     assert run_worker(directory, monkeypatch) == query_worker.EXIT_ERROR
     assert keys == ["Median", "Std"]
     assert not (directory / "error.json").exists()  # the app's own check: no library detail

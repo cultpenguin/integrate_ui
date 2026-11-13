@@ -26,9 +26,9 @@ explore's resolver (`find_prior`, `_usable_file`) and the worker passes those fi
 `f_prior_h5`), never the raw attribute path. Its size: columns about ceil(N / stride), layers as the library
 counts them (`voronoi_layers`), layer cells = columns x layers; above `VORONOI_MAX_LAYER_CELLS` a start is
 refused, and `suggested_stride` keeps the cells within the web default `VORONOI_DEFAULT_LAYER_CELLS`. With
-`uncertainty_stat` the statistic `/M{im}/{uncertainty_stat}` must be in the POST file as well (the same check as
-`stat`, `NotPosterior` otherwise); the library reads it whole in a second call, so its bytes count in `post_bytes`,
-the limit and the seconds, and the transfer has 4 more bytes per layer cell (the block `uncertainty`). `auto` is
+a named `uncertainty_stat` the POST file holds under `/M{im}`, the library reads it whole in a second call, so its
+bytes count in `post_bytes`, the limit and the seconds, and the transfer has 4 more bytes per layer cell (the block
+`uncertainty`); one the file does not hold is not refused and counts nothing (no second call, no block). `auto` is
 resolved by the worker after the first call (its `is_discrete` and `log`, `library_calls.resolve_uncertainty_stat`);
 the plan only knows which of `Entropy`, `LogStd`, `Std` exist and counts, conservatively, the largest of them (no
 second call when none exists).
@@ -435,9 +435,10 @@ def plan_voronoi3d(post: Path, find_prior: FindPrior, params: Voronoi3dParams) -
     external links); the DATA must hold `UTMX`, `UTMY` and `ELEVATION` for every sounding of the POST file and the
     PRIOR's `/M{model}` a depth grid `x`. `NotPosterior` otherwise; `QueryTooLarge` when a statistic array the
     library loads whole is above the byte limit. Above the layer-cell cap the plan is returned with
-    `voronoi.over_cap` set (the estimate shows it; the start refuses it). A named `uncertainty_stat` is checked
-    as `stat` is (the same `NotPosterior`); its bytes count in `post_bytes` and the seconds. `auto` is never refused:
-    it counts the largest of the uncertainty statistics the model has (none: no second call).
+    `voronoi.over_cap` set (the estimate shows it; the start refuses it). `uncertainty_stat` is never refused: a
+    named one the model has counts its bytes in `post_bytes`, the seconds and the transfer; a named one it has not
+    counts nothing (no second call, no block; design view-3d §0); `auto` counts the largest of the uncertainty
+    statistics the model has (none: no second call).
     """
 
     def work(h5py: Any, np: Any) -> QueryPlan:
@@ -446,24 +447,28 @@ def plan_voronoi3d(post: Path, find_prior: FindPrior, params: Voronoi3dParams) -
             raise NotPosterior("no geometry")
         stats, layers, _, _ = _kind_of(info, params.model)
         requested = params.uncertainty_stat
+        # the uncertainty statistics the worker may read: those the model has (a missing one: no second call)
         if requested == "auto":
             extra = [key for key in UNCERTAINTY_STATS if key in stats]
         else:
-            extra = [] if requested is None else [requested]
-        wanted = [params.stat, *extra]
-        if any(key not in stats or key in VORONOI_STATS_EXCLUDED for key in wanted):
+            extra = [] if requested is None or requested not in stats else [requested]
+        if params.stat not in stats or params.stat in VORONOI_STATS_EXCLUDED:
             raise NotPosterior("statistic missing")
         prior = _usable_file(h5py, info.f5_prior, find_prior)
         data = _usable_file(h5py, info.f5_data, find_prior)
         if prior is None or data is None:
             raise NotPosterior("the DATA or the PRIOR is not found")
         with h5py.File(str(post), "r") as f:
-            sizes = []
-            for key in wanted:
+            ds = _dataset(h5py, f, f"M{params.model}", params.stat)
+            if ds is None:
+                raise NotPosterior("statistic missing")
+            sizes = [int(ds.size * ds.dtype.itemsize)]
+            for (
+                key
+            ) in extra:  # one that is not a dataset after all: not counted (the library refuses it)
                 ds = _dataset(h5py, f, f"M{params.model}", key)
-                if ds is None:
-                    raise NotPosterior("statistic missing")
-                sizes.append(int(ds.size * ds.dtype.itemsize))
+                if ds is not None:
+                    sizes.append(int(ds.size * ds.dtype.itemsize))
             stat_bytes = sizes[0]
             # `auto`: the largest candidate, as the worker picks one only after the first call
             uncertainty_bytes = max(sizes[1:]) if len(sizes) > 1 else None
