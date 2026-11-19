@@ -44,7 +44,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.responses import FileResponse
 
-from integrate_ui.adapter import query_job
+from integrate_ui.adapter import native_view, query_job
 from integrate_ui.adapter.post_arrays import meta_json
 from integrate_ui.adapter.query_job import (
     QueryPlan,
@@ -56,7 +56,7 @@ from integrate_ui.adapter.query_job import (
     probability_map,
     region_mask,
 )
-from integrate_ui.adapter.query_worker import VORONOI_BODY, VORONOI_VTU
+from integrate_ui.adapter.query_worker import VORONOI_BODY, VORONOI_COLUMNS, VORONOI_VTU
 from integrate_ui.adapter.render import FigureRenderer
 from integrate_ui.api import inversion
 from integrate_ui.api.explore import ARRAY_HEADER, _array, _binary, _prior_finder
@@ -86,6 +86,7 @@ from integrate_ui.jobs.models import (
     ModuleEstimate,
     ModuleJobRequest,
     ModulePreviewJobRequest,
+    NativeViewOpened,
     QueryJobRequest,
     RegionJobRequest,
     RegionPolygon,
@@ -93,6 +94,7 @@ from integrate_ui.jobs.models import (
     VolumeJobRequest,
     Voronoi3dEstimate,
     Voronoi3dJobRequest,
+    Voronoi3dViewState,
     Voronoi3dVtuJobRequest,
     VtuEstimate,
 )
@@ -628,6 +630,42 @@ def job_voronoi3d(job_id: JobPath, registry: Registry) -> Response:
             "Cache-Control": "no-store",
         },
     )
+
+
+@router.post(
+    "/{job_id}/native-view",
+    response_model=NativeViewOpened,
+    responses={
+        **_PATH_ERRORS,
+        **_error(
+            409,
+            "The job is not a done voronoi3d job, the posterior changed, the native viewer is not installed "
+            "(`uv sync --extra desktop`) or the server has no display.",
+        ),
+        **_error(422, "Malformed job id or view state."),
+    },
+)
+def job_native_view(
+    job_id: JobPath, body: Voronoi3dViewState, registry: Registry
+) -> NativeViewOpened:
+    """Open the columns of a finished voronoi3d job in the native pyvistaqt viewer (ADR-0012) with the view state of
+    the 3D tab: the library's `voronoi_columns_to_grid`, then `plot_voronoi_3d` (`threshold`, `opacity_out`, `z_scale`)
+    when `show_volume` and `plot_voronoi_slices` for the slices that are on, the camera when given. The window opens
+    on the machine of the server (the desktop window's or the browser's on a local server) and runs on its own."""
+    with _mapped():
+        job, columns = registry.result(job_id, "voronoi3d", VORONOI_COLUMNS)
+        registry.ensure_unchanged(job)
+        if not columns.is_file():
+            raise FileNotFoundError("the result is gone")
+        assert isinstance(job.request, Voronoi3dJobRequest)
+        title = f"{PurePosixPath(job.relative).name}: {job.request.describe()}"
+    try:
+        native_view.open_viewer(columns, body.model_dump(mode="json"), title)
+    except native_view.NativeViewerMissing:
+        raise HTTPException(status_code=409, detail="the native viewer is not installed") from None
+    except native_view.NoDisplay:
+        raise HTTPException(status_code=409, detail="the server has no display") from None
+    return NativeViewOpened()
 
 
 def _vtu_name(relative: str, stat: str) -> str:

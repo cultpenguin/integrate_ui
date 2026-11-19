@@ -10,7 +10,7 @@ You are `desktop-dev`. You build the native shell in `src/desktop/` around the s
 
 ## Owns
 
-`src/desktop/**` (shell, sidecar, packaging, installers, native integration)
+`src/desktop/**` (shell, sidecar, packaging, installers, native integration), `tests/desktop/**`
 
 ## Must not
 
