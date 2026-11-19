@@ -28,6 +28,7 @@ def kill_tree(pid: int, fallback: object = None) -> None:
                 stderr=subprocess.DEVNULL,
                 timeout=10,
                 check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),  # no console flash
             )
             if done.returncode == 0:
                 return
