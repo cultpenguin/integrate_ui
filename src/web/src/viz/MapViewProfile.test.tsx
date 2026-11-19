@@ -381,10 +381,10 @@ describe("MapView tool control (docs/design/explore-region.md §2)", () => {
 
   it("states the Explore lasso and box purposes of the design", () => {
     expect(MAP_TOOL_PURPOSE.lasso).toBe(
-      'Lasso: drag a free shape to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on the section and offered in Decision as "My lasso or box region".',
+      'Lasso: drag a free shape to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on the section and offered in Decision as "My lasso or box".',
     );
     expect(MAP_TOOL_PURPOSE.box).toBe(
-      'Box: drag a rectangle to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on the section and offered in Decision as "My lasso or box region".',
+      'Box: drag a rectangle to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on the section and offered in Decision as "My lasso or box".',
     );
   });
 

@@ -985,3 +985,56 @@ def test_real_post_type0_chain_with_a_continuous_metric(
     assert len(polygon["rings"]) == 1 + len(direct["polygon"].interiors)
     assert estimate["seconds_max"] >= 0.5 and volume["volume_result"]["n_in_region"] == result["n"]
     assert {p.name: (p.stat().st_size, p.stat().st_mtime_ns) for p in folder.iterdir()} == before
+
+
+def path_volume_body(region: dict, path: str = "post.h5", **kw: object) -> dict:
+    return {"kind": "volume", "path": path, "metric": METRIC, "region": region, **kw}
+
+
+def test_a_volume_of_the_whole_survey_needs_no_question(opened: TestClient, queried: str):
+    """Decision step 2 without step 1: the volume starts from the file, summed over every sounding."""
+    whole = done(opened, path_volume_body({"whole": True}))
+    assert whole["region_job"] is None
+    assert [c.split("(")[0] for c in whole["library_calls"]] == [
+        "ig.query",
+        "ig.find_coherent_area",
+        "ig.region_volumes",
+    ]
+    got = whole["volume_result"]
+    assert got["region_source"] == "whole" and got["n_in_region"] == N
+    # the same sum as a lasso over every sounding, from a question
+    every = done(opened, volume_body(queried, {"indices": list(range(N))}))["volume_result"]
+    np.testing.assert_allclose(got["volumes_m3"], every["volumes_m3"])
+    assert got["area_m2"] == pytest.approx(every["area_m2"])
+    # a lasso from the file alone, and the whole survey with a question as the parent
+    lasso = done(opened, path_volume_body({"indices": BLOCK}))["volume_result"]
+    assert lasso["region_source"] == "indices" and lasso["n_in_region"] == 12
+    again = done(opened, volume_body(queried, {"whole": True}))["volume_result"]
+    np.testing.assert_allclose(again["volumes_m3"], got["volumes_m3"])
+    # the record of a volume alone: no question, no probability, the region is the whole survey
+    record = record_of(opened, volume_job=whole["id"]).json()
+    assert record["question"] is None and record["probability"] is None
+    assert record["region"]["kind"] == "whole_area" and record["region"]["n"] == N
+    assert "## Question" not in record["markdown"] and "whole survey" in record["markdown"]
+    assert record["provenance"]["post_file"] == "post.h5"
+
+
+def test_volume_requests_from_a_path_are_validated(opened: TestClient, queried: str):
+    region = done(opened, region_body(queried, 1.0, seed_index=SEED))["id"]
+    bad = [
+        path_volume_body({"whole": False}),
+        path_volume_body({"whole": True, "indices": [1]}),
+        path_volume_body({"whole": "yes"}),
+        path_volume_body({"from_region_job": region}),  # a region job needs its parent
+        {**path_volume_body({"whole": True}), "parent": queried},  # parent and path
+        {"kind": "volume", "metric": METRIC, "region": {"whole": True}},  # neither
+    ]
+    for body in bad:
+        response = opened.post("/api/jobs", content=json.dumps(body), headers=JSON)
+        assert response.status_code == 422 and response.json() == CONSTANT_422, str(body)[:80]
+    assert submit(opened, path_volume_body({"indices": [N]})).json() == CONSTANT_422
+    assert submit(opened, path_volume_body({"whole": True}, path="missing.h5")).status_code == 404
+    response = opened.post("/api/decision/record", json={"notes": ""})
+    assert response.status_code == 422 and response.json() == CONSTANT_422
+    whole = done(opened, path_volume_body({"whole": True}))["id"]
+    assert record_of(opened, volume_job=whole, region_job=region).json() == CONSTANT_422

@@ -1,7 +1,10 @@
-// The decision view as one state machine: question -> probability map -> region -> volume -> record.
-// The three jobs are `useJobSlot`s; everything derived from a finished job (the map, the mask, the
-// outline) is fetched in an effect keyed on that job with an AbortController, so an answer for a job
-// the user already replaced is never applied. The selection (focus, region) is the viz store only.
+// The decision view as one state machine (owner's design 2026-11-19, after the library's raw-material example
+// gallery/85_rawmaterial): step 1 (optional) chooses the AREA: the whole survey, a coherent area grown from a
+// clicked sounding on a probability map (question -> map -> click -> area, re-grown by itself when the seed or the
+// cut-off changes), or the user's lasso; step 2 is the VOLUME question (the thickness of one material, summed over
+// the area as 5th/50th/95th percentile volumes). The jobs are `useJobSlot`s; everything derived from a finished job
+// (the map, the mask, the outline) is fetched in an effect keyed on that job with an AbortController, so an answer
+// for a job the user already replaced is never applied. The selection (focus, region) is the viz store only.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
@@ -16,18 +19,20 @@ import {
   type ExploreSummary,
   type MapArray,
 } from "../../viz";
+import { regionIndices } from "../../viz/regionData";
 import { RESULT_EXPIRED, statusMessage } from "../errors";
 import { decisionRefusal, postNameOf } from "../notInverted";
 import {
   areaToM2,
   blankConstraint,
-  initialForm,
+  defaultAreaQuestion,
+  defaultMetricForm,
   isValid,
-  metricSentence,
   questionSentence,
   toMetric,
   toQuery,
   validateForm,
+  volumeSentence,
   type AreaUnit,
   type ConstraintForm,
   type FieldErrors,
@@ -40,12 +45,13 @@ export type DecisionRecord = components["schemas"]["DecisionRecord"];
 export const MAX_REGION_INDICES = 200_000;
 export const MAX_RECORDS = 20;
 export const P_MIN_DEFAULT = 0.5;
+/** A new seed or cut-off waits this long before the coherent area is grown again (a slider drag sends many). */
+export const REGROW_DELAY_MS = 350;
+
+/** Step 1: where the volume is summed. */
+export type AreaMode = "whole" | "coherent" | "lasso";
 
 export interface RegionOptions {
-  /** `coherent`: find_coherent_area on the probability map; `lasso`: the region drawn on the map. */
-  mode: "coherent" | "lasso";
-  /** `click`: the focused sounding is the seed; `max`: the sounding of highest probability. */
-  seed: "click" | "max";
   pMin: number;
   maxArea: string;
   unit: AreaUnit;
@@ -59,13 +65,15 @@ export interface Geometry {
 export interface SessionRecord {
   key: number;
   record: DecisionRecord;
-  /** The question in the user's words (class names), as it was asked. */
+  /** What was measured where, in the user's words (file, area, material). */
   label: string;
+  /** The area in words (`whole survey`, `coherent area P >= 0.5`, `lasso`). */
+  area: string;
 }
 
 export interface RecordsApi {
   records: SessionRecord[];
-  add: (record: DecisionRecord, label: string) => void;
+  add: (record: DecisionRecord, label: string, area: string) => void;
   remove: (key: number) => void;
   clearAll: () => void;
 }
@@ -73,8 +81,8 @@ export interface RecordsApi {
 export function useRecords(): RecordsApi {
   const [records, setRecords] = useState<SessionRecord[]>([]);
   const next = useRef(1);
-  const add = useCallback((record: DecisionRecord, label: string) => {
-    setRecords((r) => [...r, { key: next.current++, record, label }].slice(-MAX_RECORDS));
+  const add = useCallback((record: DecisionRecord, label: string, area: string) => {
+    setRecords((r) => [...r, { key: next.current++, record, label, area }].slice(-MAX_RECORDS));
   }, []);
   const remove = useCallback((key: number) => setRecords((r) => r.filter((x) => x.key !== key)), []);
   const clearAll = useCallback(() => setRecords([]), []);
@@ -83,16 +91,21 @@ export function useRecords(): RecordsApi {
 
 export interface DecisionApi {
   models: ExploreSummary["models"];
+  // ---- step 1: the area ----
+  area: AreaMode;
+  setArea: (mode: AreaMode) => void;
+  /** The area in words, for the volume sentence. */
+  areaText: string;
   form: QuestionForm;
   errors: FieldErrors[];
   valid: boolean;
   sentence: string;
-  /** Texts of the question that was asked (the form may have been edited since). */
-  asked: { sentence: string; metricSentence: string } | null;
+  /** The question that was asked (the form may have been edited since). */
+  asked: { sentence: string } | null;
   updateConstraint: (index: number, patch: Partial<ConstraintForm>) => void;
   addConstraint: () => void;
   removeConstraint: (index: number) => void;
-  /** Estimate and run the question. */
+  /** Estimate and run the probability question. */
   run: () => void;
   query: JobSlot;
   pMap: MapArray | null;
@@ -102,14 +115,27 @@ export interface DecisionApi {
   region: JobSlot;
   geometry: Geometry | null;
   geometryError: string | null;
-  /** Why the volume cannot be run now (no finished region, no lasso), or null. */
-  volumeBlocker: string | null;
-  /** Why the region cannot be built now (no seed, no lasso, too many soundings), or null. */
+  /** Why the coherent area cannot be grown now (no seed clicked, a bad maximum area), or null. */
   regionBlocker: string | null;
-  runRegion: () => void;
+  /** The maximum area is not a positive number (shown at the field), or null. */
+  maxAreaError: string | null;
+  /** Why the lasso cannot be used (none drawn, too large), or null. */
+  lassoBlocker: string | null;
+  /** Soundings in the user's lasso or box (null: none). */
+  lassoCount: number | null;
+  focus: number | null;
+  // ---- step 2: the volume ----
+  metricForm: QuestionForm;
+  metricErrors: FieldErrors[];
+  metricSentence: string;
+  updateMetric: (patch: Partial<ConstraintForm>) => void;
   volume: JobSlot;
   runVolume: () => void;
-  focus: number | null;
+  /** Why the volume cannot be computed now, or null. */
+  volumeBlocker: string | null;
+  /** What the finished volume was the volume of, and where (texts as they were when it ran). */
+  volumeAsked: { sentence: string; area: string } | null;
+  // ---- record ----
   /** The notice after a result expired, kept until the next run. */
   notice: string | null;
   startOver: () => void;
@@ -121,26 +147,48 @@ export interface DecisionApi {
 
 const MAX_AREA_ERROR = "The maximum area must be a positive number";
 
-export function useDecision(path: string, summary: ExploreSummary | null, recordsApi: RecordsApi): DecisionApi {
+function maxAreaM2(o: RegionOptions): number | null | "bad" {
+  if (o.maxArea.trim() === "") return null;
+  const v = Number(o.maxArea);
+  if (!Number.isFinite(v) || v <= 0 || areaToM2(v, o.unit) > 1e13) return "bad";
+  return areaToM2(v, o.unit);
+}
+
+/**
+ * `exploreMap`: the Explore map of the same file; a lasso drawn there (or on the probability map) is a mask over
+ * its points, every `stride`th sounding.
+ */
+export function useDecision(path: string, summary: ExploreSummary | null, recordsApi: RecordsApi, exploreMap: MapArray | null = null): DecisionApi {
   const models = useMemo(() => summary?.models ?? [], [summary]);
   const selection = useSelection();
+  const [area, setAreaState] = useState<AreaMode>("whole");
+
+  // ---- step 1 form ----
   const [edits, setEdits] = useState<QuestionForm | null>(null);
-  const form = useMemo(() => edits ?? initialForm(models), [edits, models]);
+  const form = useMemo(() => edits ?? defaultAreaQuestion(models), [edits, models]);
   const errors = useMemo(() => validateForm(form, models), [form, models]);
   const valid = isValid(errors);
   const sentence = useMemo(() => questionSentence(form, models), [form, models]);
+
+  // ---- step 2 form ----
+  const [metricEdits, setMetricEdits] = useState<QuestionForm | null>(null);
+  const metricForm = useMemo(() => metricEdits ?? defaultMetricForm(models), [metricEdits, models]);
+  const metricErrors = useMemo(() => validateForm(metricForm, models), [metricForm, models]);
+  const metricValid = isValid(metricErrors);
+  const metricText = useMemo(() => volumeSentence(metricForm, models), [metricForm, models]);
 
   // Subset runs (design inversion-rejection §8): the 409s of a POST with no inverted sounding, or a seed outside the run.
   const refusal = useMemo(() => decisionRefusal(postNameOf(path)), [path]);
   const query = useJobSlot({ refusal });
   const region = useJobSlot({ refusal });
   const volume = useJobSlot({ refusal });
-  const [asked, setAsked] = useState<{ sentence: string; metricSentence: string; form: QuestionForm } | null>(null);
+  const [asked, setAsked] = useState<{ sentence: string } | null>(null);
+  const [volumeAsked, setVolumeAsked] = useState<{ sentence: string; area: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const [pMap, setPMap] = useState<MapArray | null>(null);
   const [mapError, setMapError] = useState<string | null>(null);
-  const [regionOptions, setOptions] = useState<RegionOptions>({ mode: "coherent", seed: "click", pMin: P_MIN_DEFAULT, maxArea: "", unit: "ha" });
+  const [regionOptions, setOptions] = useState<RegionOptions>({ pMin: P_MIN_DEFAULT, maxArea: "", unit: "ha" });
   const [geometry, setGeometry] = useState<Geometry | null>(null);
   const [geometryError, setGeometryError] = useState<string | null>(null);
   const [recordStatus, setRecordStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
@@ -148,7 +196,7 @@ export function useDecision(path: string, summary: ExploreSummary | null, record
 
   // ---- form edits ----
   const edit = useCallback(
-    (fn: (f: QuestionForm) => QuestionForm) => setEdits((e) => fn(e ?? initialForm(models))),
+    (fn: (f: QuestionForm) => QuestionForm) => setEdits((e) => fn(e ?? defaultAreaQuestion(models))),
     [models],
   );
   const updateConstraint = useCallback(
@@ -164,8 +212,16 @@ export function useDecision(path: string, summary: ExploreSummary | null, record
     (index: number) => edit((f) => (f.constraints.length <= 1 ? f : { constraints: f.constraints.filter((_, i) => i !== index) })),
     [edit],
   );
+  const updateMetric = useCallback(
+    (patch: Partial<ConstraintForm>) =>
+      setMetricEdits((e) => {
+        const f = e ?? defaultMetricForm(models);
+        return { constraints: f.constraints.map((c, i) => (i === 0 ? { ...c, ...patch } : c)) };
+      }),
+    [models],
+  );
 
-  // ---- a result that expired sends the user back to the question, keeping the form ----
+  // ---- a result that expired sends the user back, keeping the forms ----
   const startOver = useCallback(() => {
     volume.reset();
     region.reset();
@@ -174,6 +230,7 @@ export function useDecision(path: string, summary: ExploreSummary | null, record
     setGeometry(null);
     clearRegion();
     setAsked(null);
+    setVolumeAsked(null);
     setRecordStatus("idle");
   }, [query, region, volume]);
 
@@ -184,7 +241,17 @@ export function useDecision(path: string, summary: ExploreSummary | null, record
     setNotice(RESULT_EXPIRED);
   }, [expired, startOver]);
 
-  // ---- step 1: run the question ----
+  const setArea = useCallback(
+    (mode: AreaMode) => {
+      setAreaState(mode);
+      volume.reset();
+      setVolumeAsked(null);
+      setRecordStatus("idle");
+    },
+    [volume],
+  );
+
+  // ---- step 1: the probability question ----
   const run = useCallback(() => {
     if (!valid) return;
     volume.reset();
@@ -194,7 +261,8 @@ export function useDecision(path: string, summary: ExploreSummary | null, record
     clearRegion();
     setNotice(null);
     setRecordStatus("idle");
-    setAsked({ sentence, metricSentence: metricSentence(form, models), form });
+    setVolumeAsked(null);
+    setAsked({ sentence });
     query.begin({ kind: "query", path, query: toQuery(form, models) });
   }, [form, models, path, query, region, sentence, valid, volume]);
 
@@ -215,45 +283,46 @@ export function useDecision(path: string, summary: ExploreSummary | null, record
     return () => controller.abort();
   }, [queryId]);
 
-  // ---- step 4: the region ----
+  // ---- step 1: the coherent area, grown again by itself when the seed (the clicked sounding) or the cut-off changes ----
   const setRegionOptions = useCallback((patch: Partial<RegionOptions>) => setOptions((o) => ({ ...o, ...patch })), []);
+  const maxArea = maxAreaM2(regionOptions);
 
   const regionBlocker = ((): string | null => {
-    if (regionOptions.mode === "lasso") {
-      const r = selection.region;
-      if (r === undefined || r.source === "decision") return "Draw a lasso or a box on the map first: the region is the soundings inside it";
-      if (r.count > MAX_REGION_INDICES) return `The region has more than ${MAX_REGION_INDICES} soundings: draw a smaller one`;
-      return null;
-    }
-    if (regionOptions.seed === "click" && selection.focus === null) return "Click a sounding on the map to use it as the seed, or choose the highest probability";
-    if (regionOptions.maxArea.trim() !== "") {
-      const v = Number(regionOptions.maxArea);
-      if (!Number.isFinite(v) || v <= 0 || areaToM2(v, regionOptions.unit) > 1e13) return MAX_AREA_ERROR;
-    }
+    if (query.phase !== "done" || pMap === null) return "Run the question first";
+    if (selection.focus === null) return "Click a sounding on the map: the area grows from there";
+    if (maxArea === "bad") return MAX_AREA_ERROR;
     return null;
   })();
 
-  const runRegion = useCallback(() => {
-    const parent = query.status?.id;
-    if (parent === undefined || regionBlocker !== null || query.phase !== "done") return;
-    volume.reset();
-    setGeometry(null);
-    setGeometryError(null);
-    setRecordStatus("idle");
-    if (regionOptions.mode === "lasso") {
-      region.reset();
-      return; // the lasso region is used as it is by the volume job
-    }
-    clearRegion();
-    const area = regionOptions.maxArea.trim() === "" ? undefined : areaToM2(Number(regionOptions.maxArea), regionOptions.unit);
-    region.begin({
-      kind: "region",
-      parent,
-      p_min: regionOptions.pMin,
-      ...(regionOptions.seed === "click" && selection.focus !== null ? { seed_index: selection.focus } : {}),
-      ...(area === undefined ? {} : { max_area_m2: area }),
-    });
-  }, [query.phase, query.status, region, regionBlocker, regionOptions, selection.focus, volume]);
+  const parentId = query.phase === "done" ? (query.status?.id ?? null) : null;
+  const seed = selection.focus;
+  const lastGrown = useRef<string | null>(null);
+  useEffect(() => {
+    if (area !== "coherent" || parentId === null || pMap === null || seed === null || maxArea === "bad") return;
+    const key = `${parentId}|${seed}|${regionOptions.pMin}|${maxArea ?? ""}`;
+    if (key === lastGrown.current) return;
+    const id = setTimeout(() => {
+      lastGrown.current = key;
+      volume.reset();
+      setVolumeAsked(null);
+      setGeometryError(null);
+      setRecordStatus("idle");
+      region.begin({
+        kind: "region",
+        parent: parentId,
+        p_min: regionOptions.pMin,
+        seed_index: seed,
+        ...(maxArea === null ? {} : { max_area_m2: maxArea }),
+      });
+    }, REGROW_DELAY_MS);
+    return () => clearTimeout(id);
+    // `region` and `volume` are stable slots; the key guards against growing the same area twice
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [area, parentId, pMap, seed, regionOptions.pMin, maxArea]);
+  // a new question starts a new chain of areas
+  useEffect(() => {
+    lastGrown.current = null;
+  }, [parentId]);
 
   const regionId = region.phase === "done" ? region.status?.id : undefined;
   const pMapRef = useRef(pMap);
@@ -280,40 +349,63 @@ export function useDecision(path: string, summary: ExploreSummary | null, record
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [regionId, pMap]);
 
-  // ---- step 5: the volume ----
+  // ---- step 1: the user's lasso or box (drawn on the Explore map or the probability map) ----
+  const lassoMap = pMap ?? exploreMap;
+  const userRegion = selection.region !== undefined && selection.region.source !== "decision" ? selection.region : undefined;
+  const lassoValid = userRegion !== undefined && lassoMap !== null && userRegion.mask.length === lassoMap.n;
+  const lassoCount = lassoValid ? userRegion.count : null;
+  const lassoBlocker = ((): string | null => {
+    if (!lassoValid) return "Draw a lasso or a box on the Explore map (or on the probability map) first";
+    if (userRegion.count > MAX_REGION_INDICES) return `The region has more than ${MAX_REGION_INDICES} soundings: draw a smaller one`;
+    return null;
+  })();
+
+  // ---- step 2: the volume ----
+  const rr = region.status?.region_result;
+  const areaText = ((): string => {
+    if (area === "whole") return "whole survey";
+    if (area === "lasso") return lassoCount === null ? "lasso" : `lasso of ${lassoCount} soundings`;
+    if (region.phase === "done" && rr !== undefined && rr !== null) return `coherent area with P >= ${rr.p_min}`;
+    return "coherent area";
+  })();
+
   const volumeBlocker = ((): string | null => {
-    if (query.phase !== "done") return "Run the question first";
-    if (regionOptions.mode === "lasso") return regionBlocker;
-    if (region.phase !== "done") return "Build the coherent area first";
+    if (!metricValid) return "Fix the marked fields of the volume question";
+    if (area === "lasso") return lassoBlocker;
+    if (area === "coherent") {
+      if (query.phase !== "done") return "Step 1: run the question, then click a starting point on the map";
+      if (region.phase !== "done") return "Step 1: click a starting point on the probability map to get the coherent area";
+    }
     return null;
   })();
 
   const runVolume = useCallback(() => {
-    const first = query.status?.id;
-    if (first === undefined || asked === null) return;
-    const metric = toMetric(asked.form, models);
+    if (volumeBlocker !== null) return;
+    const metric = toMetric(metricForm, models);
     if (metric === null) return;
     setRecordStatus("idle");
-    if (regionOptions.mode === "lasso") {
-      const r = selection.region;
-      const map = pMapRef.current;
-      if (r === undefined || map === null || r.source === "decision" || r.count > MAX_REGION_INDICES) return;
-      const indices: number[] = [];
-      for (let i = 0; i < r.mask.length; i++) if (r.mask[i] === 1) indices.push(i * map.meta.stride);
-      volume.begin({ kind: "volume", parent: first, metric, percentiles: [5, 50, 95], region: { indices } });
+    setVolumeAsked({ sentence: metricText, area: areaText });
+    const base = { kind: "volume" as const, metric, percentiles: [5, 50, 95] };
+    if (area === "whole") {
+      volume.begin({ ...base, path, region: { whole: true } });
+      return;
+    }
+    if (area === "lasso") {
+      if (userRegion === undefined || lassoMap === null) return;
+      volume.begin({ ...base, path, region: { indices: Array.from(regionIndices(userRegion, lassoMap.meta.stride)) } });
       return;
     }
     const regionJob = region.status?.id;
     if (regionJob === undefined || region.phase !== "done") return;
-    volume.begin({ kind: "volume", parent: regionJob, metric, percentiles: [5, 50, 95], region: { from_region_job: regionJob } });
-  }, [asked, models, query.status, region.phase, region.status, regionOptions.mode, selection.region, volume]);
+    volume.begin({ ...base, parent: regionJob, region: { from_region_job: regionJob } });
+  }, [area, areaText, lassoMap, metricForm, metricText, models, path, region.phase, region.status, userRegion, volume, volumeBlocker]);
 
-  // ---- step 6: the record ----
+  // ---- the record (comparison) ----
   const saveRecord = useCallback(
     (notes: string) => {
-      const queryJob = query.status?.id;
       const volumeJob = volume.status?.id;
-      if (queryJob === undefined || query.phase !== "done") return;
+      if (volumeJob === undefined || volume.phase !== "done" || volumeAsked === null) return;
+      const coherent = area === "coherent" && region.phase === "done" && region.status !== null && query.status !== null;
       setRecordStatus("saving");
       setRecordError(null);
       void (async () => {
@@ -322,10 +414,9 @@ export function useDecision(path: string, summary: ExploreSummary | null, record
         try {
           const r = await api.POST("/api/decision/record", {
             body: {
-              query_job: queryJob,
+              volume_job: volumeJob,
               notes: notes.slice(0, 2000),
-              ...(regionOptions.mode === "coherent" && region.phase === "done" && region.status !== null ? { region_job: region.status.id } : {}),
-              ...(volumeJob !== undefined && volume.phase === "done" ? { volume_job: volumeJob } : {}),
+              ...(coherent ? { query_job: query.status?.id, region_job: region.status?.id } : {}),
             },
           });
           if (r.response.ok && r.data !== undefined) record = r.data;
@@ -339,11 +430,11 @@ export function useDecision(path: string, summary: ExploreSummary | null, record
           if (failure === 404) setNotice(RESULT_EXPIRED);
           return;
         }
-        recordsApi.add(record, asked?.sentence ?? record.question_text);
+        recordsApi.add(record, volumeAsked.sentence, volumeAsked.area);
         setRecordStatus("saved");
       })();
     },
-    [asked, query.phase, query.status, recordsApi, region.phase, region.status, regionOptions.mode, volume.phase, volume.status],
+    [area, query.status, recordsApi, region.phase, region.status, volume.phase, volume.status, volumeAsked],
   );
 
   // A new file starts clean: this hook lives in a panel keyed by the file, so only the store needs a reset
@@ -352,11 +443,14 @@ export function useDecision(path: string, summary: ExploreSummary | null, record
 
   return {
     models,
+    area,
+    setArea,
+    areaText,
     form,
     errors,
     valid,
     sentence,
-    asked: asked === null ? null : { sentence: asked.sentence, metricSentence: asked.metricSentence },
+    asked,
     updateConstraint,
     addConstraint,
     removeConstraint,
@@ -370,11 +464,18 @@ export function useDecision(path: string, summary: ExploreSummary | null, record
     geometry,
     geometryError,
     regionBlocker,
-    runRegion,
+    maxAreaError: maxArea === "bad" ? MAX_AREA_ERROR : null,
+    lassoBlocker,
+    lassoCount,
+    focus: selection.focus,
+    metricForm,
+    metricErrors,
+    metricSentence: metricText,
+    updateMetric,
     volume,
     runVolume,
     volumeBlocker,
-    focus: selection.focus,
+    volumeAsked,
     notice,
     startOver,
     saveRecord,

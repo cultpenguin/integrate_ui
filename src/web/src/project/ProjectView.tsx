@@ -150,7 +150,7 @@ export default function ProjectView({ libraryAvailable = true, postOnly = false 
         path={p.selectedFile ?? ""}
         explore={<ExplorePanel explore={explore} />}
         data={postOnly ? undefined : <DataBrowser key={p.selectedFile ?? ""} path={p.selectedFile ?? ""} />}
-        decision={<DecisionPanel key={p.selectedFile ?? ""} path={p.selectedFile ?? ""} summary={explore.summary.data} recordsApi={decisionRecords} />}
+        decision={<DecisionPanel key={p.selectedFile ?? ""} path={p.selectedFile ?? ""} summary={explore.summary.data} recordsApi={decisionRecords} map={explore.map.data} />}
         view3d={<Voronoi3dPanel key={p.selectedFile ?? ""} path={p.selectedFile ?? ""} summary={explore.summary} map={explore.map.data} />}
       />
       <details

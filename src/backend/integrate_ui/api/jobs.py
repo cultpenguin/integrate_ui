@@ -88,13 +88,14 @@ from integrate_ui.jobs.models import (
     QueryJobRequest,
     RegionJobRequest,
     RegionPolygon,
+    VolumeJobRequest,
     Voronoi3dEstimate,
     Voronoi3dJobRequest,
     Voronoi3dVtuJobRequest,
     VtuEstimate,
 )
 from integrate_ui.jobs.module_jobs import ModuleJobs
-from integrate_ui.jobs.registry import JobRegistry
+from integrate_ui.jobs.registry import JobRegistry, VolumeInputs
 from integrate_ui.modules import cost, inversion_cost
 from integrate_ui.modules.calls import ModuleCall, prepare
 from integrate_ui.modules.inversion_rejection import MODULE_ID as INVERSION
@@ -178,10 +179,21 @@ def _plan(body: JobRequest, service: Service, registry: JobRegistry) -> QueryPla
         return plan_voronoi3d(file, _prior_finder(service, body.path), body)
     if isinstance(body, Voronoi3dVtuJobRequest):
         return registry.plan_vtu(body)[1]
-    inputs = registry.prepare_volume(body)
-    relative = inputs.parent.relative
-    file = service.resolve_file(relative)
-    return plan_volume(file, _prior_finder(service, relative), body.metric, inputs.needs_scaffold)
+    inputs = _volume_inputs(body, service, registry)
+    file = service.resolve_file(inputs.relative)
+    plan = plan_volume(
+        file, _prior_finder(service, inputs.relative), body.metric, inputs.needs_scaffold
+    )
+    if body.region.indices is not None and max(body.region.indices) >= plan.n_soundings:
+        raise InvalidJobRequest("index outside the posterior")
+    return plan
+
+
+def _volume_inputs(body: VolumeJobRequest, service: Service, registry: JobRegistry) -> VolumeInputs:
+    """The volume request checked against its jobs; with `path`, the POST file of the open project."""
+    if body.path is not None:
+        return registry.prepare_volume(body, service.resolve_file(body.path), body.path)
+    return registry.prepare_volume(body)
 
 
 ModuleRequest = ModuleJobRequest | ModulePreviewJobRequest
@@ -361,8 +373,9 @@ def start_job(
       not usable`. Needs no PRIOR.
     - `kind: volume`: the percentiles of the `metric` per sounding (the library's percentile `query`) summed over
       the region (`from_region_job` of a finished region job, or `indices`, file sounding indices of a lasso; the
-      cell areas come from the library's Voronoi scaffold) with `region_volumes`. `parent` is a finished query or
-      region job on the same POST file.
+      cell areas come from the library's Voronoi scaffold, or `whole`: every inverted sounding of the POST) with
+      `region_volumes`. `parent` is a finished query or region job on the same POST file; without one, `path`
+      names the POST file (project-relative), with `indices` or `whole` as the region.
     - `kind: voronoi3d`: `post_to_voronoi_columns` of the statistic `stat` of `/M{model}` of the POST file `path`
       on every `stride`-th sounding (`iz_step`, `z_max`, `r_max` as the library's), with the DATA and PRIOR files
       the POST file names, found inside the project. Result: `GET /api/jobs/{id}/voronoi3d`. Refused (`409`)
@@ -436,7 +449,7 @@ def start_job(
             return registry.submit_voronoi3d(service.resolve_file(body.path), body.path, plan, body)
         if isinstance(body, Voronoi3dVtuJobRequest):
             return registry.submit_vtu(body)
-        return registry.submit_volume(registry.prepare_volume(body), body, plan)
+        return registry.submit_volume(_volume_inputs(body, service, registry), body, plan)
 
 
 @router.get("/{job_id}", response_model=JobStatus, responses=_error(422, "Malformed job id."))

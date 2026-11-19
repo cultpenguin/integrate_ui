@@ -8,7 +8,7 @@ import { MAP_TOOL_PURPOSE, type MapTool } from "../../viz";
 export const DECISION_MAP_PURPOSE: Readonly<Record<MapTool, string>> = {
   pan: MAP_TOOL_PURPOSE.pan,
   lasso:
-    'Lasso: drag a free shape to select a region. The region is counted in the Region panel, ticked on top of the section and offered in Decision as "My lasso or box region".',
+    'Lasso: drag a free shape to select a region. The region is counted in the Region panel, ticked on top of the section and offered in Decision as "My lasso or box".',
   box: "Box: drag a rectangle to select a region (the same region as the lasso: Region panel, section ticks, Decision).",
   profile: MAP_TOOL_PURPOSE.profile,
 };

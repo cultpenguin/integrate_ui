@@ -75,8 +75,8 @@ function toolKeysHint(tools: readonly MapTool[]): string {
 export const MAP_TOOL_PURPOSE: Readonly<Record<MapTool, string>> = {
   pan: "Pan: drag to move, wheel to zoom. Click a dot to focus it; the section shows its flight line unless a profile is drawn.",
   lasso:
-    'Lasso: drag a free shape to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on the section and offered in Decision as "My lasso or box region".',
-  box: 'Box: drag a rectangle to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on the section and offered in Decision as "My lasso or box region".',
+    'Lasso: drag a free shape to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on the section and offered in Decision as "My lasso or box".',
+  box: 'Box: drag a rectangle to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on the section and offered in Decision as "My lasso or box".',
   profile:
     "Profile: click to add points, double-click or Enter to finish, Backspace removes the last point, Escape cancels. The section shows every sounding within the buffer of the line.",
 };

@@ -1613,3 +1613,51 @@ textarea:focus-visible,
   overflow-wrap: anywhere;
   user-select: text;
 }
+
+/* The volume bar chart of the decision view (bar = median, whisker = 5th to 95th percentile). */
+.volume-chart {
+  margin: 0;
+  display: grid;
+  gap: var(--space-1);
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.volume-chart svg {
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+
+.volume-chart__grid {
+  stroke: var(--color-border);
+  stroke-width: 1;
+}
+
+.volume-chart__axis {
+  stroke: var(--color-text-muted);
+  stroke-width: 1;
+}
+
+.volume-chart__tick,
+.volume-chart__label {
+  fill: var(--color-text-muted);
+}
+
+.volume-chart__bar {
+  fill: var(--color-kind-post);
+}
+
+.volume-chart__bar--current {
+  fill: var(--color-accent);
+}
+
+.volume-chart__whisker {
+  stroke: var(--color-text);
+  stroke-width: 1.5;
+}
+
+.decision-area,
+.decision-record {
+  display: grid;
+  gap: var(--space-2);
+}

@@ -6,15 +6,17 @@ import {
   notInvertedVolumeSentence,
   RegionPanel,
   type ExploreSummary,
+  type MapArray,
   type NotInverted,
 } from "../../viz";
 import { leftOut, useNotInverted } from "../notInverted";
 import { safeText } from "../format";
 import { JOBS_DISABLED } from "../errors";
 import Comparison from "./Comparison";
-import QuestionFormView from "./QuestionFormView";
+import QuestionFormView, { MetricFormView } from "./QuestionFormView";
 import { formatArea, formatVolume } from "./question";
-import { useDecision, type DecisionApi, type RecordsApi } from "./useDecision";
+import { useDecision, type AreaMode, type DecisionApi, type RecordsApi } from "./useDecision";
+import VolumeChart from "./VolumeChart";
 import JobStatusView from "./JobStatusView";
 import { DECISION_MAP_PURPOSE } from "./mapPurpose";
 
@@ -40,7 +42,14 @@ function LeftOut({ text }: { text: string | null }) {
   return text === null ? null : <p className="hint decision-not-inverted">{text}</p>;
 }
 
-function ProbabilityStep({
+const AREA_CHOICES: { mode: AreaMode; label: string }[] = [
+  { mode: "whole", label: "The whole survey" },
+  { mode: "coherent", label: "An area where a probability is high enough (a question, then click a starting point on the map)" },
+  { mode: "lasso", label: "My lasso or box (drawn on the Explore map or on the probability map)" },
+];
+
+/** The probability map with the cut-off and the coherent area grown from the clicked sounding. */
+function CoherentArea({
   d,
   headingRef,
   notInverted,
@@ -50,10 +59,14 @@ function ProbabilityStep({
   /** The POST's soundings not inverted in this run: hollow rings on the P map, never P = 0. */
   notInverted: NotInverted | null;
 }) {
+  const ids = { pmin: useId(), area: useId(), areaErr: useId(), unit: useId() };
   const result = d.query.status?.result;
   const geometry = d.geometry;
+  const o = d.regionOptions;
+  const rr = d.region.status?.region_result;
+  const growing = d.region.phase === "estimating" || d.region.phase === "starting" || d.region.phase === "active";
   return (
-    <section className="decision-step" aria-label="Probability map">
+    <div className="decision-area">
       <StepHeading headingRef={headingRef}>Probability map</StepHeading>
       {d.mapError !== null && (
         <p role="alert" className="app-status app-status--unavailable">
@@ -67,108 +80,115 @@ function ProbabilityStep({
       )}
       {d.pMap !== null && (
         <>
-          <p className="hint">Click a sounding on the map to focus it: it can be the seed of the coherent area. Lasso and Box work here as well.</p>
-          <MapView map={d.pMap} toolPurpose={DECISION_MAP_PURPOSE} outline={geometry === null ? null : { rings: geometry.rings }} marker={geometry?.marker ?? null} notInverted={notInverted} />
-          <Colorbar meta={d.pMap.meta} notInverted={notInverted && { count: notInverted.count, swatch: "ring" }} />
           {result !== null && result !== undefined && (
             <p className="decision-summary">
               {`${d.asked === null ? "" : `${safeText(d.asked.sentence, 400)}: `}mean probability ${Number(result.mean.toPrecision(3))}, ${result.n_above_half} of ${result.n - (result.n_not_inverted ?? 0)} soundings above 0.5, highest ${Number(result.max.toPrecision(3))}.`}
             </p>
           )}
           {result !== null && result !== undefined && <LeftOut text={leftOut(result.n_not_inverted, notInvertedJobSentence)} />}
+          <div className="region-controls">
+            <div className="field field--row">
+              <label htmlFor={ids.pmin}>Minimum probability</label>
+              <input
+                id={ids.pmin}
+                type="range"
+                min={0.05}
+                max={1}
+                step={0.05}
+                value={o.pMin}
+                onChange={(e) => d.setRegionOptions({ pMin: Number(e.target.value) })}
+                aria-valuetext={`${o.pMin.toFixed(2)}`}
+              />
+              <output htmlFor={ids.pmin}>{o.pMin.toFixed(2)}</output>
+              <label htmlFor={ids.area}>Maximum area (optional)</label>
+              <input
+                id={ids.area}
+                type="text"
+                inputMode="decimal"
+                value={o.maxArea}
+                onChange={(e) => d.setRegionOptions({ maxArea: e.target.value })}
+                placeholder="no limit"
+                aria-invalid={d.maxAreaError !== null}
+                aria-describedby={d.maxAreaError === null ? undefined : ids.areaErr}
+              />
+              <label htmlFor={ids.unit} className="visually-hidden">
+                Unit of the maximum area
+              </label>
+              <select id={ids.unit} value={o.unit} onChange={(e) => d.setRegionOptions({ unit: e.target.value === "km2" ? "km2" : "ha" })}>
+                <option value="ha">ha</option>
+                <option value="km2">km²</option>
+              </select>
+              {d.maxAreaError !== null && (
+                <span id={ids.areaErr} role="alert" className="field-error">
+                  {d.maxAreaError}
+                </span>
+              )}
+            </div>
+            <p role="status" aria-live="polite" className="decision-summary">
+              {growing
+                ? "Growing the coherent area..."
+                : d.region.phase === "done" && rr !== undefined && rr !== null
+                  ? `Coherent area: ${rr.n} soundings, ${formatArea(rr.area_m2)}, from sounding #${rr.seed}, probability at least ${rr.p_min}.${rr.n_edge_dropped > 0 ? ` ${rr.n_edge_dropped} soundings at the edge of the survey were left out by the library.` : ""}${rr.n <= 1 ? " No neighbour reaches this probability: lower it or click elsewhere." : ""}`
+                  : d.regionBlocker === d.maxAreaError
+                    ? ""
+                    : (d.regionBlocker ?? "")}
+            </p>
+            {d.region.phase !== "done" && !growing && <JobStatusView slot={d.region} label="coherent area" />}
+            {d.region.phase === "done" && rr !== undefined && rr !== null && <LeftOut text={leftOut(rr.n_not_inverted, notInvertedJobSentence)} />}
+            {d.geometryError !== null && (
+              <p role="alert" className="app-status app-status--unavailable">
+                {d.geometryError}
+              </p>
+            )}
+          </div>
+          <p className="hint">Click a sounding on the map: the area grows from there through neighbours whose probability is at least the minimum. It follows each new click and each change of the minimum.</p>
+          <MapView map={d.pMap} toolPurpose={DECISION_MAP_PURPOSE} outline={geometry === null ? null : { rings: geometry.rings }} marker={geometry?.marker ?? null} notInverted={notInverted} />
+          <Colorbar meta={d.pMap.meta} notInverted={notInverted && { count: notInverted.count, swatch: "ring" }} />
           <RegionPanel map={d.pMap} notInverted={notInverted} />
         </>
       )}
-    </section>
+    </div>
   );
 }
 
-function RegionStep({ d, headingRef }: { d: DecisionApi; headingRef: RefObject<HTMLHeadingElement | null> }) {
-  const ids = { seed: useId(), pmin: useId(), area: useId(), unit: useId() };
-  const o = d.regionOptions;
-  const rr = d.region.status?.region_result;
-  const busy = d.region.phase === "estimating" || d.region.phase === "starting" || d.region.phase === "active" || d.region.phase === "confirm";
+function AreaStep({ d, pHeading, notInverted }: { d: DecisionApi; pHeading: RefObject<HTMLHeadingElement | null>; notInverted: NotInverted | null }) {
+  const running = d.query.phase === "estimating" || d.query.phase === "confirm" || d.query.phase === "starting" || d.query.phase === "active";
   return (
-    <section className="decision-step" aria-label="Region">
-      <StepHeading headingRef={headingRef}>Region</StepHeading>
+    <section className="decision-step" aria-label="Step 1: area">
+      <h4 className="inspection-subheading">Step 1 (optional): the area</h4>
       <fieldset className="region-mode">
-        <legend>Which soundings?</legend>
-        <label className="check">
-          <input type="radio" name="region-mode" checked={o.mode === "coherent"} onChange={() => d.setRegionOptions({ mode: "coherent" })} />
-          Coherent area around a seed (probability at least the cut-off)
-        </label>
-        <label className="check">
-          <input type="radio" name="region-mode" checked={o.mode === "lasso"} onChange={() => d.setRegionOptions({ mode: "lasso" })} />
-          My lasso or box region
-        </label>
+        <legend>Sum the volume over</legend>
+        {AREA_CHOICES.map((c) => (
+          <label key={c.mode} className="check">
+            <input type="radio" name="decision-area" checked={d.area === c.mode} onChange={() => d.setArea(c.mode)} />
+            {c.label}
+          </label>
+        ))}
       </fieldset>
-
-      {o.mode === "coherent" ? (
-        <div className="region-controls">
-          <fieldset className="region-seed">
-            <legend>Seed</legend>
-            <label className="check">
-              <input type="radio" name="region-seed" checked={o.seed === "click"} onChange={() => d.setRegionOptions({ seed: "click" })} />
-              {d.focus === null ? "The sounding I click on the map" : `The clicked sounding (#${d.focus})`}
-            </label>
-            <label className="check">
-              <input type="radio" name="region-seed" checked={o.seed === "max"} onChange={() => d.setRegionOptions({ seed: "max" })} />
-              The sounding of highest probability
-            </label>
-          </fieldset>
-          <div className="field field--row">
-            <label htmlFor={ids.pmin}>Minimum probability (cut-off)</label>
-            <input
-              id={ids.pmin}
-              type="range"
-              min={0.05}
-              max={1}
-              step={0.05}
-              value={o.pMin}
-              onChange={(e) => d.setRegionOptions({ pMin: Number(e.target.value) })}
-              aria-valuetext={`${o.pMin.toFixed(2)}`}
-            />
-            <output htmlFor={ids.pmin}>{o.pMin.toFixed(2)}</output>
-          </div>
-          <div className="field field--row">
-            <label htmlFor={ids.area}>Maximum area (optional)</label>
-            <input id={ids.area} type="text" inputMode="decimal" value={o.maxArea} onChange={(e) => d.setRegionOptions({ maxArea: e.target.value })} placeholder="no limit" />
-            <label htmlFor={ids.unit} className="visually-hidden">
-              Unit of the maximum area
-            </label>
-            <select id={ids.unit} value={o.unit} onChange={(e) => d.setRegionOptions({ unit: e.target.value === "km2" ? "km2" : "ha" })}>
-              <option value="ha">ha</option>
-              <option value="km2">km²</option>
-            </select>
-          </div>
-          {d.regionBlocker !== null && <p className="hint">{d.regionBlocker}</p>}
-          <button type="button" className="button button--primary" disabled={d.regionBlocker !== null || busy} onClick={d.runRegion}>
-            Find the coherent area
+      {d.area === "coherent" && (
+        <>
+          <QuestionFormView
+            models={d.models}
+            form={d.form}
+            errors={d.errors}
+            sentence={d.sentence}
+            disabled={running}
+            onChange={d.updateConstraint}
+            onAdd={d.addConstraint}
+            onRemove={d.removeConstraint}
+          />
+          {!d.valid && <p className="hint">Fix the marked fields to run the question.</p>}
+          <button type="button" className="button button--primary" disabled={!d.valid || running} onClick={d.run}>
+            Run the question
           </button>
-          <JobStatusView slot={d.region} label="coherent area" />
-          {d.geometryError !== null && (
-            <p role="alert" className="app-status app-status--unavailable">
-              {d.geometryError}
-            </p>
-          )}
-          {d.region.phase === "done" && rr !== undefined && rr !== null && (
-            <div className="decision-summary" role="group" aria-label="Coherent area">
-              <p>
-                {`Coherent area: ${rr.n} soundings, ${formatArea(rr.area_m2)}, seed sounding #${rr.seed}, cut-off ${rr.p_min}.${rr.n_edge_dropped > 0 ? ` ${rr.n_edge_dropped} soundings at the edge of the survey were left out by the library.` : ""}`}
-              </p>
-              <LeftOut text={leftOut(rr.n_not_inverted, notInvertedJobSentence)} />
-              {rr.n <= 1 && <p className="hint">No area reaches this probability: lower the cut-off.</p>}
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="region-controls">
-          {d.regionBlocker === null ? (
-            <p className="decision-summary">Your lasso or box region on the map is used as it is.</p>
-          ) : (
-            <p className="hint">{d.regionBlocker}</p>
-          )}
-        </div>
+          <JobStatusView slot={d.query} label="probability" rerun="Change the question and run it again." />
+          {d.query.phase === "done" && <CoherentArea d={d} headingRef={pHeading} notInverted={notInverted} />}
+        </>
+      )}
+      {d.area === "lasso" && (
+        <p className={d.lassoBlocker === null ? "decision-summary" : "hint"}>
+          {d.lassoBlocker ?? `Your lasso or box: ${d.lassoCount ?? 0} soundings on the map.`}
+        </p>
       )}
     </section>
   );
@@ -178,22 +198,31 @@ function VolumeStep({ d, headingRef }: { d: DecisionApi; headingRef: RefObject<H
   const v = d.volume.status?.volume_result;
   const busy = d.volume.phase === "estimating" || d.volume.phase === "starting" || d.volume.phase === "active" || d.volume.phase === "confirm";
   const labels = ["5th percentile (low)", "50th percentile (median)", "95th percentile (high)"];
+  const asked = d.volumeAsked;
   return (
-    <section className="decision-step" aria-label="Volume">
-      <StepHeading headingRef={headingRef}>Volume</StepHeading>
-      <p>
-        <span className="hint">Volume of: </span>
-        <strong>{`${safeText(d.asked?.metricSentence ?? "", 400)} in the region`}</strong>
-      </p>
-      {d.volumeBlocker !== null && d.volumeBlocker !== d.regionBlocker && <p className="hint">{d.volumeBlocker}</p>}
+    <section className="decision-step" aria-label="Step 2: volume">
+      <h4 className="inspection-subheading">Step 2: the volume</h4>
+      <MetricFormView models={d.models} form={d.metricForm} errors={d.metricErrors} sentence={`${d.metricSentence}, summed over the ${d.areaText}`} disabled={busy} onChange={d.updateMetric} />
+      {d.volumeBlocker !== null && <p className="hint">{d.volumeBlocker}</p>}
       <button type="button" className="button button--primary" disabled={d.volumeBlocker !== null || busy} onClick={d.runVolume}>
-        Run volume
+        Compute the volume
       </button>
       <JobStatusView slot={d.volume} label="volume" />
       {d.volume.phase === "done" && v !== undefined && v !== null && (
         <div className="volume-result">
+          <StepHeading headingRef={headingRef}>Volume</StepHeading>
+          {asked !== null && (
+            <p>
+              <span className="hint">Volume of the </span>
+              <strong>{`${safeText(asked.sentence, 400)}, ${asked.area}`}</strong>
+            </p>
+          )}
+          <VolumeChart
+            label={`Volume, ${v.n_in_region} soundings: median ${formatVolume(v.volumes_m3[1] ?? Number.NaN)}, 5th to 95th percentile ${formatVolume(v.volumes_m3[0] ?? Number.NaN)} to ${formatVolume(v.volumes_m3[2] ?? Number.NaN)}`}
+            bars={[{ key: "current", label: "This result", title: asked?.sentence ?? "Volume", p5: v.volumes_m3[0] ?? Number.NaN, p50: v.volumes_m3[1] ?? Number.NaN, p95: v.volumes_m3[2] ?? Number.NaN, current: true }]}
+          />
           <table className="data-table">
-            <caption>{`Volume of the target material in the region (${v.n_in_region} soundings, ${formatArea(v.area_m2)})`}</caption>
+            <caption>{`Volume in the area (${v.n_in_region} soundings, ${formatArea(v.area_m2)})`}</caption>
             <thead>
               <tr>
                 <th scope="col">Estimate</th>
@@ -212,11 +241,12 @@ function VolumeStep({ d, headingRef }: { d: DecisionApi; headingRef: RefObject<H
             </tbody>
           </table>
           <p className="hint">
-            The range is the 5th to 95th percentile of the posterior realizations. The mean thickness is the volume divided by the area.
-            Soundings at the edge of the survey are excluded by the library.
-            {v.n_nan > 0 ? ` ${v.n_nan} values in the region had no result and count as zero.` : ""}
+            The range is the 5th to 95th percentile of the posterior realizations, summed sounding by sounding over the area. The mean thickness is the
+            volume divided by the area. Soundings at the edge of the survey are excluded by the library.
+            {v.n_nan > 0 ? ` ${v.n_nan} values in the area had no result and count as zero.` : ""}
           </p>
           <LeftOut text={leftOut(v.n_not_inverted, notInvertedVolumeSentence)} />
+          <RecordStep d={d} />
         </div>
       )}
     </section>
@@ -227,40 +257,51 @@ function RecordStep({ d }: { d: DecisionApi }) {
   const [notes, setNotes] = useState("");
   const id = useId();
   return (
-    <section className="decision-step" aria-label="Record">
-      <h4 className="inspection-subheading">Record</h4>
+    <div className="decision-record" role="group" aria-label="Add to the comparison">
       <div className="field">
         <label htmlFor={id}>Notes (optional)</label>
         <textarea id={id} rows={2} maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} />
       </div>
       <div className="button-row">
-        <button type="button" className="button button--primary" disabled={d.recordStatus === "saving"} onClick={() => d.saveRecord(notes)}>
-          Save to comparison
+        <button type="button" className="button" disabled={d.recordStatus === "saving" || d.recordStatus === "saved"} onClick={() => d.saveRecord(notes)}>
+          Add to the comparison
         </button>
         <span role="status" aria-live="polite" className="hint">
-          {d.recordStatus === "saved" ? "Saved to the comparison below." : ""}
+          {d.recordStatus === "saved" ? "Added to the comparison below." : ""}
         </span>
       </div>
-      <p className="hint">The comparison lives in this browser tab only: nothing is saved in your project or on the server.</p>
+      <p className="hint">Compare areas, materials and posterior files side by side. The comparison lives in this browser tab only.</p>
       {d.recordError !== null && (
         <p role="alert" className="app-status app-status--unavailable">
           {d.recordError}
         </p>
       )}
-    </section>
+    </div>
   );
 }
 
-/** The decision view of a POST file: question, probability map, region, volume and comparison (R75-R80). */
-export default function DecisionPanel({ path, summary, recordsApi }: { path: string; summary: ExploreSummary | null; recordsApi: RecordsApi }) {
-  const d = useDecision(path, summary, recordsApi);
+/**
+ * The decision view of a POST file (owner's design 2026-11-19, after the library's raw-material example): step 1
+ * (optional) the area, step 2 the volume of one material in it as a bar chart, and the comparison of the session.
+ */
+export default function DecisionPanel({
+  path,
+  summary,
+  recordsApi,
+  map = null,
+}: {
+  path: string;
+  summary: ExploreSummary | null;
+  recordsApi: RecordsApi;
+  /** The Explore map of the same file: a lasso drawn there is a mask over its points. */
+  map?: MapArray | null;
+}) {
+  const d = useDecision(path, summary, recordsApi, map);
   // From explore/summary of the same POST (design inversion-rejection §8).
   const ni = useNotInverted(summary, path);
   const pHeading = useRef<HTMLHeadingElement>(null);
-  const rHeading = useRef<HTMLHeadingElement>(null);
   const vHeading = useRef<HTMLHeadingElement>(null);
   useFocusWhen(pHeading, d.pMap !== null);
-  useFocusWhen(rHeading, d.region.phase === "done");
   useFocusWhen(vHeading, d.volume.phase === "done");
 
   if (d.query.disabled || d.region.disabled || d.volume.disabled) {
@@ -289,7 +330,6 @@ export default function DecisionPanel({ path, summary, recordsApi }: { path: str
     );
   }
 
-  const running = d.query.phase === "estimating" || d.query.phase === "confirm" || d.query.phase === "starting" || d.query.phase === "active";
   return (
     <section className="decision" aria-label="Decision">
       <h3 className="inspection-subheading">Decision</h3>
@@ -298,29 +338,8 @@ export default function DecisionPanel({ path, summary, recordsApi }: { path: str
           {d.notice}
         </p>
       )}
-      <section className="decision-step" aria-label="Question">
-        <h4 className="inspection-subheading">Question</h4>
-        <QuestionFormView
-          models={d.models}
-          form={d.form}
-          errors={d.errors}
-          sentence={d.sentence}
-          disabled={running}
-          onChange={d.updateConstraint}
-          onAdd={d.addConstraint}
-          onRemove={d.removeConstraint}
-        />
-        {!d.valid && <p className="hint">Fix the marked fields to run the question.</p>}
-        <button type="button" className="button button--primary" disabled={!d.valid || running} onClick={d.run}>
-          Run the question
-        </button>
-        <JobStatusView slot={d.query} label="probability" rerun="Change the question and run it again." />
-      </section>
-
-      {d.query.phase === "done" && <ProbabilityStep d={d} headingRef={pHeading} notInverted={ni} />}
-      {d.query.phase === "done" && d.pMap !== null && <RegionStep d={d} headingRef={rHeading} />}
-      {d.query.phase === "done" && d.pMap !== null && <VolumeStep d={d} headingRef={vHeading} />}
-      {d.query.phase === "done" && d.pMap !== null && <RecordStep d={d} />}
+      <AreaStep d={d} pHeading={pHeading} notInverted={ni} />
+      <VolumeStep d={d} headingRef={vHeading} />
       <Comparison recordsApi={d.recordsApi} />
     </section>
   );

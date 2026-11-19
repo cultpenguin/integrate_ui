@@ -192,9 +192,12 @@ class RegionJobRequest(RegionParams):
 
 
 class VolumeRegion(BaseModel):
-    """The region a volume is summed over: a finished region job, or a set of file sounding indices (lasso)."""
+    """The region a volume is summed over: a finished region job, a set of file sounding indices (lasso), or the
+    whole survey (`whole`: every inverted sounding of the POST)."""
 
-    model_config = ConfigDict(extra="forbid", strict=True)
+    model_config = ConfigDict(
+        extra="forbid", strict=True, json_schema_extra=optional_in_contract("whole")
+    )
 
     from_region_job: JobId | None = None
     indices: (
@@ -206,11 +209,16 @@ class VolumeRegion(BaseModel):
     ) = Field(
         default=None, description="File sounding indices (not map points); deduplicated and sorted."
     )
+    whole: StrictBool = Field(
+        default=False,
+        description="The whole survey: every sounding inverted in the run of the POST.",
+    )
 
     @model_validator(mode="after")
     def _one(self) -> "VolumeRegion":
-        if (self.from_region_job is None) == (self.indices is None):
-            raise ValueError("give either from_region_job or indices")
+        given = (self.from_region_job is not None) + (self.indices is not None) + self.whole
+        if given != 1:
+            raise ValueError("give exactly one of from_region_job, indices or whole")
         return self
 
 
@@ -220,7 +228,14 @@ class VolumeJobRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     kind: Literal["volume"]
-    parent: JobId = Field(description="A finished query or region job: it names the POST file.")
+    parent: JobId | None = Field(
+        default=None,
+        description="A finished query or region job: it names the POST file. Or give `path` instead.",
+    )
+    path: str | None = Field(
+        default=None,
+        description="The POST file (project-relative), when no query or region job came first.",
+    )
     metric: QueryMetric
     percentiles: Annotated[
         list[Annotated[float, Field(ge=0.0, le=100.0, allow_inf_nan=False)]],
@@ -232,6 +247,10 @@ class VolumeJobRequest(BaseModel):
     def _ascending(self) -> "VolumeJobRequest":
         if any(a >= b for a, b in zip(self.percentiles, self.percentiles[1:], strict=False)):
             raise ValueError("percentiles must be strictly ascending")
+        if (self.parent is None) == (self.path is None):
+            raise ValueError("give either parent or path")
+        if self.parent is None and self.region.from_region_job is not None:
+            raise ValueError("a region job needs its parent")
         return self
 
 
@@ -780,7 +799,7 @@ class VolumeResult(BaseModel):
     n_nan: int = Field(
         description="NaN percentile values inside the region (counted as 0 by the sum)."
     )
-    region_source: Literal["region_job", "indices"]
+    region_source: Literal["region_job", "indices", "whole"]
     n_not_inverted: int = Field(
         default=0,
         description="Soundings of the requested region not inverted in the run of this POST (ADR-0015): left out "
@@ -1029,14 +1048,22 @@ class RecordRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    query_job: JobId
+    query_job: JobId | None = Field(
+        default=None, description="The probability question; optional when a volume job is given."
+    )
     region_job: JobId | None = None
     volume_job: JobId | None = None
     notes: Annotated[str, Field(max_length=MAX_NOTES)] = ""
 
+    @model_validator(mode="after")
+    def _something(self) -> "RecordRequest":
+        if self.query_job is None and self.volume_job is None:
+            raise ValueError("give a query_job or a volume_job")
+        return self
+
 
 class RecordRegion(BaseModel):
-    kind: Literal["coherent_area", "lasso"]
+    kind: Literal["coherent_area", "lasso", "whole_area"]
     n: int
     area_m2: float
     p_min: float | None = None
@@ -1060,9 +1087,11 @@ class RecordProvenance(BaseModel):
 
 
 class DecisionRecord(BaseModel):
-    question: QuerySpec
-    question_text: str
-    probability: QueryResult
+    question: QuerySpec | None = Field(
+        description="None: a volume of the whole survey or a lasso, no question."
+    )
+    question_text: str | None
+    probability: QueryResult | None
     region: RecordRegion | None
     volume: VolumeResult | None
     volume_metric: QueryMetric | None

@@ -108,8 +108,9 @@ export interface paths {
          *       not usable`. Needs no PRIOR.
          *     - `kind: volume`: the percentiles of the `metric` per sounding (the library's percentile `query`) summed over
          *       the region (`from_region_job` of a finished region job, or `indices`, file sounding indices of a lasso; the
-         *       cell areas come from the library's Voronoi scaffold) with `region_volumes`. `parent` is a finished query or
-         *       region job on the same POST file.
+         *       cell areas come from the library's Voronoi scaffold, or `whole`: every inverted sounding of the POST) with
+         *       `region_volumes`. `parent` is a finished query or region job on the same POST file; without one, `path`
+         *       names the POST file (project-relative), with `indices` or `whole` as the region.
          *     - `kind: voronoi3d`: `post_to_voronoi_columns` of the statistic `stat` of `/M{model}` of the POST file `path`
          *       on every `stride`-th sounding (`iz_step`, `z_max`, `r_max` as the library's), with the DATA and PRIOR files
          *       the POST file names, found inside the project. Result: `GET /api/jobs/{id}/voronoi3d`. Refused (`409`)
@@ -1240,11 +1241,12 @@ export interface components {
             markdown: string;
             /** Notes */
             notes: string;
-            probability: components["schemas"]["QueryResult"];
+            probability: components["schemas"]["QueryResult"] | null;
             provenance: components["schemas"]["RecordProvenance"];
-            question: components["schemas"]["QuerySpec"];
+            /** @description None: a volume of the whole survey or a lasso, no question. */
+            question: components["schemas"]["QuerySpec"] | null;
             /** Question Text */
-            question_text: string;
+            question_text: string | null;
             region: components["schemas"]["RecordRegion"] | null;
             volume: components["schemas"]["VolumeResult"] | null;
             volume_metric: components["schemas"]["QueryMetric"] | null;
@@ -2967,7 +2969,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "coherent_area" | "lasso";
+            kind: "coherent_area" | "lasso" | "whole_area";
             /** Max Area M2 */
             max_area_m2?: number | null;
             /** N */
@@ -2991,9 +2993,9 @@ export interface components {
             notes: string;
             /**
              * Query Job
-             * @description A job id.
+             * @description The probability question; optional when a volume job is given.
              */
-            query_job: string;
+            query_job?: string | null;
             /** Region Job */
             region_job?: string | null;
             /** Volume Job */
@@ -3514,9 +3516,14 @@ export interface components {
             metric: components["schemas"]["QueryMetric"];
             /**
              * Parent
-             * @description A finished query or region job: it names the POST file.
+             * @description A finished query or region job: it names the POST file. Or give `path` instead.
              */
-            parent: string;
+            parent?: string | null;
+            /**
+             * Path
+             * @description The POST file (project-relative), when no query or region job came first.
+             */
+            path?: string | null;
             /**
              * Percentiles
              * @default [
@@ -3530,7 +3537,8 @@ export interface components {
         };
         /**
          * VolumeRegion
-         * @description The region a volume is summed over: a finished region job, or a set of file sounding indices (lasso).
+         * @description The region a volume is summed over: a finished region job, a set of file sounding indices (lasso), or the
+         *     whole survey (`whole`: every inverted sounding of the POST).
          */
         VolumeRegion: {
             /** From Region Job */
@@ -3540,6 +3548,11 @@ export interface components {
              * @description File sounding indices (not map points); deduplicated and sorted.
              */
             indices?: number[] | null;
+            /**
+             * Whole
+             * @description The whole survey: every sounding inverted in the run of the POST.
+             */
+            whole?: boolean;
         };
         /** VolumeResult */
         VolumeResult: {
@@ -3568,7 +3581,7 @@ export interface components {
              * Region Source
              * @enum {string}
              */
-            region_source: "region_job" | "indices";
+            region_source: "region_job" | "indices" | "whole";
             /**
              * Volumes M3
              * @description `region_volumes`: sum of percentile x cell area.

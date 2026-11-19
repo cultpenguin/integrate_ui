@@ -3,6 +3,21 @@
 Last updated: 2026-11-03 (see "Progress note 2026-11-03" first, then 2026-10-22; the rest is older) (ADR-0008 and ADR-0009 accepted and applied; built UI served and bundled in the wheel; local-server hardening parts 1 and 2 pushed, part 3 and the CSP gate local). Read this first when resuming; then `AGENT.md`, `docs/ROADMAP.md` and `docs/PLAN.md`.
 Everything below the line "Historical notes" is older and kept for the record; where it contradicts this top, this top wins.
 
+## Progress note 2026-11-19 (later): Decision tab = optional area, then volume (owner design)
+
+- Modelled on the library example `gallery/85_rawmaterial/integrate_rawmaterial_daugaard.py`. **Step 1 (optional), the
+  area:** the whole survey (default), a coherent area (a probability question, default P(cumulative thickness of
+  resistivity > 200 > 10 m); the area grows by itself from the clicked sounding with the minimum probability and the
+  optional maximum area, about 2 s per update on the 11,693-sounding Daugaard file), or the user's lasso/box (Explore
+  map or P map). **Step 2, the volume:** one material (default: coarse classes by class name, e.g. "Coarse
+  sand/Gravel/Stone"; else resistivity > 300), P5/P50/P95 volumes as a bar chart (bar = P50, whisker = P5-P95) and a
+  table; "Add to the comparison" collects results across areas and posterior files (table + chart).
+- **Contract change:** a `volume` job takes `path` instead of `parent` (no question needed) and `region.whole`;
+  `VolumeResult.region_source` adds `whole`; `RecordRequest.query_job` is optional (a volume alone); `DecisionRecord`
+  `question`/`question_text`/`probability` may be null; `RecordRegion.kind` adds `whole_area`. Saving a whole-survey
+  volume to the project (ADR-0010 route) is refused for now ("not supported yet"); that web part was never built.
+- Checked in headless Chrome on `85_rawmaterial/DAUGAARD_POST_XLS_EM_BH_N50001_iN2.h5` (served `--read-only`).
+
 ## Progress note 2026-11-19: posterior-only UI (owner decision)
 
 - The UI is for POSTERIOR files only for now: `App` renders `ProjectView postOnly`. The file list shows POST files only (no

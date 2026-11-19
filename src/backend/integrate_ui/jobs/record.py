@@ -14,6 +14,7 @@ from integrate_ui.jobs.errors import InvalidJobRequest, NoJobResult
 from integrate_ui.jobs.models import (
     DecisionRecord,
     QueryJobRequest,
+    QueryResult,
     RecordProvenance,
     RecordRegion,
     RecordRequest,
@@ -50,22 +51,34 @@ def _number(value: float | None, unit: str = "") -> str:
 
 
 class FinishedJobs(NamedTuple):
-    """The finished jobs of one decision, checked to belong together (same POST, the volume of the region)."""
+    """The finished jobs of one decision, checked to belong together (same POST, the volume of the region). A
+    volume of the whole survey (or of a lasso) needs no question: `query` is then None and `volume` is not."""
 
-    query: Job
+    query: Job | None
     region: Job | None
     volume: Job | None
 
+    @property
+    def first(self) -> Job:
+        """The job that names the POST and its inputs: the question, else the volume."""
+        job = self.query or self.volume
+        assert job is not None
+        return job
+
 
 def finished_jobs(
-    registry: JobRegistry, query_job: str, region_job: str | None, volume_job: str | None
+    registry: JobRegistry, query_job: str | None, region_job: str | None, volume_job: str | None
 ) -> FinishedJobs:
     """The finished jobs by id (`NoSuchJob`, `NoJobResult`, `InvalidJobRequest`)."""
-    query = _done(registry, query_job, "query")
+    query = _done(registry, query_job, "query") if query_job else None
     region = _done(registry, region_job, "region") if region_job else None
     volume = _done(registry, volume_job, "volume") if volume_job else None
+    if query is None and (volume is None or region is not None):
+        raise InvalidJobRequest("a record needs a question or a volume")
+    first = query or volume
+    assert first is not None
     for other in (region, volume):
-        if other is not None and other.post != query.post:
+        if other is not None and other.post != first.post:
             raise InvalidJobRequest("jobs of different posteriors")
     if volume is not None:
         assert isinstance(volume.request, VolumeJobRequest)
@@ -76,10 +89,10 @@ def finished_jobs(
 
 def build_record(registry: JobRegistry, request: RecordRequest) -> DecisionRecord:
     """The record of the finished jobs named by `request` (`NoSuchJob`, `NoJobResult`, `InvalidJobRequest`)."""
-    query, region, volume = finished_jobs(
-        registry, request.query_job, request.region_job, request.volume_job
-    )
-    assert isinstance(query.request, QueryJobRequest) and query.result is not None
+    jobs = finished_jobs(registry, request.query_job, request.region_job, request.volume_job)
+    query, region, volume = jobs
+    if query is not None:
+        assert isinstance(query.request, QueryJobRequest) and query.result is not None
     metric = None
     if volume is not None:
         assert isinstance(volume.request, VolumeJobRequest)
@@ -99,12 +112,15 @@ def build_record(registry: JobRegistry, request: RecordRequest) -> DecisionRecor
         )
     elif volume is not None and volume.volume_result is not None:
         v = volume.volume_result
-        record_region = RecordRegion(kind="lasso", n=v.n_in_region, area_m2=v.area_m2)
-    plan = query.plan
+        kind = "whole_area" if v.region_source == "whole" else "lasso"
+        record_region = RecordRegion(kind=kind, n=v.n_in_region, area_m2=v.area_m2)
+    first = jobs.first
+    plan = first.plan
+    spec = query.request.query if query is not None else None  # type: ignore[union-attr]
     record = DecisionRecord(
-        question=query.request.query,
-        question_text=query.request.query.describe(),
-        probability=query.result,
+        question=spec,
+        question_text=spec.describe() if spec is not None else None,
+        probability=query.result if query is not None else None,
         region=record_region,
         volume=volume.volume_result if volume else None,
         volume_metric=metric,
@@ -112,7 +128,7 @@ def build_record(registry: JobRegistry, request: RecordRequest) -> DecisionRecor
             app_version=__version__,
             library_version=info.version,
             library_git_sha=info.git_sha,
-            post_file=query.post.name,
+            post_file=first.post.name,
             prior_file=_base(plan.prior_link),
             data_file=plan.data_name,
             n_soundings=plan.n_soundings,
@@ -120,7 +136,7 @@ def build_record(registry: JobRegistry, request: RecordRequest) -> DecisionRecor
             created=datetime.now(UTC),
         ),
         library_calls=[
-            *query.calls(),
+            *(query.calls() if query else []),
             *(region.calls() if region else []),
             *(volume.calls() if volume else []),
         ],
@@ -144,7 +160,35 @@ def _done(registry: JobRegistry, job_id: str, kind: str) -> Job:
 def markdown(record: DecisionRecord) -> str:
     """A short readable report of `record`: tables, no HTML."""
     p, prov = record.probability, record.provenance
-    lines = ["# Decision record", "", "## Question", "", f"`{record.question_text}`", ""]
+    lines = ["# Decision record", ""]
+    if record.question is not None and p is not None:
+        lines += _question_lines(record, p)
+    lines += _region_volume_lines(record)
+    lines += ["## Provenance", ""]
+    lines += _table(
+        ["item", "value"],
+        [
+            ["integrate-ui", prov.app_version],
+            [
+                "integrate library",
+                f"{prov.library_version or '-'} ({prov.library_git_sha or 'no git sha'})",
+            ],
+            ["posterior file", prov.post_file],
+            ["prior file", prov.prior_file or "-"],
+            ["data file", prov.data_file or "-"],
+            ["soundings / realizations", f"{prov.n_soundings} / {prov.n_post}"],
+            ["created (UTC)", prov.created.strftime("%Y-%m-%d %H:%M:%S")],
+        ],
+    )
+    lines += ["", "## Library calls", ""] + [f"1. `{c}`" for c in record.library_calls]
+    if record.notes.strip():
+        lines += ["", "## Notes", "", "```text", record.notes.strip().replace("```", "'''"), "```"]
+    return "\n".join(lines) + "\n"
+
+
+def _question_lines(record: DecisionRecord, p: QueryResult) -> list[str]:
+    assert record.question is not None
+    lines = ["## Question", "", f"`{record.question_text}`", ""]
     rows = []
     for i, c in enumerate(record.question.constraints, 1):
         what = (
@@ -186,10 +230,22 @@ def markdown(record: DecisionRecord) -> str:
             ),
             "",
         ]
+    return lines
+
+
+_REGION_KIND = {
+    "coherent_area": "coherent area",
+    "lasso": "lasso (hand drawn)",
+    "whole_area": "whole survey",
+}
+
+
+def _region_volume_lines(record: DecisionRecord) -> list[str]:
+    lines: list[str] = []
     if record.region is not None:
         r = record.region
         lines += ["## Region", ""]
-        rows = [["kind", "coherent area" if r.kind == "coherent_area" else "lasso (hand drawn)"]]
+        rows: list[list[object]] = [["kind", _REGION_KIND[r.kind]]]
         rows += [["soundings", r.n], ["area", _number(r.area_m2, " m2")]]
         if r.kind == "coherent_area":
             rows += [["p_min", _number(r.p_min)], ["seed (file index)", r.seed_index]]
@@ -214,26 +270,7 @@ def markdown(record: DecisionRecord) -> str:
                 f"{v.n_not_inverted} soundings of the region were not inverted in this run and are left out.",
                 "",
             ]
-    lines += ["## Provenance", ""]
-    lines += _table(
-        ["item", "value"],
-        [
-            ["integrate-ui", prov.app_version],
-            [
-                "integrate library",
-                f"{prov.library_version or '-'} ({prov.library_git_sha or 'no git sha'})",
-            ],
-            ["posterior file", prov.post_file],
-            ["prior file", prov.prior_file or "-"],
-            ["data file", prov.data_file or "-"],
-            ["soundings / realizations", f"{prov.n_soundings} / {prov.n_post}"],
-            ["created (UTC)", prov.created.strftime("%Y-%m-%d %H:%M:%S")],
-        ],
-    )
-    lines += ["", "## Library calls", ""] + [f"1. `{c}`" for c in record.library_calls]
-    if record.notes.strip():
-        lines += ["", "## Notes", "", "```text", record.notes.strip().replace("```", "'''"), "```"]
-    return "\n".join(lines) + "\n"
+    return lines
 
 
 def _inside(root: ProjectRoot, file: Path) -> str:
@@ -255,12 +292,16 @@ def build_saved(
     query, region, volume = finished_jobs(
         registry, body.query_job, body.region_job, body.volume_job
     )
+    if query is None:
+        raise InvalidJobRequest("a saved decision needs a question")
     assert isinstance(query.request, QueryJobRequest) and query.result is not None
     registry.ensure_unchanged(query)
     if volume is not None:
         assert isinstance(volume.request, VolumeJobRequest)
         if volume.request.region.from_region_job is not None and region is None:
             raise InvalidJobRequest("the volume needs its region job")
+        if volume.request.region.whole:
+            raise InvalidJobRequest("saving a volume of the whole survey is not supported yet")
     plan, info = query.plan, library_info()
     inputs = SavedInputs(
         post=SavedInput(path=_inside(root, query.post), size=query.stat[0], mtime_ns=query.stat[1])

@@ -3,6 +3,8 @@ import {
   areaToM2,
   blankConstraint,
   className,
+  defaultAreaQuestion,
+  defaultMetricForm,
   formatArea,
   formatSeconds,
   formatVolume,
@@ -14,6 +16,7 @@ import {
   toQuery,
   validateConstraint,
   validateForm,
+  volumeSentence,
   type ConstraintForm,
   type SummaryModel,
 } from "./question";
@@ -171,5 +174,26 @@ describe("units", () => {
     expect(formatSeconds(0.4)).toBe("under a second");
     expect(formatSeconds(9.27)).toBe("9 s");
     expect(formatSeconds(300)).toBe("5 min");
+  });
+});
+
+describe("default questions of the two steps", () => {
+  const rho = { index: 1, name: "Resistivity", is_discrete: false, class_ids: [], class_names: [] } as unknown as SummaryModel;
+  const lith = { index: 2, name: "Lithology", is_discrete: true, class_ids: [1, 4, 5, 6], class_names: ["Organic rich", "Fine sand", "Coarse sand/Gravel/Stone", "Miocene sand"] } as unknown as SummaryModel;
+  const clay = { ...lith, class_ids: [1, 2], class_names: ["Clay", "Till"] } as unknown as SummaryModel;
+
+  it("step 1: resistivity above 200 for more than 10 m", () => {
+    expect(questionSentence(defaultAreaQuestion([lith, rho]), [lith, rho])).toBe("P(M1 Resistivity > 200 cumulative thickness > 10 m from 0 m)");
+    // no continuous model: the first model's first class
+    expect(defaultAreaQuestion([clay]).constraints[0]?.classIds).toEqual([1]);
+  });
+
+  it("step 2: the coarse classes by name, else resistivity above 300", () => {
+    const coarse = defaultMetricForm([rho, lith]);
+    expect(coarse.constraints[0]).toMatchObject({ model: 2, classIds: [5] });
+    expect(volumeSentence(coarse, [rho, lith])).toBe("cumulative thickness of Coarse sand/Gravel/Stone from 0 m");
+    const fallback = defaultMetricForm([clay, rho]);
+    expect(volumeSentence(fallback, [clay, rho])).toBe("cumulative thickness of M1 Resistivity > 300 from 0 m");
+    expect(toMetric(fallback, [clay, rho])).toEqual({ im: 1, value_comparison: ">", value_threshold: 300, thickness_mode: "cumulative", depth_min: 0 });
   });
 });
