@@ -31,6 +31,8 @@ interface Props {
   onNewPrior?: () => void;
   /** Files written in this session: marked `new`. */
   newFiles?: ReadonlySet<string>;
+  /** List only these file types (the posterior-only mode); no type buttons then. Absent: every type. */
+  kinds?: readonly FileType[];
 }
 
 /** Display only: a line break may follow `_` and `-` (never inside the extension); the accessible name stays the full name. */
@@ -163,7 +165,7 @@ function Groups({
   );
 }
 
-export default function H5Browser({ scan, status, error, selectedFile, onSelectFile, onRescan, ui, onNewPrior, newFiles }: Props) {
+export default function H5Browser({ scan, status, error, selectedFile, onSelectFile, onRescan, ui, onNewPrior, newFiles, kinds }: Props) {
   const [visible, setVisible] = useState(PAGE);
   const [filter, setFilter] = useState("");
   const filterId = useId();
@@ -181,7 +183,10 @@ export default function H5Browser({ scan, status, error, selectedFile, onSelectF
   }, [ui.open]);
 
   const needle = filter.trim().toLowerCase();
-  const all = scan?.files ?? [];
+  const scanned = scan?.files ?? [];
+  const all = kinds === undefined ? scanned : scanned.filter((f) => kinds.includes(f.file_type));
+  const notShown = scanned.length - all.length;
+  const onlyTitle = kinds === undefined ? "" : GROUPS.filter((g) => kinds.includes(g.type)).map((g) => g.title).join(" / ");
   const matching = needle === "" ? all : all.filter((f) => f.path.toLowerCase().includes(needle));
   const counts = Object.fromEntries(FILE_KINDS.map((k) => [k, matching.filter((f) => f.file_type === k).length])) as Record<FileType, number>;
   const present = FILE_KINDS.filter((k) => all.some((f) => f.file_type === k));
@@ -197,7 +202,7 @@ export default function H5Browser({ scan, status, error, selectedFile, onSelectF
     <section className={`file-browser${ui.open ? "" : " file-browser--folded"}`} aria-label="HDF5 files">
       <div className="file-browser-head">
         <div className="file-browser-bar">
-          <h2 className="project-heading">{`HDF5 files${all.length > 0 ? ` (${all.length})` : ""}`}</h2>
+          <h2 className="project-heading">{`${kinds === undefined ? "HDF5" : onlyTitle} files${all.length > 0 ? ` (${all.length})` : ""}`}</h2>
           {!ui.open && selectedName !== null && (
             <span className="file-browser-selected" title={safeText(selectedFile ?? "", 500)}>
               {`Selected: ${safeText(selectedName)}`}
@@ -246,25 +251,27 @@ export default function H5Browser({ scan, status, error, selectedFile, onSelectF
                 spellCheck={false}
               />
             </div>
-            <div role="group" aria-label="Show file types" className="type-chips">
-              {GROUPS.filter((g) => present.includes(g.type)).map((g) => (
-                <button
-                  key={g.type}
-                  type="button"
-                  className={`chip ${g.className}`}
-                  aria-pressed={!ui.hidden.includes(g.type)}
-                  onClick={() => ui.toggleKind(g.type)}
-                >
-                  {`${g.title} (${counts[g.type]})`}
+            {kinds === undefined && (
+              <div role="group" aria-label="Show file types" className="type-chips">
+                {GROUPS.filter((g) => present.includes(g.type)).map((g) => (
+                  <button
+                    key={g.type}
+                    type="button"
+                    className={`chip ${g.className}`}
+                    aria-pressed={!ui.hidden.includes(g.type)}
+                    onClick={() => ui.toggleKind(g.type)}
+                  >
+                    {`${g.title} (${counts[g.type]})`}
+                  </button>
+                ))}
+                <button type="button" className="link-button" onClick={() => ui.setAll(true)}>
+                  All
                 </button>
-              ))}
-              <button type="button" className="link-button" onClick={() => ui.setAll(true)}>
-                All
-              </button>
-              <button type="button" className="link-button" onClick={() => ui.setAll(false)}>
-                None
-              </button>
-            </div>
+                <button type="button" className="link-button" onClick={() => ui.setAll(false)}>
+                  None
+                </button>
+              </div>
+            )}
           </div>
         )}
         {status === "loading" && (
@@ -279,7 +286,9 @@ export default function H5Browser({ scan, status, error, selectedFile, onSelectF
         )}
         {scan !== null && (
           <>
-            {all.length === 0 && <p className="app-status">No HDF5 files found in this folder</p>}
+            {all.length === 0 && (
+              <p className="app-status">{kinds === undefined ? "No HDF5 files found in this folder" : `No ${onlyTitle} files found in this folder`}</p>
+            )}
             {all.length > 0 && inShownGroups.length === 0 && <p className="app-status">No files match (check the type buttons and the filter)</p>}
             <Groups
               files={shown}
@@ -300,6 +309,9 @@ export default function H5Browser({ scan, status, error, selectedFile, onSelectF
                   Show {Math.min(PAGE, remaining)} more
                 </button>
               </p>
+            )}
+            {kinds !== undefined && notShown > 0 && (
+              <p className="app-status">{`${notShown} other HDF5 file${notShown === 1 ? "" : "s"} (DATA, PRIOR, ...) not listed: this version shows ${onlyTitle} files only`}</p>
             )}
             {scan.truncated && <p className="app-status">Scan stopped early (limit reached)</p>}
           </>

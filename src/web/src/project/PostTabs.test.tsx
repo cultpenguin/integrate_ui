@@ -16,7 +16,7 @@ describe("PostTabs", () => {
   it("is an accessible tab list with Explore selected first", () => {
     render(<PostTabs path="a.h5" explore={<p>explore content</p>} decision={<p>decision content</p>} view3d={<p>3d content</p>} />);
     const tabs = screen.getAllByRole("tab");
-    expect(tabs.map((t) => t.textContent)).toEqual(["Explore", "Decision", "3D"]);
+    expect(tabs.map((t) => t.textContent)).toEqual(["Explore", "3D", "Decision"]);
     expect(screen.getByRole("tablist", { name: "View of this posterior" })).toBeTruthy();
     expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
     expect(tabs[1]?.getAttribute("aria-selected")).toBe("false");
@@ -46,15 +46,15 @@ describe("PostTabs", () => {
     render(<PostTabs path="a.h5" explore={<p>e</p>} decision={<p>d</p>} view3d={<p>3d</p>} />);
     const explore = screen.getByRole("tab", { name: "Explore" });
     fireEvent.keyDown(explore, { key: "ArrowRight" });
-    expect(screen.getByRole("tab", { name: "Decision" }).getAttribute("aria-selected")).toBe("true");
-    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Decision" }));
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Decision" }), { key: "ArrowRight" });
     expect(screen.getByRole("tab", { name: "3D" }).getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "3D" }));
     fireEvent.keyDown(screen.getByRole("tab", { name: "3D" }), { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: "Decision" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Decision" }), { key: "ArrowRight" });
     expect(screen.getByRole("tab", { name: "Explore" }).getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(screen.getByRole("tab", { name: "Explore" }), { key: "End" });
-    expect(screen.getByRole("tab", { name: "3D" }).getAttribute("aria-selected")).toBe("true");
-    fireEvent.keyDown(screen.getByRole("tab", { name: "3D" }), { key: "Home" });
+    expect(screen.getByRole("tab", { name: "Decision" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Decision" }), { key: "Home" });
     expect(screen.getByRole("tab", { name: "Explore" }).getAttribute("aria-selected")).toBe("true");
   });
 
@@ -67,7 +67,7 @@ describe("PostTabs", () => {
     expect(screen.getByRole("tab", { name: "Decision" }).getAttribute("aria-selected")).toBe("true");
   });
 
-  it("has a 3D tab after Decision, mounted on first visit and then only hidden", () => {
+  it("has a 3D tab before Decision, mounted on first visit and then only hidden", () => {
     const onMount = vi.fn();
     render(<PostTabs path="a.h5" explore={<p>e</p>} decision={<p>d</p>} view3d={<Mounted label="3d content" onMount={onMount} />} />);
     expect(onMount).not.toHaveBeenCalled();
