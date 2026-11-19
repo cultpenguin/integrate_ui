@@ -53,6 +53,7 @@ roles:
     - src/web/src/viz/**
   desktop-dev:
     - src/desktop/**
+    - tests/desktop/**
   qa:
     - tests/e2e/**
     - tests/golden/**

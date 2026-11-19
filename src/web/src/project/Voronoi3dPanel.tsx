@@ -25,6 +25,8 @@ import {
   type Voronoi3dUncertaintyStat,
   type Voronoi3dViewState,
 } from "../viz";
+import { api } from "../api/client";
+import type { components } from "../api/generated/schema";
 import JobStatusView from "./decision/JobStatusView";
 import { JOBS_DISABLED, VORONOI3D_BROWSER_MEMORY, VTU_CANCELLED } from "./errors";
 import { safeText } from "./format";
@@ -887,6 +889,19 @@ function VtuLine({ path, built, vtu, lineId, onStopped }: { path: string; built:
   );
 }
 
+/** The text of a refused native viewer (the server's detail is matched against its constants, never shown). */
+export function nativeViewerError(status: number | null, detail: string | null): string {
+  if (status === 409 && detail === "the native viewer is not installed") {
+    return "The native viewer is not installed on the server: run uv sync --extra desktop, then restart integrate-ui.";
+  }
+  if (status === 409 && detail === "the server has no display") {
+    return "The server has no display: the native viewer opens on the machine that runs integrate-ui.";
+  }
+  if (status === 404) return "This 3D model has expired: build it again.";
+  if (status === 409) return "This 3D model cannot be opened: the file changed since it was built. Build it again.";
+  return "The native viewer could not be opened.";
+}
+
 function Downloads({
   path,
   built,
@@ -919,8 +934,32 @@ function Downloads({
     downloadRef.current?.focus();
   }, [disabled, vtu.slot.phase]);
 
+  const currentState = () => (cameraPosition.current === undefined ? view : { ...view, camera_position: cameraPosition.current });
+  const [native, setNative] = useState<{ busy: boolean; text: string; failed: boolean }>({ busy: false, text: "", failed: false });
+  // ADR-0012: the same view state as "Copy view state", drawn by the library's own plot_voronoi_3d in a pyvistaqt
+  // window on the machine of the server.
+  const openNative = async () => {
+    setNative({ busy: true, text: "Opening the native viewer...", failed: false });
+    let status: number | null = null;
+    let detail: string | null = null;
+    try {
+      const body = JSON.parse(viewStateJson(currentState())) as components["schemas"]["Voronoi3dViewState"];
+      const r = await api.POST("/api/jobs/{job_id}/native-view", { params: { path: { job_id: built.jobId } }, body });
+      if (r.response.ok) {
+        setNative({ busy: false, text: "Opened in a native window (it can take a few seconds to appear).", failed: false });
+        return;
+      }
+      status = r.response.status;
+      const e = r.error as { detail?: unknown } | undefined;
+      detail = typeof e?.detail === "string" ? e.detail : null;
+    } catch {
+      status = null;
+    }
+    setNative({ busy: false, text: nativeViewerError(status, detail), failed: true });
+  };
+
   const copy = async () => {
-    const state = cameraPosition.current === undefined ? view : { ...view, camera_position: cameraPosition.current };
+    const state = currentState();
     const text = viewStateJson(state);
     setFallback(null);
     try {
@@ -949,10 +988,18 @@ function Downloads({
         <button type="button" className="button" onClick={() => void copy()}>
           Copy view state
         </button>
+        <button type="button" className="button" disabled={native.busy} onClick={() => void openNative()}>
+          Open in native viewer
+        </button>
         <span role="status" aria-live="polite" className="hint">
           {copied}
         </span>
       </div>
+      {native.text !== "" && (
+        <p role={native.failed ? "alert" : "status"} className={native.failed ? "app-status app-status--unavailable" : "hint"}>
+          {native.text}
+        </p>
+      )}
       <VtuLine
         path={path}
         built={built}

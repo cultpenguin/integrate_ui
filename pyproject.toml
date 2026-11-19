@@ -26,8 +26,14 @@ dependencies = [
     "shapely>=2.2",
 ]
 
+[project.optional-dependencies]
+# The Qt desktop window (src/desktop, ADR-0017) and the native pyvista 3D viewer (ADR-0012): PySide6 (LGPL, with
+# Qt WebEngine) and pyvistaqt (MIT). Never needed by the web app: `uv sync --extra desktop`.
+desktop = ["PySide6>=6.7", "pyvistaqt>=0.11"]
+
 [project.scripts]
 integrate-ui = "integrate_ui.cli:main"
+integrate-ui-desktop = "integrate_ui_desktop.app:main"
 
 [dependency-groups]
 dev = [
@@ -42,7 +48,7 @@ dev = [
 integrate_module = { path = "../integrate_module", editable = true }
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/backend/integrate_ui"]
+packages = ["src/backend/integrate_ui", "src/desktop/integrate_ui_desktop"]
 
 # Bundles src/web/dist as integrate_ui/web_dist when it exists (tolerates a missing dist); see tools/hatch_build.py.
 # Releases: set INTEGRATE_UI_REQUIRE_WEB_DIST=1 so a wheel built without the UI fails; build with `uv build --wheel`.

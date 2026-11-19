@@ -674,6 +674,38 @@ describe("Voronoi3dPanel", () => {
     expect(screen.getByRole("button", { name: "Download .vtu" })).toBeTruthy();
   });
 
+  it("opens the native viewer with the same view state as Copy view state (ADR-0012)", async () => {
+    const { calls } = backend({ routes: { "POST /api/jobs/:id/native-view": () => json({ opened: true }) } });
+    await built();
+    fireEvent.change(screen.getByRole("slider", { name: "Vertical exaggeration" }), { target: { value: "25" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open in native viewer" }));
+    expect(await screen.findByText(/Opened in a native window/)).toBeTruthy();
+    const call = calls.find((c) => c.path.endsWith("/native-view"));
+    expect(call?.path).toBe("/api/jobs/v1/native-view");
+    expect(call?.contentType).toBe("application/json");
+    expect(JSON.parse(call?.body ?? "{}")).toMatchObject({
+      kind: "integrate_ui.voronoi3d_view",
+      version: 1,
+      file: "sub/POST.h5",
+      threshold: [5, 800],
+      opacity_out: 0.05,
+      z_scale: 25,
+      show_volume: true,
+    });
+  });
+
+  it.each([
+    [409, "the native viewer is not installed", "The native viewer is not installed on the server: run uv sync --extra desktop, then restart integrate-ui."],
+    [409, "the server has no display", "The server has no display: the native viewer opens on the machine that runs integrate-ui."],
+    [404, "No such job", "This 3D model has expired: build it again."],
+    [500, "boom <b>", "The native viewer could not be opened."],
+  ])("explains a refused native viewer (%i %s)", async (status, detail, text) => {
+    backend({ routes: { "POST /api/jobs/:id/native-view": () => json({ detail }, status) } });
+    await built();
+    fireEvent.click(screen.getByRole("button", { name: "Open in native viewer" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(text);
+  });
+
   it("copies the view state as JSON and says so", async () => {
     backend();
     await built();

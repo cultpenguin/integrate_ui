@@ -399,6 +399,55 @@ class Voronoi3dParams(BaseModel):
         return f"{text}, uncertainty {self.uncertainty_stat}" if named else text
 
 
+class ViewSlice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    on: bool
+    pos: float = Field(allow_inf_nan=False)
+
+
+class ViewSlices(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    x: ViewSlice
+    y: ViewSlice
+    z: ViewSlice
+
+
+Vec3 = Annotated[
+    list[Annotated[float, Field(allow_inf_nan=False)]], Field(min_length=3, max_length=3)
+]
+
+
+class Voronoi3dViewState(BaseModel):
+    """The view of the 3D tab ("Copy view state"), named like the kwargs of the library's `plot_voronoi_3d` and
+    `plot_voronoi_slices` (ADR-0012: one view state for the web tab and the native viewer). `grid` repeats the
+    build (`post_to_voronoi_grid` kwargs) for the record; the native viewer draws the columns of the job it is
+    opened from. `uncertainty_opacity` is an app display option the native viewer does not draw."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["integrate_ui.voronoi3d_view"]
+    version: Literal[1]
+    file: str = Field(max_length=4096)
+    grid: dict[str, Any]
+    threshold: Annotated[
+        list[Annotated[float, Field(allow_inf_nan=False)]], Field(min_length=2, max_length=2)
+    ]
+    opacity_out: float = Field(ge=0.0, le=1.0)
+    z_scale: float = Field(ge=1.0, le=50.0)
+    show_volume: bool
+    slices: ViewSlices
+    camera_position: Annotated[list[Vec3], Field(min_length=3, max_length=3)] | None = None
+    uncertainty_opacity: dict[str, Any] | None = None
+
+
+class NativeViewOpened(BaseModel):
+    """The native viewer window was started (it runs on its own; closing it ends it)."""
+
+    opened: Literal[True] = True
+
+
 class Voronoi3dJobRequest(Voronoi3dParams):
     """Compute the 3D Voronoi columns of a statistic of a POST file of the open project (`path` is
     project-relative); the result is served by `GET /api/jobs/{id}/voronoi3d`; a `voronoi3d_vtu` job on it

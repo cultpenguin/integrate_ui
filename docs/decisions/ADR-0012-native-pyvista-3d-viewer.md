@@ -32,5 +32,6 @@ This narrows the "Qt dropped" lines of ADR-0001 and PLAN.md to: no general Qt UI
 
 ## Status
 
-Proposed, 2026-11-02. Nothing is built yet. It becomes Accepted when the owner approves the terms above
+Accepted 2026-11-19 by ADR-0017 (entry point: "Open in native viewer" + `POST /api/jobs/{id}/native-view`;
+the `view3d` CLI is not built yet). Originally Proposed, 2026-11-02. It was to become Accepted when the owner approved the terms above
 and the `view3d` command opens the fixture with the state written by the web tab.

@@ -273,6 +273,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jobs/{job_id}/native-view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Job Native View
+         * @description Open the columns of a finished voronoi3d job in the native pyvistaqt viewer (ADR-0012) with the view state of
+         *     the 3D tab: the library's `voronoi_columns_to_grid`, then `plot_voronoi_3d` (`threshold`, `opacity_out`, `z_scale`)
+         *     when `show_volume` and `plot_voronoi_slices` for the slices that are on, the camera when given. The window opens
+         *     on the machine of the server (the desktop window's or the browser's on a local server) and runs on its own.
+         */
+        post: operations["job_native_view_api_jobs__job_id__native_view_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs/{job_id}/polygon": {
         parameters: {
             query?: never;
@@ -2652,6 +2675,18 @@ export interface components {
             };
         };
         /**
+         * NativeViewOpened
+         * @description The native viewer window was started (it runs on its own; closing it ends it).
+         */
+        NativeViewOpened: {
+            /**
+             * Opened
+             * @default true
+             * @constant
+             */
+            opened: true;
+        };
+        /**
          * OpenProjectRequest
          * @description `path` is the only absolute path the API accepts (ADR-0009): any existing folder opens.
          */
@@ -3610,6 +3645,19 @@ export interface components {
              */
             query_type: "probability" | "percentile";
         };
+        /** ViewSlice */
+        ViewSlice: {
+            /** On */
+            on: boolean;
+            /** Pos */
+            pos: number;
+        };
+        /** ViewSlices */
+        ViewSlices: {
+            x: components["schemas"]["ViewSlice"];
+            y: components["schemas"]["ViewSlice"];
+            z: components["schemas"]["ViewSlice"];
+        };
         /**
          * VolumeJobRequest
          * @description Percentiles of a metric (`query` with `metric`) summed over a region with the cell areas (`region_volumes`).
@@ -4077,6 +4125,46 @@ export interface components {
              * @description [min, max] of the finite values.
              */
             value_range: number[];
+        };
+        /**
+         * Voronoi3dViewState
+         * @description The view of the 3D tab ("Copy view state"), named like the kwargs of the library's `plot_voronoi_3d` and
+         *     `plot_voronoi_slices` (ADR-0012: one view state for the web tab and the native viewer). `grid` repeats the
+         *     build (`post_to_voronoi_grid` kwargs) for the record; the native viewer draws the columns of the job it is
+         *     opened from. `uncertainty_opacity` is an app display option the native viewer does not draw.
+         */
+        Voronoi3dViewState: {
+            /** Camera Position */
+            camera_position?: number[][] | null;
+            /** File */
+            file: string;
+            /** Grid */
+            grid: {
+                [key: string]: unknown;
+            };
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "integrate_ui.voronoi3d_view";
+            /** Opacity Out */
+            opacity_out: number;
+            /** Show Volume */
+            show_volume: boolean;
+            slices: components["schemas"]["ViewSlices"];
+            /** Threshold */
+            threshold: number[];
+            /** Uncertainty Opacity */
+            uncertainty_opacity?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Version
+             * @constant
+             */
+            version: 1;
+            /** Z Scale */
+            z_scale: number;
         };
         /**
          * Voronoi3dVtuJobRequest
@@ -4841,6 +4929,87 @@ export interface operations {
             };
             /** @description The INTEGRATE library cannot be imported. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    job_native_view_api_jobs__job_id__native_view_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The job id. */
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Voronoi3dViewState"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NativeViewOpened"];
+                };
+            };
+            /** @description The path is invalid, not absolute where it must be, or leaves the project. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The operating system denied access. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Not found, or no project is open. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The job is not a done voronoi3d job, the posterior changed, the native viewer is not installed (`uv sync --extra desktop`) or the server has no display. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Malformed job id or view state. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

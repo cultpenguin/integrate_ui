@@ -74,7 +74,7 @@ Each agent edits only its paths; cross-boundary needs go through an issue/handof
 | `core-dev` — *the Python agent* | `src/backend/**`, `tools/**` except `tools/parity_scan.py` and `tools/gen_design.py`, `tests/*.py`, `tests/backend/**`, `tests/tools/**` except the two script tests above, `pyproject.toml` (backend dependencies and packaging, co-owned with the orchestrator), and the generated contract files `src/web/openapi.json` and `src/web/src/api/generated/**` | touch `src/desktop`, or anything else under `src/web` |
 | `web-dev` | `src/web/**` except `src/web/src/viz/**`, the generated contract files `src/web/openapi.json` and `src/web/src/api/generated/**`, and `src/web/src/styles/tokens.css`; web tests live beside the code in `src/web/src/**/*.test.ts(x)` | import Python; hand-write API types; edit generated files |
 | `viz-dev` | `src/web/src/viz/**` (linked views, WebGL/Canvas, Tier-2 renderers, perf) | add science; own selection store design (ux-architect specifies) |
-| `desktop-dev` | `src/desktop/**` (shell, sidecar, packaging, installers, native integration) | fork UI behavior from web |
+| `desktop-dev` | `src/desktop/**` (shell, sidecar, packaging, installers, native integration), `tests/desktop/**` | fork UI behavior from web |
 | `qa` | `tests/e2e/**`, `tests/golden/**`, `tests/perf/**`, `tests/a11y/**`, `tests/visual/**`, CI config (`.github/**` except `.github/agent-ownership.yml`) | fix product code (files bugs) |
 | `reviewer` | nothing (comments only) | edit code |
 | `docs-writer` | `README.md`, `docs/user/**` | change behavior |
@@ -116,6 +116,7 @@ array accessors, cancel hooks).
 ```bash
 uv sync                               # Python >= 3.11 env; needs the sibling checkout ../integrate_module (README)
 uv run integrate-ui serve             # backend API only; later (Phase 1): also serves the built web app
+uv sync --extra desktop && uv run integrate-ui-desktop [FOLDER]   # the Qt desktop window (ADR-0017)
 npm --prefix src/web run dev          # web dev server (proxy to backend)
 uv run ruff check . && uv run ruff format --check . && uv run pytest -W error   # as CI runs them
 npm --prefix src/web run typecheck ; npm --prefix src/web run test

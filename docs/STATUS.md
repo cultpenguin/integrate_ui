@@ -3,6 +3,19 @@
 Last updated: 2026-11-03 (see "Progress note 2026-11-03" first, then 2026-10-22; the rest is older) (ADR-0008 and ADR-0009 accepted and applied; built UI served and bundled in the wheel; local-server hardening parts 1 and 2 pushed, part 3 and the CSP gate local). Read this first when resuming; then `AGENT.md`, `docs/ROADMAP.md` and `docs/PLAN.md`.
 Everything below the line "Historical notes" is older and kept for the record; where it contradicts this top, this top wins.
 
+## Progress note 2026-11-19 (evening): Qt desktop window + native 3D viewer (ADR-0017)
+
+- Owner chose: a Qt window around the SAME UI, plus a native pyvistaqt 3D viewer (not a second Qt UI).
+  `uv sync --extra desktop` (PySide6 6.12 with WebEngine, pyvistaqt 0.14), then `uv run integrate-ui-desktop [FOLDER]
+  [--read-only]` (`src/desktop/integrate_ui_desktop/app.py`). Checked on Linux/Wayland: Explore (WebGL map) and 3D
+  (vtk.js) render in Qt WebEngine. NOTE: a plain `uv sync` removes the extra again.
+- 3D tab: "Open in native viewer" -> `POST /api/jobs/{id}/native-view` (view state = `Voronoi3dViewState`, now a
+  backend model) -> `adapter/native_view.py` opens a `BackgroundPlotter` in its own process with the library's
+  `voronoi_columns_to_grid` + `plot_voronoi_3d` (sliders) / `plot_voronoi_slices`, camera converted (z x z_scale).
+  The library plots were checked on the owner's display with a 782k-cell Daugaard grid; the full click path
+  (button -> route -> window) is covered by tests with the window start replaced, not clicked by hand yet.
+- Open: installers, Windows/macOS child lifetime, `integrate-ui view3d` CLI, golden test web vs native.
+
 ## Progress note 2026-11-19 (latest): questions in words (LLM)
 
 - "Write the question in words (LLM)" in Decision step 1 and "Write the material in words (LLM)" in step 2: the

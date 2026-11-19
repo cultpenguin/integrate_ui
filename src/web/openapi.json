@@ -3567,6 +3567,19 @@
         "title": "ModuleValuesRequest",
         "type": "object"
       },
+      "NativeViewOpened": {
+        "description": "The native viewer window was started (it runs on its own; closing it ends it).",
+        "properties": {
+          "opened": {
+            "const": true,
+            "default": true,
+            "title": "Opened",
+            "type": "boolean"
+          }
+        },
+        "title": "NativeViewOpened",
+        "type": "object"
+      },
       "OpenProjectRequest": {
         "additionalProperties": false,
         "description": "`path` is the only absolute path the API accepts (ADR-0009): any existing folder opens.",
@@ -5727,6 +5740,46 @@
         "title": "TextQueryResult",
         "type": "object"
       },
+      "ViewSlice": {
+        "additionalProperties": false,
+        "properties": {
+          "on": {
+            "title": "On",
+            "type": "boolean"
+          },
+          "pos": {
+            "title": "Pos",
+            "type": "number"
+          }
+        },
+        "required": [
+          "on",
+          "pos"
+        ],
+        "title": "ViewSlice",
+        "type": "object"
+      },
+      "ViewSlices": {
+        "additionalProperties": false,
+        "properties": {
+          "x": {
+            "$ref": "#/components/schemas/ViewSlice"
+          },
+          "y": {
+            "$ref": "#/components/schemas/ViewSlice"
+          },
+          "z": {
+            "$ref": "#/components/schemas/ViewSlice"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "z"
+        ],
+        "title": "ViewSlices",
+        "type": "object"
+      },
       "VolumeJobRequest": {
         "additionalProperties": false,
         "description": "Percentiles of a metric (`query` with `metric`) summed over a region with the cell areas (`region_volumes`).",
@@ -6533,6 +6586,106 @@
           "n_duplicate"
         ],
         "title": "Voronoi3dResult",
+        "type": "object"
+      },
+      "Voronoi3dViewState": {
+        "additionalProperties": false,
+        "description": "The view of the 3D tab (\"Copy view state\"), named like the kwargs of the library's `plot_voronoi_3d` and\n`plot_voronoi_slices` (ADR-0012: one view state for the web tab and the native viewer). `grid` repeats the\nbuild (`post_to_voronoi_grid` kwargs) for the record; the native viewer draws the columns of the job it is\nopened from. `uncertainty_opacity` is an app display option the native viewer does not draw.",
+        "properties": {
+          "camera_position": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera Position"
+          },
+          "file": {
+            "maxLength": 4096,
+            "title": "File",
+            "type": "string"
+          },
+          "grid": {
+            "additionalProperties": true,
+            "title": "Grid",
+            "type": "object"
+          },
+          "kind": {
+            "const": "integrate_ui.voronoi3d_view",
+            "title": "Kind",
+            "type": "string"
+          },
+          "opacity_out": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Opacity Out",
+            "type": "number"
+          },
+          "show_volume": {
+            "title": "Show Volume",
+            "type": "boolean"
+          },
+          "slices": {
+            "$ref": "#/components/schemas/ViewSlices"
+          },
+          "threshold": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Threshold",
+            "type": "array"
+          },
+          "uncertainty_opacity": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uncertainty Opacity"
+          },
+          "version": {
+            "const": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "z_scale": {
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Z Scale",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "version",
+          "file",
+          "grid",
+          "threshold",
+          "opacity_out",
+          "z_scale",
+          "show_volume",
+          "slices"
+        ],
+        "title": "Voronoi3dViewState",
         "type": "object"
       },
       "Voronoi3dVtuJobRequest": {
@@ -7576,6 +7729,112 @@
           }
         },
         "summary": "Job Map",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/api/jobs/{job_id}/native-view": {
+      "post": {
+        "description": "Open the columns of a finished voronoi3d job in the native pyvistaqt viewer (ADR-0012) with the view state of\nthe 3D tab: the library's `voronoi_columns_to_grid`, then `plot_voronoi_3d` (`threshold`, `opacity_out`, `z_scale`)\nwhen `show_volume` and `plot_voronoi_slices` for the slices that are on, the camera when given. The window opens\non the machine of the server (the desktop window's or the browser's on a local server) and runs on its own.",
+        "operationId": "job_native_view_api_jobs__job_id__native_view_post",
+        "parameters": [
+          {
+            "description": "The job id.",
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "description": "The job id.",
+              "pattern": "^[0-9a-f]{16}$",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Voronoi3dViewState"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeViewOpened"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The path is invalid, not absolute where it must be, or leaves the project."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The operating system denied access."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not found, or no project is open."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The job is not a done voronoi3d job, the posterior changed, the native viewer is not installed (`uv sync --extra desktop`) or the server has no display."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Malformed job id or view state."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          }
+        },
+        "summary": "Job Native View",
         "tags": [
           "jobs"
         ]
