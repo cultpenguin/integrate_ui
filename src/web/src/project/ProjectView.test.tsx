@@ -76,6 +76,34 @@ describe("ProjectView", () => {
       expect(calls.filter((c) => c.path === "/api/project/h5-files")).toHaveLength(1);
     });
 
+    it("posterior-only mode lists POST files only and offers no DATA/PRIOR pages", async () => {
+      stubBackend({
+        "GET /api/project": () => json(summary),
+        "GET /api/project/h5-files": () => json(scan(mixed)),
+      });
+      render(<ProjectView postOnly />);
+
+      expect(await screen.findByRole("button", { name: "POST_a.h5" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "POSTERIOR files (1)" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "PRIOR_a.h5" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "DATA_a.h5" })).toBeNull();
+      expect(screen.queryByText("fake.h5")).toBeNull();
+      expect(screen.queryByRole("group", { name: "Show file types" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /new prior/i })).toBeNull();
+      expect(screen.queryByRole("button", { name: /inversion/i })).toBeNull();
+      expect(screen.getByText(/4 other HDF5 files .* not listed/)).toBeTruthy();
+    });
+
+    it("posterior-only mode says so when the folder has no POST file", async () => {
+      stubBackend({
+        "GET /api/project": () => json(summary),
+        "GET /api/project/h5-files": () => json(scan(mixed.filter((f) => f.file_type !== "POST"))),
+      });
+      render(<ProjectView postOnly />);
+
+      expect(await screen.findByText("No POSTERIOR files found in this folder")).toBeTruthy();
+    });
+
     it("submits only the path", async () => {
       const { calls } = stubBackend({
         "GET /api/project": () => errorResponse(404),

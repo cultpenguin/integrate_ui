@@ -49,7 +49,7 @@ export default function App() {
       {state.phase === "ready" && state.health.library.status !== "ok" && (
         <LibraryStatus library={state.health.library} />
       )}
-      {state.phase === "ready" && <ProjectView libraryAvailable={state.health.library.status === "ok"} />}
+      {state.phase === "ready" && <ProjectView libraryAvailable={state.health.library.status === "ok"} postOnly />}
       {state.phase === "ready" && state.health.library.status === "ok" && (
         <LibraryStatus library={state.health.library} />
       )}

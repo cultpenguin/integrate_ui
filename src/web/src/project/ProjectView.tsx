@@ -23,7 +23,14 @@ import { useExplore } from "./useExplore";
 import { useFigure } from "./useFigure";
 import { useProject } from "./useProject";
 
-export default function ProjectView({ libraryAvailable = true }: { libraryAvailable?: boolean }) {
+const POST_ONLY_KINDS = ["POST"] as const;
+
+/**
+ * `postOnly` (owner decision 2026-11-19): the UI is for POSTERIOR files only for now. The file list shows POST files,
+ * the DATA/PRIOR pages (New prior, Run inversion) are not offered, and a POST file has no Data tab. The full mode stays in the code (`postOnly`
+ * false) so it can come back.
+ */
+export default function ProjectView({ libraryAvailable = true, postOnly = false }: { libraryAvailable?: boolean; postOnly?: boolean }) {
   const p = useProject();
   // The Prior page (docs/design/prior-generic.md §1): it replaces the file view while open and stays mounted for the
   // rest of the project's session, so its values, preview and running job are kept.
@@ -142,7 +149,7 @@ export default function ProjectView({ libraryAvailable = true }: { libraryAvaila
       <PostTabs
         path={p.selectedFile ?? ""}
         explore={<ExplorePanel explore={explore} />}
-        data={<DataBrowser key={p.selectedFile ?? ""} path={p.selectedFile ?? ""} />}
+        data={postOnly ? undefined : <DataBrowser key={p.selectedFile ?? ""} path={p.selectedFile ?? ""} />}
         decision={<DecisionPanel key={p.selectedFile ?? ""} path={p.selectedFile ?? ""} summary={explore.summary.data} recordsApi={decisionRecords} />}
         view3d={<Voronoi3dPanel key={p.selectedFile ?? ""} path={p.selectedFile ?? ""} summary={explore.summary} map={explore.map.data} />}
       />
@@ -215,12 +222,16 @@ export default function ProjectView({ libraryAvailable = true }: { libraryAvaila
               )}
             </div>
             <div className="button-row">
-              <button type="button" className="button" onClick={openPrior}>
-                New prior...
-              </button>
-              <button type="button" className="button" onClick={() => openInversion(null)}>
-                {RUN_INVERSION}
-              </button>
+              {!postOnly && (
+                <>
+                  <button type="button" className="button" onClick={openPrior}>
+                    New prior...
+                  </button>
+                  <button type="button" className="button" onClick={() => openInversion(null)}>
+                    {RUN_INVERSION}
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 className="button"
@@ -267,8 +278,9 @@ export default function ProjectView({ libraryAvailable = true }: { libraryAvaila
               }}
               onRescan={p.rescan}
               ui={filesUi}
-              onNewPrior={openPrior}
+              onNewPrior={postOnly ? undefined : openPrior}
               newFiles={newFiles}
+              kinds={postOnly ? POST_ONLY_KINDS : undefined}
             />
             {priorMounted && (
               <ModulePage
@@ -319,7 +331,7 @@ export default function ProjectView({ libraryAvailable = true }: { libraryAvaila
                     inspection={p.inspection}
                     figure={figureSection} detailsOpen={figure.status === "error"}
                     actions={
-                      (fileType === "DATA" || fileType === "PRIOR") && p.selectedFile !== null ? (
+                      !postOnly && (fileType === "DATA" || fileType === "PRIOR") && p.selectedFile !== null ? (
                         <button type="button" className="button button--small" onClick={() => p.selectedFile !== null && openInversion({ path: p.selectedFile, role: fileType })}>
                           {RUN_INVERSION}
                         </button>

@@ -3,6 +3,14 @@
 Last updated: 2026-11-03 (see "Progress note 2026-11-03" first, then 2026-10-22; the rest is older) (ADR-0008 and ADR-0009 accepted and applied; built UI served and bundled in the wheel; local-server hardening parts 1 and 2 pushed, part 3 and the CSP gate local). Read this first when resuming; then `AGENT.md`, `docs/ROADMAP.md` and `docs/PLAN.md`.
 Everything below the line "Historical notes" is older and kept for the record; where it contradicts this top, this top wins.
 
+## Progress note 2026-11-19: posterior-only UI (owner decision)
+
+- The UI is for POSTERIOR files only for now: `App` renders `ProjectView postOnly`. The file list shows POST files only (no
+  type buttons; a line says how many other HDF5 files are not listed), "New prior..." and "Run inversion" are hidden, and a
+  POST file has no Data tab. Tabs are now Explore | 3D | Decision (3D moved before Decision, also in the full mode).
+- The full mode is still in the code (`postOnly` false, the default of `ProjectView`, which the existing tests use); to bring
+  DATA/PRIOR back, drop the `postOnly` prop in `src/web/src/App.tsx`.
+
 ## Progress note 2026-11-03 (later): data browser, slice 1 (branch `feat/data-browser`, not pushed)
 
 - Owner request: browse OBSERVED data with the prior's data behind and the posterior's predicted data on top. Plan
