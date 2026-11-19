@@ -10,6 +10,11 @@ Everything below the line "Historical notes" is older and kept for the record; w
   POST file has no Data tab. Tabs are now Explore | 3D | Decision (3D moved before Decision, also in the full mode).
 - The full mode is still in the code (`postOnly` false, the default of `ProjectView`, which the existing tests use); to bring
   DATA/PRIOR back, drop the `postOnly` prop in `src/web/src/App.tsx`.
+- 3D tab: "Fill window" (the view and its control rail cover the browser window) and "Full screen" (the browser's
+  Fullscreen API on the same element; falls back to Fill window where refused); Esc or the button goes back, the model
+  is not rebuilt. The colourbar and hover line move into the enlarged view. `useFill` in `Voronoi3dPanel.tsx`; while
+  enlarged, `html.view3d-filling` lifts the `.inspection` container (it would trap the fixed-position view). Not tried in
+  the desktop shell yet.
 
 ## Progress note 2026-11-03 (later): data browser, slice 1 (branch `feat/data-browser`, not pushed)
 

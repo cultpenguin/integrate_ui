@@ -1021,6 +1021,55 @@ input:focus-visible {
   }
 }
 
+/* Size of the 3D view: a button bar over the canvas; "Fill window" and "Full screen" enlarge the canvas and the
+   control rail to the whole window or screen (Voronoi3dPanel `useFill`). */
+.view3d-fill-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+html.view3d-filling .inspection {
+  container-type: normal;
+}
+
+html.view3d-filling body {
+  overflow: hidden;
+}
+
+.view3d-layout--fill {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  padding: var(--space-3);
+  background: var(--color-bg);
+}
+
+.view3d-layout--fill .view3d-canvas {
+  height: auto;
+  min-height: 0;
+}
+
+/* The 3D view's own height (viz.css, 70vh) gives way to the enlarged canvas box. */
+.view3d-layout--fill .viz3d {
+  height: 100%;
+}
+
+.view3d-layout--fill .view3d-rail {
+  grid-column: 2;
+  grid-row: 2 / 4;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.view3d-fill-foot {
+  grid-column: 1;
+  display: grid;
+  gap: var(--space-2);
+}
+
 .view3d-canvas {
   position: relative;
   height: clamp(480px, 70vh, 900px);
