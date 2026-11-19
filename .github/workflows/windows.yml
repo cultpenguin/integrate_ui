@@ -1,0 +1,72 @@
+# Windows: the backend and desktop test suites on a Windows runner (ADR-0017; owner OK to push branches for it,
+# 2026-11-19). It runs on pushes to `windows/**` branches and by hand; ci.yml stays the gate for `main`.
+# Same install as ci.yml (the library from git at the pin in docs/parity/UPSTREAM.md), plus the `desktop` extra.
+# GA-AEM is never installed (pyproject `override-dependencies`, rule 13).
+name: windows
+
+on:
+  push:
+    branches: ["windows/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm --prefix src/web ci
+      - run: npm --prefix src/web run build
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - name: Read and validate the upstream pin
+        run: |
+          set -euo pipefail
+          pin() { sed -n "s/^$1=\([^[:space:]]*\)\$/\1/p" docs/parity/UPSTREAM.md | tr -d '\r' | head -n 1; }
+          sha=$(pin UPSTREAM_SHA)
+          remote=$(pin UPSTREAM_REMOTE)
+          branch=$(pin UPSTREAM_BRANCH)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::UPSTREAM_SHA in docs/parity/UPSTREAM.md must be exactly 40 lowercase hex characters"
+            exit 1
+          }
+          [[ "$remote" =~ ^https://[A-Za-z0-9._/-]+$ ]] || {
+            echo "::error::UPSTREAM_REMOTE in docs/parity/UPSTREAM.md must be a plain https URL"
+            exit 1
+          }
+          [[ "$branch" =~ ^[A-Za-z0-9._/-]+$ ]] || {
+            echo "::error::UPSTREAM_BRANCH in docs/parity/UPSTREAM.md must be a plain branch name"
+            exit 1
+          }
+          printf 'UPSTREAM_SHA=%s\nUPSTREAM_REMOTE=%s\nUPSTREAM_BRANCH=%s\n' \
+            "$sha" "$remote" "$branch" >> "$GITHUB_ENV"
+      - name: Install the project with the library from git at the pinned SHA, and the desktop extra
+        env:
+          # See the same step in ci.yml (no submodule of the library is needed).
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: submodule.active
+          GIT_CONFIG_VALUE_0: ":(exclude)*"
+        run: |
+          uv add --no-sync "integrate_module @ git+${UPSTREAM_REMOTE}@${UPSTREAM_SHA}"
+          uv sync --extra desktop
+      - name: GA-AEM is not installed
+        run: |
+          uv run python -c "import importlib.util as u, sys; sys.exit(1 if u.find_spec('gaaem') or u.find_spec('ga_aem_forward_win') else 0)"
+      - name: Backend and desktop tests
+        run: uv run pytest -W error -n auto -p no:cacheprovider tests/backend tests/desktop

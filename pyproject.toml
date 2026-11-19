@@ -44,6 +44,11 @@ dev = [
     "pyyaml",
 ]
 
+[tool.uv]
+# GA-AEM is GPL (AGENT.md rule 13) and the posterior-only UI never runs a forward model: the library imports it lazily,
+# so its Windows wheel is never installed (owner decision 2026-11-19).
+override-dependencies = ["ga-aem-forward-win; sys_platform == 'never'"]
+
 [tool.uv.sources]
 integrate_module = { path = "../integrate_module", editable = true }
 

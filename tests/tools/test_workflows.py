@@ -26,6 +26,7 @@ REPO = Path(__file__).resolve().parents[2]
 WORKFLOWS = REPO / ".github" / "workflows"
 CI = WORKFLOWS / "ci.yml"
 WEEKLY = WORKFLOWS / "parity-weekly.yml"
+WINDOWS = WORKFLOWS / "windows.yml"
 UPSTREAM_MD = REPO / "docs" / "parity" / "UPSTREAM.md"
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -90,7 +91,7 @@ def weekly() -> Workflow:
 # --- structure ------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("path", [CI, WEEKLY], ids=lambda path: path.name)
+@pytest.mark.parametrize("path", [CI, WEEKLY, WINDOWS], ids=lambda path: path.name)
 def test_workflows_parse_as_yaml(path: Path):
     workflow = load(path)
 
@@ -383,7 +384,7 @@ def test_python_version_comes_from_dot_python_version(ci: Workflow, weekly: Work
 # --- security: untrusted context, permissions, pinned actions -------------------------------------
 
 
-@pytest.mark.parametrize("path", [CI, WEEKLY], ids=lambda path: path.name)
+@pytest.mark.parametrize("path", [CI, WEEKLY, WINDOWS], ids=lambda path: path.name)
 def test_no_untrusted_context_in_run_scripts(path: Path):
     workflow = load(path)
 
@@ -417,7 +418,7 @@ def test_permissions_are_least_privilege(ci: Workflow, weekly: Workflow):
     assert weekly["jobs"]["parity"]["permissions"] == {"contents": "read", "issues": "write"}
 
 
-@pytest.mark.parametrize("path", [CI, WEEKLY], ids=lambda path: path.name)
+@pytest.mark.parametrize("path", [CI, WEEKLY, WINDOWS], ids=lambda path: path.name)
 def test_actions_are_pinned_to_a_version_tag_and_checkout_keeps_no_credentials(path: Path):
     workflow = load(path)
 
@@ -431,7 +432,7 @@ def test_actions_are_pinned_to_a_version_tag_and_checkout_keeps_no_credentials(p
                 assert step["with"]["persist-credentials"] is False
 
 
-@pytest.mark.parametrize("path", [CI, WEEKLY], ids=lambda path: path.name)
+@pytest.mark.parametrize("path", [CI, WEEKLY, WINDOWS], ids=lambda path: path.name)
 def test_uv_cache_is_off_because_setup_uv_enables_it_by_default_on_hosted_runners(path: Path):
     workflow = load(path)
 
@@ -827,3 +828,15 @@ def test_weekly_job_clones_upstream_next_to_the_repo_then_syncs_then_scans(weekl
     assert "/../integrate_module" in scripts[clone]
     assert "UPSTREAM_HEAD=" in scripts[clone]
     assert job[scan]["env"]["GH_TOKEN"] == "${{ github.token }}"
+
+
+def test_windows_workflow_runs_on_windows_branches_without_ga_aem():
+    workflow = load(WINDOWS)
+    assert triggers(workflow)["push"] == {"branches": ["windows/**"]}
+    assert workflow["permissions"] == {"contents": "read"}
+    assert {job["runs-on"] for job in workflow["jobs"].values()} == {"windows-2025"}
+    scripts = "\n".join(runs(workflow))
+    assert "uv sync --extra desktop" in scripts and "UPSTREAM_SHA" in scripts
+    assert "ga-aem-forward-win; sys_platform == 'never'" in (REPO / "pyproject.toml").read_text(
+        encoding="utf-8"
+    )
