@@ -130,6 +130,8 @@ jobs:
             --out "$RUNNER_TEMP/build"
           du -sh "$RUNNER_TEMP/build/app"
       - name: Compile the installer with Inno Setup
+        env:
+          MSYS_NO_PATHCONV: "1"  # Git Bash would turn /DAppVersion=... into a path
         run: |
           set -euo pipefail
           choco install innosetup -y --no-progress
@@ -138,6 +140,8 @@ jobs:
             "/DOutDir=$(cygpath -w "$RUNNER_TEMP/out")" src/desktop/packaging/windows/integrate-ui.iss
           ls -la "$RUNNER_TEMP/out"
       - name: Install silently into a clean folder and smoke-test the installed copy
+        env:
+          MSYS_NO_PATHCONV: "1"  # keep /VERYSILENT, /DIR=... as they are
         run: |
           set -euo pipefail
           setup=$(ls "$RUNNER_TEMP"/out/*-setup.exe)

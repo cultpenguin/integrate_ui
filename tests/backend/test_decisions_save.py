@@ -115,7 +115,7 @@ def fresh(world: World) -> Iterator[World]:
 
 def tree(root: Path) -> dict[str, str]:
     return {
-        str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+        p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
         for p in sorted(root.rglob("*"))
         if p.is_file()
     }
@@ -375,7 +375,9 @@ def test_staleness_follows_the_input_files(world: World):
         assert status() == ("current", {"post": "current", "prior": "current"})
         for path in (post, prior):  # the same bytes, only touched
             info = saved[path][1]
-            os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 1))
+            os.utime(
+                path, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000)
+            )  # NTFS: 100 ns steps
             expected = {"post": "current", "prior": "current", path.stem: "inputs_changed"}
             assert status() == ("inputs_changed", expected)
             restore()

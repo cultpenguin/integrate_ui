@@ -32,6 +32,7 @@ from integrate_ui.modules.inversion_rejection import (
     default_output,
     preview_soundings,
     resolve_backend,
+    start_method,
 )
 from integrate_ui.modules.spec import check_params
 from integrate_ui.project.module_outputs import STAGING
@@ -478,7 +479,9 @@ def test_the_call_text_one_temperature_parallel_numpy(opened, folder: Path, nump
         call["call_line"],
     ]
     assert call["backend"] == "numpy" and call["n_soundings"] == NDP
-    assert call["repeatable"] is True  # Linux: fork; same Ncpu
+    assert call["repeatable"] is (
+        start_method() == "fork"
+    )  # Linux: fork, same Ncpu; Windows: spawn
     assert call["notes"] == ([CORRELATION_NOTE] if ncpu > 1 else [])
 
 
@@ -595,7 +598,9 @@ def test_the_estimate_from_the_model(opened, folder: Path, numpy_backend):
     )
     assert 0 < module["seconds_min"] < module["seconds_max"] and module["confirm"] is False
     assert module["file_bytes"] >= NDP * 50 * 8 and module["memory_bytes"] > 0
-    assert module["repeatable"] is True and module["ncpu"] == min(os.cpu_count() or 1, 8)
+    assert module["repeatable"] is (start_method() == "fork") and module["ncpu"] == min(
+        os.cpu_count() or 1, 8
+    )
     preview_estimate = client.post(
         "/api/jobs/estimate", json={**body, "kind": "module_preview"}
     ).json()["module"]

@@ -213,6 +213,10 @@ def _open_regular(path: Path) -> tuple[int, int]:
             os, "O_BINARY", 0
         )  # Windows: text mode would rewrite the signature's \r\n and stop at \x1a
     )
+    if not hasattr(os, "O_NOFOLLOW") and os.path.islink(
+        path
+    ):  # Windows: no flag to refuse a final symlink
+        raise NotHdf5("not an HDF5 file")
     try:
         fd = os.open(path, flags)
     except FileNotFoundError:

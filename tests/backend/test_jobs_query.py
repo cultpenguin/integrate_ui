@@ -654,10 +654,11 @@ def test_timeout_kills_the_worker(
     [
         ("print('Traceback ' + str(d)); sys.exit(2)\n", "library error", "library_error"),
         ("raise SystemExit(3)\n", "out of memory", "out_of_memory"),
-        (
+        pytest.param(
             "os.kill(os.getpid(), signal.SIGKILL)\n",
             "out of memory",
             "out_of_memory",
+            marks=pytest.mark.posix_only,
         ),  # the OS out-of-memory killer
         ("pass\n", "library error", "library_error"),  # exit 0 without a result
         (
@@ -702,7 +703,12 @@ ERROR_FILE = (
         # exit 2 without error.json (our own check failed): the constant text only
         ("sys.exit(2)\n", "library_error", None),
         (ERROR_FILE + "raise SystemExit(3)\n", "out_of_memory", None),
-        (ERROR_FILE + "os.kill(os.getpid(), signal.SIGKILL)\n", "out_of_memory", None),
+        pytest.param(
+            ERROR_FILE + "os.kill(os.getpid(), signal.SIGKILL)\n",
+            "out_of_memory",
+            None,
+            marks=pytest.mark.posix_only,
+        ),
         (ERROR_FILE + "sys.exit(4)\n", "seed_not_usable", None),
         (ERROR_FILE + "sys.exit(1)\n", "library_error", None),  # not the worker's error exit
         (ERROR_FILE + "pass\n", "library_error", None),  # exit 0 without a result: our check
@@ -816,6 +822,7 @@ def test_closing_or_replacing_the_project_removes_jobs_and_their_files(
     assert not private.exists() and opened.get(f"/api/jobs/{other}").status_code == 404
 
 
+@pytest.mark.posix_only
 def test_shutdown_of_the_app_kills_the_workers_and_removes_files(
     app: FastAPI, make_client: MakeClient, fake, folder: Path
 ):
