@@ -69,6 +69,7 @@ from integrate_ui.modules.calls import TEMP, ModuleCall, free_name
 from integrate_ui.modules.inversion_rejection import OUTPUT_ARGUMENT as POST_ARGUMENT
 from integrate_ui.modules.inversion_rejection import RejectionCall
 from integrate_ui.modules.prior_generic import MAX_SEED
+from integrate_ui.processes import kill_tree
 from integrate_ui.project import module_outputs
 from integrate_ui.project.paths import validate_relative_path
 
@@ -274,13 +275,7 @@ class ModuleJob:
 
 
 def _kill(process: subprocess.Popen[bytes]) -> None:
-    try:
-        if hasattr(os, "killpg"):
-            os.killpg(process.pid, signal.SIGKILL)
-        else:
-            process.kill()
-    except (ProcessLookupError, PermissionError):
-        pass
+    kill_tree(process.pid, process)
 
 
 def _stop(process: subprocess.Popen[bytes]) -> bool:

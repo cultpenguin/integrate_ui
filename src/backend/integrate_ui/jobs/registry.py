@@ -90,6 +90,7 @@ from integrate_ui.jobs.models import (
     Voronoi3dVtuJobRequest,
     VtuResult,
 )
+from integrate_ui.processes import kill_tree
 
 logger = logging.getLogger("integrate_ui.jobs")
 
@@ -270,13 +271,7 @@ class VolumeInputs:
 
 
 def _kill(process: subprocess.Popen[bytes]) -> None:
-    try:
-        if hasattr(os, "killpg"):
-            os.killpg(process.pid, signal.SIGKILL)
-        else:  # Windows: no process groups here
-            process.kill()
-    except (ProcessLookupError, PermissionError):
-        pass
+    kill_tree(process.pid, process)
 
 
 def _release(jobs: "OrderedDict[str, Job]") -> None:
