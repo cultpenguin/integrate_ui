@@ -70,3 +70,81 @@ jobs:
           uv run python -c "import importlib.util as u, sys; sys.exit(1 if u.find_spec('gaaem') or u.find_spec('ga_aem_forward_win') else 0)"
       - name: Backend and desktop tests
         run: uv run pytest -W error -n auto -p no:cacheprovider tests/backend tests/desktop
+
+  installer:
+    # The setup .exe (ADR-0017): a standalone Python with the app and the trimmed runtime packages
+    # (src/desktop/packaging/windows), compiled by Inno Setup, installed silently into a clean folder and smoke-tested
+    # there (UI served, Explore, a 3D build, a question), then uploaded for a manual test on a Windows PC.
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm --prefix src/web ci
+      - run: npm --prefix src/web run build
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - name: Build the wheel (fails when the built UI is missing)
+        env:
+          INTEGRATE_UI_REQUIRE_WEB_DIST: "1"
+        run: uv build --wheel -o "$RUNNER_TEMP/wheel"
+      - name: Read and validate the upstream pin
+        run: |
+          set -euo pipefail
+          pin() { sed -n "s/^$1=\([^[:space:]]*\)\$/\1/p" docs/parity/UPSTREAM.md | tr -d '\r' | head -n 1; }
+          sha=$(pin UPSTREAM_SHA)
+          remote=$(pin UPSTREAM_REMOTE)
+          branch=$(pin UPSTREAM_BRANCH)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::UPSTREAM_SHA in docs/parity/UPSTREAM.md must be exactly 40 lowercase hex characters"
+            exit 1
+          }
+          [[ "$remote" =~ ^https://[A-Za-z0-9._/-]+$ ]] || {
+            echo "::error::UPSTREAM_REMOTE in docs/parity/UPSTREAM.md must be a plain https URL"
+            exit 1
+          }
+          [[ "$branch" =~ ^[A-Za-z0-9._/-]+$ ]] || {
+            echo "::error::UPSTREAM_BRANCH in docs/parity/UPSTREAM.md must be a plain branch name"
+            exit 1
+          }
+          printf 'UPSTREAM_SHA=%s\nUPSTREAM_REMOTE=%s\nUPSTREAM_BRANCH=%s\n' \
+            "$sha" "$remote" "$branch" >> "$GITHUB_ENV"
+      - name: Build the app folder (standalone Python, the app, the trimmed runtime packages)
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: submodule.active
+          GIT_CONFIG_VALUE_0: ":(exclude)*"
+        run: |
+          set -euo pipefail
+          wheel=$(ls "$RUNNER_TEMP"/wheel/*.whl)
+          uv run --no-project --python 3.13 python src/desktop/packaging/windows/build.py \
+            --wheel "$wheel" --library "integrate_module @ git+${UPSTREAM_REMOTE}@${UPSTREAM_SHA}" \
+            --out "$RUNNER_TEMP/build"
+          du -sh "$RUNNER_TEMP/build/app"
+      - name: Compile the installer with Inno Setup
+        run: |
+          set -euo pipefail
+          choco install innosetup -y --no-progress
+          version=$(uv run --no-project --python 3.13 python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/DAppVersion=$version" "/DAppDir=$(cygpath -w "$RUNNER_TEMP/build")" \
+            "/DOutDir=$(cygpath -w "$RUNNER_TEMP/out")" src/desktop/packaging/windows/integrate-ui.iss
+          ls -la "$RUNNER_TEMP/out"
+      - name: Install silently into a clean folder and smoke-test the installed copy
+        run: |
+          set -euo pipefail
+          setup=$(ls "$RUNNER_TEMP"/out/*-setup.exe)
+          "$setup" /VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER "/DIR=$(cygpath -w "$RUNNER_TEMP/installed")"
+          "$RUNNER_TEMP/installed/python/python.exe" src/desktop/packaging/windows/smoke.py tests/backend
+      - uses: actions/upload-artifact@v4
+        with:
+          name: integrate-ui-windows-setup
+          path: ${{ runner.temp }}/out/*-setup.exe
+          retention-days: 14

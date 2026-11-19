@@ -422,7 +422,9 @@ def test_permissions_are_least_privilege(ci: Workflow, weekly: Workflow):
 def test_actions_are_pinned_to_a_version_tag_and_checkout_keeps_no_credentials(path: Path):
     workflow = load(path)
 
-    allowed = r"(actions/checkout|actions/setup-node|astral-sh/setup-uv)@v\d+"
+    allowed = (
+        r"(actions/checkout|actions/setup-node|astral-sh/setup-uv|actions/upload-artifact)@v\d+"
+    )
     assert uses(workflow)
     for action in uses(workflow):
         assert re.fullmatch(allowed, action), action
