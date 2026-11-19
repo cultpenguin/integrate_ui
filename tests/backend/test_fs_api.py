@@ -270,7 +270,15 @@ def test_cli_passes_the_decision_to_the_app(monkeypatch: pytest.MonkeyPatch):
         raise SystemExit(0)  # stop before serving
 
     monkeypatch.setattr(cli, "create_app", fake_create_app)
-    monkeypatch.setattr(cli, "_bind", lambda host, port: socket.socket())
+
+    def bound(
+        host: str, port: int
+    ) -> socket.socket:  # Windows refuses getsockname on an unbound socket
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        return sock
+
+    monkeypatch.setattr(cli, "_bind", bound)
     for argv in (
         ["serve", "--host", "0.0.0.0", "--allow-network"],
         ["serve", "--host", "127.0.0.1", "--allow-network"],

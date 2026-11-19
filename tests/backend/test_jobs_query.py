@@ -10,7 +10,6 @@ import importlib
 import json
 import math
 import os
-import resource
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -604,6 +603,7 @@ def test_progress_is_monotonic_within_the_total_and_a_done_job_is_complete(
     }
 
 
+@pytest.mark.posix_only
 def test_cancel_kills_the_whole_process_group(opened: TestClient, app: FastAPI, fake):
     fake(SLEEPER)
     job_id = start(opened, A).json()["id"]
@@ -629,6 +629,7 @@ def test_cancel_kills_the_whole_process_group(opened: TestClient, app: FastAPI, 
     assert opened.get(f"/api/jobs/{job_id}").status_code == 404
 
 
+@pytest.mark.posix_only
 def test_timeout_kills_the_worker(
     opened: TestClient, app: FastAPI, fake, monkeypatch: pytest.MonkeyPatch
 ):
@@ -653,10 +654,11 @@ def test_timeout_kills_the_worker(
     [
         ("print('Traceback ' + str(d)); sys.exit(2)\n", "library error", "library_error"),
         ("raise SystemExit(3)\n", "out of memory", "out_of_memory"),
-        (
+        pytest.param(
             "os.kill(os.getpid(), signal.SIGKILL)\n",
             "out of memory",
             "out_of_memory",
+            marks=pytest.mark.posix_only,
         ),  # the OS out-of-memory killer
         ("pass\n", "library error", "library_error"),  # exit 0 without a result
         (
@@ -701,7 +703,12 @@ ERROR_FILE = (
         # exit 2 without error.json (our own check failed): the constant text only
         ("sys.exit(2)\n", "library_error", None),
         (ERROR_FILE + "raise SystemExit(3)\n", "out_of_memory", None),
-        (ERROR_FILE + "os.kill(os.getpid(), signal.SIGKILL)\n", "out_of_memory", None),
+        pytest.param(
+            ERROR_FILE + "os.kill(os.getpid(), signal.SIGKILL)\n",
+            "out_of_memory",
+            None,
+            marks=pytest.mark.posix_only,
+        ),
         (ERROR_FILE + "sys.exit(4)\n", "seed_not_usable", None),
         (ERROR_FILE + "sys.exit(1)\n", "library_error", None),  # not the worker's error exit
         (ERROR_FILE + "pass\n", "library_error", None),  # exit 0 without a result: our check
@@ -797,6 +804,7 @@ def test_finished_jobs_are_evicted_least_recently_used_first_with_their_files(
     assert len(app.state.jobs._jobs) == 8
 
 
+@pytest.mark.posix_only
 def test_closing_or_replacing_the_project_removes_jobs_and_their_files(
     opened: TestClient, app: FastAPI, fake, folder: Path
 ):
@@ -814,6 +822,7 @@ def test_closing_or_replacing_the_project_removes_jobs_and_their_files(
     assert not private.exists() and opened.get(f"/api/jobs/{other}").status_code == 404
 
 
+@pytest.mark.posix_only
 def test_shutdown_of_the_app_kills_the_workers_and_removes_files(
     app: FastAPI, make_client: MakeClient, fake, folder: Path
 ):
@@ -992,9 +1001,12 @@ def test_real_post_type0_continuous_value_threshold(
     expected = direct_query(folder, EXAMPLE_POST.name, query, monkeypatch)
     np.testing.assert_allclose(data[2], expected, atol=1e-6)
     assert math.isfinite(float(data[2].mean())) and 0.0 <= data[2].min() <= data[2].max() <= 1.0
-    peak_mb = (
-        resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024
-    )  # workers only (the direct call is in-process)
+    try:  # POSIX only: the workers' peak memory, for the record
+        import resource
+
+        peak_mb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024
+    except ImportError:
+        peak_mb = float("nan")
     print(
         f"POST_type0: {elapsed:.1f} s, estimate {estimate['seconds_min']:.1f}-{estimate['seconds_max']:.1f} s, children peak {peak_mb:.0f} MB"
     )

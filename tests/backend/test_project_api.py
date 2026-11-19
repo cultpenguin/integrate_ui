@@ -7,6 +7,7 @@ return an absolute path, whatever the request was.
 
 import json
 import os
+import sys
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -183,7 +184,13 @@ def test_open_a_file_is_400(client: TestClient, tmp_path: Path):
     assert response.json() == {"detail": "invalid path"}
 
 
-@pytest.mark.parametrize("path", ["rel/dir", ".", "~", "~/x", "", "C:\\x", "a\x00b", "x" * 5000])
+# `C:\x` is a relative name on POSIX (refused) and an absolute path on Windows (then simply not found)
+BAD_PATHS = ["rel/dir", ".", "~", "~/x", "", "a\x00b", "x" * 5000] + (
+    [] if sys.platform == "win32" else ["C:\\x"]
+)
+
+
+@pytest.mark.parametrize("path", BAD_PATHS)
 def test_open_bad_paths_are_400(client: TestClient, path: str):
     response = client.post("/api/project/open", json=open_body(path))
     assert response.status_code == 400

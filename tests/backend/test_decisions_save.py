@@ -115,7 +115,7 @@ def fresh(world: World) -> Iterator[World]:
 
 def tree(root: Path) -> dict[str, str]:
     return {
-        str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+        p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
         for p in sorted(root.rglob("*"))
         if p.is_file()
     }
@@ -375,7 +375,9 @@ def test_staleness_follows_the_input_files(world: World):
         assert status() == ("current", {"post": "current", "prior": "current"})
         for path in (post, prior):  # the same bytes, only touched
             info = saved[path][1]
-            os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 1))
+            os.utime(
+                path, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000)
+            )  # NTFS: 100 ns steps
             expected = {"post": "current", "prior": "current", path.stem: "inputs_changed"}
             assert status() == ("inputs_changed", expected)
             restore()
@@ -408,7 +410,7 @@ def test_the_map_of_a_changed_posterior_is_served_when_it_still_fits(world: Worl
     post = world.folder / "post.h5"
     original, info = post.read_bytes(), post.stat()
     try:
-        os.utime(post, ns=(info.st_atime_ns, info.st_mtime_ns + 7))
+        os.utime(post, ns=(info.st_atime_ns, info.st_mtime_ns + 7_000_000))  # NTFS: 100 ns steps
         assert (
             world.client.get(f"/api/project/decisions/{stem}").json()["status"] == "inputs_changed"
         )
@@ -431,7 +433,7 @@ def test_lineage_has_files_decisions_and_their_state(world: World):
     prior = world.folder / "prior.h5"
     info = prior.stat()
     try:
-        os.utime(prior, ns=(info.st_atime_ns, info.st_mtime_ns + 3))
+        os.utime(prior, ns=(info.st_atime_ns, info.st_mtime_ns + 3_000_000))  # NTFS: 100 ns steps
         lineage = world.client.get("/api/project/lineage").json()
     finally:
         os.utime(prior, ns=(info.st_atime_ns, info.st_mtime_ns))

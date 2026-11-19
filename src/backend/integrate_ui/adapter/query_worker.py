@@ -151,10 +151,30 @@ def _refusable_call(call: LibraryCall, module: Any, data: dict[str, Any]) -> tup
         raise LibraryFailed(f"{type(exc).__name__}: {exc}") from exc
 
 
+REPLACE_TRIES = 50  # x 10 ms
+
+
 def _write_json(path: Path, value: object) -> None:
+    """Atomically (a temp file, then `os.replace`). Windows refuses to replace a file another process has open (the
+    server reading `progress.json`): the replace is tried again for up to half a second."""
     temp = path.with_name(path.name + ".tmp")
     temp.write_text(json.dumps(value))
-    os.replace(temp, path)
+    for attempt in range(REPLACE_TRIES):
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError:
+            if attempt == REPLACE_TRIES - 1:
+                raise
+            time.sleep(0.01)
+
+
+def _write_progress(directory: Path, done: int, total: int) -> None:
+    """Progress is for the user only: a write that cannot get through is skipped, never a failed job."""
+    try:
+        _write_json(directory / PROGRESS, {"done": done, "total": total})
+    except OSError:
+        pass
 
 
 def _progress_hook(directory: Path) -> Any:
@@ -167,15 +187,15 @@ def _progress_hook(directory: Path) -> Any:
 
         def __iter__(self) -> Iterator[Any]:
             done, last = 0, 0.0
-            _write_json(directory / PROGRESS, {"done": 0, "total": self._total})
+            _write_progress(directory, 0, self._total)
             for item in self._items:
                 yield item
                 done += 1
                 now = time.monotonic()
                 if now - last >= PROGRESS_INTERVAL:
-                    _write_json(directory / PROGRESS, {"done": done, "total": self._total})
+                    _write_progress(directory, done, self._total)
                     last = now
-            _write_json(directory / PROGRESS, {"done": done, "total": self._total})
+            _write_progress(directory, done, self._total)
 
     return Progress
 

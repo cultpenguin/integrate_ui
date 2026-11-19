@@ -606,6 +606,7 @@ def test_module_symbols():
     assert h5_module.MAX_DATASETS == 2000 and h5_module.MAX_ATTRS == 100
 
 
+@pytest.mark.posix_only
 def test_a_socket_is_refused_like_a_fifo(tmp_path: Path):
     # a socket-bound path (not a regular file) is refused like a FIFO
     path = tmp_path / "s.sock"

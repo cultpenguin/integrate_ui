@@ -199,6 +199,7 @@ def test_open_a_dangling_symlink_is_file_not_found(tmp_path: Path):
 
 
 @POSIX_ONLY
+@pytest.mark.posix_only
 def test_open_an_unreadable_directory_is_a_clean_permission_error(tmp_path: Path):
     if os.geteuid() == 0:
         pytest.skip("root ignores permissions")
@@ -360,6 +361,7 @@ def test_resolve_file_refuses_a_directory(svc: ProjectService, tmp_path: Path):
 
 
 @POSIX_ONLY
+@pytest.mark.posix_only
 def test_resolve_file_refuses_a_fifo(svc: ProjectService, project: Path, tmp_path: Path):
     if not hasattr(os, "mkfifo"):
         pytest.skip("no FIFOs here")

@@ -44,6 +44,11 @@ dev = [
     "pyyaml",
 ]
 
+[tool.uv]
+# GA-AEM is GPL (AGENT.md rule 13) and the posterior-only UI never runs a forward model: the library imports it lazily,
+# so its Windows wheel is never installed (owner decision 2026-11-19).
+override-dependencies = ["ga-aem-forward-win; sys_platform == 'never'"]
+
 [tool.uv.sources]
 integrate_module = { path = "../integrate_module", editable = true }
 
@@ -61,6 +66,7 @@ pythonpath = ["."]
 # loadgroup: like xdist's default `load`, and keeps the tests of one `xdist_group` on one worker
 addopts = ["--strict-markers", "--dist", "loadgroup"]
 markers = [
+    "posix_only: uses POSIX features (FIFOs, Unix sockets, process groups, /proc, POSIX permissions); skipped on Windows",
     "slow: takes about 3 s or more (a real library run, a worker process per step, a real timeout); CI runs it, `-m 'not slow'` leaves it out of the fast loop",
 ]
 

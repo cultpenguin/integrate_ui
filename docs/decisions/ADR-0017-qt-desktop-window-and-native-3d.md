@@ -29,7 +29,9 @@ previews: (a) a Qt window around the same web UI plus a native pyvistaqt 3D view
 - The native viewer is a second renderer of the 3D view only, kept in step by the shared view state and the
   library's own plot functions (no science in the app). The uncertainty transparency (an app option) is not drawn
   natively; resolution is the build's (stride), as in the tab.
-- Not done: installers and packaging per OS, Windows/macOS child lifetime (ADR-0004 notes), the `view3d` CLI, a
+- Windows installer (2026-11-19, `src/desktop/packaging/windows`, built and smoke-tested in `windows.yml`): a
+  standalone Python with the trimmed runtime set (no jax, no GA-AEM), per-user Inno Setup. Not code-signed yet.
+- Not done: macOS/Linux installers, Windows/macOS child lifetime (ADR-0004 notes), the `view3d` CLI, a
   golden test web vs native on one fixture.
 
 ## Status

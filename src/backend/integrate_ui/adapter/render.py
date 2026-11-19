@@ -15,11 +15,9 @@ Raises `FigureFailed`, `FigureTimeout`, `NoFigure`; callers map them to constant
 """
 
 import asyncio
-import contextlib
 import logging
 import os
 import shutil
-import signal
 import sys
 import tempfile
 from collections import OrderedDict
@@ -28,6 +26,7 @@ from pathlib import Path
 
 from integrate_ui.adapter.library import sanitize_error_text
 from integrate_ui.adapter.render_worker import KINDS, WORK_DEPTH, call_text
+from integrate_ui.processes import kill_tree
 
 logger = logging.getLogger("integrate_ui.adapter")
 
@@ -82,11 +81,7 @@ def _environment(config_dir: Path) -> dict[str, str]:
 
 
 def _kill(process: asyncio.subprocess.Process) -> None:
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        if hasattr(os, "killpg"):
-            os.killpg(process.pid, signal.SIGKILL)
-        else:  # Windows: no process groups here
-            process.kill()
+    kill_tree(process.pid, process)
 
 
 def _log_last_line(log: Path) -> None:

@@ -241,7 +241,11 @@ def test_the_worker_gets_a_scrubbed_environment_and_a_private_cwd(
     fake.mode = "record"
     assert figure(opened, "data.h5").status_code == 200
     seen = json.loads(Path(f"{fake.record}.json").read_text())
-    assert set(seen["env"]) <= {"PATH", "HOME", "LANG", "MPLBACKEND", "MPLCONFIGDIR", "LC_CTYPE"}
+    allowed = {"PATH", "HOME", "LANG", "MPLBACKEND", "MPLCONFIGDIR", "LC_CTYPE"}
+    allowed |= (
+        {"SYSTEMROOT"} if sys.platform == "win32" else set()
+    )  # Windows needs it to start Python
+    assert set(seen["env"]) <= allowed
     assert {"MPLBACKEND", "MPLCONFIGDIR"} <= set(seen["env"])
     assert seen["env"]["MPLBACKEND"] == "Agg"
     cwd = Path(seen["cwd"])
@@ -290,6 +294,7 @@ def gone(pid: int) -> bool:
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
+@pytest.mark.posix_only
 def test_timeout_is_504_and_the_process_group_is_killed(
     opened: TestClient, fake: Fake, monkeypatch: pytest.MonkeyPatch
 ):

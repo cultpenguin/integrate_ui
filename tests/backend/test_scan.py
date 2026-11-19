@@ -177,6 +177,7 @@ def test_an_empty_folder_gives_an_empty_list(client: TestClient, tmp_path: Path)
     assert scan(client) == {"files": [], "truncated": False, "scanned_dirs": 1}
 
 
+@pytest.mark.posix_only
 def test_hostile_names_never_break_the_scan(opened: TestClient, folder: Path):
     fx.make_data(folder / "é ü.h5")
     fx.make_data(
