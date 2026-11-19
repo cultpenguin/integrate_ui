@@ -13,7 +13,15 @@ a private temp file).
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StrictBool,
+    StrictInt,
+    model_validator,
+)
 
 from integrate_ui.contract import absent_when_none, optional_in_contract
 
@@ -31,7 +39,14 @@ Depth = Annotated[float, Field(ge=0.0, le=MAX_DEPTH, allow_inf_nan=False)]
 
 JobState = Literal["queued", "running", "done", "failed", "cancelled"]
 JobKind = Literal[
-    "query", "region", "volume", "voronoi3d", "voronoi3d_vtu", "module", "module_preview"
+    "query",
+    "region",
+    "volume",
+    "voronoi3d",
+    "voronoi3d_vtu",
+    "module",
+    "module_preview",
+    "text_query",
 ]
 JobErrorCode = Literal[
     "library_error", "timed_out", "out_of_memory", "cancelled", "seed_not_usable"
@@ -254,6 +269,50 @@ class VolumeJobRequest(BaseModel):
         return self
 
 
+MAX_TEXT_QUERY = 2000
+LLM_MODEL = r"^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,159}$"
+
+
+class TextQueryJobRequest(BaseModel):
+    """Translate a question in words into a query with an LLM: the library's `query_from_text` on the PRIOR of the
+    POST file `path` (project-relative). Your text and the PRIOR's model description (model names, class names,
+    depth ranges) go to the LLM provider of `model` (a LiteLLM model string). `api_key` is used for this one call
+    only: it is never written to disk, never returned, and never logged; without it the provider's key from the
+    server's environment is used."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    kind: Literal["text_query"]
+    path: str
+    text: Annotated[str, Field(min_length=1, max_length=MAX_TEXT_QUERY)]
+    model: Annotated[str, Field(pattern=LLM_MODEL)] = Field(
+        description="A LiteLLM model string, e.g. `anthropic/claude-opus-5-5` or `ollama/qwen3.6:latest`."
+    )
+    api_key: SecretStr | None = Field(
+        default=None,
+        max_length=500,
+        description="The provider's key for this call only (write-only; never stored or returned).",
+    )
+
+    def describe(self) -> str:
+        text = " ".join(self.text.split())
+        return f"question in words: {text[:80]}{'...' if len(text) > 80 else ''}"
+
+
+class TextQueryResult(BaseModel):
+    """What the LLM made of the text, checked against the query schema of the app: `query` (a probability
+    question, or None when the LLM answered with a percentile one) and `metric` (the thickness the volume sums:
+    the percentile `metric`, or the first constraint of a probability question without its comparison)."""
+
+    query_type: Literal["probability", "percentile"]
+    interpretation: str = Field(
+        description="The LLM's own words for what it understood (plain text)."
+    )
+    query: QuerySpec | None
+    metric: QueryMetric | None
+    model: str
+
+
 STAT_NAME = r"^[A-Za-z][A-Za-z0-9_]{0,31}$"
 # the posterior statistics a 3D view can take its per-cell uncertainty from (`Voronoi3dParams.uncertainty_stat`),
 # or `auto`: the server picks one after the first library call (`library_calls.resolve_uncertainty_stat`)
@@ -417,7 +476,8 @@ JobRequest = Annotated[
     | Voronoi3dJobRequest
     | Voronoi3dVtuJobRequest
     | ModuleJobRequest
-    | ModulePreviewJobRequest,
+    | ModulePreviewJobRequest
+    | TextQueryJobRequest,
     Field(discriminator="kind"),
 ]
 
@@ -892,6 +952,7 @@ class JobStatus(BaseModel):
     volume_result: VolumeResult | None = None
     voronoi3d_result: Voronoi3dResult | None = None
     vtu_result: VtuResult | None = None
+    text_query_result: TextQueryResult | None = None
     module: ModuleJobInfo | None = Field(
         default=None, description="`module` and `module_preview` jobs: what runs."
     )

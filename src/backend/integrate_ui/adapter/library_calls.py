@@ -87,6 +87,15 @@ def volumes_call() -> LibraryCall:
     return LibraryCall("region_volumes", (("pct", "pct"), (AREA_ARGUMENT, "area")), ())
 
 
+def text_query_call(model: str) -> LibraryCall:
+    """`query_from_text`: the key is passed as data (`api_key`) and shown only as `<key>` (None: the environment's)."""
+    return LibraryCall(
+        "query_from_text",
+        (("<text>", "text"), ("<PRIOR>", "prior")),
+        (("model", model), ("api_key", Data("<key>", "api_key"))),
+    )
+
+
 def voronoi_key(params: Voronoi3dParams, stats: Iterable[str]) -> str | None:
     """The `key` of the first `post_to_voronoi_columns` of a voronoi3d job: the statistic itself, except for the
     probability of a class (`P`, which the library cannot take: a `(N, classes, layers)` array): `Mode`, else

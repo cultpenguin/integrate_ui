@@ -19,7 +19,8 @@ export type JobBody =
   | components["schemas"]["Voronoi3dJobRequest"]
   | components["schemas"]["Voronoi3dVtuJobRequest"]
   | components["schemas"]["ModuleJobRequest"]
-  | components["schemas"]["ModulePreviewJobRequest"];
+  | components["schemas"]["ModulePreviewJobRequest"]
+  | components["schemas"]["TextQueryJobRequest"];
 
 /** Texts of one kind of job (defaults: the decision questions). */
 export interface SlotTexts {

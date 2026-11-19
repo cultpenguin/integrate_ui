@@ -135,7 +135,7 @@ Statuses:
 | `integrate.integrate_query.load_query` |  | unreviewed |  |  |
 | `integrate.integrate_query.prior_describe` |  | unreviewed |  |  |
 | `integrate.integrate_query.query` |  | unreviewed |  |  |
-| `integrate.integrate_query.query_from_text` |  | unreviewed |  |  |
+| `integrate.integrate_query.query_from_text` |  | covered | `decision` "Write it in words (LLM)" in both Decision steps; job kind `text_query` (`adapter/query_worker.py`, `adapter/llm.py`, `GET /api/decision/llm`) | `text`, `f_prior_h5` (the POST's PRIOR), `model` (LiteLLM string; default `anthropic/claude-opus-5-5`, or a local Ollama model when no Anthropic key is set), `api_key` per request only (rule 12: never stored, logged or returned). `max_tokens`, `verbose`, `system_prompt` not exposed. The answer is checked against `QuerySpec` / `QueryMetric` and only fills the form. The adapter gives the worker `OLLAMA_API_BASE` with `http://` when `OLLAMA_HOST` has no scheme (the library passes it to LiteLLM as is: worth an upstream note). tests `tests/backend/test_jobs_text_query.py`. |
 | `integrate.integrate_query.query_percentile` |  | unreviewed |  |  |
 | `integrate.integrate_query.query_percentile_plot` |  | unreviewed |  |  |
 | `integrate.integrate_query.query_plot` |  | unreviewed |  |  |

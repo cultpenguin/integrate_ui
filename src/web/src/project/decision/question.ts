@@ -277,3 +277,65 @@ export function formatSeconds(s: number): string {
   if (s < 90) return `${Math.round(s)} s`;
   return `${Math.round(s / 60)} min`;
 }
+
+// ---- answers of the LLM (`text_query` jobs) as form fields ---------------------------------------------
+
+export type TextQueryResult = components["schemas"]["TextQueryResult"];
+
+/**
+ * A constraint or metric the LLM wrote, as the fields of the form; a text when the form cannot show it (a model
+ * of the PRIOR without posterior statistics in this file, classes the model does not have, a depth taken from
+ * another model). Nothing is guessed: the user checks the filled form before running it.
+ */
+export function formOfConstraint(c: QueryConstraint | QueryMetric, models: readonly SummaryModel[]): ConstraintForm | string {
+  const model = modelOf(models, c.im);
+  if (model === undefined) return `The answer uses model M${c.im}, which has no posterior statistics in this file.`;
+  if ((c.depth_min_im ?? null) !== null || (c.depth_max_im ?? null) !== null) {
+    return "The answer takes a depth from another model (for example the water level): the form cannot show that yet.";
+  }
+  let classIds: number[] = [];
+  if (model.is_discrete) {
+    const classes = c.classes ?? [];
+    if (classes.length === 0) return `The answer compares values of ${modelLabel(model, model.index)}, which has classes: ask for classes instead.`;
+    if (classes.some((id) => !model.class_ids.includes(id))) return `The answer uses classes that ${modelLabel(model, model.index)} does not have.`;
+    classIds = [...classes];
+  } else if ((c.value_comparison ?? null) === null || (c.value_threshold ?? null) === null) {
+    return `The answer selects classes of ${modelLabel(model, model.index)}, which has values: ask for a value above or below a number instead.`;
+  }
+  const comparison = "thickness_comparison" in c ? c.thickness_comparison : undefined;
+  const threshold = "thickness_threshold" in c ? c.thickness_threshold : undefined;
+  return {
+    model: model.index,
+    classIds,
+    valueComparison: c.value_comparison === ">" ? ">" : "<",
+    valueThreshold: c.value_threshold === null || c.value_threshold === undefined ? "" : String(c.value_threshold),
+    thicknessMode: c.thickness_mode === "first_occurrence" ? "first_occurrence" : "cumulative",
+    thicknessComparison: comparison ?? ">",
+    thicknessThreshold: String(threshold ?? 0),
+    depthMin: c.depth_min === null || c.depth_min === undefined ? "" : String(c.depth_min),
+    depthMax: c.depth_max === null || c.depth_max === undefined ? "" : String(c.depth_max),
+    negate: "negate" in c ? c.negate === true : false,
+  };
+}
+
+/** Step 1: the probability question of the answer as the form (or why it cannot be used). */
+export function questionFormOf(result: TextQueryResult, models: readonly SummaryModel[]): QuestionForm | string {
+  if (result.query === null || result.query === undefined) {
+    return "The LLM answered with a thickness distribution, not a probability: ask for a probability, for example \"the probability that ... is more than 10 m\".";
+  }
+  const constraints: ConstraintForm[] = [];
+  for (const c of result.query.constraints.slice(0, MAX_CONSTRAINTS)) {
+    const form = formOfConstraint(c, models);
+    if (typeof form === "string") return form;
+    constraints.push(form);
+  }
+  if (result.query.constraints.length > MAX_CONSTRAINTS) return `The answer has more than ${MAX_CONSTRAINTS} conditions: the form holds at most ${MAX_CONSTRAINTS}.`;
+  return { constraints };
+}
+
+/** Step 2: the material of the answer (its metric) as the volume form (or why it cannot be used). */
+export function metricFormOf(result: TextQueryResult, models: readonly SummaryModel[]): QuestionForm | string {
+  if (result.metric === null || result.metric === undefined) return "The answer names no material to sum up.";
+  const form = formOfConstraint(result.metric, models);
+  return typeof form === "string" ? form : { constraints: [{ ...form, thicknessThreshold: "0", thicknessComparison: ">", negate: false }] };
+}

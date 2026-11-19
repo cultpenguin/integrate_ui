@@ -3,6 +3,19 @@
 Last updated: 2026-11-03 (see "Progress note 2026-11-03" first, then 2026-10-22; the rest is older) (ADR-0008 and ADR-0009 accepted and applied; built UI served and bundled in the wheel; local-server hardening parts 1 and 2 pushed, part 3 and the CSP gate local). Read this first when resuming; then `AGENT.md`, `docs/ROADMAP.md` and `docs/PLAN.md`.
 Everything below the line "Historical notes" is older and kept for the record; where it contradicts this top, this top wins.
 
+## Progress note 2026-11-19 (latest): questions in words (LLM)
+
+- "Write the question in words (LLM)" in Decision step 1 and "Write the material in words (LLM)" in step 2: the
+  library's `query_from_text` as job kind `text_query` (worker process). The answer is checked against the query schema
+  and only fills the form; the user reads the LLM's interpretation and runs the filled form. `GET /api/decision/llm`
+  lists LiteLLM availability, provider key NAMES, and model suggestions (current Claude models + the Ollama server's
+  models); default `anthropic/claude-opus-5-5` when `ANTHROPIC_API_KEY` is set, else the first Ollama model that runs
+  on the server (not `:cloud`). A typed key: memory only in the browser, sent with the one request, kept by the
+  registry only until the worker starts (worker environment, popped at once), scrubbed from error text.
+- Checked with the owner's Ollama (`qwen3.8:latest` / `qwen3.6:latest`) on the Daugaard XLS posterior: 11-71 s per
+  translation, correct classes (coarse sand/gravel = class 5). Not tested against the Anthropic API (no key here).
+- Upstream note to draft: the library passes `OLLAMA_HOST` to LiteLLM without adding `http://`.
+
 ## Progress note 2026-11-19 (later): Decision tab = optional area, then volume (owner design)
 
 - Modelled on the library example `gallery/85_rawmaterial/integrate_rawmaterial_daugaard.py`. **Step 1 (optional), the

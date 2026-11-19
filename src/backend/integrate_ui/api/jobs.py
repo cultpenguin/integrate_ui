@@ -50,6 +50,7 @@ from integrate_ui.adapter.query_job import (
     QueryPlan,
     Voronoi3dTooLarge,
     plan_query,
+    plan_text_query,
     plan_volume,
     plan_voronoi3d,
     probability_map,
@@ -88,6 +89,7 @@ from integrate_ui.jobs.models import (
     QueryJobRequest,
     RegionJobRequest,
     RegionPolygon,
+    TextQueryJobRequest,
     VolumeJobRequest,
     Voronoi3dEstimate,
     Voronoi3dJobRequest,
@@ -179,6 +181,9 @@ def _plan(body: JobRequest, service: Service, registry: JobRegistry) -> QueryPla
         return plan_voronoi3d(file, _prior_finder(service, body.path), body)
     if isinstance(body, Voronoi3dVtuJobRequest):
         return registry.plan_vtu(body)[1]
+    if isinstance(body, TextQueryJobRequest):
+        file = service.resolve_file(body.path)
+        return plan_text_query(file, _prior_finder(service, body.path))
     inputs = _volume_inputs(body, service, registry)
     file = service.resolve_file(inputs.relative)
     plan = plan_volume(
@@ -386,6 +391,12 @@ def start_job(
       the library refuses it (a `ValueError` or `KeyError`, e.g. the statistic is NaN for every selected sounding)
       the job is done with the first call's result alone, `library_calls` lists that call only, and
       `voronoi3d_result.uncertainty_note` has the library's message.
+    - `kind: text_query`: the library's `query_from_text` (an LLM, through LiteLLM) on the PRIOR of the POST file
+      `path`: `text` (the question in words) and the PRIOR's model description go to the provider of `model`.
+      `api_key` is used for this call only (never stored, logged or returned; without it the server's environment
+      is used). The answer is checked against the query schema: `text_query_result` holds the probability `query`
+      (None for a percentile answer), the volume `metric` and the LLM's `interpretation`. An answer that is no
+      valid query fails as `library_error` with the reason in `error_detail`.
     - `kind: voronoi3d_vtu`: `voronoi_columns_to_grid` of the columns of the finished voronoi3d job `parent`,
       saved as `.vtu` by a worker (the file stays with the job). Download: `GET /api/jobs/{id}/vtu`. Refused
       (`409`) above the wedge cap (see the estimate, `Voronoi3dResult.max_vtu_wedges`).
@@ -449,6 +460,10 @@ def start_job(
             return registry.submit_voronoi3d(service.resolve_file(body.path), body.path, plan, body)
         if isinstance(body, Voronoi3dVtuJobRequest):
             return registry.submit_vtu(body)
+        if isinstance(body, TextQueryJobRequest):
+            return registry.submit_text_query(
+                service.resolve_file(body.path), body.path, plan, body
+            )
         return registry.submit_volume(_volume_inputs(body, service, registry), body, plan)
 
 
