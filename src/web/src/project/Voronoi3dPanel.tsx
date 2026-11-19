@@ -399,6 +399,61 @@ function graphicsFailure(reason: "webgl" | "other", message: string): Graphics {
   return reason === "webgl" ? "webgl" : "failed";
 }
 
+/**
+ * The size of the 3D view: in the page (`off`), filling the browser window (`window`), or the whole screen
+ * (`screen`, the browser's Fullscreen API; falls back to `window` where the shell refuses it). Esc goes back.
+ * While enlarged, `view3d-filling` on <html> lifts the `.inspection` container, which would otherwise be the
+ * containing block of the fixed-position view.
+ */
+type FillMode = "off" | "window" | "screen";
+
+function useFill(target: { readonly current: HTMLElement | null }) {
+  const [mode, setMode] = useState<FillMode>("off");
+  useEffect(() => {
+    if (mode === "off") return;
+    const root = document.documentElement;
+    root.classList.add("view3d-filling");
+    const onKey = (e: globalThis.KeyboardEvent): void => {
+      if (e.key === "Escape" && mode === "window") setMode("off");
+    };
+    const onFullscreen = (): void => {
+      if (document.fullscreenElement == null) setMode((m) => (m === "screen" ? "off" : m));
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("fullscreenchange", onFullscreen);
+    return () => {
+      root.classList.remove("view3d-filling");
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("fullscreenchange", onFullscreen);
+    };
+  }, [mode]);
+  // Leaving the tab's content (a new build, another file) also leaves the full screen.
+  useEffect(
+    () => () => {
+      const el = target.current;
+      if (el !== null && document.fullscreenElement === el) void document.exitFullscreen?.();
+    },
+    [target],
+  );
+  const enter = useCallback(
+    (m: Exclude<FillMode, "off">): void => {
+      const el = target.current;
+      if (m === "screen" && el !== null && typeof el.requestFullscreen === "function") {
+        setMode("screen");
+        el.requestFullscreen().catch(() => setMode("window"));
+        return;
+      }
+      setMode("window");
+    },
+    [target],
+  );
+  const exit = useCallback((): void => {
+    if (document.fullscreenElement != null) void document.exitFullscreen?.();
+    setMode("off");
+  }, []);
+  return { mode, enter, exit };
+}
+
 interface BuiltProps {
   path: string;
   built: Built;
@@ -497,6 +552,9 @@ function BuiltView({ path, built, view, setView, models, map, busy, pendingUncer
   }, [text]);
 
   const ids = { summary: useId(), keys: useId() };
+  const layoutRef = useRef<HTMLDivElement>(null);
+  const fill = useFill(layoutRef);
+  const filling = fill.mode !== "off";
   const colourMeta = {
     label: probText ?? label,
     colourSource: meta.colour_source,
@@ -509,7 +567,23 @@ function BuiltView({ path, built, view, setView, models, map, busy, pendingUncer
 
   return (
     <div className="view3d-built">
-      <div className="view3d-layout">
+      <div ref={layoutRef} className={`view3d-layout${filling ? " view3d-layout--fill" : ""}`}>
+        <div className="view3d-fill-bar" role="group" aria-label="Size of the 3D view">
+          {filling ? (
+            <button type="button" className="button button--small" onClick={fill.exit}>
+              {fill.mode === "screen" ? "Exit full screen (Esc)" : "Back to the page (Esc)"}
+            </button>
+          ) : (
+            <>
+              <button type="button" className="button button--small" onClick={() => fill.enter("window")}>
+                Fill window
+              </button>
+              <button type="button" className="button button--small" onClick={() => fill.enter("screen")}>
+                Full screen
+              </button>
+            </>
+          )}
+        </div>
         <div className="view3d-canvas">
           {graphics === "webgl" ? (
             <p role="alert" className="app-status app-status--unavailable">
@@ -567,6 +641,12 @@ function BuiltView({ path, built, view, setView, models, map, busy, pendingUncer
             focusKey: built.fromUncertaintySelect ? built.jobId : null,
           }}
         />
+        {filling && (
+          <div className="view3d-fill-foot">
+            <Colorbar meta={colourMeta} />
+            <p className="hint">{hoverText(hover, data, label, describe, map, view, uo)}</p>
+          </div>
+        )}
       </div>
       <p id={ids.summary} className="viz-summary">
         {summary}
@@ -574,7 +654,7 @@ function BuiltView({ path, built, view, setView, models, map, busy, pendingUncer
       <p id={ids.keys} className="viz-hint">
         {VORONOI3D_KEY_HINT}
       </p>
-      <Colorbar meta={colourMeta} />
+      {!filling && <Colorbar meta={colourMeta} />}
       {/* view-3d §2 (ADR-0016): the function named, the call folded behind Show Python (no Copy as Python, §6). */}
       {/* With an uncertainty block the call text has a second call on its own line (§2): made safe line by line. */}
       <PythonFold code={libraryCallLines(meta.library_call, (line) => safeText(line, 600))} subject="the 3D build" className="view3d-call" />

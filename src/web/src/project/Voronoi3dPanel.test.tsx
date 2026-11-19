@@ -573,6 +573,39 @@ describe("Voronoi3dPanel", () => {
     ).toBeTruthy();
   });
 
+  it("fills the window and goes back with the button or Esc, without a new build", async () => {
+    const { calls } = backend();
+    await built();
+    const before = calls.length;
+    const layout = () => document.querySelector(".view3d-layout") as HTMLElement;
+    fireEvent.click(screen.getByRole("button", { name: "Fill window" }));
+    expect(layout().classList.contains("view3d-layout--fill")).toBe(true);
+    expect(document.documentElement.classList.contains("view3d-filling")).toBe(true);
+    expect(layout().textContent).toContain("colourbar "); // the colourbar moves into the enlarged view
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(layout().classList.contains("view3d-layout--fill")).toBe(false);
+    expect(document.documentElement.classList.contains("view3d-filling")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Fill window" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to the page (Esc)" }));
+    expect(layout().classList.contains("view3d-layout--fill")).toBe(false);
+    expect(screen.getByText(/view columns 2/)).toBeTruthy();
+    expect(calls.length).toBe(before);
+  });
+
+  it("asks the browser for full screen, and fills the window where it refuses", async () => {
+    backend();
+    await built();
+    const layout = document.querySelector(".view3d-layout") as HTMLElement;
+    const request = vi.fn(() => Promise.reject(new Error("not allowed")));
+    Object.defineProperty(layout, "requestFullscreen", { value: request, configurable: true });
+    fireEvent.click(screen.getByRole("button", { name: "Full screen" }));
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("button", { name: "Back to the page (Esc)" })).toBeTruthy();
+    expect(layout.classList.contains("view3d-layout--fill")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Back to the page (Esc)" }));
+    expect(document.documentElement.classList.contains("view3d-filling")).toBe(false);
+  });
+
   it("changes the view from the rail without calling the server", async () => {
     const { calls } = backend();
     await built();
