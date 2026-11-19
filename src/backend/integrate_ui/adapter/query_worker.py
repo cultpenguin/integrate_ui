@@ -71,6 +71,7 @@ from integrate_ui.adapter.library_calls import (
     region_call,
     resolve_uncertainty_stat,
     scaffold_call,
+    text_query_call,
     volumes_call,
     voronoi_call,
     voronoi_grid_call,
@@ -83,7 +84,10 @@ from integrate_ui.jobs.models import (
     MAX_UNCERTAINTY_NOTE,
     JobRequest,
     QueryJobRequest,
+    QueryMetric,
+    QuerySpec,
     RegionJobRequest,
+    TextQueryJobRequest,
     VolumeJobRequest,
     Voronoi3dJobRequest,
     Voronoi3dVtuJobRequest,
@@ -348,6 +352,60 @@ def _volume(directory: Path, request: VolumeJobRequest, post: str, np: Any, modu
     )
 
 
+class AnswerNotUsable(Exception):
+    """The LLM's answer is not a query this app can run (its own text, made safe, is the detail)."""
+
+
+LLM_KEY_VARIABLE = (
+    "INTEGRATE_UI_LLM_KEY"  # as `query_job.LLM_KEY_VARIABLE` (that module needs no import here)
+)
+MAX_INTERPRETATION = 1000
+
+
+def _metric_of(constraint: dict[str, Any]) -> dict[str, Any]:
+    """A probability constraint as a percentile metric: the selection and the depth window, no comparison."""
+    keep = set(QueryMetric.model_fields)
+    return {k: v for k, v in constraint.items() if k in keep}
+
+
+def _text_query(
+    directory: Path, request: TextQueryJobRequest, raw: dict[str, Any], module: Any, key: str | None
+) -> None:
+    prior = _absolute_file(raw["prior"])
+    data = {"text": request.text, "prior": prior, "api_key": key}
+    try:
+        answer = _call(text_query_call(request.model), module, data)
+    except LibraryFailed as exc:
+        raise LibraryFailed(exc.detail.replace(key, "<key>") if key else exc.detail) from None
+    query_dict, interpretation = answer[0], str(answer[1] or "")
+    if not isinstance(query_dict, dict):
+        raise AnswerNotUsable("the answer is not a query")
+    query: QuerySpec | None = None
+    metric: QueryMetric | None = None
+    try:
+        if "metric" in query_dict:
+            kind = "percentile"
+            metric = QueryMetric.model_validate(query_dict["metric"])
+        else:
+            kind = "probability"
+            query = QuerySpec.model_validate({"constraints": query_dict.get("constraints")})
+            metric = QueryMetric.model_validate(_metric_of(query_dict["constraints"][0]))
+    except (ValueError, TypeError, KeyError, IndexError) as exc:
+        raise AnswerNotUsable(
+            f"the answer is not a valid query: {str(exc).splitlines()[0]}"
+        ) from None
+    _write_json(
+        directory / META,
+        {
+            "query_type": kind,
+            "interpretation": " ".join(interpretation.split())[:MAX_INTERPRETATION],
+            "query": None if query is None else query.model_dump(mode="json", exclude_none=True),
+            "metric": None if metric is None else metric.model_dump(mode="json", exclude_none=True),
+            "model": request.model,
+        },
+    )
+
+
 def _absolute_file(value: object) -> str:
     text = str(value)
     if not os.path.isabs(text) or "\x00" in text or not os.path.isfile(text):
@@ -488,6 +546,9 @@ def main(argv: list[str]) -> int:
         print("usage: query_worker <private dir>", file=sys.stderr)
         return EXIT_ERROR
     directory = Path(argv[0])
+    key = (
+        os.environ.pop(LLM_KEY_VARIABLE, None) or None
+    )  # this request's LLM key: out of the environment at once
     try:
         raw = json.loads((directory / SPEC).read_text())
         request = TypeAdapter(JobRequest).validate_python(raw["request"])
@@ -507,6 +568,8 @@ def main(argv: list[str]) -> int:
             _voronoi3d(directory, request, post, raw, np)
         elif isinstance(request, Voronoi3dVtuJobRequest):
             _voronoi3d_vtu(directory, raw)
+        elif isinstance(request, TextQueryJobRequest):
+            _text_query(directory, request, raw, integrate_query, key)
         else:
             _volume(directory, request, post, np, integrate_query)
     except MemoryError:
@@ -515,6 +578,14 @@ def main(argv: list[str]) -> int:
     except SeedNotUsable:
         print("the seed is an edge-affected sounding", file=sys.stderr)
         return EXIT_SEED
+    except AnswerNotUsable as exc:
+        detail = library_error_detail(f"AnswerNotUsable: {exc}")
+        print(detail, file=sys.stderr)
+        try:
+            _write_json(directory / ERROR, {"detail": detail})
+        except OSError:
+            pass
+        return EXIT_ERROR
     except LibraryFailed as exc:
         print(exc.detail, file=sys.stderr)
         try:

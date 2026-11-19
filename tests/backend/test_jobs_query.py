@@ -255,6 +255,7 @@ def test_status_and_map_meta_formats(opened: TestClient, folder: Path):
             "volume_result",
             "voronoi3d_result",
             "vtu_result",
+            "text_query_result",
             "module",
             "module_result",
             "preview_result",

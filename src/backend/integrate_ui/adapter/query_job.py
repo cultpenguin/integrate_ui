@@ -377,6 +377,16 @@ def plan_volume(
     return _plan(post, find_prior, metric.needed_models(), seconds)
 
 
+# `query_from_text` is one request to an LLM provider (two when the first answer is not JSON): seconds, not
+# soundings. A local model on a slow machine can take a minute.
+TEXT_QUERY_SECONDS = (2.0, 120.0)
+
+
+def plan_text_query(post: Path, find_prior: FindPrior) -> QueryPlan:
+    """Check that `post` is a posterior whose PRIOR is in the project (the LLM is told its models) and plan it."""
+    return _plan(post, find_prior, set(), lambda *_: TEXT_QUERY_SECONDS)
+
+
 def voronoi_layers(np: Any, z: Any, n_layers: int, z_max: float | None, iz_step: int) -> int:
     """The number of layers `post_to_voronoi_columns` uses, counted as the library counts them."""
     nz_all = min(len(z), n_layers)
@@ -614,14 +624,47 @@ def worker_argv(private: Path) -> list[str]:
     return [sys.executable, "-m", "integrate_ui.adapter.query_worker", str(private)]
 
 
-def worker_environment(config_dir: Path) -> dict[str, str]:
-    """Scrubbed: only `PATH`, `HOME`, `LANG`, `MPLBACKEND=Agg` and a private `MPLCONFIGDIR`."""
+def worker_environment(
+    config_dir: Path, llm_key: str | None = None, llm: bool = False
+) -> dict[str, str]:
+    """Scrubbed: only `PATH`, `HOME`, `LANG`, `MPLBACKEND=Agg` and a private `MPLCONFIGDIR`. A `text_query` worker
+    (`llm`) also gets the server's LLM provider settings (`LLM_ENVIRONMENT`) and the key of this one request in
+    `LLM_KEY_VARIABLE` (the worker removes it from its environment before calling the library)."""
     env = {key: os.environ[key] for key in ("PATH", "HOME", "LANG") if key in os.environ}
     if sys.platform == "win32" and "SYSTEMROOT" in os.environ:
         env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     env["MPLBACKEND"] = "Agg"
     env["MPLCONFIGDIR"] = str(config_dir)
+    if llm:
+        env.update({key: os.environ[key] for key in LLM_ENVIRONMENT if key in os.environ})
+        # the library passes `OLLAMA_API_BASE` (else `OLLAMA_HOST`) to LiteLLM as it is, and LiteLLM needs a scheme;
+        # the `ollama` tool itself accepts `host:port`
+        base = (env.get("OLLAMA_API_BASE") or env.get("OLLAMA_HOST") or "").strip()
+        if base and not base.startswith(("http://", "https://")):
+            env["OLLAMA_API_BASE"] = f"http://{base}"
+        if llm_key:
+            env[LLM_KEY_VARIABLE] = llm_key
     return env
+
+
+LLM_KEY_VARIABLE = "INTEGRATE_UI_LLM_KEY"
+# The provider keys and endpoints LiteLLM reads, and what a network request needs (proxy, certificates)
+LLM_ENVIRONMENT = (
+    "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
+    "GEMINI_API_KEY",
+    "MISTRAL_API_KEY",
+    "OLLAMA_HOST",
+    "OLLAMA_API_BASE",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
+    "https_proxy",
+    "http_proxy",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "REQUESTS_CA_BUNDLE",
+)
 
 
 def probability_map(post: Path, p_file: Path, label: str) -> ArrayResult:

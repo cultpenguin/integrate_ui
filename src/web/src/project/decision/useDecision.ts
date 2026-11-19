@@ -103,6 +103,8 @@ export interface DecisionApi {
   /** The question that was asked (the form may have been edited since). */
   asked: { sentence: string } | null;
   updateConstraint: (index: number, patch: Partial<ConstraintForm>) => void;
+  /** Replace the whole question (an LLM's answer the user then checks). */
+  setQuestionForm: (form: QuestionForm) => void;
   addConstraint: () => void;
   removeConstraint: (index: number) => void;
   /** Estimate and run the probability question. */
@@ -129,6 +131,8 @@ export interface DecisionApi {
   metricErrors: FieldErrors[];
   metricSentence: string;
   updateMetric: (patch: Partial<ConstraintForm>) => void;
+  /** Replace the volume question (an LLM's answer the user then checks). */
+  setMetricForm: (form: QuestionForm) => void;
   volume: JobSlot;
   runVolume: () => void;
   /** Why the volume cannot be computed now, or null. */
@@ -452,6 +456,7 @@ export function useDecision(path: string, summary: ExploreSummary | null, record
     sentence,
     asked,
     updateConstraint,
+    setQuestionForm: setEdits,
     addConstraint,
     removeConstraint,
     run,
@@ -472,6 +477,7 @@ export function useDecision(path: string, summary: ExploreSummary | null, record
     metricErrors,
     metricSentence: metricText,
     updateMetric,
+    setMetricForm: setMetricEdits,
     volume,
     runVolume,
     volumeBlocker,

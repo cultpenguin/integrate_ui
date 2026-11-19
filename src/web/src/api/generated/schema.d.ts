@@ -4,6 +4,27 @@
  */
 
 export interface paths {
+    "/api/decision/llm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Decision Llm
+         * @description Whether questions can be written in words, and with which models. Nothing is sent to any LLM here; the
+         *     Ollama server (when set) is asked for its model list with a short timeout.
+         */
+        get: operations["decision_llm_api_decision_llm_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/decision/record": {
         parameters: {
             query?: never;
@@ -121,6 +142,12 @@ export interface paths {
          *       the library refuses it (a `ValueError` or `KeyError`, e.g. the statistic is NaN for every selected sounding)
          *       the job is done with the first call's result alone, `library_calls` lists that call only, and
          *       `voronoi3d_result.uncertainty_note` has the library's message.
+         *     - `kind: text_query`: the library's `query_from_text` (an LLM, through LiteLLM) on the PRIOR of the POST file
+         *       `path`: `text` (the question in words) and the PRIOR's model description go to the provider of `model`.
+         *       `api_key` is used for this call only (never stored, logged or returned; without it the server's environment
+         *       is used). The answer is checked against the query schema: `text_query_result` holds the probability `query`
+         *       (None for a percentile answer), the volume `metric` and the LLM's `interpretation`. An answer that is no
+         *       valid query fails as `library_error` with the reason in `error_detail`.
          *     - `kind: voronoi3d_vtu`: `voronoi_columns_to_grid` of the columns of the finished voronoi3d job `parent`,
          *       saved as `.vtu` by a worker (the file stays with the job). Download: `GET /api/jobs/{id}/vtu`. Refused
          *       (`409`) above the wedge cap (see the estimate, `Voronoi3dResult.max_vtu_wedges`).
@@ -1920,7 +1947,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "query" | "region" | "volume" | "voronoi3d" | "voronoi3d_vtu" | "module" | "module_preview";
+            kind: "query" | "region" | "volume" | "voronoi3d" | "voronoi3d_vtu" | "module" | "module_preview" | "text_query";
             /** Library Calls */
             library_calls: string[];
             metric?: components["schemas"]["QueryMetric"] | null;
@@ -1965,6 +1992,7 @@ export interface components {
              * @enum {string}
              */
             state: "queued" | "running" | "done" | "failed" | "cancelled";
+            text_query_result?: components["schemas"]["TextQueryResult"] | null;
             volume_result?: components["schemas"]["VolumeResult"] | null;
             /** @description Voronoi3d jobs: the parameters (no file); voronoi3d_vtu jobs: those of the parent. */
             voronoi3d_params?: components["schemas"]["Voronoi3dParams"] | null;
@@ -2052,6 +2080,34 @@ export interface components {
              * @description Decisions: the title.
              */
             title?: string | null;
+        };
+        /**
+         * LlmInfo
+         * @description What the server offers for questions in words (`kind: text_query` jobs, the library's `query_from_text`).
+         */
+        LlmInfo: {
+            /** Default Model */
+            default_model: string;
+            /**
+             * Env Keys
+             * @description NAMES of the provider keys in the server's environment (never the values).
+             */
+            env_keys: string[];
+            /**
+             * Litellm
+             * @description The LiteLLM package the library needs is installed.
+             */
+            litellm: boolean;
+            /**
+             * Models
+             * @description Suggested LiteLLM model strings: current Claude models and the local Ollama server's models.
+             */
+            models: string[];
+            /**
+             * Ollama
+             * @description `OLLAMA_HOST` or `OLLAMA_API_BASE` is set.
+             */
+            ollama: boolean;
         };
         /** ModuleCallText */
         ModuleCallText: {
@@ -3504,6 +3560,57 @@ export interface components {
             simplify_tolerance_m?: number | null;
         };
         /**
+         * TextQueryJobRequest
+         * @description Translate a question in words into a query with an LLM: the library's `query_from_text` on the PRIOR of the
+         *     POST file `path` (project-relative). Your text and the PRIOR's model description (model names, class names,
+         *     depth ranges) go to the LLM provider of `model` (a LiteLLM model string). `api_key` is used for this one call
+         *     only: it is never written to disk, never returned, and never logged; without it the provider's key from the
+         *     server's environment is used.
+         */
+        TextQueryJobRequest: {
+            /**
+             * Api Key
+             * @description The provider's key for this call only (write-only; never stored or returned).
+             */
+            api_key?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "text_query";
+            /**
+             * Model
+             * @description A LiteLLM model string, e.g. `anthropic/claude-opus-5-5` or `ollama/qwen3.6:latest`.
+             */
+            model: string;
+            /** Path */
+            path: string;
+            /** Text */
+            text: string;
+        };
+        /**
+         * TextQueryResult
+         * @description What the LLM made of the text, checked against the query schema of the app: `query` (a probability
+         *     question, or None when the LLM answered with a percentile one) and `metric` (the thickness the volume sums:
+         *     the percentile `metric`, or the first constraint of a probability question without its comparison).
+         */
+        TextQueryResult: {
+            /**
+             * Interpretation
+             * @description The LLM's own words for what it understood (plain text).
+             */
+            interpretation: string;
+            metric: components["schemas"]["QueryMetric"] | null;
+            /** Model */
+            model: string;
+            query: components["schemas"]["QuerySpec"] | null;
+            /**
+             * Query Type
+             * @enum {string}
+             */
+            query_type: "probability" | "percentile";
+        };
+        /**
          * VolumeJobRequest
          * @description Percentiles of a metric (`query` with `metric`) summed over a region with the cell areas (`region_volumes`).
          */
@@ -4043,6 +4150,44 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    decision_llm_api_decision_llm_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmInfo"];
+                };
+            };
+            /** @description No such job, or jobs are off (non-loopback bind). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
     decision_record_api_decision_record_post: {
         parameters: {
             query?: never;
@@ -4316,7 +4461,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"] | components["schemas"]["Voronoi3dJobRequest"] | components["schemas"]["Voronoi3dVtuJobRequest"] | components["schemas"]["ModuleJobRequest"] | components["schemas"]["ModulePreviewJobRequest"];
+                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"] | components["schemas"]["Voronoi3dJobRequest"] | components["schemas"]["Voronoi3dVtuJobRequest"] | components["schemas"]["ModuleJobRequest"] | components["schemas"]["ModulePreviewJobRequest"] | components["schemas"]["TextQueryJobRequest"];
             };
         };
         responses: {
@@ -4421,7 +4566,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"] | components["schemas"]["Voronoi3dJobRequest"] | components["schemas"]["Voronoi3dVtuJobRequest"] | components["schemas"]["ModuleJobRequest"] | components["schemas"]["ModulePreviewJobRequest"];
+                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"] | components["schemas"]["Voronoi3dJobRequest"] | components["schemas"]["Voronoi3dVtuJobRequest"] | components["schemas"]["ModuleJobRequest"] | components["schemas"]["ModulePreviewJobRequest"] | components["schemas"]["TextQueryJobRequest"];
             };
         };
         responses: {

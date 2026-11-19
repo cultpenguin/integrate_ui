@@ -41,6 +41,7 @@ from integrate_ui.adapter.library_calls import (
     region_call,
     resolve_uncertainty_stat,
     scaffold_call,
+    text_query_call,
     volumes_call,
     voronoi_call,
     voronoi_calls,
@@ -78,6 +79,8 @@ from integrate_ui.jobs.models import (
     RegionJobRequest,
     RegionPolygon,
     RegionResult,
+    TextQueryJobRequest,
+    TextQueryResult,
     VolumeJobRequest,
     VolumeResult,
     Voronoi3dJobRequest,
@@ -101,8 +104,9 @@ Request = (
     | VolumeJobRequest
     | Voronoi3dJobRequest
     | Voronoi3dVtuJobRequest
+    | TextQueryJobRequest
 )
-INDETERMINATE = (RegionJobRequest, Voronoi3dJobRequest, Voronoi3dVtuJobRequest)
+INDETERMINATE = (RegionJobRequest, Voronoi3dJobRequest, Voronoi3dVtuJobRequest, TextQueryJobRequest)
 
 
 @dataclass
@@ -130,6 +134,9 @@ class Job:
     voronoi3d_result: Voronoi3dResult | None = None
     voronoi3d_meta: Voronoi3dMeta | None = None
     vtu_result: VtuResult | None = None
+    text_query_result: TextQueryResult | None = None
+    # a text_query job: the LLM key of the request, in memory only until its worker starts (never on disk)
+    llm_key: str | None = field(default=None, repr=False)
     # a voronoi3d_vtu job: the request of its parent (kept when the parent is evicted)
     source: Voronoi3dJobRequest | None = None
     cancel_requested: bool = False
@@ -160,6 +167,8 @@ class Job:
             return [query_call(request.query).text()]
         if isinstance(request, RegionJobRequest):
             return [region_call(request).text()]
+        if isinstance(request, TextQueryJobRequest):
+            return [text_query_call(request.model).text()]
         if isinstance(request, Voronoi3dJobRequest):
             meta = self.voronoi3d_meta
             if meta is not None:  # done: the statistic of the block (None: none was sent)
@@ -201,6 +210,8 @@ class Job:
             fields = {"region_params": request, "question_text": "coherent area"}
         elif isinstance(request, Voronoi3dJobRequest):
             fields = {"voronoi3d_params": request, "question_text": request.describe()}
+        elif isinstance(request, TextQueryJobRequest):
+            fields = {"question_text": request.describe()}
         elif isinstance(request, Voronoi3dVtuJobRequest):
             assert self.source is not None
             fields = {
@@ -240,6 +251,7 @@ class Job:
             volume_result=self.volume_result,
             voronoi3d_result=self.voronoi3d_result,
             vtu_result=self.vtu_result,
+            text_query_result=self.text_query_result,
             **fields,
         )
 
@@ -317,6 +329,23 @@ class JobRegistry:
         }
         with self._lock:
             return self._submit(request, post, relative, plan, None, {}, extra=extra)
+
+    def submit_text_query(
+        self, post: Path, relative: str, plan: QueryPlan, request: TextQueryJobRequest
+    ) -> JobStatus:
+        """Queue a question in words; the key of the request stays in memory (`Job.llm_key`) until its worker starts,
+        and the request is kept without it."""
+        if plan.prior_target is None:
+            raise NotPosterior("the PRIOR is not found")
+        key = request.api_key.get_secret_value() if request.api_key is not None else None
+        request = request.model_copy(update={"api_key": None})
+        with self._lock:
+            status = self._submit(
+                request, post, relative, plan, None, {}, extra={"prior": str(plan.prior_target)}
+            )
+            # set before the lock is released: a monitor thread takes the key under the same lock
+            self._jobs[status.id].llm_key = key
+            return status
 
     def plan_vtu(self, request: Voronoi3dVtuJobRequest) -> tuple[Job, QueryPlan]:
         """Validate a `.vtu` export against its parent (a finished voronoi3d job) and plan it."""
@@ -515,7 +544,7 @@ class JobRegistry:
                 [[plan.prior_link, str(plan.prior_target)]]
                 if plan.prior_link
                 and plan.prior_target
-                and request.kind not in ("region", "voronoi3d")
+                and request.kind not in ("region", "voronoi3d", "text_query")
                 else []
             )
             spec = {"request": request.model_dump(mode="json"), "post": str(post), "links": links}
@@ -596,13 +625,18 @@ class JobRegistry:
             deadline = time.monotonic() + query_job.query_timeout()
             if job.cancel_requested:
                 return
+            with self._lock:  # the key leaves the registry with the worker's environment
+                llm_key, job.llm_key = job.llm_key, None
+            environment = query_job.worker_environment(
+                job.private / "mpl", llm_key, llm=job.kind == "text_query"
+            )
             with log.open("wb") as sink:
                 process = subprocess.Popen(
                     query_job.worker_argv(job.private),
                     stdin=subprocess.DEVNULL,
                     stdout=sink,
                     stderr=sink,
-                    env=query_job.worker_environment(job.private / "mpl"),
+                    env=environment,
                     cwd=job.private / WORK,
                     start_new_session=hasattr(os, "killpg"),
                 )
@@ -650,6 +684,7 @@ class JobRegistry:
             except (OSError, ValueError, KeyError, TypeError):
                 job.result = job.region_result = job.volume_result = job.polygon = None
                 job.voronoi3d_result = job.voronoi3d_meta = job.vtu_result = None
+                job.text_query_result = None
                 self._finish(job, "failed", "library_error")
                 return "library_error"
             self._finish(job, "done")
@@ -702,6 +737,8 @@ class JobRegistry:
             size = (job.private / VORONOI_BODY).stat().st_size
             if job.voronoi3d_meta.n_soundings != n or size != job.voronoi3d_result.body_bytes:
                 raise ValueError("result does not match the posterior")
+        elif job.kind == "text_query":
+            job.text_query_result = TextQueryResult(**meta)
         elif job.kind == "voronoi3d_vtu":
             job.vtu_result = VtuResult(**{k: meta[k] for k in VtuResult.model_fields})
             if (job.private / VORONOI_VTU).stat().st_size != job.vtu_result.file_bytes:

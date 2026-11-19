@@ -7,6 +7,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -68,13 +69,13 @@ def _cheap_worker_start(monkeypatch: pytest.MonkeyPatch, font_cache_seed: Path) 
     Tests that substitute a fake worker (`fake` here, `Fake` of `test_figure_api`) do so after this.
     """
 
-    def warmed(real: Callable[[Path], dict[str, str]]) -> Callable[[Path], dict[str, str]]:
-        def environment(config_dir: Path) -> dict[str, str]:
+    def warmed(real: Callable[..., dict[str, str]]) -> Callable[..., dict[str, str]]:
+        def environment(config_dir: Path, *args: Any, **kwargs: Any) -> dict[str, str]:
             config_dir.mkdir(parents=True, exist_ok=True)
             for name in font_cache_seed.iterdir():
                 if not (config_dir / name.name).exists():
                     shutil.copy(name, config_dir / name.name)
-            return real(config_dir)
+            return real(config_dir, *args, **kwargs)
 
         return environment
 

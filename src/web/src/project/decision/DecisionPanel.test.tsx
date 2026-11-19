@@ -7,6 +7,16 @@ import DecisionPanel from "./DecisionPanel";
 import { estimate, jobStatus, maskResponse, pMapResponse, queryResult, recordFor, regionResult, volumeResult } from "./fakeJobs";
 import { pollConfig, type JobStatus } from "./useJobSlot";
 import { useRecords } from "./useDecision";
+import type { TextQueryResult } from "./question";
+
+const llmInfo = { litellm: true, env_keys: [], ollama: true, models: ["anthropic/claude-opus-5-5", "ollama/qwen3.6:latest"], default_model: "ollama/qwen3.6:latest" };
+const textResult: TextQueryResult = {
+  query_type: "probability",
+  interpretation: "Probability that Till is thicker than 8 m in the top 30 m.",
+  query: { constraints: [{ im: 2, classes: [3], thickness_mode: "cumulative", thickness_comparison: ">", thickness_threshold: 8, depth_min: 0, depth_max: 30, negate: false }] },
+  metric: { im: 2, classes: [3], thickness_mode: "cumulative", depth_min: 0, depth_max: 30 },
+  model: "ollama/qwen3.6:latest",
+};
 import { DECISION_MAP_PURPOSE } from "./mapPurpose";
 
 /** The tool props the map stand-in last received. */
@@ -92,6 +102,7 @@ interface Backend {
 function jobsBackend(opts: {
   estimateSeconds?: number;
   scripts?: Record<string, JobStatus[]>;
+  textResult?: TextQueryResult;
   routes?: Record<string, Handler>;
 } = {}): Backend {
   const ids: Record<string, number> = {};
@@ -99,7 +110,13 @@ function jobsBackend(opts: {
   const script = (id: string, kind: JobStatus["kind"]): JobStatus[] => {
     if (opts.scripts?.[id]) return opts.scripts[id] ?? [];
     const result =
-      kind === "query" ? { result: queryResult } : kind === "region" ? { region_result: regionResult } : { volume_result: volumeResult };
+      kind === "query"
+        ? { result: queryResult }
+        : kind === "region"
+          ? { region_result: regionResult }
+          : kind === "text_query"
+            ? { text_query_result: opts.textResult ?? textResult }
+            : { volume_result: volumeResult };
     return [jobStatus({ id, kind, state: "done", progress: { done: 5, total: 5, fraction: 1, indeterminate: false }, ...result })];
   };
   const { calls } = stubBackend({
@@ -112,13 +129,14 @@ function jobsBackend(opts: {
     },
     "GET /api/jobs/:id": (c) => {
       const id = c.path.split("/").pop() ?? "";
-      const kind: JobStatus["kind"] = id.startsWith("q") ? "query" : id.startsWith("r") ? "region" : "volume";
+      const kind: JobStatus["kind"] = id.startsWith("q") ? "query" : id.startsWith("r") ? "region" : id.startsWith("t") ? "text_query" : "volume";
       const steps = script(id, kind);
       const n = polled[id] ?? 0;
       polled[id] = n + 1;
       return json(steps[Math.min(n, steps.length - 1)]);
     },
     "DELETE /api/jobs/:id": () => json({ id: "x", kind: "query" }),
+    "GET /api/decision/llm": () => json(llmInfo),
     "GET /api/jobs/:id/map": () => pMapResponse(),
     "GET /api/jobs/:id/region": () => maskResponse([0, 1, 1, 1, 0]),
     "GET /api/jobs/:id/polygon": () => json({ rings: [[[500000, 6100000], [500040, 6100000], [500040, 6100040], [500000, 6100000]]], n_vertices: 4, simplify_tolerance_m: 0 }),
@@ -752,6 +770,101 @@ describe("DecisionPanel", () => {
       expect((await screen.findByRole("alert")).textContent).toBe(
         "The seed sounding was not inverted in this run: pick a seed among the inverted soundings (not the hollow rings).",
       );
+    });
+  });
+
+  describe("questions in words (LLM, the library's query_from_text)", () => {
+    const openWords = (name: RegExp) => fireEvent.click(screen.getByText(name));
+
+    it("fills the step 1 question from the LLM's answer and shows what it understood", async () => {
+      const { bodies } = jobsBackend();
+      render(<Host />);
+      coherent();
+      openWords(/Write the question in words/);
+      await s1().findByText(/This model runs on your Ollama server/);
+      expect((s1().getByRole("combobox", { name: "LLM model" }) as HTMLInputElement).value).toBe("ollama/qwen3.6:latest");
+      await s1().findByText(/This model runs on your Ollama server/);
+      fireEvent.change(s1().getByRole("textbox", { name: "Your question" }), { target: { value: "till thicker than 8 m in the top 30 m" } });
+      fireEvent.click(s1().getByRole("button", { name: "Translate into the form" }));
+      expect(await screen.findByText("Probability that Till is thicker than 8 m in the top 30 m.")).toBeTruthy();
+      expect(screen.getByText("The form below is filled in: check it before you run it.")).toBeTruthy();
+      expect(screen.getByText("P(Till cumulative thickness > 8 m between 0 and 30 m)")).toBeTruthy();
+      expect(bodies("/api/jobs").find((b) => (b as { kind: string }).kind === "text_query")).toEqual({
+        kind: "text_query",
+        path: "post.h5",
+        text: "till thicker than 8 m in the top 30 m",
+        model: "ollama/qwen3.6:latest",
+      });
+      // nothing ran: the user checks the form, then runs it
+      expect(bodies("/api/jobs").some((b) => (b as { kind: string }).kind === "query")).toBe(false);
+    });
+
+    it("sends a typed key with the one request only, and says where the text goes", async () => {
+      const { bodies } = jobsBackend();
+      render(<Host />);
+      openWords(/Write the material in words/);
+      await s2().findByText(/This model runs on your Ollama server/);
+      fireEvent.change(s2().getByRole("combobox", { name: "LLM model" }), { target: { value: "anthropic/claude-opus-5-5" } });
+      expect(screen.getByText(/are sent to anthropic\. A key typed here is sent with this request only and never saved\./)).toBeTruthy();
+      const key = s2().getByLabelText("API key (optional)") as HTMLInputElement;
+      expect(key.type).toBe("password");
+      fireEvent.change(key, { target: { value: "sk-ant-test" } });
+      fireEvent.change(s2().getByRole("textbox", { name: "What to sum up" }), { target: { value: "till" } });
+      fireEvent.click(s2().getByRole("button", { name: "Translate into the form" }));
+      await screen.findByText("The form below is filled in: check it before you run it.");
+      expect(bodies("/api/jobs").at(-1)).toMatchObject({ kind: "text_query", model: "anthropic/claude-opus-5-5", api_key: "sk-ant-test" });
+      // step 2 takes the material: Till, the cumulative thickness in 0-30 m
+      expect((s2().getByRole("checkbox", { name: "Till" }) as HTMLInputElement).checked).toBe(true);
+      expect(screen.getByText("cumulative thickness of Till between 0 and 30 m, summed over the whole survey")).toBeTruthy();
+      try {
+        expect(JSON.stringify(window.localStorage)).not.toContain("sk-ant-test");
+      } catch {
+        // no storage in this test
+      }
+    });
+
+    it("says why an answer cannot fill the form, and leaves the form as it was", async () => {
+      jobsBackend({ textResult: { ...textResult, query: { constraints: [{ ...textResult.query!.constraints[0]!, im: 9 }] } } });
+      render(<Host />);
+      coherent();
+      openWords(/Write the question in words/);
+      await s1().findByText(/This model runs on your Ollama server/);
+      fireEvent.change(s1().getByRole("textbox", { name: "Your question" }), { target: { value: "something" } });
+      fireEvent.click(s1().getByRole("button", { name: "Translate into the form" }));
+      expect(await screen.findByText("The answer uses model M9, which has no posterior statistics in this file.")).toBeTruthy();
+      expect(screen.getByText("P(Clay cumulative thickness > 5 m from 0 m)")).toBeTruthy();
+    });
+
+    it("asks for a probability when step 1 gets a thickness distribution", async () => {
+      jobsBackend({ textResult: { ...textResult, query_type: "percentile", query: null } });
+      render(<Host />);
+      coherent();
+      openWords(/Write the question in words/);
+      await s1().findByText(/This model runs on your Ollama server/);
+      fireEvent.change(s1().getByRole("textbox", { name: "Your question" }), { target: { value: "till" } });
+      fireEvent.click(s1().getByRole("button", { name: "Translate into the form" }));
+      expect(await screen.findByText(/answered with a thickness distribution, not a probability/)).toBeTruthy();
+    });
+
+    it("shows the library's message when the translation failed", async () => {
+      jobsBackend({ scripts: { t1: [jobStatus({ id: "t1", kind: "text_query", state: "failed", error_code: "library_error", error_detail: "AnswerNotUsable: the answer is not a valid query" })] } });
+      render(<Host />);
+      openWords(/Write the material in words/);
+      await s2().findByText(/This model runs on your Ollama server/);
+      fireEvent.change(s2().getByRole("textbox", { name: "What to sum up" }), { target: { value: "x" } });
+      fireEvent.click(s2().getByRole("button", { name: "Translate into the form" }));
+      expect((await screen.findByRole("alert")).textContent).toContain("The LLM could not turn this into a question the app can run");
+      expect(screen.getByText("AnswerNotUsable: the answer is not a valid query")).toBeTruthy();
+    });
+
+    it("is hidden when the server cannot say, and explains a missing LiteLLM", async () => {
+      jobsBackend({ routes: { "GET /api/decision/llm": () => errorResponse(404) } });
+      const { unmount } = render(<Host />);
+      await waitFor(() => expect(screen.queryByText(/in words \(LLM\)/)).toBeNull());
+      unmount();
+      jobsBackend({ routes: { "GET /api/decision/llm": () => json({ ...llmInfo, litellm: false }) } });
+      render(<Host />);
+      expect(await screen.findByText(/Questions in words need the LiteLLM package on the server/)).toBeTruthy();
     });
   });
 

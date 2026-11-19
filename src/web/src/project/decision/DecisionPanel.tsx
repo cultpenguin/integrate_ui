@@ -12,9 +12,10 @@ import {
 import { leftOut, useNotInverted } from "../notInverted";
 import { safeText } from "../format";
 import { JOBS_DISABLED } from "../errors";
+import AskInWords, { useLlmSettings, type LlmSettings } from "./AskInWords";
 import Comparison from "./Comparison";
 import QuestionFormView, { MetricFormView } from "./QuestionFormView";
-import { formatArea, formatVolume } from "./question";
+import { formatArea, formatVolume, metricFormOf, questionFormOf } from "./question";
 import { useDecision, type AreaMode, type DecisionApi, type RecordsApi } from "./useDecision";
 import VolumeChart from "./VolumeChart";
 import JobStatusView from "./JobStatusView";
@@ -151,7 +152,19 @@ function CoherentArea({
   );
 }
 
-function AreaStep({ d, pHeading, notInverted }: { d: DecisionApi; pHeading: RefObject<HTMLHeadingElement | null>; notInverted: NotInverted | null }) {
+function AreaStep({
+  d,
+  pHeading,
+  notInverted,
+  path,
+  llm,
+}: {
+  d: DecisionApi;
+  pHeading: RefObject<HTMLHeadingElement | null>;
+  notInverted: NotInverted | null;
+  path: string;
+  llm: LlmSettings;
+}) {
   const running = d.query.phase === "estimating" || d.query.phase === "confirm" || d.query.phase === "starting" || d.query.phase === "active";
   return (
     <section className="decision-step" aria-label="Step 1: area">
@@ -167,6 +180,17 @@ function AreaStep({ d, pHeading, notInverted }: { d: DecisionApi; pHeading: RefO
       </fieldset>
       {d.area === "coherent" && (
         <>
+          <AskInWords
+            path={path}
+            models={d.models}
+            llm={llm}
+            target="question"
+            onForm={(result, models) => {
+              const form = questionFormOf(result, models);
+              if (typeof form !== "string") d.setQuestionForm(form);
+              return form;
+            }}
+          />
           <QuestionFormView
             models={d.models}
             form={d.form}
@@ -194,7 +218,7 @@ function AreaStep({ d, pHeading, notInverted }: { d: DecisionApi; pHeading: RefO
   );
 }
 
-function VolumeStep({ d, headingRef }: { d: DecisionApi; headingRef: RefObject<HTMLHeadingElement | null> }) {
+function VolumeStep({ d, headingRef, path, llm }: { d: DecisionApi; headingRef: RefObject<HTMLHeadingElement | null>; path: string; llm: LlmSettings }) {
   const v = d.volume.status?.volume_result;
   const busy = d.volume.phase === "estimating" || d.volume.phase === "starting" || d.volume.phase === "active" || d.volume.phase === "confirm";
   const labels = ["5th percentile (low)", "50th percentile (median)", "95th percentile (high)"];
@@ -202,6 +226,17 @@ function VolumeStep({ d, headingRef }: { d: DecisionApi; headingRef: RefObject<H
   return (
     <section className="decision-step" aria-label="Step 2: volume">
       <h4 className="inspection-subheading">Step 2: the volume</h4>
+      <AskInWords
+        path={path}
+        models={d.models}
+        llm={llm}
+        target="volume"
+        onForm={(result, models) => {
+          const form = metricFormOf(result, models);
+          if (typeof form !== "string") d.setMetricForm(form);
+          return form;
+        }}
+      />
       <MetricFormView models={d.models} form={d.metricForm} errors={d.metricErrors} sentence={`${d.metricSentence}, summed over the ${d.areaText}`} disabled={busy} onChange={d.updateMetric} />
       {d.volumeBlocker !== null && <p className="hint">{d.volumeBlocker}</p>}
       <button type="button" className="button button--primary" disabled={d.volumeBlocker !== null || busy} onClick={d.runVolume}>
@@ -297,6 +332,7 @@ export default function DecisionPanel({
   map?: MapArray | null;
 }) {
   const d = useDecision(path, summary, recordsApi, map);
+  const llm = useLlmSettings();
   // From explore/summary of the same POST (design inversion-rejection §8).
   const ni = useNotInverted(summary, path);
   const pHeading = useRef<HTMLHeadingElement>(null);
@@ -338,8 +374,8 @@ export default function DecisionPanel({
           {d.notice}
         </p>
       )}
-      <AreaStep d={d} pHeading={pHeading} notInverted={ni} />
-      <VolumeStep d={d} headingRef={vHeading} />
+      <AreaStep d={d} pHeading={pHeading} notInverted={ni} path={path} llm={llm} />
+      <VolumeStep d={d} headingRef={vHeading} path={path} llm={llm} />
       <Comparison recordsApi={d.recordsApi} />
     </section>
   );

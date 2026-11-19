@@ -1955,7 +1955,8 @@
               "voronoi3d",
               "voronoi3d_vtu",
               "module",
-              "module_preview"
+              "module_preview",
+              "text_query"
             ],
             "title": "Kind",
             "type": "string"
@@ -2133,6 +2134,16 @@
             ],
             "title": "State",
             "type": "string"
+          },
+          "text_query_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextQueryResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "volume_result": {
             "anyOf": [
@@ -2456,6 +2467,50 @@
           "kind"
         ],
         "title": "LineageNode",
+        "type": "object"
+      },
+      "LlmInfo": {
+        "description": "What the server offers for questions in words (`kind: text_query` jobs, the library's `query_from_text`).",
+        "properties": {
+          "default_model": {
+            "title": "Default Model",
+            "type": "string"
+          },
+          "env_keys": {
+            "description": "NAMES of the provider keys in the server's environment (never the values).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Env Keys",
+            "type": "array"
+          },
+          "litellm": {
+            "description": "The LiteLLM package the library needs is installed.",
+            "title": "Litellm",
+            "type": "boolean"
+          },
+          "models": {
+            "description": "Suggested LiteLLM model strings: current Claude models and the local Ollama server's models.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "ollama": {
+            "description": "`OLLAMA_HOST` or `OLLAMA_API_BASE` is set.",
+            "title": "Ollama",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "litellm",
+          "env_keys",
+          "ollama",
+          "models",
+          "default_model"
+        ],
+        "title": "LlmInfo",
         "type": "object"
       },
       "ModuleCallText": {
@@ -5571,6 +5626,107 @@
         "title": "SavedRegion",
         "type": "object"
       },
+      "TextQueryJobRequest": {
+        "additionalProperties": false,
+        "description": "Translate a question in words into a query with an LLM: the library's `query_from_text` on the PRIOR of the\nPOST file `path` (project-relative). Your text and the PRIOR's model description (model names, class names,\ndepth ranges) go to the LLM provider of `model` (a LiteLLM model string). `api_key` is used for this one call\nonly: it is never written to disk, never returned, and never logged; without it the provider's key from the\nserver's environment is used.",
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 500,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The provider's key for this call only (write-only; never stored or returned).",
+            "title": "Api Key"
+          },
+          "kind": {
+            "const": "text_query",
+            "title": "Kind",
+            "type": "string"
+          },
+          "model": {
+            "description": "A LiteLLM model string, e.g. `anthropic/claude-opus-5-5` or `ollama/qwen3.6:latest`.",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,159}$",
+            "title": "Model",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "path",
+          "text",
+          "model"
+        ],
+        "title": "TextQueryJobRequest",
+        "type": "object"
+      },
+      "TextQueryResult": {
+        "description": "What the LLM made of the text, checked against the query schema of the app: `query` (a probability\nquestion, or None when the LLM answered with a percentile one) and `metric` (the thickness the volume sums:\nthe percentile `metric`, or the first constraint of a probability question without its comparison).",
+        "properties": {
+          "interpretation": {
+            "description": "The LLM's own words for what it understood (plain text).",
+            "title": "Interpretation",
+            "type": "string"
+          },
+          "metric": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueryMetric"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuerySpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "query_type": {
+            "enum": [
+              "probability",
+              "percentile"
+            ],
+            "title": "Query Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query_type",
+          "interpretation",
+          "query",
+          "metric",
+          "model"
+        ],
+        "title": "TextQueryResult",
+        "type": "object"
+      },
       "VolumeJobRequest": {
         "additionalProperties": false,
         "description": "Percentiles of a metric (`query` with `metric`) summed over a region with the cell areas (`region_volumes`).",
@@ -6474,6 +6630,48 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/decision/llm": {
+      "get": {
+        "description": "Whether questions can be written in words, and with which models. Nothing is sent to any LLM here; the\nOllama server (when set) is asked for its model list with a short timeout.",
+        "operationId": "decision_llm_api_decision_llm_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LlmInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "No such job, or jobs are off (non-loopback bind)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unexpected server error (constant body; the detail is in the server log)."
+          }
+        },
+        "summary": "Decision Llm",
+        "tags": [
+          "decision"
+        ]
+      }
+    },
     "/api/decision/record": {
       "post": {
         "description": "The record of the finished query job `query_job` and, optionally, the finished region job `region_job`\nand volume job `volume_job` of the same posterior; `notes` (at most 2000 characters) are kept as written.",
@@ -6818,7 +7016,7 @@
     },
     "/api/jobs": {
       "post": {
-        "description": "Start a job in a worker process.\n\n- `kind: query`: the probability query `query` on the POST file `path` (project-relative).\n- `kind: region`: `find_coherent_area` on the probability of the finished query job `parent`, from `seed_index`\n  (default: the sounding of maximum P) while the best neighbour has P >= `p_min`; the seed is always in the\n  region, so it has at least one sounding. A seed the library's edge filter dropped fails the job with `seed is\n  not usable`. Needs no PRIOR.\n- `kind: volume`: the percentiles of the `metric` per sounding (the library's percentile `query`) summed over\n  the region (`from_region_job` of a finished region job, or `indices`, file sounding indices of a lasso; the\n  cell areas come from the library's Voronoi scaffold, or `whole`: every inverted sounding of the POST) with\n  `region_volumes`. `parent` is a finished query or region job on the same POST file; without one, `path`\n  names the POST file (project-relative), with `indices` or `whole` as the region.\n- `kind: voronoi3d`: `post_to_voronoi_columns` of the statistic `stat` of `/M{model}` of the POST file `path`\n  on every `stride`-th sounding (`iz_step`, `z_max`, `r_max` as the library's), with the DATA and PRIOR files\n  the POST file names, found inside the project. Result: `GET /api/jobs/{id}/voronoi3d`. Refused (`409`)\n  above the cap of layer cells (see the estimate). `uncertainty_stat` (`Entropy`, `LogStd` or `Std`, read as\n  given; or `auto`, chosen after the first call; never refused): a second `post_to_voronoi_columns` with that\n  key on the soundings of the first call's columns, sent as the block `uncertainty`. No second call and no\n  block when the file does not hold the statistic under `/M{model}`. The second call never fails the job: when\n  the library refuses it (a `ValueError` or `KeyError`, e.g. the statistic is NaN for every selected sounding)\n  the job is done with the first call's result alone, `library_calls` lists that call only, and\n  `voronoi3d_result.uncertainty_note` has the library's message.\n- `kind: voronoi3d_vtu`: `voronoi_columns_to_grid` of the columns of the finished voronoi3d job `parent`,\n  saved as `.vtu` by a worker (the file stays with the job). Download: `GET /api/jobs/{id}/vtu`. Refused\n  (`409`) above the wedge cap (see the estimate, `Voronoi3dResult.max_vtu_wedges`).\n\n- `kind: module_preview`: the module's library call (`module`, `params` as in its spec, the seed `params.seed`\n  or a random one) with `N` = 1000 into a private temp file; `preview_result` lists the models, the figure is\n  `GET /api/jobs/{id}/preview-figure`. A kept done preview of the same values and seed is answered again.\n- `kind: module`: the run (ADR-0014): the library writes into `.integrate-ui-staging/<job id>/`, then the file\n  gets its name in the project root (`output`, default `PRIOR_<generator>_N<N>.h5`; `_2`, `_3`, ... when taken,\n  never an overwrite) with the root attribute `integrate_ui_provenance`. `module.python` in the status is the\n  Copy-as-Python text, identical to the provenance's `call`. Cancel, failure or a closed project leave nothing.\n  `403` with `--read-only` or an unwritable folder; `409` when the estimate refuses (disk, memory).\n- `module: integrate_rejection` (ADR-0015): the same write path for a POST file. The worker runs in\n  `.integrate-ui-staging/<job id>/work/`, where the project-relative names of `f_data_h5` and `f_prior_h5` are\n  symlinks to the project files, with an explicit `backend` (jax when importable, else numpy; never\n  `REJECTION_BACKEND`), `np.random.seed(seed)` (jax imported before it) and the posterior statistics inside the\n  call; the provenance adds `run` (backend, parallel, Ncpu, Nchunks, the subset, the notes). `module_preview`\n  runs it on up to 5 of the chosen soundings (`focus` replaces the nearest) in a private folder; its figures:\n  `GET /api/jobs/{id}/preview-figure?figure=data_fit|post_stats&sounding=<i>`. Cancel stops the worker\n  politely, kills its process group 5 s later and unlinks the shared memory it left.\n\nAt most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted); module jobs\nhave their own 2 and 8. Only a `module` job writes into the project. Poll `GET /api/jobs/{id}`.",
+        "description": "Start a job in a worker process.\n\n- `kind: query`: the probability query `query` on the POST file `path` (project-relative).\n- `kind: region`: `find_coherent_area` on the probability of the finished query job `parent`, from `seed_index`\n  (default: the sounding of maximum P) while the best neighbour has P >= `p_min`; the seed is always in the\n  region, so it has at least one sounding. A seed the library's edge filter dropped fails the job with `seed is\n  not usable`. Needs no PRIOR.\n- `kind: volume`: the percentiles of the `metric` per sounding (the library's percentile `query`) summed over\n  the region (`from_region_job` of a finished region job, or `indices`, file sounding indices of a lasso; the\n  cell areas come from the library's Voronoi scaffold, or `whole`: every inverted sounding of the POST) with\n  `region_volumes`. `parent` is a finished query or region job on the same POST file; without one, `path`\n  names the POST file (project-relative), with `indices` or `whole` as the region.\n- `kind: voronoi3d`: `post_to_voronoi_columns` of the statistic `stat` of `/M{model}` of the POST file `path`\n  on every `stride`-th sounding (`iz_step`, `z_max`, `r_max` as the library's), with the DATA and PRIOR files\n  the POST file names, found inside the project. Result: `GET /api/jobs/{id}/voronoi3d`. Refused (`409`)\n  above the cap of layer cells (see the estimate). `uncertainty_stat` (`Entropy`, `LogStd` or `Std`, read as\n  given; or `auto`, chosen after the first call; never refused): a second `post_to_voronoi_columns` with that\n  key on the soundings of the first call's columns, sent as the block `uncertainty`. No second call and no\n  block when the file does not hold the statistic under `/M{model}`. The second call never fails the job: when\n  the library refuses it (a `ValueError` or `KeyError`, e.g. the statistic is NaN for every selected sounding)\n  the job is done with the first call's result alone, `library_calls` lists that call only, and\n  `voronoi3d_result.uncertainty_note` has the library's message.\n- `kind: text_query`: the library's `query_from_text` (an LLM, through LiteLLM) on the PRIOR of the POST file\n  `path`: `text` (the question in words) and the PRIOR's model description go to the provider of `model`.\n  `api_key` is used for this call only (never stored, logged or returned; without it the server's environment\n  is used). The answer is checked against the query schema: `text_query_result` holds the probability `query`\n  (None for a percentile answer), the volume `metric` and the LLM's `interpretation`. An answer that is no\n  valid query fails as `library_error` with the reason in `error_detail`.\n- `kind: voronoi3d_vtu`: `voronoi_columns_to_grid` of the columns of the finished voronoi3d job `parent`,\n  saved as `.vtu` by a worker (the file stays with the job). Download: `GET /api/jobs/{id}/vtu`. Refused\n  (`409`) above the wedge cap (see the estimate, `Voronoi3dResult.max_vtu_wedges`).\n\n- `kind: module_preview`: the module's library call (`module`, `params` as in its spec, the seed `params.seed`\n  or a random one) with `N` = 1000 into a private temp file; `preview_result` lists the models, the figure is\n  `GET /api/jobs/{id}/preview-figure`. A kept done preview of the same values and seed is answered again.\n- `kind: module`: the run (ADR-0014): the library writes into `.integrate-ui-staging/<job id>/`, then the file\n  gets its name in the project root (`output`, default `PRIOR_<generator>_N<N>.h5`; `_2`, `_3`, ... when taken,\n  never an overwrite) with the root attribute `integrate_ui_provenance`. `module.python` in the status is the\n  Copy-as-Python text, identical to the provenance's `call`. Cancel, failure or a closed project leave nothing.\n  `403` with `--read-only` or an unwritable folder; `409` when the estimate refuses (disk, memory).\n- `module: integrate_rejection` (ADR-0015): the same write path for a POST file. The worker runs in\n  `.integrate-ui-staging/<job id>/work/`, where the project-relative names of `f_data_h5` and `f_prior_h5` are\n  symlinks to the project files, with an explicit `backend` (jax when importable, else numpy; never\n  `REJECTION_BACKEND`), `np.random.seed(seed)` (jax imported before it) and the posterior statistics inside the\n  call; the provenance adds `run` (backend, parallel, Ncpu, Nchunks, the subset, the notes). `module_preview`\n  runs it on up to 5 of the chosen soundings (`focus` replaces the nearest) in a private folder; its figures:\n  `GET /api/jobs/{id}/preview-figure?figure=data_fit|post_stats&sounding=<i>`. Cancel stops the worker\n  politely, kills its process group 5 s later and unlinks the shared memory it left.\n\nAt most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted); module jobs\nhave their own 2 and 8. Only a `module` job writes into the project. Poll `GET /api/jobs/{id}`.",
         "operationId": "start_job_api_jobs_post",
         "requestBody": {
           "content": {
@@ -6830,6 +7028,7 @@
                     "module_preview": "#/components/schemas/ModulePreviewJobRequest",
                     "query": "#/components/schemas/QueryJobRequest",
                     "region": "#/components/schemas/RegionJobRequest",
+                    "text_query": "#/components/schemas/TextQueryJobRequest",
                     "volume": "#/components/schemas/VolumeJobRequest",
                     "voronoi3d": "#/components/schemas/Voronoi3dJobRequest",
                     "voronoi3d_vtu": "#/components/schemas/Voronoi3dVtuJobRequest"
@@ -6857,6 +7056,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/ModulePreviewJobRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/TextQueryJobRequest"
                   }
                 ],
                 "title": "Body"
@@ -6987,6 +7189,7 @@
                     "module_preview": "#/components/schemas/ModulePreviewJobRequest",
                     "query": "#/components/schemas/QueryJobRequest",
                     "region": "#/components/schemas/RegionJobRequest",
+                    "text_query": "#/components/schemas/TextQueryJobRequest",
                     "volume": "#/components/schemas/VolumeJobRequest",
                     "voronoi3d": "#/components/schemas/Voronoi3dJobRequest",
                     "voronoi3d_vtu": "#/components/schemas/Voronoi3dVtuJobRequest"
@@ -7014,6 +7217,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/ModulePreviewJobRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/TextQueryJobRequest"
                   }
                 ],
                 "title": "Body"
