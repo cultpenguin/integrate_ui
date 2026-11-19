@@ -209,6 +209,9 @@ def _open_regular(path: Path) -> tuple[int, int]:
         | getattr(os, "O_NONBLOCK", 0)
         | getattr(os, "O_NOFOLLOW", 0)
         | getattr(os, "O_CLOEXEC", 0)
+        | getattr(
+            os, "O_BINARY", 0
+        )  # Windows: text mode would rewrite the signature's \r\n and stop at \x1a
     )
     try:
         fd = os.open(path, flags)
@@ -217,6 +220,8 @@ def _open_regular(path: Path) -> tuple[int, int]:
     except NotADirectoryError:
         raise FileNotFoundError("not found") from None
     except PermissionError:
+        if os.path.isdir(path):  # Windows refuses to open a directory with "access denied"
+            raise NotHdf5("not an HDF5 file") from None
         raise PermissionError("permission denied") from None
     except OSError as exc:
         if exc.errno in (errno.ELOOP, errno.ENXIO, errno.EISDIR, errno.EMLINK):

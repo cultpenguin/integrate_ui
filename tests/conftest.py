@@ -1,6 +1,9 @@
 """Test session setup shared by all tests: a thread limit for the BLAS library and the order of a parallel run."""
 
 import os
+import sys
+
+import pytest
 
 # Every process that imports numpy otherwise starts one busy thread per CPU thread, and a parallel run
 # (`pytest -n auto`) starts a dozen such processes plus a worker process per library job: most of the CPU
@@ -9,6 +12,12 @@ import os
 # caller's environment wins.
 for _name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS"):
     os.environ.setdefault(_name, "1")
+
+
+def pytest_runtest_setup(item):
+    """`posix_only` tests (FIFOs, Unix sockets, process groups, /proc, POSIX permissions) do not run on Windows."""
+    if sys.platform == "win32" and any(item.iter_markers("posix_only")):
+        pytest.skip("POSIX only")
 
 
 def pytest_collection_modifyitems(config, items):

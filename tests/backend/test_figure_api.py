@@ -290,6 +290,7 @@ def gone(pid: int) -> bool:
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
+@pytest.mark.posix_only
 def test_timeout_is_504_and_the_process_group_is_killed(
     opened: TestClient, fake: Fake, monkeypatch: pytest.MonkeyPatch
 ):

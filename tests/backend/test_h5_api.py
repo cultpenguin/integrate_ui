@@ -216,11 +216,13 @@ def test_a_symlinked_directory_is_refused(opened: TestClient, folder: Path, tmp_
     assert inspect(opened, "dirlink/nested.h5").status_code == 400
 
 
+@pytest.mark.posix_only
 def test_a_fifo_is_refused_without_hanging(opened: TestClient, folder: Path):
     os.mkfifo(folder / "pipe.h5")
     assert inspect(opened, "pipe.h5").status_code == 400
 
 
+@pytest.mark.posix_only
 def test_permission_denied_is_403(opened: TestClient, folder: Path):
     if os.geteuid() == 0:
         pytest.skip("root ignores permissions")

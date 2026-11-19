@@ -40,6 +40,14 @@ def find_web_dist() -> Path | None:
 class _ImmutableStaticFiles(StaticFiles):
     """Content-hashed build assets never change under a given URL, so cache them forever."""
 
+    def lookup_path(self, path: str) -> tuple[str, Any]:
+        """Any OS error on a path is "not found" (404): Starlette passes only POSIX's ENAMETOOLONG as such, and on
+        Windows a too long or odd name raises other errors (WinError 123), which would be a 500."""
+        try:
+            return super().lookup_path(path)
+        except OSError:
+            return "", None
+
     def file_response(self, *args: Any, **kwargs: Any) -> Response:
         response = super().file_response(*args, **kwargs)
         if response.status_code < 400:
