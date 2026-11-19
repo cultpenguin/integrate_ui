@@ -3,6 +3,23 @@
 Last updated: 2026-11-03 (see "Progress note 2026-11-03" first, then 2026-10-22; the rest is older) (ADR-0008 and ADR-0009 accepted and applied; built UI served and bundled in the wheel; local-server hardening parts 1 and 2 pushed, part 3 and the CSP gate local). Read this first when resuming; then `AGENT.md`, `docs/ROADMAP.md` and `docs/PLAN.md`.
 Everything below the line "Historical notes" is older and kept for the record; where it contradicts this top, this top wins.
 
+## Progress note 2026-11-19 (night): Windows CI and the Windows installer (branch `windows/ci`, pushed)
+
+- Owner OK'd pushing a branch for Windows CI. `.github/workflows/windows.yml` runs on `windows/**` pushes: the backend
+  and desktop tests on `windows-2025` (green on run 44629809459: 1939 passed, 77 skipped = `posix_only`), and the
+  `installer` job: `src/desktop/packaging/windows/build.py` (standalone Python 3.13 + the app wheel with the UI +
+  integrate_module at the pin with `--no-deps` + `runtime-requirements.txt`), Inno Setup (`integrate-ui.iss`,
+  per-user, Start menu, uninstaller), silent install, `smoke.py` against the installed copy (UI, Explore, 3D build,
+  a question), artifact `integrate-ui-windows-setup` (setup 375 MB; 1.7 GB installed). Not code-signed (SmartScreen).
+- Owner decisions: no jax (no inversion in the GUI yet), no GA-AEM (GPL; `[tool.uv] override-dependencies` drops
+  `ga-aem-forward-win` everywhere). Also not shipped: SimPEG, Jupyter, geoprior1d (never loaded by the posterior UI).
+- Windows bugs found and fixed: the HDF5 signature was read in text mode (no file was HDF5 on Windows); symlinks and
+  directories named `*.h5`; a long asset URL was a 500; a worker's progress write could fail its job (WinError 5 on
+  `os.replace` while the server reads); worker trees end with `taskkill /T` (`integrate_ui/processes.py`); the
+  desktop window holds the backend in a Windows job object.
+- Not yet: a manual run on a real Windows desktop (Qt window, WebGL, the native viewer); code signing; trimming
+  PySide6's unused Qt parts; the `windows.yml` jobs are not part of the `main` gate (ci.yml is Linux only).
+
 ## Progress note 2026-11-19 (evening): Qt desktop window + native 3D viewer (ADR-0017)
 
 - Owner chose: a Qt window around the SAME UI, plus a native pyvistaqt 3D viewer (not a second Qt UI).
