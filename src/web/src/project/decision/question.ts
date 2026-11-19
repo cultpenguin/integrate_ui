@@ -52,6 +52,44 @@ export function initialForm(models: readonly SummaryModel[]): QuestionForm {
   return { constraints: [blankConstraint(models[0])] };
 }
 
+/** A continuous model that looks like resistivity (by name), else the first continuous model. */
+function resistivityModel(models: readonly SummaryModel[]): SummaryModel | undefined {
+  const continuous = models.filter((m) => !m.is_discrete);
+  return continuous.find((m) => /resist|rho/i.test(m.name ?? "")) ?? continuous[0];
+}
+
+/** Class names that mean coarse, producible raw material (sand/gravel). */
+const COARSE = /coarse|gravel|grus|stone|sten|groft/i;
+
+/**
+ * Step 1 default (owner's example): P(cumulative thickness of resistivity > 200 is more than 10 m). Without a
+ * continuous model: the first model's first class.
+ */
+export function defaultAreaQuestion(models: readonly SummaryModel[]): QuestionForm {
+  const rho = resistivityModel(models);
+  if (rho === undefined) return initialForm(models);
+  return {
+    constraints: [{ ...blankConstraint(rho), valueComparison: ">", valueThreshold: "200", thicknessThreshold: "10", depthMin: "0" }],
+  };
+}
+
+/**
+ * Step 2 default, the producible raw material: the coarse classes of a discrete model (by class name), else
+ * resistivity above 300 ohm-m. The cumulative thickness from the surface down, summed over the area.
+ */
+export function defaultMetricForm(models: readonly SummaryModel[]): QuestionForm {
+  for (const m of models) {
+    if (!m.is_discrete) continue;
+    const coarse = m.class_ids.filter((_, i) => COARSE.test(m.class_names[i] ?? ""));
+    if (coarse.length > 0) return { constraints: [{ ...blankConstraint(m), classIds: coarse, thicknessThreshold: "0" }] };
+  }
+  const rho = resistivityModel(models);
+  if (rho !== undefined) {
+    return { constraints: [{ ...blankConstraint(rho), valueComparison: ">", valueThreshold: "300", thicknessThreshold: "0" }] };
+  }
+  return { constraints: [{ ...blankConstraint(models[0]), thicknessThreshold: "0" }] };
+}
+
 export const modelOf = (models: readonly SummaryModel[], index: number): SummaryModel | undefined =>
   models.find((m) => m.index === index);
 
@@ -197,6 +235,14 @@ export function metricSentence(form: QuestionForm, models: readonly SummaryModel
   const model = modelOf(models, c.model);
   const material = model?.is_discrete === true ? what(c, model) : `${modelLabel(model, c.model)} ${c.valueComparison} ${num(c.valueThreshold === "" ? "0" : c.valueThreshold)}`;
   return `${material} (${modeText(c.thicknessMode)})${depthText(c)}`;
+}
+
+/** `cumulative thickness of Coarse sand/Gravel/Stone from 0 m` (step 2, the volume question). */
+export function volumeSentence(form: QuestionForm, models: readonly SummaryModel[]): string {
+  const c = form.constraints[0];
+  if (c === undefined) return "";
+  const model = modelOf(models, c.model);
+  return `${modeText(c.thicknessMode)} of ${what(c, model)}${depthText(c)}`;
 }
 
 // ---- units ------------------------------------------------------------------------------------------

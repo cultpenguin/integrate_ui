@@ -40,6 +40,7 @@ function ConstraintFields({
   disabled,
   onChange,
   onRemove,
+  metric = false,
 }: {
   index: number;
   total: number;
@@ -49,6 +50,8 @@ function ConstraintFields({
   disabled: boolean;
   onChange: (patch: Partial<ConstraintForm>) => void;
   onRemove: () => void;
+  /** The volume question (step 2): what to measure only, no thickness comparison and no "Not". */
+  metric?: boolean;
 }) {
   const ids = {
     model: useId(),
@@ -75,7 +78,7 @@ function ConstraintFields({
 
   return (
     <fieldset className="constraint" disabled={disabled}>
-      <legend>{`Condition ${index + 1}`}</legend>
+      <legend>{metric ? "Material to sum up" : `Condition ${index + 1}`}</legend>
       <div className="field field--row">
         <label htmlFor={ids.model}>Model</label>
         <select id={ids.model} value={c.model} onChange={(e) => pickModel(Number(e.target.value))}>
@@ -142,33 +145,35 @@ function ConstraintFields({
         <p className="hint">First occurrence is slower: it can take a minute or more on a large file.</p>
       )}
 
-      <div className="field field--row">
-        <label htmlFor={ids.tcmp}>Thickness is</label>
-        <select
-          id={ids.tcmp}
-          value={c.thicknessComparison}
-          onChange={(e) => {
-            const v = e.target.value;
-            onChange({ thicknessComparison: v === ">=" || v === "<" || v === "<=" ? v : ">" });
-          }}
-        >
-          <option value=">">more than (&gt;)</option>
-          <option value=">=">at least (&gt;=)</option>
-          <option value="<">less than (&lt;)</option>
-          <option value="<=">at most (&lt;=)</option>
-        </select>
-        <label htmlFor={ids.thick}>Thickness [m]</label>
-        <input
-          id={ids.thick}
-          type="text"
-          inputMode="decimal"
-          value={c.thicknessThreshold}
-          onChange={(e) => onChange({ thicknessThreshold: e.target.value })}
-          aria-invalid={errors.thicknessThreshold !== undefined}
-          aria-describedby={errors.thicknessThreshold === undefined ? undefined : ids.thickErr}
-        />
-        <FieldError id={ids.thickErr} text={errors.thicknessThreshold} />
-      </div>
+      {!metric && (
+        <div className="field field--row">
+          <label htmlFor={ids.tcmp}>Thickness is</label>
+          <select
+            id={ids.tcmp}
+            value={c.thicknessComparison}
+            onChange={(e) => {
+              const v = e.target.value;
+              onChange({ thicknessComparison: v === ">=" || v === "<" || v === "<=" ? v : ">" });
+            }}
+          >
+            <option value=">">more than (&gt;)</option>
+            <option value=">=">at least (&gt;=)</option>
+            <option value="<">less than (&lt;)</option>
+            <option value="<=">at most (&lt;=)</option>
+          </select>
+          <label htmlFor={ids.thick}>Thickness [m]</label>
+          <input
+            id={ids.thick}
+            type="text"
+            inputMode="decimal"
+            value={c.thicknessThreshold}
+            onChange={(e) => onChange({ thicknessThreshold: e.target.value })}
+            aria-invalid={errors.thicknessThreshold !== undefined}
+            aria-describedby={errors.thicknessThreshold === undefined ? undefined : ids.thickErr}
+          />
+          <FieldError id={ids.thickErr} text={errors.thicknessThreshold} />
+        </div>
+      )}
 
       <div className="field field--row">
         <label htmlFor={ids.dmin}>Depth from [m]</label>
@@ -196,17 +201,19 @@ function ConstraintFields({
         <FieldError id={ids.dmaxErr} text={errors.depthMax} />
       </div>
 
-      <div className="field field--row">
-        <label className="check">
-          <input type="checkbox" checked={c.negate} onChange={(e) => onChange({ negate: e.target.checked })} />
-          Not: the opposite of this condition
-        </label>
-        {total > 1 && (
-          <button type="button" className="button" onClick={onRemove}>
-            {`Remove condition ${index + 1}`}
-          </button>
-        )}
-      </div>
+      {!metric && (
+        <div className="field field--row">
+          <label className="check">
+            <input type="checkbox" checked={c.negate} onChange={(e) => onChange({ negate: e.target.checked })} />
+            Not: the opposite of this condition
+          </label>
+          {total > 1 && (
+            <button type="button" className="button" onClick={onRemove}>
+              {`Remove condition ${index + 1}`}
+            </button>
+          )}
+        </div>
+      )}
     </fieldset>
   );
 }
@@ -235,6 +242,35 @@ export default function QuestionFormView({ models, form, errors, sentence, disab
       )}
       <p className="question-sentence" aria-live="polite">
         <span className="hint">The question: </span>
+        <strong>{safeText(sentence, 600)}</strong>
+      </p>
+    </div>
+  );
+}
+
+/** Step 2: the one material whose thickness is summed into a volume, and the sentence. */
+export function MetricFormView({
+  models,
+  form,
+  errors,
+  sentence,
+  disabled,
+  onChange,
+}: {
+  models: readonly SummaryModel[];
+  form: QuestionForm;
+  errors: readonly FieldErrors[];
+  sentence: string;
+  disabled: boolean;
+  onChange: (patch: Partial<ConstraintForm>) => void;
+}) {
+  const c = form.constraints[0];
+  if (c === undefined) return null;
+  return (
+    <div className="question-form">
+      <ConstraintFields index={0} total={1} models={models} c={c} errors={errors[0] ?? {}} disabled={disabled} onChange={onChange} onRemove={() => undefined} metric />
+      <p className="question-sentence" aria-live="polite">
+        <span className="hint">Volume of the </span>
         <strong>{safeText(sentence, 600)}</strong>
       </p>
     </div>

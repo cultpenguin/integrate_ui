@@ -309,7 +309,10 @@ def _volume(directory: Path, request: VolumeJobRequest, post: str, np: Any, modu
         cell_area = np.asarray(scaffold["cell_area"], dtype=float)
     if cell_area.size != n:
         raise ValueError("the posterior does not match the region")
-    if request.region.indices is not None:
+    if request.region.whole:
+        mask = np.ones(n, dtype=bool)
+        source = "whole"
+    elif request.region.indices is not None:
         mask = np.zeros(n, dtype=bool)
         indices = np.asarray(request.region.indices, dtype=np.int64)
         if indices.max() >= n:

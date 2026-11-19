@@ -183,9 +183,9 @@ class Job:
                 *self._probability_comment(self.source),
                 voronoi_grid_call().text(),
             ]
-        lasso = request.region.indices is not None
+        own_cells = request.region.from_region_job is None  # a lasso or the whole survey
         calls = [metric_call(request.metric, request.percentiles)]
-        if lasso and not self.scaffold_from_job:
+        if own_cells and not self.scaffold_from_job:
             calls.append(scaffold_call())
         return [c.text() for c in [*calls, volumes_call()]]
 
@@ -246,9 +246,12 @@ class Job:
 
 @dataclass(frozen=True)
 class VolumeInputs:
-    """A validated volume request: the parent job and the files of other jobs the worker needs copied."""
+    """A validated volume request: the parent job (None: started from a file path), the POST and the files of other
+    jobs the worker needs copied."""
 
-    parent: Job
+    parent: Job | None
+    post: Path
+    relative: str
     copies: tuple[tuple[Path, str], ...]
     needs_scaffold: bool
     scaffold_from_job: bool
@@ -366,32 +369,44 @@ class JobRegistry:
                 {PARENT_P: parent.private / RESULT},
             )
 
-    def prepare_volume(self, request: VolumeJobRequest) -> VolumeInputs:
-        """Validate a volume request against its jobs (`NoSuchJob`, `NoJobResult`, `InvalidJobRequest`)."""
+    def prepare_volume(
+        self, request: VolumeJobRequest, post: Path | None = None, relative: str | None = None
+    ) -> VolumeInputs:
+        """Validate a volume request against its jobs (`NoSuchJob`, `NoJobResult`, `InvalidJobRequest`).
+
+        With `request.path` (no parent job) the caller passes the resolved POST file `post` and its `relative`
+        name; the indices are then checked against the plan by the caller."""
         with self._lock:
-            parent = self._finished(request.parent, "query", "region")
-            self.ensure_unchanged(parent)
-            n = parent.plan.n_soundings
+            parent: Job | None = None
+            n: int | None = None
+            if request.parent is not None:
+                parent = self._finished(request.parent, "query", "region")
+                self.ensure_unchanged(parent)
+                post, relative, n = parent.post, parent.relative, parent.plan.n_soundings
+            if post is None or relative is None:
+                raise InvalidJobRequest("no posterior")
             copies: list[tuple[Path, str]] = []
             source: Job | None = None
             if request.region.from_region_job is not None:
                 source = self._finished(request.region.from_region_job, "region")
-                if source.post != parent.post:
+                if source.post != post:
                     raise InvalidJobRequest("another posterior")
                 copies.append((source.private / MASK, MASK))
             else:
-                assert request.region.indices is not None
-                if max(request.region.indices) >= n:
+                indices = request.region.indices
+                if indices is not None and n is not None and max(indices) >= n:
                     raise InvalidJobRequest("index outside the posterior")
-                if parent.kind == "region":
+                if parent is not None and parent.kind == "region":
                     source = parent
             if source is not None:
                 copies.append((source.private / CELL_AREA, CELL_AREA))
             return VolumeInputs(
                 parent,
+                post,
+                relative,
                 tuple(copies),
                 source is None,
-                source is not None and request.region.indices is not None,
+                source is not None and request.region.from_region_job is None,
             )
 
     def submit_volume(
@@ -407,13 +422,12 @@ class JobRegistry:
                 }
             )
         with self._lock:
-            parent = inputs.parent
             return self._submit(
                 request,
-                parent.post,
-                parent.relative,
+                inputs.post,
+                inputs.relative,
                 plan,
-                parent,
+                inputs.parent,
                 {name: path for path, name in inputs.copies},
                 scaffold_from_job=inputs.scaffold_from_job,
             )
