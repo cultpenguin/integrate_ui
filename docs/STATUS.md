@@ -1,6 +1,15 @@
 # STATUS — handoff note
 
-Last updated: 2026-11-03 (see "Progress note 2026-11-03" first, then 2026-10-22; the rest is older) (ADR-0008 and ADR-0009 accepted and applied; built UI served and bundled in the wheel; local-server hardening parts 1 and 2 pushed, part 3 and the CSP gate local). Read this first when resuming; then `AGENT.md`, `docs/ROADMAP.md` and `docs/PLAN.md`.
+Last updated: 2026-11-20. Read the progress notes from the top (newest first), then `AGENT.md`, `docs/ROADMAP.md` and
+`docs/PLAN.md`.
+
+**Where to pick up (2026-11-20):**
+- Local `main` is 19 commits ahead of `origin/main` (posterior-only UI, Decision area/volume, questions in words,
+  Qt desktop + native 3D, Windows fixes + installer). The owner tests from `main`. Push `main` only on the word "push".
+- Branch `windows/ci` is pushed (owner allowed `windows/**` pushes for the Windows CI); green on run 44629809459.
+- Waiting for the owner: a test of the setup .exe on a real Windows PC (Qt window, WebGL views, "Open in native
+  viewer"). Then, the owner's choice: code signing, a smaller installer (trim Qt; litellm optional), the
+  `integrate-ui view3d` CLI (ADR-0012), save-to-project of a whole-survey volume, the web "Save to project" UI.
 Everything below the line "Historical notes" is older and kept for the record; where it contradicts this top, this top wins.
 
 ## Progress note 2026-11-19 (night): Windows CI and the Windows installer (branch `windows/ci`, pushed)
@@ -33,7 +42,7 @@ Everything below the line "Historical notes" is older and kept for the record; w
   (button -> route -> window) is covered by tests with the window start replaced, not clicked by hand yet.
 - Open: installers, Windows/macOS child lifetime, `integrate-ui view3d` CLI, golden test web vs native.
 
-## Progress note 2026-11-19 (latest): questions in words (LLM)
+## Progress note 2026-11-19 (afternoon): questions in words (LLM)
 
 - "Write the question in words (LLM)" in Decision step 1 and "Write the material in words (LLM)" in step 2: the
   library's `query_from_text` as job kind `text_query` (worker process). The answer is checked against the query schema
