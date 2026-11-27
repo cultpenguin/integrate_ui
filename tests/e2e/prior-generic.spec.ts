@@ -8,7 +8,7 @@ const SMALL = "PRIOR_layered_N1000.h5";
 const SMALL_2 = "PRIOR_layered_N1000_2.h5";
 const STAGING = ".integrate-ui-staging";
 
-test.describe("New prior", () => {
+test.describe.skip("New prior", () => { // New prior is hidden in the posterior-only UI (owner decision 2026-11-19); re-enable when App.tsx drops postOnly
   test("a small run writes a PRIOR with provenance, Open shows it, a second run gets _2", async ({ page, server, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: server.url });
     await openNewPrior(page);

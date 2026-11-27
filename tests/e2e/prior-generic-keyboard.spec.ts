@@ -12,7 +12,7 @@ async function retype(page: import("@playwright/test").Page, text: string): Prom
   await page.keyboard.type(text);
 }
 
-test.describe("New prior, keyboard only", () => {
+test.describe.skip("New prior, keyboard only", () => { // New prior is hidden in the posterior-only UI (owner decision 2026-11-19); re-enable when App.tsx drops postOnly
   test("the module-form §7 path: Tab order, error summary, Run, Cancel, Run, Open", async ({ page, server }) => {
     // open: the header's New prior... is reached by Tab; focus goes to the page heading (§7.1)
     await tabTo(page, "button:New prior...", 10);
