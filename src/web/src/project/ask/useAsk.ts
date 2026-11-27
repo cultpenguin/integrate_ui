@@ -10,7 +10,7 @@ import { fetchJobMap, isAbort, type MapArray } from "../../viz";
 import { JOB_FAILURE, RESULT_EXPIRED, statusMessage } from "../errors";
 import { decisionRefusal, postNameOf } from "../notInverted";
 import type { QueryConstraint, QueryMetric, QuerySpec, TextQueryResult } from "../decision/question";
-import { useJobSlot, type JobBody, type JobSlot, type JobStatus } from "../decision/useJobSlot";
+import { AUTO_SECONDS, useJobSlot, type JobBody, type JobSlot, type JobStatus } from "../decision/useJobSlot";
 import { routeQueryJson } from "./queryJson";
 
 export type PercentileResult = components["schemas"]["PercentileResult"];
@@ -75,7 +75,13 @@ export interface AskApi {
   evaluate: JobSlot;
   /** The model the running (or last) translation used. */
   translatingModel: string | null;
-  /** Translate the question, then answer it. */
+  /** "Run the query automatically": answer as soon as the translation gives a valid query (remembered per browser). */
+  autoRun: boolean;
+  setAutoRun: (on: boolean) => void;
+  /** The last translation was not run yet (automatic run is off): "Run this query" starts it. */
+  awaitingRun: boolean;
+  runTranslated: () => void;
+  /** Translate the question, then (with automatic run) answer it. */
   ask: (model: string, apiKey: string | undefined) => void;
   /** The last translation (kept while the JSON is edited). */
   translation: { result: TextQueryResult; model: string } | null;
@@ -112,10 +118,33 @@ export interface AskApi {
   expire: () => void;
 }
 
+const AUTO_RUN_KEY = "integrate-ui.ask.autorun";
+
+function readAutoRun(): boolean {
+  try {
+    return globalThis.localStorage.getItem(AUTO_RUN_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
 export function useAsk(path: string): AskApi {
   const refusal = useMemo(() => decisionRefusal(postNameOf(path)), [path]);
+  // The answer that follows an Ask starts without the confirm box (the estimate is shown in the progress line).
+  const noConfirm = useRef(false);
   const translate = useJobSlot({ failures: TRANSLATE_FAILURES, needsConfirm: () => false, refusal });
-  const evaluate = useJobSlot({ failures: EVALUATE_FAILURES, refusal });
+  const evaluate = useJobSlot({ failures: EVALUATE_FAILURES, needsConfirm: (e) => (noConfirm.current ? false : e.seconds_max > AUTO_SECONDS), refusal });
+  const [autoRun, setAutoRunState] = useState(readAutoRun);
+  const autoRunRef = useRef(autoRun);
+  autoRunRef.current = autoRun;
+  const setAutoRun = useCallback((on: boolean) => {
+    setAutoRunState(on);
+    try {
+      globalThis.localStorage.setItem(AUTO_RUN_KEY, on ? "true" : "false");
+    } catch {
+      // no storage: not remembered
+    }
+  }, []);
   const [text, setText] = useState("");
   const [translatingModel, setTranslatingModel] = useState<string | null>(null);
   const [translation, setTranslation] = useState<{ result: TextQueryResult; model: string } | null>(null);
@@ -147,6 +176,7 @@ export function useAsk(path: string): AskApi {
     (body: JobBody, from: AnswerOrigin, source: RunSource) => {
       // a run without the AI model clears what the last translation said (its failure, its status)
       if (source !== "ask") translateReset();
+      noConfirm.current = source === "ask";
       origin.current = from;
       setLastRun(source);
       setNotice(null);
@@ -175,6 +205,17 @@ export function useAsk(path: string): AskApi {
     [evaluateReset, path, text, translateBegin],
   );
 
+  const startTranslated = useCallback(
+    (r: TextQueryResult) => {
+      if (r.query_type === "percentile" && r.metric !== null) {
+        start({ kind: "percentile", path, metric: r.metric, ...(r.percentiles == null ? {} : { percentiles: r.percentiles }) }, { kind: "ai" }, "ask");
+      } else if (r.query !== null) {
+        start({ kind: "query", path, query: r.query }, { kind: "ai" }, "ask");
+      }
+    },
+    [path, start],
+  );
+
   const tStatus = translate.status;
   const tResult = translate.phase === "done" ? (tStatus?.text_query_result ?? null) : null;
   const seenTranslation = useRef<string | null>(null);
@@ -190,12 +231,8 @@ export function useAsk(path: string): AskApi {
     setJsonBase(queryText);
     setLoaded(null);
     setJsonNotRun(false);
-    if (tResult.query_type === "percentile" && tResult.metric !== null) {
-      start({ kind: "percentile", path, metric: tResult.metric, ...(tResult.percentiles == null ? {} : { percentiles: tResult.percentiles }) }, { kind: "ai" }, "ask");
-    } else if (tResult.query !== null) {
-      start({ kind: "query", path, query: tResult.query }, { kind: "ai" }, "ask");
-    }
-  }, [path, start, tResult, tStatus]);
+    if (autoRunRef.current) startTranslated(tResult);
+  }, [startTranslated, tResult, tStatus]);
 
   // An answer that was JSON but failed the app's check goes into the field, not run, so it can be fixed by hand.
   const failure = translate.phase === "failed" && !translate.cancelled ? (tStatus?.text_query_failure ?? null) : null;
@@ -335,6 +372,11 @@ export function useAsk(path: string): AskApi {
     return () => controller.abort();
   }, [answerId, answerType, percentile, expire]);
 
+  const translationResult = translation?.result ?? null;
+  const runTranslated = useCallback(() => {
+    if (translationResult !== null) startTranslated(translationResult);
+  }, [startTranslated, translationResult]);
+
   const doNotRun = useCallback(() => {
     evaluate.reset();
     setStopped(NOT_RUN);
@@ -353,7 +395,14 @@ export function useAsk(path: string): AskApi {
     translation !== null &&
     (json !== (translation.result.query_json ?? json) || (answer !== null && answer.origin.kind !== "ai"));
 
+  const awaitingRun =
+    !autoRun && translation !== null && lastRun === "ask" && translate.phase === "done" && evaluate.phase === "idle" && stopped === null && !jsonNotRun;
+
   return {
+    autoRun,
+    setAutoRun,
+    awaitingRun,
+    runTranslated,
     text,
     setText,
     translate,
