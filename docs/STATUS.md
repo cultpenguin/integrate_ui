@@ -1,7 +1,29 @@
 # STATUS — handoff note
 
-Last updated: 2026-11-20. Read the progress notes from the top (newest first), then `AGENT.md`, `docs/ROADMAP.md` and
+Last updated: 2026-11-27. Read the progress notes from the top (newest first), then `AGENT.md`, `docs/ROADMAP.md` and
 `docs/PLAN.md`.
+
+**Where to pick up (2026-11-27):** the Ask tab (ADR-0018) replaced Decision and is pushed to `origin/main`; the owner
+is testing it. Open after the owner's test: `docs/design/ask.md` update for the status light and the two panes
+(ux-architect); e2e + axe + visual tests of the Ask tab (qa); a reviewer pass; the user page "Ask a question in words"
+(docs-writer); "Show Python" lacks the `query_plot` line; the owner's answer on the agent model plan (Sonnet for
+docs-writer / parity-scout / qa / small web-dev tasks, a shorter "Before you start"; would amend ADR-0003).
+
+## Progress note 2026-11-27: the Ask tab (ADR-0018, plan `docs/superpowers/plans/2026-11-27-ask-tab.md`)
+
+- Decision becomes **Ask**: two panes, "Your question" on the left and "How the AI understood it" on the right.
+  "Run the query automatically" is on by default: translate (`query_from_text`), then evaluate with no confirm box
+  (the estimate shows in the progress line, with Cancel). Answers are a probability map (`hot_r`, 0 to 1, as
+  `query_plot`) or P5/P50/P95 maps (`viridis`, one shared scale, as `query_percentile_plot`).
+- One app-wide "AI model" setting, folded by default. Order: env key (Claude, OpenAI, Gemini, Mistral), then the
+  first local Ollama model, else it opens. A typed key lives in React memory only. A green/yellow/red light shows the
+  connection; an `llm_test` job (`query_test_llm`) runs once per session in the background.
+- The Query JSON is editable: Run this JSON (no AI call), Save, and Load (`save_query` format). A 422 is shown at the
+  field path. The old area/volume/comparison steps are kept under the folded "Next steps".
+- Backend: job kinds `llm_test` and `percentile` (`map?percentile=`), `GET /api/llm` (alias `/api/decision/llm`),
+  structured `text_query_failure`, and field-level 422s. Golden tests in `tests/golden/ask_map/`. Parity rows and
+  upstream-request drafts 18 to 23 (not filed).
+- Small web tasks (status light, two panes) ran on Sonnet with narrow briefs: 84k and 65k tokens, clean results.
 
 **Where to pick up (2026-11-20):**
 - Local `main` is 19 commits ahead of `origin/main` (posterior-only UI, Decision area/volume, questions in words,
