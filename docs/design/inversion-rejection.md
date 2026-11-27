@@ -185,7 +185,7 @@ gallery/20_workflow/integrate_workflow.py:341.`).
 | `Esbjerg` | `Ncpu` 10 | `90_other/integrate_esbjerg.py:74` |
 
 Not offered: calls that only restate defaults (noise, modelling error, merge, linear vs log), the forward comparison
-(`45_forward/...:303`, needs `id_prior`), the multi-prior hypotheses (a Decision workflow) and `backend='jax'` calls (the
+(`45_forward/...:303`, needs `id_prior`), the multi-prior hypotheses (a decision workflow, not part of the Ask tab yet) and `backend='jax'` calls (the
 backend is not a form value). `Ncpu` is ignored with jax; applying such a preset says so: `Applied "Esbjerg": 1 value
 changed (Ncpu is not used with jax).`
 
@@ -276,7 +276,7 @@ by ADR-0016: the visible label names only the function).
   **Correlation note** (numpy parallel only; ADR-0015 "Known issue", R-B5, R-U2), a second `hint` line: `Parallel numpy
   runs share random numbers between cores: each sounding's posterior is right, but sums over many soundings (such as
   region volumes) look more certain than they are. Repeatable (one core) avoids this.` The same sentence is stored in the
-  provenance (`notes`) so Decision can show it later.
+  provenance (`notes`) so the Ask tab can show it later.
 - **Cancel** (ADR-0015, R-B7): a polite stop first so the library's `finally` frees its shared memory, then a
   process-group kill after 5 s; the server then removes the job's `/dev/shm` segments. Staging removed (a killed run
   writes no POST, R:529); `Cancelled. Nothing was written.`
@@ -322,7 +322,7 @@ A POST of a subset run has rows for every sounding; those outside the run must n
   `n_not_inverted` (the file's count), `not_inverted` (the indices as ascending, disjoint, merged half-open runs
   `[start, stop)`, e.g. `[[0, 120], [512, 5120]]`) and `not_inverted_truncated` (true when there are more than 10,000
   runs: only the first 10,000 are sent; `n_not_inverted` stays the full count). Every route and job that reads `/i_use`
-  or the statistics (posterior data, region posterior, 3D, Decision probability, region and volume) skips those rows
+  or the statistics (posterior data, region posterior, 3D, Ask probability, percentile, region and volume) skips those rows
   and returns how many it skipped (`n_not_inverted` on its result). The browser never reads `/i_use` rows itself to
   decide. Runs that do not hold together (out of range, unsorted, overlapping, a count that disagrees) draw nothing as
   not inverted: those soundings are NaN and show as missing values.
@@ -366,14 +366,15 @@ A POST of a subset run has rows for every sounding; those outside the run must n
   every region sounding not inverted (`k` = region size): `No posterior data: no sounding of this region was inverted
   in this run.`; else `No posterior data: {k} of the region's soundings were not inverted in this run, and none of the
   others has posterior predicted data.`
-- **Decision** (probability and region: `QueryResult.n_not_inverted`, `RegionResult.n_not_inverted`; volume:
+- **Ask** (formerly Decision, ADR-0018; `ask.md` §4.4) (probability, percentile and region: `QueryResult.n_not_inverted`,
+  the percentile job's count, `RegionResult.n_not_inverted`; volume:
   `VolumeResult.n_not_inverted`), shown under the step's result summary as `hint` text, only when `k` > 0:
-  - probability and region: `{k} soundings were not inverted in this run and are left out.` (`k` = 1: `1 sounding was
+  - probability, percentile and region: `{k} soundings were not inverted in this run and are left out.` (`k` = 1: `1 sounding was
     not inverted in this run and is left out.`)
   - volume: `{k} soundings of the region were not inverted in this run and are left out.` (`k` = 1: `1 sounding of the
     region was not inverted in this run and is left out.`). The plural form is also the report's line (`jobs/record.py`).
   - The probability map draws these soundings as hollow rings (as Explore), never as P = 0.
-  - Before a run (Decision: in the confirm / starting / running status; 3D: appended to the estimate line), when the
+  - Before a run (Ask: in the confirm / starting / running status; 3D: appended to the estimate line), when the
     POST has not-inverted soundings: `{k} soundings were not inverted in this run and will be left out.` (`k` = 1: `1
     sounding was not inverted in this run and will be left out.`). After the run the result sentences above replace it.
   - The P summary counts inverted soundings only: `{a} of {n − n_not_inverted} soundings above 0.5` (the denominator is
@@ -384,9 +385,9 @@ A POST of a subset run has rows for every sounding; those outside the run must n
   place of the step's generic 409 text):
   | `detail` | Where | UI text |
   |----------|-------|---------|
-  | `no sounding was inverted in this run` | Decision probability / region / volume | `No sounding of {POST name} was inverted in this run, so there is no posterior to ask.` |
+  | `no sounding was inverted in this run` | Ask probability / percentile / region / volume | `No sounding of {POST name} was inverted in this run, so there is no posterior to ask.` |
   | `no sounding was inverted in this run` | 3D build (estimate or start; of the chosen soundings, after `Every Nth`) | `None of the chosen soundings was inverted in this run, so there is no model to build.` |
-  | `the seed was not inverted in this run` | Decision region (coherent area) | `The seed sounding was not inverted in this run: pick a seed among the inverted soundings (not the hollow rings).` |
+  | `the seed was not inverted in this run` | Ask region (Next steps, coherent area) | `The seed sounding was not inverted in this run: pick a seed among the inverted soundings (not the hollow rings).` |
 - **Keyboard and screen readers:** the map's arrow keys still reach these soundings; the readout (`aria-live`) announces
   the tooltip text. The hatch and ring are decorative; the text carries the meaning.
 

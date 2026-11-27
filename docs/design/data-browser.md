@@ -11,7 +11,7 @@ Their text is in git history (`3194736`, `docs/design/data-browser.md`).
 - **DATA file** in the file list: the browser replaces the plain figure. A "Prior data" picker lists the PRIOR files of the
   project (default none; remembered per DATA file for the session). The library figure (`plot_data`) stays below, collapsed,
   and opens by itself when there is nothing to browse.
-- **POST file**: the "Data" tab (Explore | Data | Decision | 3D). DATA and PRIOR are the files the POST names (`f5_data`,
+- **POST file**: the "Data" tab (Explore | Data | 3D | Ask; Ask was Decision until ADR-0018). DATA and PRIOR are the files the POST names (`f5_data`,
   `f5_prior`).
 
 ## Layout
@@ -195,7 +195,8 @@ other toggle: with ≤ 200 curves per family the plot stays readable and fast, w
   `Observed data of the region by data number: percentiles over {n_stats} soundings.` Single mode has no table (unchanged).
 - **Dropped:** `Copy as Python`. It was kept for the region data panel on 2026-11-04, but the owner removed it from Decision
   and 3D (2026-10-22) and from the Explore region panel (2026-11-10, `explore-region.md` §6); the data browser's single mode
-  never had it. Confirmed by the owner 2026-11-10 (answer a). Provenance stays in the caption.
+  never had it. Confirmed by the owner 2026-11-10 (answer a). (Decision is now the Ask tab, whose answer has Copy as
+  Python again, ADR-0018; the data browser is unchanged.) Provenance stays in the caption.
 
 ### Caption (the `data-plot__caption` paragraph, also the plot's `aria-label`; AGENT.md §9)
 
