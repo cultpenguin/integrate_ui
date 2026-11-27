@@ -34,7 +34,7 @@ interaction; hidden state not recorded in the project.
 | `explore` | Explore + QC | linked map/section/sounding/QC views | posterior stats & loaders (Tier 2) |
 | `plot` | Plot workbench | every library plot type, live tweak, figure board | `integrate_plot.*` (Tier 1) |
 | `pipeline` | Pipeline / workflow | lineage graph, staleness, guided mode | composition of the above |
-| `decision` | Decision cockpit | question → probability → region → volume → compare → report | `query*`, `query_from_text`, `find_coherent_area`, `region_volumes`, `get_hypothesis_probability` |
+| `decision` | Ask (ADR-0018; was Decision cockpit) | question in words → probability or percentile map → optional region → volume → compare → report | `query*`, `query_from_text`, `query_test_llm`, `find_coherent_area`, `region_volumes`, `get_hypothesis_probability` |
 
 ## 3. Non-negotiable rules
 
