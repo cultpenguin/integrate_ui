@@ -152,3 +152,5 @@ Explore (`docs/design/explore-profile.md`, panel layout):
   suggested stride, with the triangles drawn and where the time goes (tests/perf/README.md).
 
 The seed and Copy-as-Python golden of the four generators is a pytest golden: `tests/golden/prior_generic/`.
+
+Note: the New-prior specs (`e2e/prior-generic*.spec.ts`, `a11y/prior-generic.spec.ts`) are `describe.skip`: New prior is hidden in the posterior-only UI (owner decision 2026-11-19); re-enable when App.tsx drops postOnly.

@@ -36,7 +36,7 @@ async function seriousViolations(page: Page, state: string): Promise<string[]> {
 }
 
 for (const theme of ["light", "dark"] as const) {
-  test.describe(`New prior, axe, ${theme}`, () => {
+  test.describe.skip(`New prior, axe, ${theme}`, () => { // New prior is hidden in the posterior-only UI (owner decision 2026-11-19); re-enable when App.tsx drops postOnly
     test.use({ theme });
 
     test("pristine, errors with Advanced open, and done: no serious violation", async ({ page }) => {

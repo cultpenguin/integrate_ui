@@ -100,8 +100,8 @@ export const test = base.extend<Options & Fixtures>({
   page: async ({ page, server, theme }, use) => {
     await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
     await page.goto(server.url);
-    // the project the server opened at startup is shown (its header carries New prior...)
-    await expect(page.getByRole("button", { name: "New prior..." }).first()).toBeVisible({ timeout: 30_000 });
+    // the project the server opened at startup is shown (posterior-only UI: its file list heading is POSTERIOR files)
+    await expect(page.getByRole("heading", { name: /^POSTERIOR files/ })).toBeVisible({ timeout: 30_000 });
     await use(page);
   },
 });
