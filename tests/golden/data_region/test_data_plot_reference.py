@@ -256,8 +256,9 @@ def _blocks(a: dict[str, Any], b: dict[str, Any], what: str, out: list[str]) -> 
     """Both answers have the same meta (but `blocks`) and the same blocks, value for value."""
     ma = {k: v for k, v in a["meta"].items() if k != "blocks"}
     mb = {k: v for k, v in b["meta"].items() if k != "blocks"}
-    if ma != mb:
-        out.append(f"{what} meta: {ma} != {mb}")
+    # Float statistics in the meta (EV, CHI2, T) may differ in the last bit between machines (BLAS / CPU), so the
+    # meta is compared like the rest of the reference: floats with the relative tolerance REL, everything else exactly.
+    _diff(ma, mb, f"{what} meta", out)
     names = {k for k in a if k != "meta"}
     if names != {k for k in b if k != "meta"}:
         out.append(f"{what}: blocks {sorted(names)} != {sorted(k for k in b if k != 'meta')}")

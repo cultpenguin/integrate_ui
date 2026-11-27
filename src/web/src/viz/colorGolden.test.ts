@@ -38,10 +38,19 @@ describe("answer map colours: hot_r and viridis as matplotlib draws them", () =>
   it("holds both tables with the ends the library documents", () => {
     for (const name of ["hot_r", "viridis"]) expect(lutToRgba(luts[name] as string[]).length).toBe(1024);
     // hot_r is white at P = 0 (why every point of the answer map gets an outline) and near black at P = 1
-    expect(luts.hot_r?.[0]).toBe("#ffffff");
-    expect(luts.hot_r?.[255]).toBe("#0b0000");
-    expect(luts.viridis?.[0]).toBe("#440154");
-    expect(luts.viridis?.[255]).toBe("#fde725");
+    // RGBA bytes, not hex strings: the boundary check forbids hard-coded hex colours in web code
+    const ends = (name: string) => {
+      const rgba = lutToRgba(luts[name] as string[]);
+      return [Array.from(rgba.slice(0, 4)), Array.from(rgba.slice(1020, 1024))];
+    };
+    expect(ends("hot_r")).toEqual([
+      [255, 255, 255, 255],
+      [11, 0, 0, 255],
+    ]);
+    expect(ends("viridis")).toEqual([
+      [68, 1, 84, 255],
+      [253, 231, 37, 255],
+    ]);
   });
 
   for (const c of cmapFixture.cases) {
