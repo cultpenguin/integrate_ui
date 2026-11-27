@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { jobsBackend, llmInfo } from "../project/ask/askFakes";
+import { jobsBackend as fakeBackend, llmInfo } from "../project/ask/askFakes";
 import { jobStatus } from "../project/decision/fakeJobs";
 import { pollConfig } from "../project/decision/useJobSlot";
 import { errorResponse } from "../project/testBackend";
@@ -8,6 +8,7 @@ import { MODEL_STORAGE_KEY, type LlmInfo } from "./choice";
 import { LlmProvider } from "./LlmContext";
 import LlmSettings, { KEY_AGAIN, LITELLM_MISSING_LINE, TEST_CANCELLED, TEST_FAILED } from "./LlmSettings";
 
+const jobsBackend = (opts: Parameters<typeof fakeBackend>[0] = {}) => fakeBackend({ ...opts, showLlmTests: true });
 const noKeys: LlmInfo = { ...llmInfo, env_keys: [], models: ["anthropic/claude-opus-5-5"], ollama: false, ollama_address: null };
 const SECRET = "sk-ant-secret-123";
 
@@ -17,6 +18,8 @@ const renderSettings = () =>
       <LlmSettings />
     </LlmProvider>,
   );
+const light = () => document.querySelector(".llm-light") as HTMLElement;
+const lightText = () => light().getAttribute("aria-label");
 const fold = () => document.querySelector("details.ask-model-fold") as HTMLDetailsElement;
 const summaryText = () => (fold().querySelector("summary") as HTMLElement).textContent;
 function openFold() {
@@ -47,8 +50,8 @@ describe("LlmSettings (the AI model line, design ask.md §2)", () => {
       await waitFor(() => expect(summaryText()).toBe("AI model: anthropic/claude-opus-5-5 · key from environment · Change"));
       expect(fold().open).toBe(false);
       expect(fold().querySelector("code")?.textContent).toBe("anthropic/claude-opus-5-5");
-      // no connection test on load
-      expect(calls.some((c) => c.method === "POST")).toBe(false);
+      // only the one background test of the connection (the light), no job else
+      await waitFor(() => expect(calls.filter((c) => c.method === "POST" && c.path === "/api/jobs")).toHaveLength(1));
     });
 
     it("uses the first local Ollama model, skipping cloud ones", async () => {
@@ -227,6 +230,59 @@ describe("LlmSettings (the AI model line, design ask.md §2)", () => {
       });
       expect(summaryText()).toBe("AI model: anthropic/claude-opus-5-5 · key from environment · Change");
       expect(within(fold()).queryByText("Connected.")).toBeNull();
+    });
+  });
+  describe("the connection light (the status of the connection to the AI model)", () => {
+    it("tests a model chosen by itself once, yellow then green, without a key in the request", async () => {
+      const running = jobStatus({ id: "l1", kind: "llm_test", state: "running", progress: { done: 0, total: 1, fraction: 0, indeterminate: true } });
+      const finished = jobStatus({
+        id: "l1",
+        kind: "llm_test",
+        state: "done",
+        progress: { done: 1, total: 1, fraction: 1, indeterminate: false },
+        llm_test_result: { ok: true, model: "anthropic/claude-opus-5-5", error: null },
+      });
+      const backend = jobsBackend({ scripts: { l1: [running, running, finished] } });
+      renderSettings();
+      await waitFor(() => expect(lightText()).toBe("Testing the connection…"));
+      expect(light().dataset.state).toBe("testing");
+      expect(light().getAttribute("title")).toBe("Testing the connection…");
+      await waitFor(() => expect(lightText()).toBe("Connection OK"));
+      expect(light().dataset.state).toBe("ok");
+      expect(light().getAttribute("title")).toBe("Connection OK");
+      expect(backend.bodies("/api/jobs")).toEqual([{ kind: "llm_test", model: "anthropic/claude-opus-5-5" }]);
+    });
+
+    it("is red with the reason in the tooltip when the test fails, and never shows a key", async () => {
+      jobsBackend({ llmTest: { ok: false, error: "AuthenticationError: invalid x-api-key sk-live" } });
+      renderSettings();
+      await waitFor(() => expect(light().dataset.state).toBe("failed"));
+      expect(lightText()).toBe("No connection: the AI model did not answer");
+      expect(light().getAttribute("title")).toBe("No connection: the AI model did not answer");
+      expect(document.body.innerHTML).not.toContain("sk-live");
+    });
+
+    it("is red with a reason when no model is chosen, or LiteLLM is missing", async () => {
+      jobsBackend({ llm: noKeys, routes: {} });
+      const { unmount } = renderSettings();
+      await waitFor(() => expect(lightText()).toBe("No connection: no AI model chosen yet"));
+      expect(light().dataset.state).toBe("none");
+      unmount();
+      jobsBackend({ llm: { ...llmInfo, litellm: false } });
+      renderSettings();
+      await waitFor(() => expect(lightText()).toBe("No connection: LiteLLM is not installed on the server"));
+    });
+
+    it("tests again when a model is used with a typed key, and goes yellow then green", async () => {
+      const backend = jobsBackend({ llm: noKeys });
+      renderSettings();
+      fireEvent.change(await screen.findByLabelText("API key for Claude"), { target: { value: SECRET } });
+      fireEvent.click(screen.getByRole("button", { name: "Use this model" }));
+      await waitFor(() => expect(summaryText()).toContain("key entered"));
+      await waitFor(() => expect(lightText()).toBe("Connection OK"));
+      // the model in use is tested with its key: not a second time by itself
+      await new Promise((r) => setTimeout(r, 80));
+      expect(backend.kinds()).toEqual(["llm_test"]);
     });
   });
 });

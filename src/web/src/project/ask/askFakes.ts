@@ -116,6 +116,11 @@ export function jobsBackend(
     llm?: LlmInfo;
     llmTest?: { ok: boolean; error?: string | null };
     routes?: Record<string, Handler>;
+    /**
+     * Keep the `llm_test` jobs in `calls`, `bodies` and `kinds`. By default they are left out: the app tests a model it
+     * chose by itself once in the background (the connection light), which is not what most tests are about.
+     */
+    showLlmTests?: boolean;
   } = {},
 ): Backend {
   const counts: Record<string, number> = {};
@@ -146,6 +151,7 @@ export function jobsBackend(
       counts[body.kind] = (counts[body.kind] ?? 0) + 1;
       const id = `${PREFIX[body.kind] ?? "x"}${counts[body.kind]}`;
       jobs[id] = { kind: body.kind, body };
+      if (body.kind === "llm_test" && opts.showLlmTests !== true) calls.splice(calls.indexOf(c), 1);
       return json(jobStatus({ id, kind: body.kind, state: "queued" }));
     },
     "GET /api/jobs/:id": (c) => {

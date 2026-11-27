@@ -1681,6 +1681,43 @@ textarea:focus-visible,
   cursor: pointer;
 }
 
+/* The connection light of the AI model line: small and quiet; colour comes from the tokens, and the dot also has a label. */
+.llm-light {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: var(--space-2);
+  border-radius: 50%;
+  vertical-align: middle;
+  background: var(--color-text-muted);
+}
+
+.llm-light[data-state="ok"] {
+  background: var(--color-success);
+}
+
+.llm-light[data-state="testing"] {
+  background: var(--color-warning);
+  animation: llm-light-pulse 1.4s ease-in-out infinite;
+}
+
+.llm-light[data-state="failed"],
+.llm-light[data-state="none"] {
+  background: var(--color-danger);
+}
+
+@keyframes llm-light-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .llm-light[data-state="testing"] {
+    animation: none;
+  }
+}
+
 .ask-model-name {
   font-family: var(--font-mono);
 }

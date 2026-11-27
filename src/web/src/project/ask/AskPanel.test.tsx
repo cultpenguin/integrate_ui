@@ -31,6 +31,8 @@ const renderAsk = (path?: string, fileSummary?: ExploreSummary) => render(tree(p
 const box = () => screen.getByRole("textbox", { name: "Your question" }) as HTMLTextAreaElement;
 const askButton = () => screen.getByRole("button", { name: "Ask" }) as HTMLButtonElement;
 const jsonField = () => screen.getByRole("textbox", { name: "Query JSON (sent to integrate.query)" }) as HTMLTextAreaElement;
+const lightState = () => (document.querySelector(".llm-light") as HTMLElement).dataset.state;
+const lightLabel = () => (document.querySelector(".llm-light") as HTMLElement).getAttribute("aria-label");
 const modelReady = () => screen.findByText(/AI model: /);
 async function askQuestion(text = "more than 10 m clay in the top 30 m") {
   await modelReady();
@@ -466,7 +468,7 @@ describe("AskPanel (design ask.md)", () => {
   describe("the AI model setting is one for the whole app", () => {
     it("keeps a typed key across files; it is sent with text questions only, never stored", async () => {
       const noKeys: LlmInfo = { ...llmInfo, env_keys: [], models: ["anthropic/claude-opus-5-5"], ollama: false, ollama_address: null };
-      const backend = jobsBackend({ llm: noKeys });
+      const backend = jobsBackend({ llm: noKeys, showLlmTests: true });
       const { rerender } = renderAsk("a.h5");
       fireEvent.change(await screen.findByLabelText("API key for Claude"), { target: { value: "sk-live" } });
       fireEvent.click(screen.getByRole("button", { name: "Use this model" }));
@@ -506,5 +508,32 @@ describe("AskPanel (design ask.md)", () => {
     }
     // the hidden file input is not a Tab stop
     expect((document.querySelector('input[type="file"]') as HTMLInputElement).tabIndex).toBe(-1);
+  });
+  describe("the connection light follows the questions", () => {
+    it("turns red on a provider failure; unsupported and invalid answers mean the connection worked", async () => {
+      jobsBackend(failedText({ kind: "provider", reason: "AuthenticationError" }));
+      const first = renderAsk();
+      await askQuestion();
+      await waitFor(() => expect(lightState()).toBe("failed"));
+      expect(lightLabel()).toBe("No connection: the provider did not answer");
+      first.unmount();
+      jobsBackend({ llmTest: { ok: false }, ...failedText({ kind: "unsupported", reason: "no gold" }) });
+      renderAsk();
+      await waitFor(() => expect(lightState()).toBe("failed"));
+      await askQuestion("where is the gold?");
+      await waitFor(() => expect(lightState()).toBe("ok"));
+      expect(lightLabel()).toBe("Connection OK");
+    });
+
+    it("stays green after a good translation, and one background test serves every file", async () => {
+      const backend = jobsBackend({ showLlmTests: true });
+      const { rerender } = renderAsk("a.h5");
+      await waitFor(() => expect(lightState()).toBe("ok"));
+      rerender(tree("b.h5"));
+      await modelReady();
+      await new Promise((r) => setTimeout(r, 80));
+      expect(backend.kinds()).toEqual(["llm_test"]);
+      expect(lightState()).toBe("ok");
+    });
   });
 });
