@@ -255,6 +255,9 @@ def test_status_and_map_meta_formats(opened: TestClient, folder: Path):
             "voronoi3d_result",
             "vtu_result",
             "text_query_result",
+            "text_query_failure",
+            "llm_test_result",
+            "percentile_result",
             "module",
             "module_result",
             "preview_result",
@@ -274,7 +277,7 @@ def test_status_and_map_meta_formats(opened: TestClient, folder: Path):
         "shape": [4, N], "columns": ["x", "y", "value", "line_id"],
         "clim": [0.0, 1.0], "log": False, "cmap": "hot_r", "lut": None,
         "label": status["question_text"],
-        "colour_source": "get_colormap_and_limits('temperature'), clim (0, 1)",
+        "colour_source": "query_plot: cmap='hot_r', clim (0, 1)",
         "colour_defined_in_prior": False, "clim_defined": False, "cmap_defined": False,
         "colour_rule": "",
         "kind": "continuous", "classes": None, "stride": 1, "n_total": N,
@@ -462,7 +465,7 @@ INVALID_CONSTRAINTS = [
 
 
 @pytest.mark.parametrize("constraint", INVALID_CONSTRAINTS)
-def test_an_invalid_constraint_is_a_constant_422_and_starts_nothing(
+def test_an_invalid_constraint_is_a_422_with_its_field_and_starts_nothing(
     opened: TestClient, app: FastAPI, constraint: dict
 ):
     for route, body in (
@@ -475,7 +478,13 @@ def test_an_invalid_constraint_is_a_constant_422_and_starts_nothing(
         response = opened.post(
             route, content=json.dumps(body), headers={"content-type": "application/json"}
         )  # raw: NaN and Infinity are legal for Python's parser, not for httpx's `json=`
-        assert response.status_code == 422 and response.json() == CONSTANT_422, constraint
+        # the constant detail, plus where (ADR-0018: an edited query is fixed field by field)
+        answer = response.json()
+        assert response.status_code == 422, constraint
+        assert answer["detail"] == CONSTANT_422["detail"] and set(answer) == {"detail", "errors"}
+        assert answer["errors"] and all(
+            e["loc"][:3] == ["query", "constraints", 0] for e in answer["errors"]
+        ), answer
     assert not app.state.jobs._jobs
 
 
@@ -496,7 +505,9 @@ def test_an_invalid_constraint_is_a_constant_422_and_starts_nothing(
     ],
 )
 def test_an_invalid_request_is_a_constant_422(opened: TestClient, body: object):
-    assert opened.post("/api/jobs", json=body).json() == CONSTANT_422
+    answer = opened.post("/api/jobs", json=body).json()
+    # a `query` body also says where (`errors`, ADR-0018); the detail stays constant
+    assert {k: v for k, v in answer.items() if k != "errors"} == CONSTANT_422
     assert (
         opened.post(
             "/api/jobs", content=b"{not json", headers={"content-type": "application/json"}

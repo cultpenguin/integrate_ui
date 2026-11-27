@@ -29,6 +29,14 @@ as the working directory and a scrubbed environment. Kinds (`<private dir>/spec.
   result (`library.library_error_detail`, at most `MAX_UNCERTAINTY_NOTE` characters); any other exception of it
   fails the job as a first call's would. The stored columns stay those of the first call (the `.vtu` has no
   uncertainty).
+- `percentile`: `ig.query(post, {"metric", "percentiles"})` -> `values.npy` (float64 `[N, n_percentiles]`, written
+  atomically like `P.npy`) and `meta.json` = `n, percentiles, quantity, unit, label` (what the metric measures, from
+  the parent's plan: `spec.json` `metric`), `stats` (min, max, mean, median per percentile), `clim` (the shared colour
+  limits of the maps) and `n_not_inverted`. Progress as `query`.
+- `llm_test`: `ig.query_test_llm(model=..., api_key=<key>, verbose=0)` (no file) -> `meta.json` = `ok, model, error`
+  (the library's `str(e)`, which it does not redact: the key is replaced by `<key>` here, made safe as
+  `error_detail`). LiteLLM missing (the library raises ImportError) is a done test with `ok` false and the constant
+  `LITELLM_MISSING`, not a failed job. The library's `litellm.completion` has no timeout: cancel kills the worker.
 - `voronoi3d_vtu`: `ig.voronoi_columns_to_grid(columns)` of the parent's `voronoi3d_columns.npz` (linked or copied
   into this directory by the parent) saved as `voronoi3d.vtu`, with the provenance as field data
   `integrate_ui_provenance` (one JSON string: app and library versions, the library calls, UTC time; never a
@@ -36,7 +44,7 @@ as the working directory and a scrubbed environment. Kinds (`<private dir>/spec.
 
 Soundings not inverted in the run of the POST (ADR-0015): when the parent wrote `inverted.npy` (bool [N], from
 `post_arrays.inverted_soundings` at plan time) the jobs leave the others out: `query` sets their P to NaN and its
-summary covers the inverted soundings only (`n_not_inverted`); `region` passes that NaN P (the library never adds
+summary covers the inverted soundings only (`n_not_inverted`), `percentile` likewise (NaN rows); `region` passes that NaN P (the library never adds
 a NaN sounding) and checks the mask; `volume` drops them from the mask (`n_not_inverted`: those of the requested
 region); `voronoi3d` passes only inverted soundings in `ii` (`n_not_inverted`: those the stride selected).
 
@@ -62,9 +70,10 @@ from typing import Any
 
 from pydantic import TypeAdapter
 
-from integrate_ui.adapter.library import library_error_detail
+from integrate_ui.adapter.library import library_error_detail, redact_paths_lines
 from integrate_ui.adapter.library_calls import (
     LibraryCall,
+    llm_test_call,
     metric_call,
     probability_comment,
     query_call,
@@ -81,8 +90,12 @@ from integrate_ui.adapter.library_calls import (
 from integrate_ui.adapter.post_arrays import PROBABILITY_COLOUR_SOURCE, class_probability
 from integrate_ui.jobs.models import (
     HISTOGRAM_BINS,
+    MAX_ANSWER_JSON,
+    MAX_SYSTEM_PROMPT,
     MAX_UNCERTAINTY_NOTE,
     JobRequest,
+    LlmTestJobRequest,
+    PercentileJobRequest,
     QueryJobRequest,
     QueryMetric,
     QuerySpec,
@@ -96,6 +109,7 @@ from integrate_ui.jobs.models import (
 SPEC = "spec.json"
 PROGRESS = "progress.json"
 RESULT = "P.npy"
+VALUES = "values.npy"
 PARENT_P = "parent_P.npy"
 MASK = "mask.npy"
 CELL_AREA = "cell_area.npy"
@@ -117,11 +131,13 @@ class SeedNotUsable(Exception):
 
 
 class LibraryFailed(Exception):
-    """A library call raised: `detail` is its exception's type and message (made safe by `main`)."""
+    """A library call raised: `detail` is its exception's type and message (made safe by `main`); `failure`: what a
+    `text_query` failure was (`TextQueryFailure` fields), written to `error.json` with it."""
 
-    def __init__(self, detail: str) -> None:
+    def __init__(self, detail: str, failure: dict[str, Any] | None = None) -> None:
         super().__init__(detail)
         self.detail = detail
+        self.failure = failure
 
 
 def _call(call: LibraryCall, module: Any, data: dict[str, Any]) -> Any:
@@ -261,6 +277,58 @@ def _query_probability(
     )
 
 
+def _stat(values: Any, np: Any, reduce: str) -> float | None:
+    finite = values[np.isfinite(values)]
+    return float(getattr(np, reduce)(finite)) if finite.size else None
+
+
+def _percentile(
+    directory: Path,
+    request: PercentileJobRequest,
+    post: str,
+    raw: dict[str, Any],
+    np: Any,
+    module: Any,
+) -> None:
+    from integrate_ui.adapter.query_job import percentile_clim
+
+    meaning = raw["metric"]
+    values, _ = _call(metric_call(request.metric, request.percentiles), module, {"post": post})
+    if values is None:
+        raise ValueError("the library returned no result")
+    values = np.asarray(values, dtype=np.float64)
+    k = len(request.percentiles)
+    if values.ndim != 2 or values.shape[0] == 0 or values.shape[1] != k:
+        raise ValueError("the library returned an unexpected result")
+    n = values.shape[0]
+    inverted = _inverted(directory, np, n)
+    if inverted is not None:  # their percentiles come from random prior rows
+        values[~inverted, :] = np.nan
+    np.save(directory / "values.tmp.npy", values)
+    os.replace(directory / "values.tmp.npy", directory / VALUES)
+    rows = values if inverted is None else values[inverted]
+    stats = [
+        {
+            "percentile": float(p),
+            **{name: _stat(rows[:, j], np, name) for name in ("min", "max", "mean", "median")},
+        }
+        for j, p in enumerate(request.percentiles)
+    ]
+    _write_json(
+        directory / META,
+        {
+            "n": int(n),
+            "percentiles": [float(p) for p in request.percentiles],
+            "quantity": str(meaning["quantity"]),
+            "unit": None if meaning.get("unit") is None else str(meaning["unit"]),
+            "label": str(meaning["label"]),
+            "stats": stats,
+            "clim": percentile_clim(_stat(rows, np, "min"), _stat(rows, np, "max")),
+            "n_not_inverted": 0 if inverted is None else int((~inverted).sum()),
+        },
+    )
+
+
 def _simplified(polygon: Any, cell_area: Any, np: Any) -> tuple[list[list[list[float]]], float]:
     """The rings of `polygon` (exterior, holes) with at most `MAX_VERTICES` vertices, and the tolerance used [m]."""
     side = float(np.sqrt(np.median(cell_area[cell_area > 0]))) if (cell_area > 0).any() else 1.0
@@ -373,19 +441,55 @@ def _volume(directory: Path, request: VolumeJobRequest, post: str, np: Any, modu
 
 
 class AnswerNotUsable(Exception):
-    """The LLM's answer is not a query this app can run (its own text, made safe, is the detail)."""
+    """The LLM's answer is not a query this app can run (its own text, made safe, is the detail); `answer`: the
+    query dict it gave, when it gave one."""
+
+    def __init__(self, text: str, answer: object = None) -> None:
+        super().__init__(text)
+        self.answer = answer
+
+
+UNSUPPORTED_PREFIX = (
+    "Query cannot be expressed with the current schema:"  # the library's text for `UNSUPPORTED:`
+)
+
+
+def _failure_of(exc: LibraryFailed, key: str | None) -> dict[str, Any]:
+    """What a failed `query_from_text` call was: the LLM said UNSUPPORTED (with its reason), its answer was no query
+    (empty, or not JSON after the library's retry), LiteLLM is missing, or the provider could not be reached (any
+    other exception: LiteLLM's authentication, connection, timeout, model-not-found errors)."""
+    cause = exc.__cause__
+    text = _hidden(str(cause), key)
+    if isinstance(cause, ImportError):
+        return {"kind": "litellm_missing"}
+    if isinstance(cause, ValueError) and text.startswith(UNSUPPORTED_PREFIX):
+        return {"kind": "unsupported", "reason": text[len(UNSUPPORTED_PREFIX) :].strip()}
+    if isinstance(cause, ValueError):
+        return {"kind": "invalid_answer", "reason": text}
+    return {"kind": "provider", "reason": text}
+
+
+def query_json(query: dict[str, Any]) -> str:
+    """The query as the library's `save_query` writes it (`json.dump(query, f, indent=2)`)."""
+    return json.dumps(query, indent=2)
 
 
 LLM_KEY_VARIABLE = (
     "INTEGRATE_UI_LLM_KEY"  # as `query_job.LLM_KEY_VARIABLE` (that module needs no import here)
 )
 MAX_INTERPRETATION = 1000
+LITELLM_MISSING = "LiteLLM is not installed on the server (pip install litellm)"
 
 
 def _metric_of(constraint: dict[str, Any]) -> dict[str, Any]:
     """A probability constraint as a percentile metric: the selection and the depth window, no comparison."""
     keep = set(QueryMetric.model_fields)
     return {k: v for k, v in constraint.items() if k in keep}
+
+
+def _hidden(text: str, key: str | None) -> str:
+    """`text` with the LLM key replaced by `<key>`."""
+    return text.replace(key, "<key>") if key else text
 
 
 def _text_query(
@@ -396,34 +500,74 @@ def _text_query(
     try:
         answer = _call(text_query_call(request.model), module, data)
     except LibraryFailed as exc:
-        raise LibraryFailed(exc.detail.replace(key, "<key>") if key else exc.detail) from None
+        raise LibraryFailed(_hidden(exc.detail, key), _failure_of(exc, key)) from None
     query_dict, interpretation = answer[0], str(answer[1] or "")
     if not isinstance(query_dict, dict):
         raise AnswerNotUsable("the answer is not a query")
     query: QuerySpec | None = None
     metric: QueryMetric | None = None
+    percentiles: list[float] | None = None
     try:
         if "metric" in query_dict:
             kind = "percentile"
             metric = QueryMetric.model_validate(query_dict["metric"])
+            # checked as a `percentile` job's (the library's default when the LLM gave none)
+            percentiles = PercentileJobRequest.model_validate(
+                {
+                    "kind": "percentile",
+                    "path": "-",
+                    "metric": query_dict["metric"],
+                    "percentiles": [
+                        float(p) for p in query_dict.get("percentiles") or [5.0, 50.0, 95.0]
+                    ],
+                }
+            ).percentiles
         else:
             kind = "probability"
             query = QuerySpec.model_validate({"constraints": query_dict.get("constraints")})
             metric = QueryMetric.model_validate(_metric_of(query_dict["constraints"][0]))
     except (ValueError, TypeError, KeyError, IndexError) as exc:
         raise AnswerNotUsable(
-            f"the answer is not a valid query: {str(exc).splitlines()[0]}"
+            f"the answer is not a valid query: {str(exc).splitlines()[0]}", query_dict
         ) from None
-    _write_json(
-        directory / META,
-        {
-            "query_type": kind,
-            "interpretation": " ".join(interpretation.split())[:MAX_INTERPRETATION],
-            "query": None if query is None else query.model_dump(mode="json", exclude_none=True),
-            "metric": None if metric is None else metric.model_dump(mode="json", exclude_none=True),
-            "model": request.model,
-        },
+    sent: dict[str, Any] = (
+        {"metric": metric.library_dict(), "percentiles": percentiles}
+        if kind == "percentile" and metric is not None
+        else query.library_query()
+        if query is not None
+        else {}
     )
+    result: dict[str, Any] = {
+        "query_type": kind,
+        "interpretation": " ".join(interpretation.split())[:MAX_INTERPRETATION],
+        "query": None if query is None else query.model_dump(mode="json", exclude_none=True),
+        "metric": None if metric is None else metric.model_dump(mode="json", exclude_none=True),
+        "percentiles": percentiles,
+        "query_json": query_json(sent),
+        "model": request.model,
+    }
+    if request.include_system_prompt and len(answer) > 2 and isinstance(answer[2], str):
+        prompt = redact_paths_lines(_hidden(answer[2], key))
+        result["system_prompt"] = prompt[:MAX_SYSTEM_PROMPT]
+    _write_json(directory / META, result)
+
+
+def _llm_test(directory: Path, request: LlmTestJobRequest, module: Any, key: str | None) -> None:
+    try:
+        answer = _call(llm_test_call(request.model), module, {"api_key": key})
+    except LibraryFailed as exc:
+        if not isinstance(exc.__cause__, ImportError):
+            raise LibraryFailed(_hidden(exc.detail, key)) from None
+        # the library raises (not returns) when LiteLLM is missing: the test's answer all the same
+        answer = {"ok": False, "error": LITELLM_MISSING}
+    if not isinstance(answer, dict):
+        raise TypeError("the library returned an unexpected result")
+    ok = answer.get("ok") is True
+    error = answer.get("error")
+    detail = None
+    if not ok:
+        detail = library_error_detail(_hidden(str(error or "no valid answer"), key)) or "failed"
+    _write_json(directory / META, {"ok": ok, "model": request.model, "error": detail})
 
 
 def _absolute_file(value: object) -> str:
@@ -572,6 +716,11 @@ def main(argv: list[str]) -> int:
     try:
         raw = json.loads((directory / SPEC).read_text())
         request = TypeAdapter(JobRequest).validate_python(raw["request"])
+        if isinstance(request, LlmTestJobRequest):  # no file
+            from integrate import integrate_query
+
+            _llm_test(directory, request, integrate_query, key)
+            return EXIT_OK
         post = str(raw["post"])
         if not os.path.isabs(post) or "\x00" in post:
             raise ValueError("bad file name")
@@ -582,6 +731,8 @@ def main(argv: list[str]) -> int:
         integrate_query.tqdm = _progress_hook(directory)
         if isinstance(request, QueryJobRequest):
             _query_probability(directory, request, post, np, integrate_query)
+        elif isinstance(request, PercentileJobRequest):
+            _percentile(directory, request, post, raw, np, integrate_query)
         elif isinstance(request, RegionJobRequest):
             _region(directory, request, post, np, integrate_query)
         elif isinstance(request, Voronoi3dJobRequest):
@@ -601,15 +752,23 @@ def main(argv: list[str]) -> int:
     except AnswerNotUsable as exc:
         detail = library_error_detail(f"AnswerNotUsable: {exc}")
         print(detail, file=sys.stderr)
+        answer = None
+        if isinstance(exc.answer, dict):
+            try:
+                answer = redact_paths_lines(_hidden(query_json(exc.answer), key))[:MAX_ANSWER_JSON]
+            except (TypeError, ValueError):
+                answer = None
+        failure = {"kind": "invalid_answer", "reason": str(exc), "answer_json": answer}
         try:
-            _write_json(directory / ERROR, {"detail": detail})
+            _write_json(directory / ERROR, {"detail": detail, "failure": failure})
         except OSError:
             pass
         return EXIT_ERROR
     except LibraryFailed as exc:
         print(exc.detail, file=sys.stderr)
         try:
-            _write_json(directory / ERROR, {"detail": library_error_detail(exc.detail)})
+            error = {"detail": library_error_detail(exc.detail), "failure": exc.failure}
+            _write_json(directory / ERROR, error)
         except OSError:
             pass
         return EXIT_ERROR

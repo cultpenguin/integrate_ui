@@ -144,6 +144,12 @@ def _redact_detail_line(line: str) -> str:
     return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], redacted)
 
 
+def redact_paths_lines(text: str) -> str:
+    """`text` with every absolute path in each line replaced by `<path>` as `library_error_detail` does (the HDF5
+    object names of the library's files kept); unlike it, the lines stay lines and nothing is cut."""
+    return "\n".join(_redact_detail_line(line) for line in text.splitlines())
+
+
 def library_error_detail(text: str, limit: int = MAX_DETAIL_CHARS) -> str:
     """The text of a library exception (`"ValueError: ..."`) made safe to show a client: one line.
 

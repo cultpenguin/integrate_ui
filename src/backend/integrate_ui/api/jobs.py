@@ -7,7 +7,8 @@
   status. `GET /api/jobs/{id}` polls it (state, progress, result summary), `DELETE /api/jobs/{id}` cancels a
   queued or running job and removes a finished one.
 - Results: `GET /api/jobs/{id}/map` (query job: the probability per sounding as the raw float32 `[4, M]` array of
-  `explore/map`, x, y, P, line_id, with the same `X-Array-Meta`), `GET /api/jobs/{id}/region` (region job: the raw
+  `explore/map`, x, y, P, line_id, with the same `X-Array-Meta`; percentile job: `?percentile=<value>`, one
+  percentile per sounding in the same format), `GET /api/jobs/{id}/region` (region job: the raw
   uint8 mask, one byte per sounding of the FILE, `X-Array-Meta` with `n_true`) and `GET /api/jobs/{id}/polygon`
   (region job: the outline as JSON; a separate route so that polling a status stays small). A volume job's result is
   in its status (no arrays).
@@ -28,6 +29,10 @@
   non-symlink file inside the project); a worker gets it as a symlink at the name the attribute has.
 - Jobs run local code on files the user chose and the API has no authentication: with `--allow-network` on a
   non-loopback host the app is built with `enable_jobs=False` and every job route answers the constant `404`.
+- Ask (ADR-0018): `llm_test` tests a LiteLLM model and key (`query_test_llm`, no file); `percentile` computes the
+  per-sounding percentiles of a metric (`query` with `metric`). A malformed `query` or `percentile` body answers
+  `422` with `errors` (`loc`, `msg`, `type` per field, never the submitted values) so that an edited query can be
+  fixed field by field; every other malformed body keeps the constant `422`.
 - Module jobs (ADR-0014, `jobs/module_jobs.py`): `module_preview` runs a module's library call at the preview size
   into a private temp file (`GET /api/jobs/{id}/preview-figure` renders the library's figure of it, nothing is written
   into the project); `module` writes ONE new file into the project root (staged under `.integrate-ui-staging/`,
@@ -49,6 +54,9 @@ from integrate_ui.adapter.post_arrays import meta_json
 from integrate_ui.adapter.query_job import (
     QueryPlan,
     Voronoi3dTooLarge,
+    percentile_map,
+    plan_llm_test,
+    plan_percentile,
     plan_query,
     plan_text_query,
     plan_volume,
@@ -56,12 +64,12 @@ from integrate_ui.adapter.query_job import (
     probability_map,
     region_mask,
 )
-from integrate_ui.adapter.query_worker import VORONOI_BODY, VORONOI_COLUMNS, VORONOI_VTU
+from integrate_ui.adapter.query_worker import VALUES, VORONOI_BODY, VORONOI_COLUMNS, VORONOI_VTU
 from integrate_ui.adapter.render import FigureRenderer
 from integrate_ui.api import inversion
 from integrate_ui.api.explore import ARRAY_HEADER, _array, _binary, _prior_finder
 from integrate_ui.api.project import (
-    _INVALID_REQUEST,
+    _INVALID_FIELDS,
     _PATH_ERRORS,
     _RESPONSES,
     FIGURE_CALL_HEADER,
@@ -83,10 +91,12 @@ from integrate_ui.jobs.models import (
     JobId,
     JobRequest,
     JobStatus,
+    LlmTestJobRequest,
     ModuleEstimate,
     ModuleJobRequest,
     ModulePreviewJobRequest,
     NativeViewOpened,
+    PercentileJobRequest,
     QueryJobRequest,
     RegionJobRequest,
     RegionPolygon,
@@ -133,7 +143,7 @@ JobPath = Annotated[JobId, Path(description="The job id.")]
 
 _START_ERRORS = {
     **_PATH_ERRORS,
-    **_INVALID_REQUEST,
+    **_INVALID_FIELDS,
     **_error(
         409,
         "The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could "
@@ -186,6 +196,11 @@ def _plan(body: JobRequest, service: Service, registry: JobRegistry) -> QueryPla
     if isinstance(body, TextQueryJobRequest):
         file = service.resolve_file(body.path)
         return plan_text_query(file, _prior_finder(service, body.path))
+    if isinstance(body, PercentileJobRequest):
+        file = service.resolve_file(body.path)
+        return plan_percentile(file, _prior_finder(service, body.path), body.metric)
+    if isinstance(body, LlmTestJobRequest):
+        return plan_llm_test()
     inputs = _volume_inputs(body, service, registry)
     file = service.resolve_file(inputs.relative)
     plan = plan_volume(
@@ -307,6 +322,9 @@ def estimate_job(
     `vtu` field has the wedges, the approximate file size and peak memory, and the cap (`over_cap` true above it;
     the start then refuses).
 
+    A `percentile` job is costed as a `volume` job's percentile `query` (no Voronoi scaffold). An `llm_test` job
+    reads no file: a fixed range (2-60 s), all sizes 0, and no project needs to be open.
+
     A `module` or `module_preview` job has its cost in `module` (the posterior fields are 0): seconds, file size
     and memory from the per-realization costs of the parity inventory (the file size from a done preview of the
     same values when `preview` names one), the free disk and memory, `refused` and `confirm` (above 10 s or 1 GB).
@@ -399,6 +417,14 @@ def start_job(
       is used). The answer is checked against the query schema: `text_query_result` holds the probability `query`
       (None for a percentile answer), the volume `metric` and the LLM's `interpretation`. An answer that is no
       valid query fails as `library_error` with the reason in `error_detail`.
+    - `kind: llm_test`: the library's `query_test_llm(model=..., api_key=<key>, verbose=0)`: one tiny request to the
+      provider of `model` (no project file; no project needs to be open). `api_key` travels as `text_query`'s
+      (never stored, logged or returned). Done: `llm_test_result` `{ok, model, error?}`; `error` is the library's
+      text with the key replaced by `<key>`; LiteLLM not installed is a done test with `ok` false.
+    - `kind: percentile`: the library's percentile `query(<POST>, {"metric": ..., "percentiles": [...]})` on the
+      POST file `path`: values `[N, n_percentiles]` per sounding (NaN for soundings not inverted in the run).
+      `percentile_result` has, per percentile, min, max, mean and median over the inverted soundings, the unit and
+      label of the metric and the maps' shared `clim`; the maps: `GET /api/jobs/{id}/map?percentile=<value>`.
     - `kind: voronoi3d_vtu`: `voronoi_columns_to_grid` of the columns of the finished voronoi3d job `parent`,
       saved as `.vtu` by a worker (the file stays with the job). Download: `GET /api/jobs/{id}/vtu`. Refused
       (`409`) above the wedge cap (see the estimate, `Voronoi3dResult.max_vtu_wedges`).
@@ -466,6 +492,12 @@ def start_job(
             return registry.submit_text_query(
                 service.resolve_file(body.path), body.path, plan, body
             )
+        if isinstance(body, PercentileJobRequest):
+            return registry.submit_percentile(
+                service.resolve_file(body.path), body.path, plan, body
+            )
+        if isinstance(body, LlmTestJobRequest):
+            return registry.submit_llm_test(plan, body)
         return registry.submit_volume(_volume_inputs(body, service, registry), body, plan)
 
 
@@ -507,27 +539,77 @@ _RESULT_ERRORS = {
 }
 
 
+PercentileQuery = Annotated[
+    float | None,
+    Query(
+        ge=0.0,
+        le=100.0,
+        description="Percentile jobs (required there, refused for query jobs): one of the job's `percentiles`.",
+    ),
+]
+NO_SUCH_PERCENTILE = "not found"
+
+
 @router.get(
     "/{job_id}/map",
     response_class=Response,
     responses={
-        **_binary("Float32 `[4, M]`: x, y, P (probability, 0..1), line_id."),
+        **_binary(
+            "Float32 `[4, M]`: x, y, value, line_id; value = P (probability, 0..1) of a query job, or the "
+            "requested percentile of a percentile job."
+        ),
         **_RESULT_ERRORS,
+        **_error(
+            404,
+            "No such job, no project is open, jobs are off, or `percentile` is not one of the job's.",
+        ),
+        **_error(
+            422,
+            "Malformed job id or `percentile`; `percentile` missing for a percentile job or given for a "
+            "query job.",
+        ),
     },
 )
-def job_map(job_id: JobPath, registry: Registry) -> Response:
-    """The probability of a finished query job per sounding, for the map view.
+def job_map(job_id: JobPath, registry: Registry, percentile: PercentileQuery = None) -> Response:
+    """The result of a finished query or percentile job per sounding, for the map view.
 
-    Raw little-endian float32, shape `[4, M]` (rows `x, y, value, line_id`, value = P), `X-Array-Meta` as in
-    `explore/map`: `clim` `[0, 1]`, `kind` `continuous`, the library's `temperature` colormap (as `explore/map` for
-    `stat=P`), `label` `P(...)` from the question. Above 200,000 soundings every `stride`-th sounding is served.
-    P is NaN for a sounding not inverted in the run of the POST (ADR-0015; `QueryResult.n_not_inverted`, the
-    indices in `explore/summary` `not_inverted`).
+    Raw little-endian float32, shape `[4, M]` (rows `x, y, value, line_id`), `X-Array-Meta` as in `explore/map`,
+    `kind` `continuous`. Above 200,000 soundings every `stride`-th sounding is served. The value is NaN for a
+    sounding not inverted in the run of the POST (ADR-0015; `n_not_inverted` of the result, the indices in
+    `explore/summary` `not_inverted`).
+
+    - Query job (no `percentile`): value = P, `clim` `[0, 1]`, the library's `temperature` colormap (as
+      `explore/map` for `stat=P`), `label` `P(...)` from the question.
+    - Percentile job (`percentile` = one of the job's `percentiles`, e.g. `50`): the values of that percentile,
+      coloured as the library's `query_percentile_plot` colours them: `cmap` `viridis`, `clim` the job's shared
+      `percentile_result.clim` (the same for every percentile), `label` `P50 of <metric> [unit]`.
     """
     with _mapped():
-        job, p_file = registry.result(job_id)
-        registry.ensure_unchanged(job)
-        result = probability_map(job.post, p_file, job.request.query.describe())  # type: ignore[union-attr]
+        job = registry.job(job_id)
+        if job.kind == "percentile":
+            if percentile is None:
+                raise InvalidJobRequest("a percentile is needed")
+            job, values = registry.result(job_id, "percentile", VALUES)
+            assert isinstance(job.request, PercentileJobRequest) and job.percentile_result
+            column = next(
+                (i for i, p in enumerate(job.request.percentiles) if abs(p - percentile) < 1e-9),
+                None,
+            )
+            if column is None:
+                raise NoSuchJob(NO_SUCH_PERCENTILE)
+            registry.ensure_unchanged(job)
+            outcome = job.percentile_result
+            unit = f" [{outcome.unit}]" if outcome.unit else ""
+            label = f"P{job.request.percentiles[column]:g} of {outcome.label}{unit}"
+            assert job.post is not None
+            result = percentile_map(job.post, values, column, outcome.clim, label)
+        else:
+            if percentile is not None:
+                raise InvalidJobRequest("a query job has no percentiles")
+            job, p_file = registry.result(job_id)
+            registry.ensure_unchanged(job)
+            assert job.post is not None and isinstance(job.request, QueryJobRequest)
+            result = probability_map(job.post, p_file, job.request.query.describe())
     return _array(result)
 
 
