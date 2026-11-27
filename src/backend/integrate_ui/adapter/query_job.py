@@ -39,6 +39,7 @@ memory, file size and seconds per wedge are MEASURED (`VORONOI_VTU_*`, `COST["pe
 (`vtu_max_wedges`) is `VORONOI_MAX_VTU_WEDGES`, lowered on a machine whose memory would not hold it.
 """
 
+import importlib
 import os
 import re
 import sys
@@ -47,7 +48,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from integrate_ui.adapter.h5 import _check_signature, _has_external_link
+from integrate_ui.adapter.h5 import _check_signature, _clean_text, _has_external_link
 from integrate_ui.adapter.library_calls import voronoi_key
 from integrate_ui.adapter.post_arrays import (
     COLUMNS_MAP,
@@ -56,6 +57,7 @@ from integrate_ui.adapter.post_arrays import (
     FindPrior,
     MapMeta,
     NotPosterior,
+    _Colours,
     _colours,
     _dataset,
     _info,
@@ -63,6 +65,7 @@ from integrate_ui.adapter.post_arrays import (
     _kind_of,
     _meta_fields,
     _run,
+    _text,
     _usable_file,
     _vector,
     class_of_probability,
@@ -171,6 +174,15 @@ class VtuPlan:
 
 
 @dataclass(frozen=True)
+class MetricMeaning:
+    """What the values of a percentile `metric` are (`metric_meaning`)."""
+
+    quantity: str  # "thickness" | "value"
+    unit: str | None
+    label: str
+
+
+@dataclass(frozen=True)
 class QueryPlan:
     """What a job needs and costs, known before it starts (shapes only)."""
 
@@ -204,6 +216,8 @@ class QueryPlan:
     class_name: str = ""
     # bool [n_soundings]: the soundings the run inverted (`post_arrays.inverted_soundings`); None = all of them
     inverted: Any = field(default=None, compare=False, repr=False)
+    # percentile jobs: what the metric measures (`metric_meaning`)
+    metric: MetricMeaning | None = None
 
     @property
     def n_not_inverted(self) -> int:
@@ -375,6 +389,47 @@ def plan_volume(
         return _range(model + (region_seconds(n) if scaffold else 0.0))
 
     return _plan(post, find_prior, metric.needed_models(), seconds)
+
+
+def metric_meaning(prior: Path, metric: QueryMetric) -> MetricMeaning:
+    """Thickness or value, unit and label of `metric`, from the PRIOR's `/M{im}` attributes (`x`, `name`, `unit`).
+
+    The library's `_compute_metric` returns the model's own value per realization for a scalar model (a depth grid
+    `x` of one value, or of zero extent) and a thickness in metres otherwise; the unit of a value is the model's
+    `unit` attribute when it has one. WORKAROUND (docs/parity upstream requests): the library's `query_percentile`
+    meta has no unit or metric kind and `get_prior_model_info` does not return the `unit` attribute, so the
+    attributes are read here; use the library's own once it reports them."""
+    import h5py
+    import numpy as np
+
+    with h5py.File(str(prior), "r") as f:
+        model = f[f"M{metric.im}"]
+        z = np.asarray(model.attrs["x"], dtype=np.float64).ravel()
+        name = _text(model.attrs.get("name"))
+        unit = _text(model.attrs.get("unit"))
+    if z.size < 2 or z[-1] - z[0] == 0:
+        title = f"M{metric.im}" + (f" {_clean_text(name, 80)}" if name else "")
+        return MetricMeaning("value", _clean_text(unit, 32) if unit else None, title)
+    return MetricMeaning("thickness", "m", metric.describe())
+
+
+def plan_percentile(post: Path, find_prior: FindPrior, metric: QueryMetric) -> QueryPlan:
+    """A `percentile` job: `plan_volume`'s checks and cost model without the Voronoi scaffold, plus what the
+    metric measures (`QueryPlan.metric`)."""
+    plan = plan_volume(post, find_prior, metric, scaffold=False)
+    assert plan.prior_target is not None
+    return replace(plan, metric=metric_meaning(plan.prior_target, metric))
+
+
+# `query_test_llm` is one tiny request to an LLM provider: the worker start, the library and LiteLLM imports, then
+# seconds (a local model may have to be loaded first)
+LLM_TEST_SECONDS = (2.0, 60.0)
+
+
+def plan_llm_test() -> QueryPlan:
+    """An `llm_test` job reads no file: a fixed estimate (`LLM_TEST_SECONDS`)."""
+    low, high = LLM_TEST_SECONDS
+    return QueryPlan(0, 0, 0, 0, 0, low, high, max_query_bytes())
 
 
 # `query_from_text` is one request to an LLM provider (two when the first answer is not JSON): seconds, not
@@ -627,8 +682,8 @@ def worker_argv(private: Path) -> list[str]:
 def worker_environment(
     config_dir: Path, llm_key: str | None = None, llm: bool = False
 ) -> dict[str, str]:
-    """Scrubbed: only `PATH`, `HOME`, `LANG`, `MPLBACKEND=Agg` and a private `MPLCONFIGDIR`. A `text_query` worker
-    (`llm`) also gets the server's LLM provider settings (`LLM_ENVIRONMENT`) and the key of this one request in
+    """Scrubbed: only `PATH`, `HOME`, `LANG`, `MPLBACKEND=Agg` and a private `MPLCONFIGDIR`. A `text_query` or
+    `llm_test` worker (`llm`) also gets the server's LLM provider settings (`LLM_ENVIRONMENT`) and the key of this one request in
     `LLM_KEY_VARIABLE` (the worker removes it from its environment before calling the library)."""
     env = {key: os.environ[key] for key in ("PATH", "HOME", "LANG") if key in os.environ}
     if sys.platform == "win32" and "SYSTEMROOT" in os.environ:
@@ -675,12 +730,64 @@ def probability_map(post: Path, p_file: Path, label: str) -> ArrayResult:
 def probability_map_of(post: Path, load_p: Callable[[Any, int], Any], label: str) -> ArrayResult:
     """`probability_map` for any source of P: `load_p(numpy, n_soundings)` returns the array (a saved decision's)."""
 
+    def colours(np: Any, values: Any) -> _Colours:
+        # explore/map's colours of P, which are `query_plot`'s defaults (the `temperature` map is `hot_r`)
+        found = _colours(np, scalar=None, stat="P", model=0, values=values, prior=None)
+        return replace(found, source=f"query_plot: cmap='{found.name}', clim (0, 1)")
+
+    return _value_map(post, load_p, label, colours)
+
+
+# `query_percentile_plot`'s defaults: `cmap='viridis'`, one `clim` for all percentiles
+PERCENTILE_CMAP = "viridis"
+PERCENTILE_COLOUR_SOURCE = (
+    "query_percentile_plot: cmap='viridis', clim [min, max] of all percentiles of the job"
+)
+
+
+def percentile_clim(low: float | None, high: float | None) -> list[float]:
+    """The shared colour limits of a percentile job's maps (`[0, 1]` without a finite value; widened by 1 when
+    `low == high`, where the library's scale would be empty)."""
+    if low is None or high is None:
+        return [0.0, 1.0]
+    return [low, high if high > low else low + 1.0]
+
+
+def percentile_map(
+    post: Path, values_file: Path, column: int, clim: list[float], label: str
+) -> ArrayResult:
+    """`[4, M]` float32 rows `x, y, value, line_id` of one percentile (column `column` of a percentile job's
+    `values.npy`), coloured as `query_percentile_plot` colours it (viridis, the job's shared `clim`)."""
+
+    def load(np: Any, n: int) -> Any:
+        values = np.load(values_file, mmap_mode="r", allow_pickle=False)
+        if values.ndim != 2 or values.shape[0] != n or not 0 <= column < values.shape[1]:
+            raise NotPosterior("the posterior changed")
+        return np.asarray(values[:, column], dtype=np.float64)
+
+    def colours(np: Any, values: Any) -> _Colours:
+        matplotlib = importlib.import_module("matplotlib")
+        cmap = matplotlib.colormaps[PERCENTILE_CMAP]
+        return _Colours(cmap, PERCENTILE_CMAP, clim, False, PERCENTILE_COLOUR_SOURCE)
+
+    return _value_map(post, load, label, colours)
+
+
+def _value_map(
+    post: Path,
+    load: Callable[[Any, int], Any],
+    label: str,
+    colours_of: Callable[[Any, Any], _Colours],
+) -> ArrayResult:
+    """The map of one value per sounding (`load(numpy, n_soundings)`), strided above the cap, with the colours of
+    `colours_of(numpy, values)`."""
+
     def work(h5py: Any, np: Any) -> ArrayResult:
         info = _info(h5py, post)
         if not info.geometry:
             raise NotPosterior("no geometry")
         stride = max(1, -(-info.n // MAX_MAP_POINTS))
-        p = load_p(np, info.n)
+        p = load(np, info.n)
         if p.shape != (info.n,):
             raise NotPosterior("the posterior changed")
         values = np.asarray(p[::stride], dtype=np.float64)
@@ -689,7 +796,7 @@ def probability_map_of(post: Path, load_p: Callable[[Any, int], Any], label: str
         line = (
             _vector(h5py, np, post, "LINE", stride) if info.has_line else np.full(x.shape, np.nan)
         )
-        colours = _colours(np, scalar=None, stat="P", model=0, values=values, prior=None)
+        colours = colours_of(np, values)
         body = np.stack([x, y, values, line]).astype("<f4")
         meta = MapMeta(
             shape=list(body.shape),

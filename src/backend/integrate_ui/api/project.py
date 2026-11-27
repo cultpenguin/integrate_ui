@@ -19,6 +19,7 @@ This module never imports `integrate`.
 """
 
 import logging
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Annotated, Any
@@ -50,7 +51,12 @@ from integrate_ui.adapter.query_job import (
 )
 from integrate_ui.adapter.render import FigureFailed, FigureRenderer, FigureTimeout, NoFigure
 from integrate_ui.adapter.results_io import BadArrays
-from integrate_ui.api.schemas import CloseResponse, ErrorDetail, OpenProjectRequest
+from integrate_ui.api.schemas import (
+    CloseResponse,
+    ErrorDetail,
+    InvalidRequestDetail,
+    OpenProjectRequest,
+)
 from integrate_ui.jobs.errors import (
     InvalidJobRequest,
     NoJobResult,
@@ -117,6 +123,13 @@ _RESPONSES: dict[int | str, dict[str, Any]] = {
     **_error(500, "Unexpected server error (constant body; the detail is in the server log)."),
 }
 _INVALID_REQUEST = _error(422, "Malformed request (constant body; the request is never echoed).")
+_INVALID_FIELDS: dict[int | str, dict[str, Any]] = {
+    422: {
+        "model": InvalidRequestDetail,
+        "description": "Malformed request (constant `detail`; the request is never echoed). A `query` or "
+        "`percentile` body also gets `errors`: the path and pydantic's message per field, never the values.",
+    }
+}
 _PATH_ERRORS: dict[int | str, dict[str, Any]] = {
     **_error(400, "The path is invalid, not absolute where it must be, or leaves the project."),
     **_error(403, "The operating system denied access."),
@@ -126,9 +139,45 @@ _PATH_ERRORS: dict[int | str, dict[str, Any]] = {
 router = APIRouter(prefix="/project", tags=["project"], responses=_RESPONSES)
 
 
-def invalid_request_handler(_: Request, __: RequestValidationError) -> JSONResponse:
-    """A constant `422`: FastAPI's default body echoes the submitted input (a path, for `open`)."""
-    return JSONResponse(status_code=422, content={"detail": INVALID_REQUEST_DETAIL})
+def invalid_request_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """A constant `422`: FastAPI's default body echoes the submitted input (a path, for `open`). A malformed
+    `query` or `percentile` job request (an edited query, ADR-0018) also gets `errors`: where and why, never what
+    (`field_errors`)."""
+    content: dict[str, Any] = {"detail": INVALID_REQUEST_DETAIL}
+    errors = field_errors(request, exc)
+    if errors:
+        content["errors"] = errors
+    return JSONResponse(status_code=422, content=content)
+
+
+FIELD_ERROR_ROUTES = frozenset({"/api/jobs", "/api/jobs/estimate"})
+FIELD_ERROR_KINDS = frozenset({"query", "percentile"})
+MAX_FIELD_ERRORS = 20
+MAX_FIELD_MESSAGE = 200
+_PLAIN_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+
+
+def field_errors(request: Request, exc: RequestValidationError) -> list[dict[str, Any]]:
+    """The field errors of a malformed `query` or `percentile` body on the job routes (else none): `loc` inside
+    the request (without `body` and the `kind` tag; a key that is not a plain identifier becomes `<key>`), pydantic's
+    `msg` (one line, at most 200 characters) and `type`. The submitted value (`input`, `ctx`) is never included."""
+    if request.method != "POST" or request.url.path not in FIELD_ERROR_ROUTES:
+        return []
+    raw = exc.errors()
+    if not raw or not all(
+        len(e.get("loc", ())) >= 2 and e["loc"][0] == "body" and e["loc"][1] in FIELD_ERROR_KINDS
+        for e in raw
+    ):
+        return []
+    out: list[dict[str, Any]] = []
+    for error in raw[:MAX_FIELD_ERRORS]:
+        loc = [
+            part if isinstance(part, int) or _PLAIN_KEY.match(str(part)) else "<key>"
+            for part in error["loc"][2:]
+        ]
+        msg = " ".join(str(error.get("msg", "")).split())[:MAX_FIELD_MESSAGE]
+        out.append({"loc": loc, "msg": msg, "type": str(error.get("type", ""))[:64]})
+    return out
 
 
 def get_service(request: Request) -> ProjectService:

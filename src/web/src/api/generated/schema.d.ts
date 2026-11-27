@@ -13,8 +13,7 @@ export interface paths {
         };
         /**
          * Decision Llm
-         * @description Whether questions can be written in words, and with which models. Nothing is sent to any LLM here; the
-         *     Ollama server (when set) is asked for its model list with a short timeout.
+         * @description An alias of `GET /api/llm` (the same handler and answer).
          */
         get: operations["decision_llm_api_decision_llm_get"];
         put?: never;
@@ -148,6 +147,14 @@ export interface paths {
          *       is used). The answer is checked against the query schema: `text_query_result` holds the probability `query`
          *       (None for a percentile answer), the volume `metric` and the LLM's `interpretation`. An answer that is no
          *       valid query fails as `library_error` with the reason in `error_detail`.
+         *     - `kind: llm_test`: the library's `query_test_llm(model=..., api_key=<key>, verbose=0)`: one tiny request to the
+         *       provider of `model` (no project file; no project needs to be open). `api_key` travels as `text_query`'s
+         *       (never stored, logged or returned). Done: `llm_test_result` `{ok, model, error?}`; `error` is the library's
+         *       text with the key replaced by `<key>`; LiteLLM not installed is a done test with `ok` false.
+         *     - `kind: percentile`: the library's percentile `query(<POST>, {"metric": ..., "percentiles": [...]})` on the
+         *       POST file `path`: values `[N, n_percentiles]` per sounding (NaN for soundings not inverted in the run).
+         *       `percentile_result` has, per percentile, min, max, mean and median over the inverted soundings, the unit and
+         *       label of the metric and the maps' shared `clim`; the maps: `GET /api/jobs/{id}/map?percentile=<value>`.
          *     - `kind: voronoi3d_vtu`: `voronoi_columns_to_grid` of the columns of the finished voronoi3d job `parent`,
          *       saved as `.vtu` by a worker (the file stays with the job). Download: `GET /api/jobs/{id}/vtu`. Refused
          *       (`409`) above the wedge cap (see the estimate, `Voronoi3dResult.max_vtu_wedges`).
@@ -205,6 +212,9 @@ export interface paths {
          *     `vtu` field has the wedges, the approximate file size and peak memory, and the cap (`over_cap` true above it;
          *     the start then refuses).
          *
+         *     A `percentile` job is costed as a `volume` job's percentile `query` (no Voronoi scaffold). An `llm_test` job
+         *     reads no file: a fixed range (2-60 s), all sizes 0, and no project needs to be open.
+         *
          *     A `module` or `module_preview` job has its cost in `module` (the posterior fields are 0): seconds, file size
          *     and memory from the per-realization costs of the parity inventory (the file size from a done preview of the
          *     same values when `preview` names one), the free disk and memory, `refused` and `confirm` (above 10 s or 1 GB).
@@ -256,13 +266,18 @@ export interface paths {
         };
         /**
          * Job Map
-         * @description The probability of a finished query job per sounding, for the map view.
+         * @description The result of a finished query or percentile job per sounding, for the map view.
          *
-         *     Raw little-endian float32, shape `[4, M]` (rows `x, y, value, line_id`, value = P), `X-Array-Meta` as in
-         *     `explore/map`: `clim` `[0, 1]`, `kind` `continuous`, the library's `temperature` colormap (as `explore/map` for
-         *     `stat=P`), `label` `P(...)` from the question. Above 200,000 soundings every `stride`-th sounding is served.
-         *     P is NaN for a sounding not inverted in the run of the POST (ADR-0015; `QueryResult.n_not_inverted`, the
-         *     indices in `explore/summary` `not_inverted`).
+         *     Raw little-endian float32, shape `[4, M]` (rows `x, y, value, line_id`), `X-Array-Meta` as in `explore/map`,
+         *     `kind` `continuous`. Above 200,000 soundings every `stride`-th sounding is served. The value is NaN for a
+         *     sounding not inverted in the run of the POST (ADR-0015; `n_not_inverted` of the result, the indices in
+         *     `explore/summary` `not_inverted`).
+         *
+         *     - Query job (no `percentile`): value = P, `clim` `[0, 1]`, the library's `temperature` colormap (as
+         *       `explore/map` for `stat=P`), `label` `P(...)` from the question.
+         *     - Percentile job (`percentile` = one of the job's `percentiles`, e.g. `50`): the values of that percentile,
+         *       coloured as the library's `query_percentile_plot` colours them: `cmap` `viridis`, `clim` the job's shared
+         *       `percentile_result.clim` (the same for every percentile), `label` `P50 of <metric> [unit]`.
          */
         get: operations["job_map_api_jobs__job_id__map_get"];
         put?: never;
@@ -413,6 +428,27 @@ export interface paths {
          *     `<POST stem>_<stat>_voronoi3d.vtu`. Nothing is computed here.
          */
         get: operations["job_vtu_api_jobs__job_id__vtu_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/llm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Llm
+         * @description Whether questions can be written in words, and with which models. Nothing is sent to any LLM here; the
+         *     Ollama server (when set) is asked for its model list with a short timeout.
+         */
+        get: operations["llm_api_llm_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1700,6 +1736,20 @@ export interface components {
             status: "ok";
         };
         /**
+         * InvalidRequestDetail
+         * @description A `422` body: the constant `detail`; for a malformed `query` or `percentile` job request also `errors`, one
+         *     per field, so that an edited query can be fixed field by field (never the submitted values).
+         */
+        InvalidRequestDetail: {
+            /** Detail */
+            detail: string;
+            /**
+             * Errors
+             * @description Only for `POST /api/jobs` and `POST /api/jobs/estimate` with `kind` `query` or `percentile` (at most 20). Absent otherwise.
+             */
+            errors?: components["schemas"]["RequestFieldError"][];
+        };
+        /**
          * InversionDataType
          * @description One `/D{id}` of the DATA file and whether the PRIOR can be compared with it.
          */
@@ -1970,9 +2020,12 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "query" | "region" | "volume" | "voronoi3d" | "voronoi3d_vtu" | "module" | "module_preview" | "text_query";
+            kind: "query" | "region" | "volume" | "voronoi3d" | "voronoi3d_vtu" | "module" | "module_preview" | "text_query" | "llm_test" | "percentile";
             /** Library Calls */
             library_calls: string[];
+            /** @description `llm_test` jobs, when done. */
+            llm_test_result?: components["schemas"]["LlmTestResult"] | null;
+            /** @description Volume and percentile jobs. */
             metric?: components["schemas"]["QueryMetric"] | null;
             /** @description `module` and `module_preview` jobs: what runs. */
             module?: components["schemas"]["ModuleJobInfo"] | null;
@@ -1989,7 +2042,12 @@ export interface components {
              * @description The job a region, volume or voronoi3d_vtu job builds on.
              */
             parent?: string | null;
-            /** Percentiles */
+            /** @description `percentile` jobs, when done. */
+            percentile_result?: components["schemas"]["PercentileResult"] | null;
+            /**
+             * Percentiles
+             * @description Volume and percentile jobs.
+             */
             percentiles?: number[] | null;
             preview_result?: components["schemas"]["ModulePreviewResult"] | null;
             progress: components["schemas"]["JobProgress"];
@@ -2015,6 +2073,8 @@ export interface components {
              * @enum {string}
              */
             state: "queued" | "running" | "done" | "failed" | "cancelled";
+            /** @description A failed `text_query` job (`library_error`): what kind of failure it was. */
+            text_query_failure?: components["schemas"]["TextQueryFailure"] | null;
             text_query_result?: components["schemas"]["TextQueryResult"] | null;
             volume_result?: components["schemas"]["VolumeResult"] | null;
             /** @description Voronoi3d jobs: the parameters (no file); voronoi3d_vtu jobs: those of the parent. */
@@ -2131,6 +2191,84 @@ export interface components {
              * @description `OLLAMA_HOST` or `OLLAMA_API_BASE` is set.
              */
             ollama: boolean;
+            /**
+             * Ollama Address
+             * @description The Ollama server's address for display, without user, password, query or fragment (null when `OLLAMA_HOST` / `OLLAMA_API_BASE` is not set).
+             */
+            ollama_address?: string | null;
+            /**
+             * Presets
+             * @description One preset model per provider, in the order the Ask tab tries them: Claude, OpenAI, Gemini, Mistral.
+             */
+            presets?: components["schemas"]["LlmPreset"][];
+        };
+        /**
+         * LlmPreset
+         * @description A provider of the model setting and its preset model.
+         */
+        LlmPreset: {
+            /**
+             * Env Key
+             * @description The NAME of the environment variable of its key (in `env_keys` when the server has it).
+             */
+            env_key: string;
+            /**
+             * Label
+             * @description For display: `Claude`, `OpenAI`, `Gemini`, `Mistral`.
+             */
+            label: string;
+            /**
+             * Model
+             * @description The preset LiteLLM model string.
+             */
+            model: string;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "anthropic" | "openai" | "gemini" | "mistral";
+        };
+        /**
+         * LlmTestJobRequest
+         * @description Test a LiteLLM model and key with the library's `query_test_llm`: one tiny request to the provider of
+         *     `model` (no project file is read or sent). `api_key` is used for this one call only, exactly as for
+         *     `text_query`: never written to disk, never returned, never logged, and replaced by `<key>` in any error text;
+         *     without it the provider's key from the server's environment is used.
+         */
+        LlmTestJobRequest: {
+            /**
+             * Api Key
+             * @description The provider's key for this call only (write-only; never stored or returned).
+             */
+            api_key?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "llm_test";
+            /**
+             * Model
+             * @description A LiteLLM model string, e.g. `anthropic/claude-opus-5-5` or `ollama/qwen3.6:latest`.
+             */
+            model: string;
+        };
+        /**
+         * LlmTestResult
+         * @description The answer of `query_test_llm`: `ok` when the model answered with valid JSON.
+         */
+        LlmTestResult: {
+            /**
+             * Error
+             * @description When not `ok`: the library's error text (the provider's message), or `LiteLLM is not installed on the server (pip install litellm)`; one line, the key replaced by `<key>`, absolute paths by `<path>`, at most 500 characters. Null when `ok`.
+             */
+            error?: string | null;
+            /**
+             * Model
+             * @description The model tested (the request's).
+             */
+            model: string;
+            /** Ok */
+            ok: boolean;
         };
         /** ModuleCallText */
         ModuleCallText: {
@@ -2693,6 +2831,92 @@ export interface components {
         OpenProjectRequest: {
             /** Path */
             path: string;
+        };
+        /**
+         * PercentileJobRequest
+         * @description Per-sounding percentiles of a metric over the posterior realizations of the POST file `path`
+         *     (project-relative): the library's percentile `query` (`query_percentile`). The values are served one
+         *     percentile at a time by `GET /api/jobs/{id}/map?percentile=<value>`.
+         */
+        PercentileJobRequest: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "percentile";
+            metric: components["schemas"]["QueryMetric"];
+            /** Path */
+            path: string;
+            /**
+             * Percentiles
+             * @description 1-9 percentiles in 0-100, strictly ascending.
+             */
+            percentiles?: number[];
+        };
+        /**
+         * PercentileResult
+         * @description Summary of a `percentile` job. The values (`GET /api/jobs/{id}/map?percentile=<value>`, one map per
+         *     percentile) are NaN for soundings not inverted in the run of the POST, which the summary leaves out.
+         */
+        PercentileResult: {
+            /**
+             * Clim
+             * @description `[min, max]` over every percentile's values (`query_percentile_plot`'s shared colour scale; widened by 1 when they are equal): the `clim` of every map of the job.
+             */
+            clim: number[];
+            /**
+             * Label
+             * @description What the values are, for titles: e.g. `M2 class 2: cumulative thickness in 0-30 m`, or `M3 Depth to bedrock` for a value.
+             */
+            label: string;
+            /**
+             * N
+             * @description Soundings of the POST file (the rows of the values), including the `n_not_inverted` ones.
+             */
+            n: number;
+            /**
+             * N Not Inverted
+             * @description Soundings not inverted in the run of this POST (ADR-0015): NaN in the values.
+             * @default 0
+             */
+            n_not_inverted: number;
+            /** Percentiles */
+            percentiles: number[];
+            /**
+             * Quantity
+             * @description `thickness`: the metric is a thickness [m] of the layers that match (a model with depth); `value`: the model's own value per realization (a scalar model, one value per realization).
+             * @enum {string}
+             */
+            quantity: "thickness" | "value";
+            /**
+             * Stats
+             * @description One entry per percentile, in the order of `percentiles`.
+             */
+            stats: components["schemas"]["PercentileStats"][];
+            /**
+             * Unit
+             * @description `m` for a thickness; for a value the PRIOR model's `unit` attribute. Null when not known.
+             */
+            unit?: string | null;
+        };
+        /**
+         * PercentileStats
+         * @description One percentile's values over the inverted soundings (None: no finite value).
+         */
+        PercentileStats: {
+            /** Max */
+            max: number | null;
+            /** Mean */
+            mean: number | null;
+            /**
+             * Median
+             * @description The median over the soundings (the number `query_percentile_plot` puts in its titles).
+             */
+            median: number | null;
+            /** Min */
+            min: number | null;
+            /** Percentile */
+            percentile: number;
         };
         /** Place */
         Place: {
@@ -3423,6 +3647,27 @@ export interface components {
             y_center: number;
         };
         /**
+         * RequestFieldError
+         * @description One field of a malformed request body (pydantic's error, without the submitted value).
+         */
+        RequestFieldError: {
+            /**
+             * Loc
+             * @description Path of the field INSIDE the job request, without `body` and the `kind` tag: e.g. `["query", "constraints", 0, "im"]` or `["percentiles", 3]`; `[]` for the whole request. A key that is not a plain identifier (an unknown field) is shown as `<key>`.
+             */
+            loc: (string | number)[];
+            /**
+             * Msg
+             * @description pydantic's message, e.g. `Input should be less than or equal to 99`.
+             */
+            msg: string;
+            /**
+             * Type
+             * @description pydantic's error type, e.g. `less_than_equal`, `extra_forbidden`.
+             */
+            type: string;
+        };
+        /**
          * SaveDecisionRequest
          * @description Save the results of finished jobs (of the same POST, of the open project) into the project.
          */
@@ -3595,6 +3840,28 @@ export interface components {
             simplify_tolerance_m?: number | null;
         };
         /**
+         * TextQueryFailure
+         * @description Why a `text_query` job failed (design ask.md §7), next to its `error_detail`.
+         */
+        TextQueryFailure: {
+            /**
+             * Answer Json
+             * @description `invalid_answer` only, when the LLM's answer parsed as a JSON object: it, as `ig.save_query` writes it (indent 2), at most 20000 characters, so it can be fixed by hand. Null otherwise.
+             */
+            answer_json?: string | null;
+            /**
+             * Kind
+             * @description `unsupported`: the LLM said the question cannot be expressed with the query schema (`reason`: its words); `invalid_answer`: its answer was no query the app can run (empty, not JSON after the library's retry, or JSON that fails the app's check: then `answer_json`); `provider`: the call to the provider failed (authentication, network, timeout, unknown model; `reason`: the library's message); `litellm_missing`: LiteLLM is not installed on the server.
+             * @enum {string}
+             */
+            kind: "unsupported" | "invalid_answer" | "provider" | "litellm_missing";
+            /**
+             * Reason
+             * @description One line, the key replaced by `<key>`, absolute paths by `<path>`, at most 500 characters. Null when there is none.
+             */
+            reason?: string | null;
+        };
+        /**
          * TextQueryJobRequest
          * @description Translate a question in words into a query with an LLM: the library's `query_from_text` on the PRIOR of the
          *     POST file `path` (project-relative). Your text and the PRIOR's model description (model names, class names,
@@ -3608,6 +3875,11 @@ export interface components {
              * @description The provider's key for this call only (write-only; never stored or returned).
              */
             api_key?: string | null;
+            /**
+             * Include System Prompt
+             * @description Debugging: also return the system prompt the library sent (`TextQueryResult.system_prompt`).
+             */
+            include_system_prompt?: boolean;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -3628,6 +3900,7 @@ export interface components {
          * @description What the LLM made of the text, checked against the query schema of the app: `query` (a probability
          *     question, or None when the LLM answered with a percentile one) and `metric` (the thickness the volume sums:
          *     the percentile `metric`, or the first constraint of a probability question without its comparison).
+         *     `percentiles`: those of a percentile answer (None for a probability answer).
          */
         TextQueryResult: {
             /**
@@ -3638,12 +3911,27 @@ export interface components {
             metric: components["schemas"]["QueryMetric"] | null;
             /** Model */
             model: string;
+            /**
+             * Percentiles
+             * @description A percentile answer: the percentiles the LLM asked for (checked as a `percentile` job's: 0-100, 1-9, strictly ascending); None for a probability answer.
+             */
+            percentiles?: number[] | null;
             query: components["schemas"]["QuerySpec"] | null;
+            /**
+             * Query Json
+             * @description The query exactly as it goes to `ig.query` (a probability: `{"constraints": [...]}`; a percentile: `{"metric": {...}, "percentiles": [...]}`), every field explicit, in the format of `ig.save_query` (`json.dumps(query, indent=2)`). Submitted as is (as `query` of a `query` job, or spread into a `percentile` job), it runs the same question.
+             */
+            query_json?: string;
             /**
              * Query Type
              * @enum {string}
              */
             query_type: "probability" | "percentile";
+            /**
+             * System Prompt
+             * @description Only when the request set `include_system_prompt`: the system prompt the library sent to the LLM (its query schema and the PRIOR's model description; absolute paths replaced by `<path>`, at most 100000 characters). Null otherwise.
+             */
+            system_prompt?: string | null;
         };
         /** ViewSlice */
         ViewSlice: {
@@ -4549,7 +4837,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"] | components["schemas"]["Voronoi3dJobRequest"] | components["schemas"]["Voronoi3dVtuJobRequest"] | components["schemas"]["ModuleJobRequest"] | components["schemas"]["ModulePreviewJobRequest"] | components["schemas"]["TextQueryJobRequest"];
+                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"] | components["schemas"]["Voronoi3dJobRequest"] | components["schemas"]["Voronoi3dVtuJobRequest"] | components["schemas"]["ModuleJobRequest"] | components["schemas"]["ModulePreviewJobRequest"] | components["schemas"]["TextQueryJobRequest"] | components["schemas"]["LlmTestJobRequest"] | components["schemas"]["PercentileJobRequest"];
             };
         };
         responses: {
@@ -4607,13 +4895,13 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description Malformed request (constant body; the request is never echoed). */
+            /** @description Malformed request (constant `detail`; the request is never echoed). A `query` or `percentile` body also gets `errors`: the path and pydantic's message per field, never the values. */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorDetail"];
+                    "application/json": components["schemas"]["InvalidRequestDetail"];
                 };
             };
             /** @description Too many jobs: every kept job is queued or running. */
@@ -4654,7 +4942,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"] | components["schemas"]["Voronoi3dJobRequest"] | components["schemas"]["Voronoi3dVtuJobRequest"] | components["schemas"]["ModuleJobRequest"] | components["schemas"]["ModulePreviewJobRequest"] | components["schemas"]["TextQueryJobRequest"];
+                "application/json": components["schemas"]["QueryJobRequest"] | components["schemas"]["RegionJobRequest"] | components["schemas"]["VolumeJobRequest"] | components["schemas"]["Voronoi3dJobRequest"] | components["schemas"]["Voronoi3dVtuJobRequest"] | components["schemas"]["ModuleJobRequest"] | components["schemas"]["ModulePreviewJobRequest"] | components["schemas"]["TextQueryJobRequest"] | components["schemas"]["LlmTestJobRequest"] | components["schemas"]["PercentileJobRequest"];
             };
         };
         responses: {
@@ -4712,13 +5000,13 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description Malformed request (constant body; the request is never echoed). */
+            /** @description Malformed request (constant `detail`; the request is never echoed). A `query` or `percentile` body also gets `errors`: the path and pydantic's message per field, never the values. */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ErrorDetail"];
+                    "application/json": components["schemas"]["InvalidRequestDetail"];
                 };
             };
             /** @description Too many jobs: every kept job is queued or running. */
@@ -4852,7 +5140,10 @@ export interface operations {
     };
     job_map_api_jobs__job_id__map_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Percentile jobs (required there, refused for query jobs): one of the job's `percentiles`. */
+                percentile?: number | null;
+            };
             header?: never;
             path: {
                 /** @description The job id. */
@@ -4862,7 +5153,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Float32 `[4, M]`: x, y, P (probability, 0..1), line_id. */
+            /** @description Float32 `[4, M]`: x, y, value, line_id; value = P (probability, 0..1) of a query job, or the requested percentile of a percentile job. */
             200: {
                 headers: {
                     /** @description Compact JSON describing the body: dtype ('float32'), endianness ('little'), order ('C'), byteAlignment (4), shape, columns, clim [low, high], log (bool), cmap (name), lut (256 '#rrggbb' colours of the library colormap; for kind 'categorical' one colour per entry of the classes' colormap, value v maps to lut[min(n - 1, floor((v - clim[0]) / (clim[1] - clim[0]) * n))]), label, colour_source, kind ('continuous' or 'categorical'), classes ([{id, name, colour}] of a categorical array), plus stride and n_total (map: point i is sounding i * stride of the file) or line, n_layers, z and z_source (section: columns after the named ones are the layer values) or n_layers, z, z_source, buffer, polyline_length, n_vertices and origin [x0, y0] (profile: x and y are relative to origin; columns after the named ones are the layer values) or blocks [{name, offset in float32 elements, shape}] with data_found, prior_found, has_stats and the scalars of the sounding (sounding; it also carries clim, log, cmap, lut, colour_source of its model, by the section's rule). colour_defined_in_prior, clim_defined, cmap_defined say whether the PRIOR's /M{k} defines the colour scale (false: library default or data range). prior_file is the project-relative path of the PRIOR used for the colours, depths and classes (null: none) and prior_found_by how it was found: 'reference' (what the POST file's f5_prior means; a file is never guessed by name, so 'reference' or null) (map, section, profile). Never an absolute path. */
@@ -4891,7 +5182,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description Not found, or no project is open. */
+            /** @description No such job, no project is open, jobs are off, or `percentile` is not one of the job's. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -4909,7 +5200,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description Malformed job id. */
+            /** @description Malformed job id or `percentile`; `percentile` missing for a percentile job or given for a query job. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5428,6 +5719,44 @@ export interface operations {
             };
             /** @description Malformed job id. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Unexpected server error (constant body; the detail is in the server log). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    llm_api_llm_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmInfo"];
+                };
+            };
+            /** @description Jobs are off (non-loopback bind). */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

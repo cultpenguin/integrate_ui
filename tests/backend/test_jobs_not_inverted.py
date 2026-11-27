@@ -230,6 +230,40 @@ def test_volumes_leave_the_not_inverted_soundings_of_a_lasso_out(
     assert "6 soundings of the region were not inverted in this run" in lasso_record["markdown"]
 
 
+# -- percentile jobs (the Ask tab, ADR-0018) ------------------------------------------------------------------------
+
+
+@pytest.mark.slow
+def test_percentiles_leave_the_not_inverted_soundings_out(
+    opened: TestClient, folder: Path, home: None
+):
+    body = {"kind": "percentile", "path": POST, "metric": SUB_METRIC, "percentiles": PERCENTILES}
+    estimate = opened.post("/api/jobs/estimate", json=body).json()
+    assert estimate["n_soundings"] == SUB_N - K and estimate["n_not_inverted"] == K
+    status = done(opened, body)
+    result = status["percentile_result"]
+    assert result["n"] == SUB_N and result["n_not_inverted"] == K
+    # the library's percentiles on the inverted soundings only (the summaries never see the others)
+    query = {"metric": SUB_METRIC, "percentiles": PERCENTILES}
+    pct = np.asarray(library(folder).query(str(folder / POST), query)[0])
+    assert pct[SUB_NOT_INVERTED].min() > 0  # they WOULD count
+    kept = pct[INVERTED]
+    for j, stats in enumerate(result["stats"]):
+        assert stats["min"] == pytest.approx(kept[:, j].min())
+        assert stats["max"] == pytest.approx(kept[:, j].max())
+        assert stats["mean"] == pytest.approx(kept[:, j].mean())
+        assert stats["median"] == pytest.approx(np.median(kept[:, j]))
+    assert result["clim"] == pytest.approx([kept.min(), kept.max()])
+    for j, p in enumerate(PERCENTILES):
+        served = opened.get(f"/api/jobs/{status['id']}/map", params={"percentile": p})
+        assert served.status_code == 200
+        meta = json.loads(served.headers["x-array-meta"])
+        values = np.frombuffer(served.content, "<f4").reshape(meta["shape"])[2]
+        assert np.isnan(values[SUB_NOT_INVERTED]).all()
+        np.testing.assert_allclose(values[INVERTED], kept[:, j], rtol=1e-6)
+        assert meta["clim"] == pytest.approx(result["clim"])
+
+
 # -- the 3D view ---------------------------------------------------------------------------------------------------
 
 

@@ -4,13 +4,15 @@
 fields are refused, ranges are bounded, `classes` xor a value comparison. `QueryMetric` is the same without the
 comparison fields (the percentile `metric` of `query`). The question echoed in a job status holds the constraints
 only: never a path or a file name. Job requests are one discriminated union on `kind` (`query`, `region`, `volume`,
-`voronoi3d`, `voronoi3d_vtu`, `module`, `module_preview`; `volume` is `region_volumes`, `voronoi3d` the posterior
-statistic on 3D Voronoi columns, `voronoi3d_vtu` the library's `.vtu` grid of a finished `voronoi3d` job, `module` a
-module run that writes a new file into the project (ADR-0014), `module_preview` the same call at the preview size into
-a private temp file).
+`voronoi3d`, `voronoi3d_vtu`, `module`, `module_preview`, `text_query`, `llm_test`, `percentile`; `volume` is
+`region_volumes`, `voronoi3d` the posterior statistic on 3D Voronoi columns, `voronoi3d_vtu` the library's `.vtu` grid
+of a finished `voronoi3d` job, `module` a module run that writes a new file into the project (ADR-0014),
+`module_preview` the same call at the preview size into a private temp file, `llm_test` the library's
+`query_test_llm`, `percentile` the per-sounding percentiles of a metric, ADR-0018).
 """
 
 from datetime import datetime
+from itertools import pairwise
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -20,6 +22,7 @@ from pydantic import (
     SecretStr,
     StrictBool,
     StrictInt,
+    field_validator,
     model_validator,
 )
 
@@ -47,6 +50,8 @@ JobKind = Literal[
     "module",
     "module_preview",
     "text_query",
+    "llm_test",
+    "percentile",
 ]
 JobErrorCode = Literal[
     "library_error", "timed_out", "out_of_memory", "cancelled", "seed_not_usable"
@@ -270,6 +275,9 @@ class VolumeJobRequest(BaseModel):
 
 
 MAX_TEXT_QUERY = 2000
+MAX_ASK_PERCENTILES = 9
+MAX_SYSTEM_PROMPT = 100_000
+MAX_ANSWER_JSON = 20_000
 LLM_MODEL = r"^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,159}$"
 
 
@@ -280,7 +288,9 @@ class TextQueryJobRequest(BaseModel):
     only: it is never written to disk, never returned, and never logged; without it the provider's key from the
     server's environment is used."""
 
-    model_config = ConfigDict(extra="forbid", strict=True)
+    model_config = ConfigDict(
+        extra="forbid", strict=True, json_schema_extra=optional_in_contract("include_system_prompt")
+    )
 
     kind: Literal["text_query"]
     path: str
@@ -293,6 +303,10 @@ class TextQueryJobRequest(BaseModel):
         max_length=500,
         description="The provider's key for this call only (write-only; never stored or returned).",
     )
+    include_system_prompt: StrictBool = Field(
+        default=False,
+        description="Debugging: also return the system prompt the library sent (`TextQueryResult.system_prompt`).",
+    )
 
     def describe(self) -> str:
         text = " ".join(self.text.split())
@@ -302,7 +316,12 @@ class TextQueryJobRequest(BaseModel):
 class TextQueryResult(BaseModel):
     """What the LLM made of the text, checked against the query schema of the app: `query` (a probability
     question, or None when the LLM answered with a percentile one) and `metric` (the thickness the volume sums:
-    the percentile `metric`, or the first constraint of a probability question without its comparison)."""
+    the percentile `metric`, or the first constraint of a probability question without its comparison).
+    `percentiles`: those of a percentile answer (None for a probability answer)."""
+
+    model_config = ConfigDict(
+        json_schema_extra=optional_in_contract("system_prompt", "percentiles", "query_json")
+    )
 
     query_type: Literal["probability", "percentile"]
     interpretation: str = Field(
@@ -310,7 +329,119 @@ class TextQueryResult(BaseModel):
     )
     query: QuerySpec | None
     metric: QueryMetric | None
+    query_json: str = Field(
+        description='The query exactly as it goes to `ig.query` (a probability: `{"constraints": [...]}`; a '
+        'percentile: `{"metric": {...}, "percentiles": [...]}`), every field explicit, in the format of '
+        "`ig.save_query` (`json.dumps(query, indent=2)`). Submitted as is (as `query` of a `query` job, or "
+        "spread into a `percentile` job), it runs the same question."
+    )
+    percentiles: list[float] | None = Field(
+        default=None,
+        description="A percentile answer: the percentiles the LLM asked for (checked as a `percentile` job's: "
+        f"0-100, 1-{MAX_ASK_PERCENTILES}, strictly ascending); None for a probability answer.",
+    )
     model: str
+    system_prompt: str | None = Field(
+        default=None,
+        description="Only when the request set `include_system_prompt`: the system prompt the library sent to the "
+        f"LLM (its query schema and the PRIOR's model description; absolute paths replaced by `<path>`, at most "
+        f"{MAX_SYSTEM_PROMPT} characters). Null otherwise.",
+    )
+
+
+class TextQueryFailure(BaseModel):
+    """Why a `text_query` job failed (design ask.md §7), next to its `error_detail`."""
+
+    model_config = ConfigDict(json_schema_extra=optional_in_contract("reason", "answer_json"))
+
+    kind: Literal["unsupported", "invalid_answer", "provider", "litellm_missing"] = Field(
+        description="`unsupported`: the LLM said the question cannot be expressed with the query schema "
+        "(`reason`: its words); `invalid_answer`: its answer was no query the app can run (empty, not JSON after "
+        "the library's retry, or JSON that fails the app's check: then `answer_json`); `provider`: the call to the "
+        "provider failed (authentication, network, timeout, unknown model; `reason`: the library's message); "
+        "`litellm_missing`: LiteLLM is not installed on the server."
+    )
+    reason: str | None = Field(
+        default=None,
+        description="One line, the key replaced by `<key>`, absolute paths by `<path>`, at most "
+        f"{MAX_ERROR_DETAIL} characters. Null when there is none.",
+    )
+    answer_json: str | None = Field(
+        default=None,
+        description="`invalid_answer` only, when the LLM's answer parsed as a JSON object: it, as `ig.save_query` "
+        f"writes it (indent 2), at most {MAX_ANSWER_JSON} characters, so it can be fixed by hand. Null otherwise.",
+    )
+
+
+class LlmTestJobRequest(BaseModel):
+    """Test a LiteLLM model and key with the library's `query_test_llm`: one tiny request to the provider of
+    `model` (no project file is read or sent). `api_key` is used for this one call only, exactly as for
+    `text_query`: never written to disk, never returned, never logged, and replaced by `<key>` in any error text;
+    without it the provider's key from the server's environment is used."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    kind: Literal["llm_test"]
+    model: Annotated[str, Field(pattern=LLM_MODEL)] = Field(
+        description="A LiteLLM model string, e.g. `anthropic/claude-opus-5-5` or `ollama/qwen3.6:latest`."
+    )
+    api_key: SecretStr | None = Field(
+        default=None,
+        max_length=500,
+        description="The provider's key for this call only (write-only; never stored or returned).",
+    )
+
+    def describe(self) -> str:
+        return f"LLM connection test: {self.model}"
+
+
+class LlmTestResult(BaseModel):
+    """The answer of `query_test_llm`: `ok` when the model answered with valid JSON."""
+
+    model_config = ConfigDict(json_schema_extra=optional_in_contract("error"))
+
+    ok: bool
+    model: str = Field(description="The model tested (the request's).")
+    error: str | None = Field(
+        default=None,
+        description="When not `ok`: the library's error text (the provider's message), or `LiteLLM is not "
+        "installed on the server (pip install litellm)`; one line, the key replaced by `<key>`, absolute paths by `<path>`, at most "
+        f"{MAX_ERROR_DETAIL} characters. Null when `ok`.",
+    )
+
+
+Percentile = Annotated[float, Field(ge=0.0, le=100.0, allow_inf_nan=False)]
+
+
+class PercentileJobRequest(BaseModel):
+    """Per-sounding percentiles of a metric over the posterior realizations of the POST file `path`
+    (project-relative): the library's percentile `query` (`query_percentile`). The values are served one
+    percentile at a time by `GET /api/jobs/{id}/map?percentile=<value>`."""
+
+    model_config = ConfigDict(
+        extra="forbid", strict=True, json_schema_extra=optional_in_contract("percentiles")
+    )
+
+    kind: Literal["percentile"]
+    path: str
+    metric: QueryMetric
+    percentiles: Annotated[
+        list[Percentile], Field(min_length=1, max_length=MAX_ASK_PERCENTILES)
+    ] = Field(
+        default=[5.0, 50.0, 95.0],
+        description=f"1-{MAX_ASK_PERCENTILES} percentiles in 0-100, strictly ascending.",
+    )
+
+    @field_validator("percentiles")
+    @classmethod
+    def _ascending(cls, value: list[float]) -> list[float]:
+        if any(a >= b for a, b in pairwise(value)):
+            raise ValueError("percentiles must be strictly ascending")
+        return value
+
+    def describe(self) -> str:
+        shown = ", ".join(f"P{p:g}" for p in self.percentiles)
+        return f"{shown} of {self.metric.describe()}"
 
 
 STAT_NAME = r"^[A-Za-z][A-Za-z0-9_]{0,31}$"
@@ -526,7 +657,9 @@ JobRequest = Annotated[
     | Voronoi3dVtuJobRequest
     | ModuleJobRequest
     | ModulePreviewJobRequest
-    | TextQueryJobRequest,
+    | TextQueryJobRequest
+    | LlmTestJobRequest
+    | PercentileJobRequest,
     Field(discriminator="kind"),
 ]
 
@@ -862,6 +995,53 @@ class QueryResult(BaseModel):
     )
 
 
+class PercentileStats(BaseModel):
+    """One percentile's values over the inverted soundings (None: no finite value)."""
+
+    percentile: float
+    min: float | None
+    max: float | None
+    mean: float | None
+    median: float | None = Field(
+        description="The median over the soundings (the number `query_percentile_plot` puts in its titles)."
+    )
+
+
+class PercentileResult(BaseModel):
+    """Summary of a `percentile` job. The values (`GET /api/jobs/{id}/map?percentile=<value>`, one map per
+    percentile) are NaN for soundings not inverted in the run of the POST, which the summary leaves out."""
+
+    model_config = ConfigDict(json_schema_extra=optional_in_contract("unit"))
+
+    n: int = Field(
+        description="Soundings of the POST file (the rows of the values), including the `n_not_inverted` ones."
+    )
+    percentiles: list[float]
+    quantity: Literal["thickness", "value"] = Field(
+        description="`thickness`: the metric is a thickness [m] of the layers that match (a model with depth); "
+        "`value`: the model's own value per realization (a scalar model, one value per realization)."
+    )
+    unit: str | None = Field(
+        default=None,
+        description="`m` for a thickness; for a value the PRIOR model's `unit` attribute. Null when not known.",
+    )
+    label: str = Field(
+        description="What the values are, for titles: e.g. `M2 class 2: cumulative thickness "
+        "in 0-30 m`, or `M3 Depth to bedrock` for a value."
+    )
+    stats: list[PercentileStats] = Field(
+        description="One entry per percentile, in the order of `percentiles`."
+    )
+    clim: list[float] = Field(
+        description="`[min, max]` over every percentile's values (`query_percentile_plot`'s shared colour "
+        "scale; widened by 1 when they are equal): the `clim` of every map of the job."
+    )
+    n_not_inverted: int = Field(
+        default=0,
+        description="Soundings not inverted in the run of this POST (ADR-0015): NaN in the values.",
+    )
+
+
 class RegionResult(BaseModel):
     """The grown region. The mask (`GET /api/jobs/{id}/region`) is in FILE sounding indices."""
 
@@ -964,6 +1144,12 @@ class VtuResult(BaseModel):
 
 
 class JobStatus(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra=optional_in_contract(
+            "llm_test_result", "percentile_result", "text_query_failure"
+        )
+    )
+
     id: str
     kind: JobKind
     state: JobState
@@ -985,8 +1171,8 @@ class JobStatus(BaseModel):
     )
     question: QuerySpec | None = Field(default=None, description="Query jobs: the constraints.")
     question_text: str
-    metric: QueryMetric | None = None
-    percentiles: list[float] | None = None
+    metric: QueryMetric | None = Field(default=None, description="Volume and percentile jobs.")
+    percentiles: list[float] | None = Field(default=None, description="Volume and percentile jobs.")
     region_params: RegionParams | None = None
     region_job: str | None = Field(default=None, description="Volume jobs over a region job.")
     voronoi3d_params: Voronoi3dParams | None = Field(
@@ -1002,6 +1188,16 @@ class JobStatus(BaseModel):
     voronoi3d_result: Voronoi3dResult | None = None
     vtu_result: VtuResult | None = None
     text_query_result: TextQueryResult | None = None
+    text_query_failure: TextQueryFailure | None = Field(
+        default=None,
+        description="A failed `text_query` job (`library_error`): what kind of failure it was.",
+    )
+    llm_test_result: LlmTestResult | None = Field(
+        default=None, description="`llm_test` jobs, when done."
+    )
+    percentile_result: PercentileResult | None = Field(
+        default=None, description="`percentile` jobs, when done."
+    )
     module: ModuleJobInfo | None = Field(
         default=None, description="`module` and `module_preview` jobs: what runs."
     )

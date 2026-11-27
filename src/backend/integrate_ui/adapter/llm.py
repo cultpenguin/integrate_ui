@@ -6,6 +6,7 @@ server (`OLLAMA_HOST` / `OLLAMA_API_BASE`, asked with a short timeout). Nothing 
 import importlib.util
 import json
 import os
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
@@ -17,6 +18,25 @@ SUGGESTED = (
     "anthropic/claude-haiku-5-5",
 )
 KEY_VARIABLES = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "MISTRAL_API_KEY")
+
+
+@dataclass(frozen=True)
+class Preset:
+    """One provider of the model setting (design ask.md §2.3): its preset LiteLLM model and its key's variable."""
+
+    provider: str
+    label: str
+    model: str
+    env_key: str
+
+
+# In the order the Ask tab tries them (design ask.md §2.1); the browser hard-codes no model name
+PRESETS = (
+    Preset("anthropic", "Claude", DEFAULT_MODEL, "ANTHROPIC_API_KEY"),
+    Preset("openai", "OpenAI", "openai/gpt-5", "OPENAI_API_KEY"),
+    Preset("gemini", "Gemini", "gemini/gemini-2.5-pro", "GEMINI_API_KEY"),
+    Preset("mistral", "Mistral", "mistral/mistral-large-latest", "MISTRAL_API_KEY"),
+)
 OLLAMA_TIMEOUT = 1.5
 MAX_OLLAMA_MODELS = 50
 
@@ -28,6 +48,8 @@ class LlmInfo:
     ollama: bool
     models: tuple[str, ...]
     default_model: str
+    ollama_address: str | None = None
+    presets: tuple[Preset, ...] = PRESETS
 
 
 def _ollama_base() -> str | None:
@@ -36,6 +58,24 @@ def _ollama_base() -> str | None:
         return None
     host = host.strip().rstrip("/")
     return host if host.startswith(("http://", "https://")) else f"http://{host}"
+
+
+def ollama_address() -> str | None:
+    """The Ollama server's address for display: scheme, host, port and path, without user, password, query or
+    fragment (None when none is set)."""
+    base = _ollama_base()
+    if base is None:
+        return None
+    parts = urllib.parse.urlsplit(base)
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    host = parts.hostname or ""
+    if ":" in host:  # IPv6
+        host = f"[{host}]"
+    netloc = host + (f":{port}" if port is not None else "")
+    return urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, "", ""))[:200] or None
 
 
 def ollama_models() -> tuple[str, ...]:
@@ -66,4 +106,5 @@ def llm_info() -> LlmInfo:
         ollama=_ollama_base() is not None,
         models=(*SUGGESTED, *local),
         default_model=default,
+        ollama_address=ollama_address(),
     )

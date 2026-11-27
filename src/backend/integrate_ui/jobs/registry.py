@@ -33,8 +33,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from integrate_ui.adapter import query_job
-from integrate_ui.adapter.library import library_error_detail, sanitize_error_text
+from integrate_ui.adapter.library import (
+    library_error_detail,
+    redact_paths_lines,
+    sanitize_error_text,
+)
 from integrate_ui.adapter.library_calls import (
+    llm_test_call,
     metric_call,
     probability_comment,
     query_call,
@@ -61,6 +66,7 @@ from integrate_ui.adapter.query_worker import (
     PROGRESS,
     RESULT,
     SPEC,
+    VALUES,
     VORONOI_BODY,
     VORONOI_COLUMNS,
     VORONOI_VTU,
@@ -69,16 +75,23 @@ from integrate_ui.adapter.query_worker import (
 from integrate_ui.jobs.errors import InvalidJobRequest, NoJobResult, NoSuchJob, TooManyJobs
 from integrate_ui.jobs.models import (
     ERROR_TEXT,
+    MAX_ANSWER_JSON,
     JobErrorCode,
     JobKind,
     JobProgress,
     JobState,
     JobStatus,
+    LlmTestJobRequest,
+    LlmTestResult,
+    PercentileJobRequest,
+    PercentileResult,
+    PercentileStats,
     QueryJobRequest,
     QueryResult,
     RegionJobRequest,
     RegionPolygon,
     RegionResult,
+    TextQueryFailure,
     TextQueryJobRequest,
     TextQueryResult,
     VolumeJobRequest,
@@ -106,16 +119,30 @@ Request = (
     | Voronoi3dJobRequest
     | Voronoi3dVtuJobRequest
     | TextQueryJobRequest
+    | LlmTestJobRequest
+    | PercentileJobRequest
 )
-INDETERMINATE = (RegionJobRequest, Voronoi3dJobRequest, Voronoi3dVtuJobRequest, TextQueryJobRequest)
+INDETERMINATE = (
+    RegionJobRequest,
+    Voronoi3dJobRequest,
+    Voronoi3dVtuJobRequest,
+    TextQueryJobRequest,
+    LlmTestJobRequest,
+)
+LLM_KINDS: tuple[JobKind, ...] = (
+    "text_query",
+    "llm_test",
+)  # their workers get the LLM environment and key
 
 
 @dataclass
 class Job:
     id: str
     request: Request
-    post: Path  # real path of the POST file inside the project
-    relative: str  # the project-relative path it was asked with
+    post: (
+        Path | None
+    )  # real path of the POST file inside the project (None: `llm_test`, which reads no file)
+    relative: str  # the project-relative path it was asked with ("" without a POST file)
     plan: QueryPlan
     stat: tuple[
         int, int
@@ -136,7 +163,10 @@ class Job:
     voronoi3d_meta: Voronoi3dMeta | None = None
     vtu_result: VtuResult | None = None
     text_query_result: TextQueryResult | None = None
-    # a text_query job: the LLM key of the request, in memory only until its worker starts (never on disk)
+    text_query_failure: TextQueryFailure | None = None
+    llm_test_result: LlmTestResult | None = None
+    percentile_result: PercentileResult | None = None
+    # a text_query or llm_test job: the LLM key of the request, in memory only until its worker starts (never on disk)
     llm_key: str | None = field(default=None, repr=False)
     # a voronoi3d_vtu job: the request of its parent (kept when the parent is evicted)
     source: Voronoi3dJobRequest | None = None
@@ -170,6 +200,10 @@ class Job:
             return [region_call(request).text()]
         if isinstance(request, TextQueryJobRequest):
             return [text_query_call(request.model).text()]
+        if isinstance(request, LlmTestJobRequest):
+            return [llm_test_call(request.model).text()]
+        if isinstance(request, PercentileJobRequest):
+            return [metric_call(request.metric, request.percentiles).text()]
         if isinstance(request, Voronoi3dJobRequest):
             meta = self.voronoi3d_meta
             if meta is not None:  # done: the statistic of the block (None: none was sent)
@@ -211,8 +245,14 @@ class Job:
             fields = {"region_params": request, "question_text": "coherent area"}
         elif isinstance(request, Voronoi3dJobRequest):
             fields = {"voronoi3d_params": request, "question_text": request.describe()}
-        elif isinstance(request, TextQueryJobRequest):
+        elif isinstance(request, TextQueryJobRequest | LlmTestJobRequest):
             fields = {"question_text": request.describe()}
+        elif isinstance(request, PercentileJobRequest):
+            fields = {
+                "metric": request.metric,
+                "percentiles": request.percentiles,
+                "question_text": request.describe(),
+            }
         elif isinstance(request, Voronoi3dVtuJobRequest):
             assert self.source is not None
             fields = {
@@ -253,6 +293,11 @@ class Job:
             voronoi3d_result=self.voronoi3d_result,
             vtu_result=self.vtu_result,
             text_query_result=self.text_query_result,
+            text_query_failure=self.text_query_failure
+            if self.error_code == "library_error"
+            else None,
+            llm_test_result=self.llm_test_result,
+            percentile_result=self.percentile_result,
             **fields,
         )
 
@@ -325,19 +370,48 @@ class JobRegistry:
         with self._lock:
             return self._submit(request, post, relative, plan, None, {}, extra=extra)
 
+    def submit_percentile(
+        self, post: Path, relative: str, plan: QueryPlan, request: PercentileJobRequest
+    ) -> JobStatus:
+        """Queue a percentile job; the worker gets what the metric measures (`plan.metric`) for its summary."""
+        if plan.metric is None:
+            raise NotPosterior("the PRIOR is not found")
+        meaning = {
+            "quantity": plan.metric.quantity,
+            "unit": plan.metric.unit,
+            "label": plan.metric.label,
+        }
+        with self._lock:
+            return self._submit(request, post, relative, plan, None, {}, extra={"metric": meaning})
+
     def submit_text_query(
         self, post: Path, relative: str, plan: QueryPlan, request: TextQueryJobRequest
     ) -> JobStatus:
-        """Queue a question in words; the key of the request stays in memory (`Job.llm_key`) until its worker starts,
-        and the request is kept without it."""
+        """Queue a question in words (the key as `_submit_with_key`)."""
         if plan.prior_target is None:
             raise NotPosterior("the PRIOR is not found")
+        return self._submit_with_key(
+            request, post, relative, plan, {"prior": str(plan.prior_target)}
+        )
+
+    def submit_llm_test(self, plan: QueryPlan, request: LlmTestJobRequest) -> JobStatus:
+        """Queue a test of an LLM model and key (no file; the key as `_submit_with_key`)."""
+        return self._submit_with_key(request, None, "", plan, {})
+
+    def _submit_with_key(
+        self,
+        request: TextQueryJobRequest | LlmTestJobRequest,
+        post: Path | None,
+        relative: str,
+        plan: QueryPlan,
+        extra: dict[str, object],
+    ) -> JobStatus:
+        """The key of the request stays in memory (`Job.llm_key`) until its worker starts, which gets it in its
+        environment only; the request is kept, and written to the spec file, without it."""
         key = request.api_key.get_secret_value() if request.api_key is not None else None
         request = request.model_copy(update={"api_key": None})
         with self._lock:
-            status = self._submit(
-                request, post, relative, plan, None, {}, extra={"prior": str(plan.prior_target)}
-            )
+            status = self._submit(request, post, relative, plan, None, {}, extra=extra)
             # set before the lock is released: a monitor thread takes the key under the same lock
             self._jobs[status.id].llm_key = key
             return status
@@ -513,6 +587,8 @@ class JobRegistry:
 
     @staticmethod
     def ensure_unchanged(job: Job) -> None:
+        if job.post is None:  # a job without a POST file has no posterior result
+            raise NotPosterior("no posterior")
         info = job.post.stat()
         if (info.st_size, info.st_mtime_ns) != job.stat:  # not the posterior that was queried
             raise NotPosterior("the posterior changed")
@@ -520,7 +596,7 @@ class JobRegistry:
     def _submit(
         self,
         request: Request,
-        post: Path,
+        post: Path | None,
         relative: str,
         plan: QueryPlan,
         parent: Job | None,
@@ -529,7 +605,10 @@ class JobRegistry:
         extra: dict[str, object] | None = None,
         source: Voronoi3dJobRequest | None = None,
     ) -> JobStatus:
-        info = post.stat()
+        stat = (0, 0)
+        if post is not None:
+            info = post.stat()
+            stat = (info.st_size, info.st_mtime_ns)
         self._make_room()
         private = Path(tempfile.mkdtemp(prefix="integrate-ui-job-"))
         try:
@@ -542,9 +621,13 @@ class JobRegistry:
                 and request.kind not in ("region", "voronoi3d", "text_query")
                 else []
             )
-            spec = {"request": request.model_dump(mode="json"), "post": str(post), "links": links}
+            spec = {
+                "request": request.model_dump(mode="json"),
+                "post": None if post is None else str(post),
+                "links": links,
+            }
             (private / SPEC).write_text(json.dumps({**spec, **(extra or {})}))
-            if request.kind in ("query", "region", "volume", "voronoi3d"):
+            if request.kind in ("query", "region", "volume", "voronoi3d", "percentile"):
                 query_job.save_inverted(plan, private / INVERTED)
             for name, origin in copies.items():
                 try:  # the parent's files are never changed: a hard link saves copying large columns
@@ -560,7 +643,7 @@ class JobRegistry:
             post,
             relative,
             plan,
-            (info.st_size, info.st_mtime_ns),
+            stat,
             private,
             parent=parent.id if parent else None,
             scaffold_from_job=scaffold_from_job,
@@ -604,6 +687,24 @@ class JobRegistry:
             return None
         return library_error_detail(value) or None
 
+    @staticmethod
+    def _text_query_failure(job: Job) -> TextQueryFailure | None:
+        """What the worker wrote about a failed `text_query` (made safe again; None when it wrote nothing)."""
+        try:
+            value = json.loads((job.private / ERROR).read_text())["failure"]
+            if not isinstance(value, dict):
+                return None
+            reason, answer = value.get("reason"), value.get("answer_json")
+            return TextQueryFailure(
+                kind=value["kind"],
+                reason=(library_error_detail(reason) or None) if isinstance(reason, str) else None,
+                answer_json=redact_paths_lines(answer)[:MAX_ANSWER_JSON]
+                if isinstance(answer, str)
+                else None,
+            )
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
     def _read_progress(self, job: Job) -> None:
         try:
             value = json.loads((job.private / PROGRESS).read_text())
@@ -623,7 +724,7 @@ class JobRegistry:
             with self._lock:  # the key leaves the registry with the worker's environment
                 llm_key, job.llm_key = job.llm_key, None
             environment = query_job.worker_environment(
-                job.private / "mpl", llm_key, llm=job.kind == "text_query"
+                job.private / "mpl", llm_key, llm=job.kind in LLM_KINDS
             )
             with log.open("wb") as sink:
                 process = subprocess.Popen(
@@ -679,7 +780,7 @@ class JobRegistry:
             except (OSError, ValueError, KeyError, TypeError):
                 job.result = job.region_result = job.volume_result = job.polygon = None
                 job.voronoi3d_result = job.voronoi3d_meta = job.vtu_result = None
-                job.text_query_result = None
+                job.text_query_result = job.llm_test_result = job.percentile_result = None
                 self._finish(job, "failed", "library_error")
                 return "library_error"
             self._finish(job, "done")
@@ -694,6 +795,8 @@ class JobRegistry:
         self._finish(job, "failed", code)
         if returncode == EXIT_ERROR:  # only this exit can come with a library exception's detail
             job.error_detail = self._error_detail(job)
+            if job.kind == "text_query":
+                job.text_query_failure = self._text_query_failure(job)
         return code
 
     @staticmethod
@@ -734,6 +837,31 @@ class JobRegistry:
                 raise ValueError("result does not match the posterior")
         elif job.kind == "text_query":
             job.text_query_result = TextQueryResult(**meta)
+        elif job.kind == "llm_test":
+            error = meta.get("error")
+            job.llm_test_result = LlmTestResult(
+                ok=bool(meta["ok"]),
+                model=str(meta["model"]),
+                error=None if error is None else library_error_detail(str(error)) or "failed",
+            )
+        elif job.kind == "percentile":
+            assert isinstance(job.request, PercentileJobRequest)
+            job.percentile_result = PercentileResult(
+                n=int(meta["n"]),
+                percentiles=[float(p) for p in meta["percentiles"]],
+                quantity=meta["quantity"],
+                unit=meta.get("unit"),
+                label=str(meta["label"]),
+                stats=[PercentileStats(**row) for row in meta["stats"]],
+                clim=[float(c) for c in meta["clim"]],
+                n_not_inverted=int(meta.get("n_not_inverted", 0)),
+            )
+            if (
+                job.percentile_result.n != n
+                or job.percentile_result.percentiles != job.request.percentiles
+                or not (job.private / VALUES).is_file()
+            ):
+                raise ValueError("result does not match the posterior")
         elif job.kind == "voronoi3d_vtu":
             job.vtu_result = VtuResult(**{k: meta[k] for k in VtuResult.model_fields})
             if (job.private / VORONOI_VTU).stat().st_size != job.vtu_result.file_bytes:

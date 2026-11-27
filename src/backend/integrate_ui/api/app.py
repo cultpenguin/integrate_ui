@@ -15,6 +15,7 @@ from integrate_ui.adapter.library import library_info
 from integrate_ui.adapter.post_region import ExploreRegionMeta
 from integrate_ui.adapter.render import FigureRenderer
 from integrate_ui.api.data import router as data_router
+from integrate_ui.api.decision import llm_router
 from integrate_ui.api.decision import router as decision_router
 from integrate_ui.api.docs_page import mount_docs
 from integrate_ui.api.explore import router as explore_router
@@ -94,6 +95,7 @@ router.include_router(jobs_router)
 router.include_router(modules_router)
 router.include_router(inversion_router)
 router.include_router(decision_router)
+router.include_router(llm_router)
 router.include_router(results_router)
 
 

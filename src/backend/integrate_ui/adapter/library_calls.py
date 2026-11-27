@@ -96,6 +96,17 @@ def text_query_call(model: str) -> LibraryCall:
     )
 
 
+def llm_test_call(model: str) -> LibraryCall:
+    """`query_test_llm`: one tiny request to the provider of `model`; the key is passed as data (`api_key`) and shown
+    only as `<key>` (None: the environment's). `verbose=0`: the library prints nothing (its printed error could hold
+    the key)."""
+    return LibraryCall(
+        "query_test_llm",
+        (),
+        (("model", model), ("api_key", Data("<key>", "api_key")), ("verbose", 0)),
+    )
+
+
 def voronoi_key(params: Voronoi3dParams, stats: Iterable[str]) -> str | None:
     """The `key` of the first `post_to_voronoi_columns` of a voronoi3d job: the statistic itself, except for the
     probability of a class (`P`, which the library cannot take: a `(N, classes, layers)` array): `Mode`, else
