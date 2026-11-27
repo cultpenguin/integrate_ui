@@ -18,7 +18,8 @@ import {
   whereText,
   type LlmInfo,
 } from "./choice";
-import { useLlm } from "./LlmContext";
+import { ConnectionAnnouncer, ConnectionLight } from "./ConnectionLight";
+import { NO_CONNECTION_REASONS, useLlm } from "./LlmContext";
 
 export const LITELLM_MISSING_LINE = "AI model: not available (LiteLLM is not installed on the server)";
 export const TEST_FAILED = "The AI model did not answer. Check the model name and the key.";
@@ -79,6 +80,9 @@ export default function LlmSettings() {
   const applyButton = useRef<HTMLButtonElement>(null);
   const pending = useRef<{ model: string; key: string | null } | null>(null);
   const seen = useRef<string | null>(null);
+  // What the running test is for (the light), and the last model tested by itself (so a cancel does not loop).
+  const testingFor = useRef<{ model: string; keyed: boolean } | null>(null);
+  const autoTried = useRef<string | null>(null);
   const test = useJobSlot({ failures: TEST_FAILURES, needsConfirm: () => false });
   const testing = test.phase === "starting" || test.phase === "active";
 
@@ -110,11 +114,17 @@ export default function LlmSettings() {
   // The end of a connection test.
   const result = test.phase === "done" ? (test.status?.llm_test_result ?? null) : null;
   const applyModel = llm.use;
+  const markConnection = llm.markConnection;
   useEffect(() => {
     const id = test.status?.id ?? null;
     if (result === null || id === null || seen.current === id) return;
     seen.current = id;
     const tried = pending.current;
+    const forLight = testingFor.current;
+    testingFor.current = null;
+    if (forLight !== null) {
+      markConnection(forLight.model, forLight.keyed, { state: result.ok ? "ok" : "failed", reason: result.ok ? null : NO_CONNECTION_REASONS.failed });
+    }
     if (!result.ok || tried === null) return;
     applyModel(tried.model, tried.key);
     pending.current = null;
@@ -122,7 +132,20 @@ export default function LlmSettings() {
     setOpen(false);
     setConnected(`Connected. Using ${tried.model}.`);
     summaryRef.current?.focus();
-  }, [result, test.status, applyModel]);
+  }, [result, test.status, applyModel, markConnection]);
+
+  // A test that ended without a result: failed (red) or cancelled (the light goes back to what is known, else none).
+  useEffect(() => {
+    const forLight = testingFor.current;
+    if (forLight === null || testing) return;
+    if (test.phase === "failed" && !test.cancelled) {
+      testingFor.current = null;
+      markConnection(forLight.model, forLight.keyed, { state: "failed", reason: NO_CONNECTION_REASONS.failed });
+    } else if (test.phase === "refused" || test.phase === "failed" || test.phase === "idle") {
+      testingFor.current = null;
+      markConnection(forLight.model, forLight.keyed, null);
+    }
+  }, [test.phase, test.cancelled, testing, markConnection]);
 
   const update = (patch: Partial<Draft>) => setDraft((d) => (d === null ? d : { ...d, ...patch }));
 
@@ -137,18 +160,47 @@ export default function LlmSettings() {
   const showKeyField = draft !== null && draft.where === "other" && envKey === null && (!hasSessionKey || replacing);
   const localBlocked = draft !== null && draft.where === "local" && (host === null || localModels.length === 0);
 
+  // The one way a test starts: "Use this model" and the automatic test of a model chosen by itself.
+  const startTest = useCallback(
+    (model: string, key: string | null, apply: { key: string | null } | null) => {
+      pending.current = apply === null ? null : { model, key: apply.key };
+      testingFor.current = { model, keyed: key !== null };
+      markConnection(model, key !== null, "testing");
+      setConnected("");
+      test.startNow({ kind: "llm_test", model, ...(key === null ? {} : { api_key: key }) });
+    },
+    [markConnection, test],
+  );
+
   const runTest = useCallback(() => {
     if (draft === null || chosenModel === "" || localBlocked) return;
     const typedKey = showKeyField ? (keyRef.current?.value.trim() ?? "") : "";
     const sessionKey = hasSessionKey && !replacing ? llm.keyFor(chosenModel) : undefined;
     const key = typedKey !== "" ? typedKey : (sessionKey ?? null);
-    pending.current = { model: chosenModel, key: typedKey !== "" ? typedKey : null };
-    setConnected("");
-    test.startNow({ kind: "llm_test", model: chosenModel, ...(key === null || draft.where === "local" ? {} : { api_key: key }) });
-  }, [chosenModel, draft, hasSessionKey, llm, localBlocked, replacing, showKeyField, test]);
+    startTest(chosenModel, key === null || draft.where === "local" ? null : key, { key: typedKey !== "" ? typedKey : null });
+  }, [chosenModel, draft, hasSessionKey, llm, localBlocked, replacing, showKeyField, startTest]);
+
+  // A model chosen by itself (environment key, Ollama, remembered): test it once in the background, so the light
+  // turns green or red without the user doing anything. Not again for the same model and key (cached per page).
+  const autoModel = llm.status === "ready" && info !== null && info.litellm && llm.keyAgainFor === null ? llm.model : null;
+  const autoKeyed = autoModel !== null && llm.keyFor(autoModel) !== undefined;
+  const autoKey = autoModel === null ? null : `${autoModel}|${autoKeyed ? "key" : "nokey"}`;
+  const busyTesting = testing || llm.connection.state === "testing";
+  useEffect(() => {
+    if (autoModel === null || autoKey === null || llm.tested || busyTesting || autoTried.current === autoKey) return;
+    autoTried.current = autoKey;
+    startTest(autoModel, llm.keyFor(autoModel) ?? null, null);
+  }, [autoModel, autoKey, llm, busyTesting, startTest]);
 
   if (llm.status !== "ready" || info === null) return null;
-  if (!info.litellm) return <p className="ask-model-line">{LITELLM_MISSING_LINE}</p>;
+  if (!info.litellm) {
+    return (
+      <p className="ask-model-line">
+        <ConnectionLight connection={llm.connection} />
+        {LITELLM_MISSING_LINE}
+      </p>
+    );
+  }
 
   const failedText =
     test.phase === "refused"
@@ -165,6 +217,7 @@ export default function LlmSettings() {
 
   return (
     <div className="ask-model">
+      <ConnectionAnnouncer connection={llm.connection} />
       <details
         className="ask-model-fold"
         open={open}
@@ -174,6 +227,7 @@ export default function LlmSettings() {
         }}
       >
         <summary ref={summaryRef}>
+          <ConnectionLight connection={llm.connection} />
           {llm.model === null ? (
             "AI model: none chosen yet"
           ) : (

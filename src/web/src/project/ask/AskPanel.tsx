@@ -267,6 +267,22 @@ export default function AskPanel({
   const reason = unavailable ? NOT_ON_SERVER : litellmMissing || priorMissing ? null : empty ? WRITE_FIRST : llm.model === null && llm.status === "ready" ? CHOOSE_MODEL_FIRST : null;
   const canAsk = !busy && !unavailable && !litellmMissing && !priorMissing && !empty && llm.model !== null;
 
+  // The translation tells whether the connection works: a provider failure is "no connection"; an answer the app cannot
+  // use (unsupported, invalid) still came through the connection.
+  const reportTranslation = llm.reportTranslation;
+  const translatedModel = ask.translatingModel;
+  const translateJob = ask.translate.status?.id ?? null;
+  const translateOk = ask.translate.phase === "done" && ask.translate.status?.text_query_result != null;
+  const translateKind = ask.translateFailure?.kind ?? null;
+  const reportedJob = useRef<string | null>(null);
+  useEffect(() => {
+    if (translateJob === null || translatedModel === null || reportedJob.current === translateJob) return;
+    if (translateOk || translateKind === "unsupported" || translateKind === "invalid_answer") reportTranslation(translatedModel, true);
+    else if (translateKind === "provider" || translateKind === "litellm_missing") reportTranslation(translatedModel, false);
+    else return;
+    reportedJob.current = translateJob;
+  }, [translateJob, translatedModel, translateOk, translateKind, reportTranslation]);
+
   const doAsk = () => {
     if (!canAsk || llm.model === null) return;
     ask.ask(llm.model, llm.keyFor(llm.model));
