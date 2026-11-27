@@ -108,8 +108,12 @@ if [[ ${prod_upload:-} =~ ^[Yy]$ ]] && get_token UV_PUBLISH_TOKEN "PyPI"; then
     echo "Your package is now available via:"
     echo "pip install $MODULE_NAME"
     echo "integrate-ui            # serves the web GUI on http://127.0.0.1:<port>"
-    git tag -a "v$VERSION" -m "$MODULE_NAME $VERSION"
-    echo "Tagged v$VERSION (push with: git push origin v$VERSION)"
+    if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+        echo "Tag v$VERSION already exists (made with the GitHub release)."
+    else
+        git tag -a "v$VERSION" -m "$MODULE_NAME $VERSION"
+        echo "Tagged v$VERSION (push with: git push origin v$VERSION)"
+    fi
 else
     echo -e "\nSkipped PyPI upload. When ready for the real release, run:"
     echo "uv publish dist/*"
