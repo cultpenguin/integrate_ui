@@ -1,39 +1,13 @@
-// Under the answer (docs/design/ask.md §5): how the AI model understood the question, the editable Query JSON (Run
+// Under the answer (docs/design/ask.md §5): the editable Query JSON (Run
 // this JSON without the AI model, Save, Load) and the folded Python of the answer (ADR-0016; the job's own
 // `library_calls`, never text built here).
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import PythonFold from "../../ui/PythonFold";
-import { safeText } from "../format";
 import { usePersistentFold } from "./folds";
 import { downloadText, fieldErrorLines, JSON_PLACEHOLDER, MAX_JSON_CHARS, queryFileName, readQueryFile, routeQueryJson } from "./queryJson";
 import type { AskApi } from "./useAsk";
 
-export const NOT_YOUR_EDITS = "(describes the original question, not your edits)";
 export const NO_INTERPRETATION = "No interpretation: this query was not written by the AI model.";
-
-export function Interpretation({ ask }: { ask: AskApi }) {
-  const [open, setOpen] = usePersistentFold("interpretation");
-  const t = ask.translation;
-  if (t === null && ask.answer === null) return null;
-  return (
-    <details className="ask-fold" open={open} onToggle={(e) => e.currentTarget.open !== open && setOpen(e.currentTarget.open)}>
-      <summary>{ask.notYourEdits ? `How the question was understood ${NOT_YOUR_EDITS}` : "How the question was understood"}</summary>
-      <div className="ask-fold-body">
-        {t === null ? (
-          <p>{NO_INTERPRETATION}</p>
-        ) : (
-          <>
-            <p>
-              {ask.notYourEdits ? "Describes the original question, not your edits: " : ""}
-              {safeText(t.result.interpretation, 1000)}
-            </p>
-            <p className="hint">{`Translated by ${safeText(t.model, 200)}.`}</p>
-          </>
-        )}
-      </div>
-    </details>
-  );
-}
 
 export function QueryJson({
   ask,
@@ -189,7 +163,6 @@ export default function QueryDetails({
 }) {
   return (
     <>
-      <Interpretation ask={ask} />
       <QueryJson ask={ask} postPath={postPath} blocked={blocked} openBySelf={openJsonBySelf} runRef={runRef} />
       <AnswerPython ask={ask} />
     </>

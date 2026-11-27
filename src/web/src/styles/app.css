@@ -1762,6 +1762,47 @@ textarea:focus-visible,
   gap: var(--space-2);
 }
 
+.ask-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+@media (min-width: 56rem) {
+  .ask-split {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+.ask-pane {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.ask-pane-title {
+  margin: 0;
+  font-size: inherit;
+}
+
+.ask-pane-body {
+  display: grid;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.ask-pane-body p {
+  margin: 0;
+}
+
+.ask-auto {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+}
+
 .ask-examples {
   margin: 0;
   overflow-wrap: anywhere;

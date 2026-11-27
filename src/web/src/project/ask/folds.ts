@@ -3,7 +3,6 @@
 import { useCallback, useState } from "react";
 
 export const FOLD_KEYS = {
-  interpretation: "integrate-ui.ask.fold.interpretation",
   json: "integrate-ui.ask.fold.json",
   next: "integrate-ui.ask.fold.next",
 } as const;

@@ -46,6 +46,7 @@ function toggle(details: HTMLDetailsElement, open: boolean) {
     details.dispatchEvent(new Event("toggle"));
   });
 }
+const rightPane = () => screen.getByRole("region", { name: "How the AI understood it" });
 const foldOf = (summaryText: RegExp | string) => screen.getByText(summaryText, { selector: "summary" }).closest("details") as HTMLDetailsElement;
 const failedText = (failure: object, detail = "the library's message") => ({
   scripts: { t1: [jobStatus({ id: "t1", kind: "text_query", state: "failed", error_code: "library_error", error_detail: detail, text_query_failure: failure as never })] },
@@ -175,28 +176,94 @@ describe("AskPanel (design ask.md)", () => {
     });
   });
 
+  describe("two panes: the question and the AI's reading", () => {
+    const autoBox = () => screen.getByRole("checkbox", { name: "Run the query automatically" }) as HTMLInputElement;
+    const longEstimate = { "POST /api/jobs/estimate": (c: { body: string }) => json(estimate(JSON.parse(c.body).kind === "query" ? 120 : 1)) };
+
+    it("shows a quiet placeholder before any question, not announced", async () => {
+      jobsBackend();
+      renderAsk();
+      await modelReady();
+      expect(within(rightPane()).getByText("The AI's reading of your question appears here.")).toBeTruthy();
+      expect(rightPane().querySelector("[aria-live]")).toBeNull();
+      expect(autoBox().checked).toBe(true);
+    });
+
+    it("auto-run on: answers without the confirm box even for a long run, with the estimate in the progress line", async () => {
+      const running = jobStatus({ id: "q1", kind: "query", state: "running", progress: { done: 2, total: 5, fraction: 0.4, indeterminate: false } });
+      const backend = jobsBackend({ routes: longEstimate, scripts: { q1: [running] } });
+      renderAsk();
+      await askQuestion();
+      expect(await screen.findByText(/^Computing the answer: 2 of 5 soundings · estimated under a second to 2 min$/)).toBeTruthy();
+      expect(screen.queryByRole("group", { name: "Cost estimate" })).toBeNull();
+      expect(backend.kinds()).toEqual(["text_query", "query"]);
+      expect(within(rightPane()).getByText(textResult.interpretation)).toBeTruthy();
+      expect(rightPane().querySelector("[aria-live='polite']")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    });
+
+    it("auto-run off: shows the interpretation and waits for Run this query", async () => {
+      const backend = jobsBackend({ routes: longEstimate });
+      renderAsk();
+      await modelReady();
+      fireEvent.click(autoBox());
+      await askQuestion();
+      expect(await within(rightPane()).findByText(textResult.interpretation)).toBeTruthy();
+      await new Promise((r) => setTimeout(r, 60));
+      expect(backend.kinds()).toEqual(["text_query"]);
+      fireEvent.click(within(rightPane()).getByRole("button", { name: "Run this query" }));
+      await screen.findByRole("heading", { name: "Answer" });
+      expect(backend.kinds()).toEqual(["text_query", "query"]);
+      expect(screen.queryByRole("group", { name: "Cost estimate" })).toBeNull();
+      expect(within(rightPane()).queryByRole("button", { name: "Run this query" })).toBeNull();
+    });
+
+    it("remembers the checkbox", async () => {
+      jobsBackend();
+      const first = renderAsk();
+      await modelReady();
+      fireEvent.click(autoBox());
+      expect(localStorage.getItem("integrate-ui.ask.autorun")).toBe("false");
+      first.unmount();
+      jobsBackend();
+      renderAsk();
+      await modelReady();
+      expect(autoBox().checked).toBe(false);
+    });
+
+    it("shows Translating... in the right pane while the AI model works, and failures there", async () => {
+      const running = jobStatus({ id: "t1", kind: "text_query", state: "running", progress: { done: 0, total: 1, fraction: 0, indeterminate: true } });
+      jobsBackend({ scripts: { t1: [running] } });
+      const first = renderAsk();
+      await askQuestion();
+      expect(await within(rightPane()).findByText("Translating…")).toBeTruthy();
+      first.unmount();
+      jobsBackend(failedText({ kind: "unsupported", reason: "no gold" }));
+      renderAsk();
+      await askQuestion("where is the gold?");
+      const alert = await screen.findByRole("alert");
+      expect(rightPane().contains(alert)).toBe(true);
+    });
+  });
+
   describe("Run this JSON (no AI model)", () => {
     it("runs edited JSON without an AI call and notes that the interpretation describes the original question", async () => {
       const backend = jobsBackend();
       renderAsk();
       await askQuestion();
       await screen.findByRole("heading", { name: "Answer" });
-      const interpretation = foldOf("How the question was understood");
-      toggle(interpretation, true);
+      const interpretation = rightPane();
       expect(within(interpretation).getByText(textResult.interpretation)).toBeTruthy();
       expect(within(interpretation).getByText("Translated by anthropic/claude-opus-5-5.")).toBeTruthy();
-      expect(localStorage.getItem(FOLD_KEYS.interpretation)).toBe("true");
 
       const edited = probabilityJson.replace('"thickness_threshold": 10', '"thickness_threshold": 20');
       fireEvent.change(jsonField(), { target: { value: edited } });
-      expect(screen.getByText("How the question was understood (describes the original question, not your edits)")).toBeTruthy();
+      expect(screen.getByText(/^Describes the original question, not your edits:/)).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Run this JSON" }));
       await screen.findByRole("heading", { name: "Answer (from your edited JSON)" });
       expect(backend.kinds()).toEqual(["text_query", "query", "query"]);
       expect(backend.bodies("/api/jobs").at(-1)).toEqual({ kind: "query", path: "post.h5", query: JSON.parse(edited) });
       expect(screen.getByText(/^Describes the original question, not your edits:/)).toBeTruthy();
-      // reverting to the exact text removes the mark of the text, the answer stays "edited"
-      expect(screen.getByText("How the question was understood (describes the original question, not your edits)")).toBeTruthy();
     });
 
     it("runs a saved query with no AI model at all, and Ctrl+Enter runs it", async () => {
@@ -212,8 +279,7 @@ describe("AskPanel (design ask.md)", () => {
       expect(await screen.findByText("P50 thickness: median 12.3 m · 5 soundings")).toBeTruthy();
       expect(backend.kinds()).toEqual(["percentile"]);
       expect(backend.bodies("/api/jobs")[0]).toEqual({ kind: "percentile", path: "post.h5", metric: percentileText.metric, percentiles: [5, 50, 95] });
-      const interpretation = foldOf("How the question was understood");
-      expect(within(interpretation).getByText(NO_INTERPRETATION)).toBeTruthy();
+      expect(within(rightPane()).getByText(NO_INTERPRETATION)).toBeTruthy();
     });
 
     it.each([
@@ -373,25 +439,26 @@ describe("AskPanel (design ask.md)", () => {
       jobsBackend({ scripts: { q1: [jobStatus({ id: "q1", kind: "query", state: "queued" }), ...Array.from({ length: 20 }, () => running(2))] } });
       renderAsk();
       await askQuestion();
-      expect(await screen.findByText("Waiting for a free worker...")).toBeTruthy();
-      expect(await screen.findByText("Computing the answer: 2 of 5 soundings")).toBeTruthy();
+      expect(await screen.findByText(/^Waiting for a free worker\.\.\./)).toBeTruthy();
+      expect(await screen.findByText(/^Computing the answer: 2 of 5 soundings/)).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
       expect(await screen.findByText(CANCELLED_EVALUATING)).toBeTruthy();
       expect(jsonField().value).toBe(probabilityJson);
     });
 
-    it("asks before a long run, with what was understood first; Do not run keeps the JSON", async () => {
+    it("asks before a long run of the JSON; Do not run keeps the JSON", async () => {
       const backend = jobsBackend({ routes: { "POST /api/jobs/estimate": (c) => json(estimate(JSON.parse(c.body).kind === "query" ? 120 : 1)) } });
       renderAsk();
-      await askQuestion();
+      await modelReady();
+      fireEvent.change(jsonField(), { target: { value: probabilityJson } });
+      fireEvent.click(screen.getByRole("button", { name: "Run this JSON" }));
       const box = await screen.findByRole("group", { name: "Cost estimate" });
-      expect(within(box).getByText(`Understood as: ${textResult.interpretation}`)).toBeTruthy();
       expect(within(box).getByText(/5 soundings, 100 realizations each: this can take under a second to 2 min\./)).toBeTruthy();
       fireEvent.click(within(box).getByRole("button", { name: "Do not run" }));
       expect(await screen.findByText(NOT_RUN)).toBeTruthy();
       expect(jsonField().value).toBe(probabilityJson);
-      expect(backend.kinds()).toEqual(["text_query"]);
-      await waitFor(() => expect(document.activeElement).toBe(askButton()));
+      expect(backend.kinds()).toEqual([]);
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Run this JSON" })));
     });
 
     it("says the AI model cannot answer this question, with a way to What can I ask about?", async () => {
@@ -497,9 +564,10 @@ describe("AskPanel (design ask.md)", () => {
       box(),
       screen.getAllByRole("button", { name: /^What is/ })[0],
       askButton(),
+      screen.getByRole("checkbox", { name: "Run the query automatically" }),
+      rightPane(),
       screen.getByText("What can I ask about?", { selector: "summary" }),
       screen.getByRole("radio", { name: "P5 (low)" }),
-      screen.getByText(/^How the question was understood/, { selector: "summary" }),
       screen.getByText("Query JSON", { selector: "summary" }),
       screen.getByText("Show Python", { selector: "summary" }),
     ] as Element[];
