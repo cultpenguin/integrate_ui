@@ -402,13 +402,14 @@ The text (built by the server, one source with the provenance) reproduces the an
 
 ```python
 import integrate
+
 # The query below was written by anthropic/claude-opus-5-5 from: "What is the probability of more than 10 m clay
 # in the top 30 m?" (to translate again: integrate.query_from_text(text, "PRIOR.h5", model=...))
-query = {
-    "constraints": [ ... ]
-}
+query = {"constraints": [...]}
 P, meta = integrate.query("POST.h5", query)
-integrate.query_plot(P, meta, query_text="What is the probability of more than 10 m clay in the top 30 m?")
+integrate.query_plot(
+    P, meta, query_text="What is the probability of more than 10 m clay in the top 30 m?"
+)
 ```
 
 No key ever appears in it. After an edit, a load or the hand form, the comment says `# The query below was edited by
