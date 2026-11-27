@@ -2,10 +2,10 @@
 
 Status: **design contract — owner decisions 2026-11-10 folded in; implementation not yet scheduled.** Owner decisions
 (2026-11-10): default continuous statistic `HarmonicMean`; inside vs outside comparison on by default; no `Use line {L}`
-button or `"line"` region source in this slice (§10 Later); no Copy as Python for this panel (as Decision and 3D,
+button or `"line"` region source in this slice (§10 Later); no Copy as Python for this panel (as Decision, now Ask, and 3D,
 2026-10-22). Owner feedback that started it, the same day: "the lasso/box tools seem useless in Explore". Today a region (`viz/selection.ts`, drawn with the MapView Lasso or Box) only feeds the Region panel (count,
-lines, extent, statistics and histogram of the MAPPED value), ticks on the section, and Decision's "My lasso or box
-region". Nothing shows the posterior MODELS of the selected soundings. Implementers once approved: `core-dev` (route §4),
+lines, extent, statistics and histogram of the MAPPED value), ticks on the section, and the Ask tab's "My lasso or box"
+(Next steps, `ask.md` §6.1; formerly Decision's "My lasso or box region"). Nothing shows the posterior MODELS of the selected soundings. Implementers once approved: `core-dev` (route §4),
 `viz-dev` (plot §3), `web-dev` (panel, controls, captions §5–6), `qa` (golden §8). Tokens: `docs/design/tokens.json`
 only; no new token.
 
@@ -42,7 +42,7 @@ it): the focus is never replaced, the region adds a view.
   in this posterior file: {stat} is shown.` `Std` / `LogStd` are not offered (they have their own track, §3).
 - **Map layer link:** the layer shown on the map is drawn as a 1 px dashed `--color-accent` horizontal line at its depth,
   labelled `map layer`.
-- **Any region source works:** lasso, box, value range and the Decision tab's coherent area (`source: "decision"`): the
+- **Any region source works:** lasso, box, value range and the Ask tab's coherent area (Next steps; `source: "decision"`): the
   cockpit's area thus also gets its posterior summary.
 
 ## 2. Empty state (discoverability)
@@ -56,7 +56,8 @@ The two draw buttons switch the map's active tool and move keyboard focus to the
 controlled prop or a `setMapTool` call; MapView keeps no private copy of what the toolbar shows). The selection model is
 unchanged (no new `RegionSource`). The Explore map purpose lines for Lasso and Box change to:
 `Lasso: drag a free shape to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on
-the section and offered in Decision as "My lasso or box region".` (Box: `drag a rectangle`, the rest identical).
+the section and offered in Ask under Next steps as "My lasso or box".` (Box: `drag a rectangle`, the rest identical;
+`ask.md` §6.5).
 
 ## 3. The plot (viz-dev, Tier 2: draws given arrays only)
 
@@ -148,7 +149,8 @@ drawing at opacity 0.4. Errors: the server message in `role=alert` inside the pa
 
 ## 6. No Copy as Python (owner decision 2026-11-10)
 
-This panel has no `Copy as Python` button, as Decision and 3D (owner decision 2026-10-22). Provenance stays visible: the
+This panel has no `Copy as Python` button, as 3D (owner decision 2026-10-22; the Ask tab, formerly Decision, has one
+for its answer since ADR-0018). Provenance stays visible: the
 §5 caption and its `Library call` label name the library function and every dataset read (`/M{k}/{stat}`, `/M{k}/LogStd` or `/M{k}/Std`,
 `/M{k}/P`, `/M{k}/Entropy`, written by `integrate_posterior_stats`), the aggregation (p5/p50/p95 across soundings, or the
 mean of `P`), the subsample seed when there is one, and `plot_post_stats` as the one-sounding library figure (its full
@@ -192,7 +194,7 @@ Browser: the drawn x values of layers 1–5 and the bar widths equal the arrays.
 
 ## 10. Out of scope and later
 
-Out of scope: per-class thickness or volume of the region (that is Decision's `region_volumes`); saving region summaries to
+Out of scope: per-class thickness or volume of the region (that is the Ask tab's `region_volumes`, Next steps); saving region summaries to
 the project; a Tier-1 `plot_post_stats` figure in Explore; Copy as Python (§6).
 
 Later (owner 2026-11-10, not this slice): a `Use line {L}` button in the empty state that sets the region to every map

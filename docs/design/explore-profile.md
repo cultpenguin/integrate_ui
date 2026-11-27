@@ -116,8 +116,8 @@ tool is for. The same text is the button's `title`. Exact copy:
 | Tool | Purpose line |
 |---|---|
 | Pan | `Pan: drag to move, wheel to zoom. Click a dot to focus it; the section shows its flight line unless a profile is drawn.` |
-| Lasso | `Lasso: drag a free shape to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on the section and offered in Decision as "My lasso or box region".` (`explore-region.md` §2) |
-| Box | `Box: drag a rectangle to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on the section and offered in Decision as "My lasso or box region".` (`explore-region.md` §2) |
+| Lasso | `Lasso: drag a free shape to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on the section and offered in Ask under Next steps as "My lasso or box".` (`explore-region.md` §2, `ask.md` §6.5) |
+| Box | `Box: drag a rectangle to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on the section and offered in Ask under Next steps as "My lasso or box".` (`explore-region.md` §2, `ask.md` §6.5) |
 | Profile | `Profile: click to add points, double-click or Enter to finish, Backspace removes the last point, Escape cancels. The section shows every sounding within the buffer of the line.` |
 
 **Drawing.** Click adds a vertex; a plain click does not focus a sounding in this tool. A rubber band runs from the last

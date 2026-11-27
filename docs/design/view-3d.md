@@ -13,8 +13,8 @@ picking), `core-dev` (the `voronoi3d` job and its estimate). Tokens:
 
 ## 0. What it is and where the science lives
 
-A third tab **"3D"** for POSTERIOR files, after "Explore" and "Decision" in `PostTabs` (`TabId` gets `"view3d"`, label
-`3D`, same tablist semantics, mounted on first visit and then only hidden, like Decision; one instance per selected file,
+A third tab **"3D"** for POSTERIOR files, after "Explore" and "Data" and before "Ask" (formerly "Decision", ADR-0018) in `PostTabs` (`TabId` gets `"view3d"`, label
+`3D`, same tablist semantics, mounted on first visit and then only hidden, like Ask; one instance per selected file,
 created with `key={path}`).
 
 - **Library (Tier 1, the science):** the `voronoi3d` job calls `ig.post_to_voronoi_columns(f_post_h5, ii, im, key, r_max,
@@ -523,8 +523,8 @@ Constant error texts (UI-chosen, R67; `core-dev` maps library errors to codes):
 
 ### 5.1 Failed job: the library message (all job kinds)
 
-This applies to the failed phase of `JobStatusView` everywhere: the 3D build, the .vtu export (§6) and the Decision tab's
-jobs, which share that view. `web-dev` implements it once, in `JobStatusView`.
+This applies to the failed phase of `JobStatusView` everywhere: the 3D build, the .vtu export (§6) and the Ask tab's
+jobs (`ask.md`), which share that view. `web-dev` implements it once, in `JobStatusView`.
 
 ```
 [ ! The library could not build the 3D model.             ]   <- headline, role=alert (unchanged)
@@ -546,7 +546,7 @@ jobs, which share that view. `web-dev` implements it once, in `JobStatusView`.
   never truncates or adds an ellipsis.
 - **Wrapping:** `white-space: pre-wrap` (keeps the library's line breaks) and `overflow-wrap: anywhere` (long file paths
   and dataset names break instead of overflowing); no horizontal scroll, no `max-height`. Width: the width of the status
-  area (the build form row, the .vtu line, or the Decision panel's column).
+  area (the build form row, the .vtu line, or the Ask panel's column).
 - **Selectable:** `user-select: text` on the block (it must not inherit a `user-select: none` from a button row), so a
   mouse drag or triple-click selects it. Keyboard and screen-reader users use `Copy message`.
 - **Copy message** copies `error_detail` verbatim (nothing added). The status `Copied.` appears in a polite live region
@@ -691,7 +691,7 @@ the ADR-0010 pattern later.
     range; visual regression of the colour bar and canvas with a probability.
 - Added for the library message, duplicates and the .vtu export: `JobStatusView` shows `error_detail` in the `<pre>` below
   the alert, only when present, unchanged and as text (a `<b>` in the detail stays literal), with `Copy message` and the
-  clipboard fallback (`web-dev`, also in the Decision tab's slots); the duplicate locations line with n = 0, 1 and 77, and its
+  clipboard fallback (`web-dev`, also in the Ask tab's slots); the duplicate locations line with n = 0, 1 and 77, and its
   sentence in the summary (`web-dev`); each .vtu state of §6 including confirm above `AUTO_SECONDS`, cancel, refused and
   expired (`web-dev`); axe on a failed state with a detail and on the .vtu running and refused states, and the keyboard
   path Download .vtu → Run anyway → Cancel → focus back on Download .vtu (`qa`).

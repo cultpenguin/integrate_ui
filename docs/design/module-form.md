@@ -147,15 +147,17 @@ Module run bars carry a `Copy as Python` button (`.button`, not primary) inside 
 same text that is stored in the provenance: the imports (`import numpy as np`, `import integrate`), `np.random.seed(<seed>)`,
 and the library call with every argument sent and the explicit output name (example: `prior-generic.md` §5). The text is
 for the values at the click (or, once a run started, the run's snapshot). Status and fallback as in "Folded Python"
-below. Views (Explore, Data, Decision, 3D, region panels) keep no such button (owner
-decisions 2026-10-22 and 2026-11-10). This is how AGENT.md rule 10 is met for actions.
+below. Views (Explore, Data, 3D, region panels) keep no such button (owner
+decisions 2026-10-22 and 2026-11-10). The Ask tab (formerly Decision) has it, inside the folded Python of its answer
+(ADR-0018, `ask.md` §5.3). This is how AGENT.md rule 10 is met for actions.
 
 ### Folded Python (ADR-0016): the one pattern for every display of Python code
 
 Owner 2026-11-12: code is shown only when asked for. One shared web component (web-dev; working name `PythonFold`)
 renders every library call and Python text in the app: module run bars, module previews, the Explore section
 (`explore-profile.md` §5), the 3D build caption (`view-3d.md` §2), the Tier-1 library figure captions (Plot workbench,
-`data-browser.md` caption) and the region panel's one-sounding pointer (`explore-region.md` §5).
+`data-browser.md` caption), the region panel's one-sounding pointer (`explore-region.md` §5) and the Ask tab's answer
+(`ask.md` §5.3).
 
 ```
 Library call: integrate.prior_model_layered   ▸ Show Python          (closed, default)
@@ -188,8 +190,8 @@ Library call: integrate.prior_model_layered   ▾ Show Python          (opened)
   `white-space: pre-wrap`, selectable, `--color-surface-raised` background, 1 px `--color-border`, `--radius-sm`,
   padding `--space-2`; no max height, so it never needs its own scroll stop), `aria-label="Python"`; the text is in the
   DOM also while closed (traceability, ADR-0016). (2) `Copy as Python` (`.button`), **only where the surface has it**
-  (module run bars, the Explore section); views without it (Decision, 3D, region panels, data browser) show only the
-  text. (3) The status, `role=status` (polite), beside the button: `Copied.` for 2 s. (4) **Clipboard fallback:** when the
+  (module run bars, the Explore section, the Ask tab's answer); views without it (3D, region panels, data browser) show
+  only the text. (3) The status, `role=status` (polite), beside the button: `Copied.` for 2 s. (4) **Clipboard fallback:** when the
   clipboard is missing or refused, the `<pre>` content is selected (a `Range` over it), focus stays on the button and the
   status reads `The clipboard is not available: the Python is selected, press Ctrl+C to copy.` (`Cmd+C` on macOS). No
   extra textarea.
