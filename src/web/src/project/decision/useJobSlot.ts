@@ -20,7 +20,11 @@ export type JobBody =
   | components["schemas"]["Voronoi3dVtuJobRequest"]
   | components["schemas"]["ModuleJobRequest"]
   | components["schemas"]["ModulePreviewJobRequest"]
-  | components["schemas"]["TextQueryJobRequest"];
+  | components["schemas"]["TextQueryJobRequest"]
+  | components["schemas"]["LlmTestJobRequest"]
+  | components["schemas"]["PercentileJobRequest"];
+/** One refused field of a `query` or `percentile` request (a 422's `errors`). */
+export type RequestFieldError = components["schemas"]["RequestFieldError"];
 
 /** Texts of one kind of job (defaults: the decision questions). */
 export interface SlotTexts {
@@ -65,9 +69,11 @@ export interface SlotState {
   disabled: boolean;
   /** The `failed` phase is a cancel (by the user, or reported by the server). */
   cancelled: boolean;
+  /** A refused `query` or `percentile` request (422): the server's field errors (empty otherwise). */
+  fieldErrors: readonly RequestFieldError[];
 }
 
-const IDLE: SlotState = { phase: "idle", estimate: null, status: null, message: null, disabled: false, cancelled: false };
+const IDLE: SlotState = { phase: "idle", estimate: null, status: null, message: null, disabled: false, cancelled: false, fieldErrors: [] };
 
 export interface JobSlot extends SlotState {
   /** Estimate the cost, then start (or ask first). */
@@ -88,6 +94,22 @@ export function detailOf(error: unknown): string | null {
   if (typeof error !== "object" || error === null || !("detail" in error)) return null;
   const detail = (error as { detail: unknown }).detail;
   return typeof detail === "string" ? detail : null;
+}
+
+/** The field errors of a 422 body (`InvalidRequestDetail.errors`), checked item by item; [] when there are none. */
+export function fieldErrorsOf(error: unknown): RequestFieldError[] {
+  if (typeof error !== "object" || error === null || !("errors" in error)) return [];
+  const errors = (error as { errors: unknown }).errors;
+  if (!Array.isArray(errors)) return [];
+  const out: RequestFieldError[] = [];
+  for (const e of errors as unknown[]) {
+    if (typeof e !== "object" || e === null) continue;
+    const { loc, msg, type } = e as { loc?: unknown; msg?: unknown; type?: unknown };
+    if (!Array.isArray(loc) || typeof msg !== "string") continue;
+    const parts = (loc as unknown[]).filter((p): p is string | number => typeof p === "string" || typeof p === "number");
+    out.push({ loc: parts, msg, type: typeof type === "string" ? type : "" });
+  }
+  return out;
 }
 
 const TERMINAL = new Set(["done", "failed", "cancelled"]);
@@ -129,13 +151,13 @@ export function useJobSlot(texts: SlotTexts = {}): JobSlot & { jobId: string | n
   }, []);
 
   const refuse = useCallback(
-    (g: number, failure: number | null, detail: string | null = null) => {
+    (g: number, failure: number | null, detail: string | null = null, fieldErrors: readonly RequestFieldError[] = []) => {
       const custom = textsRef.current.refusal?.(failure, detail);
       const notFound = textsRef.current.notFound;
-      if (custom !== undefined) set(g, { phase: "refused", message: custom });
+      if (custom !== undefined) set(g, { phase: "refused", message: custom, fieldErrors });
       else if (failure === 404 && notFound === undefined) set(g, { phase: "refused", disabled: true, message: JOBS_DISABLED });
       else if (failure === 404 && notFound !== undefined) set(g, { phase: "refused", message: notFound });
-      else set(g, { phase: "refused", message: statusMessage(kindOf(), failure) });
+      else set(g, { phase: "refused", message: statusMessage(kindOf(), failure), fieldErrors });
     },
     // `kindOf` reads a ref
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -198,12 +220,14 @@ export function useJobSlot(texts: SlotTexts = {}): JobSlot & { jobId: string | n
         let status: JobStatus | undefined;
         let failure: number | null = null;
         let detail: string | null = null;
+        let fieldErrors: RequestFieldError[] = [];
         try {
           const r = await api.POST("/api/jobs", { body });
           if (r.response.ok && r.data !== undefined) status = r.data;
           else {
             failure = r.response.ok ? null : r.response.status;
             detail = detailOf(r.error);
+            if (failure === 422) fieldErrors = fieldErrorsOf(r.error);
           }
         } catch {
           failure = null;
@@ -214,7 +238,7 @@ export function useJobSlot(texts: SlotTexts = {}): JobSlot & { jobId: string | n
           return;
         }
         if (status === undefined) {
-          refuse(g, failure, detail);
+          refuse(g, failure, detail, fieldErrors);
           return;
         }
         jobRef.current = { id: status.id, terminal: false };
@@ -237,19 +261,21 @@ export function useJobSlot(texts: SlotTexts = {}): JobSlot & { jobId: string | n
         let estimate: JobEstimate | undefined;
         let failure: number | null = null;
         let detail: string | null = null;
+        let fieldErrors: RequestFieldError[] = [];
         try {
           const r = await api.POST("/api/jobs/estimate", { body });
           if (r.response.ok && r.data !== undefined) estimate = r.data;
           else {
             failure = r.response.ok ? null : r.response.status;
             detail = detailOf(r.error);
+            if (failure === 422) fieldErrors = fieldErrorsOf(r.error);
           }
         } catch {
           failure = null;
         }
         if (!alive.current || generation.current !== g) return;
         if (estimate === undefined) {
-          refuse(g, failure, detail);
+          refuse(g, failure, detail, fieldErrors);
           return;
         }
         set(g, { estimate });
