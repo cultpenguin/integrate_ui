@@ -587,3 +587,161 @@ probability `/M{k}/P` (shape `[N, classes, layers]`) of a discrete model in the 
 - What integrate-ui does meanwhile: a workaround adapter in the backend reads `/M{im}/P[:, ic, :]` itself for the same
   soundings and layers the library chose in a normal `post_to_voronoi_columns` call, and calls the library only for the
   geometry (ledger rows of the three Voronoi functions).
+
+## Ask tab drafts (18 to 23)
+
+Found while reviewing the query and LLM functions for the Ask tab ([ADR-0018](../decisions/ADR-0018-decision-tab-becomes-ask.md),
+plan [`2026-11-27-ask-tab.md`](../superpowers/plans/2026-11-27-ask-tab.md)). Written by `parity-scout` on
+2026-11-27. These are still drafts: they are not filed on GitHub, and the owner has not approved filing anything
+upstream. Each numbered section is the text of one upstream issue.
+
+Line numbers refer to `integrate/integrate_query.py` (Q) and `integrate/integrate_io.py` (IO) at the pin
+`db571a7e7b8d140bb8446d7ea78485e694ae4f81`. `integrate_query.py` is byte-identical in the `../integrate_module`
+checkout of 2026-11-27 (`6625325`). Every item below was checked by reading that code.
+
+## 18. `query_percentile`: return the unit and the kind of the metric
+
+- Now: `query_percentile` (Q:325) returns `meta` with `X`, `Y`, `N_data`, `N_post`, `i_use`, `percentiles`
+  (Q:382 to Q:387). What the numbers measure is decided inside `_compute_metric` (Q:85): for a model with depth it is
+  a thickness in the unit of the `x` attribute (metres by convention, Q:140 to Q:143); for a scalar model it is the
+  raw model value (Q:122 to Q:123). Neither the kind nor the unit is returned. `save_prior_model` stores an optional
+  `unit` (and `label`) attribute on `/M{im}` (IO:352, IO:582), but `get_prior_model_info` (Q:835) does not return
+  them.
+- Why: integrate-ui's Ask tab shows a percentile answer as "P50 over the area = 12.3 m", with one map per percentile
+  and a colour bar label. Without a unit from the library, it has to read the `/M{im}` attributes itself. It also has
+  to repeat the scalar test `(z[-1] - z[0]) == 0 or n_layers == 0`, which the module already writes out in six
+  places (Q:122, Q:168, Q:261, Q:900, Q:944, Q:1516).
+- Request:
+  1. `query_percentile` adds `meta['im']`, `meta['metric_kind']` (`'thickness'` or `'value'`) and `meta['unit']`
+     (`'m'` for a thickness, the model's `unit` attribute or `None` for a value).
+  2. `get_prior_model_info` also returns `unit`, `label` (`None` when absent) and `is_scalar`.
+- What integrate-ui does meanwhile: the planned `percentile` job writes the unit into its `meta.json` from the PRIOR
+  attributes, marked as a workaround in the adapter. The ledger rows of `query_percentile` and `get_prior_model_info`
+  point here.
+
+## 19. Query evaluation: progress and cancel hooks, a sounding subset, and an error for a missing file
+
+- Now: `query_probability` (Q:266) and `query_percentile` (Q:325) loop over every sounding with `tqdm` (Q:307,
+  Q:375). There is no callback and no way to stop between soundings. `query` (Q:391) prints and returns `(None, {})`
+  when the POST file is missing (Q:412 to Q:414) instead of raising. Every sounding of `i_use` is evaluated, and each
+  needed `/M{im}` is read into memory in full (Q:249).
+- Why: integrate-ui runs these calls as background jobs with a progress bar and a cancel button (AGENT.md rule 9).
+  Today it replaces the module's `tqdm` name to see progress and kills the worker process to cancel. It also needs
+  only some soundings: those inverted in the run (the others are set to NaN after the call), or those of a selected
+  region for a volume.
+- Request:
+  1. `query`, `query_probability` and `query_percentile` take `progress_callback=None` (called as
+     `callback(done, total)`) and `should_stop=None`. `should_stop` is a callable checked between soundings; when it
+     returns True, the call raises a documented exception, for example `QueryCancelled`.
+  2. An optional `ii=None` (sounding indices) evaluates only those soundings and returns arrays of the same length
+     as `ii`, with `meta['ii']`.
+  3. `query` raises `FileNotFoundError` for a missing POST file, as `_load_query_inputs` already does for a missing
+     PRIOR (Q:233 to Q:234).
+  4. The docstrings say that each needed `/M{im}` is loaded in full (memory: realizations x layers x 8 bytes per
+     model).
+- What integrate-ui does meanwhile: it replaces `tqdm` (`adapter/query_worker.py`), kills the worker to cancel, and
+  sets soundings that were not inverted to NaN after the call (ADR-0015).
+
+## 20. Query figures: NaN-safe defaults in `query_percentile_plot`, and return the figure from `query_plot`
+
+- Now:
+  - `query_percentile_plot` (Q:706) defaults to `clim = [percentile_values.min(), percentile_values.max()]` (Q:748)
+    and titles each panel with `np.median(vals)` (Q:770). One NaN sounding makes the colour limits and every title
+    NaN.
+  - `query_plot` (Q:423) returns `None` after `plt.show()` (Q:703). `query_percentile_plot` returns the figure
+    (Q:798).
+  - `query_plot`'s detail view (`ip=...`) reads `query_dict['constraints'][0]` (Q:574), so it raises `KeyError` for a
+    percentile query.
+  - `query_plot` defaults to `cmap='hot_r'` (Q:529); `query_percentile_plot` defaults to `'viridis'` (Q:747).
+- Why: integrate-ui's probability and percentile maps are interactive views of the arrays these functions return.
+  Each map has a golden test against the library figure (same arrays, same colour limits). A POST whose run left
+  soundings out has NaN there, and then the test has to pass `clim` itself.
+- Request:
+  1. Use `np.nanmin`, `np.nanmax` and `np.nanmedian` at Q:748 and Q:770.
+  2. `query_plot` returns the figure, as `query_percentile_plot` does. Together with draft
+     [6](#6-figures-a-read-only-no-side-effect-mode-and-a-single-sounding-data-view-draft-found-while-building-the-figure-route),
+     this gives a mode without `plt.show()` and without files.
+  3. The `ip=` view supports a `metric` query, or raises a clear `ValueError`.
+  4. A question for the maintainers: is `hot_r` meant to stay the default for probability? integrate-ui's default
+     colormaps must be perceptually uniform and colourblind-safe (its rule 11). Its map may therefore use another
+     colormap and pass it as `cmap=` in the golden test.
+- What integrate-ui does meanwhile: the golden tests pass `clim` from the finite values. They also pass `cmap` when
+  the UI's colormap differs from the library default.
+
+## 21. LLM calls: a timeout, consistent errors, and no stdout output by default
+
+- Now:
+  - `query_test_llm` (Q:1567) and `query_from_text` (Q:1277) each make a blocking `litellm.completion` call
+    (Q:1599; Q:1365, plus one retry at Q:1399). No `timeout` is passed, so LiteLLM's own default applies, and there
+    is no way to stop the call from inside the process.
+  - `query_test_llm` puts every failure of the call into `result['error']` as `str(e)` (Q:1626 to Q:1627), but it
+    raises `ImportError` when LiteLLM is missing (Q:1588 to Q:1593). The error text is passed on as it is, so
+    anything the provider or LiteLLM echoes back reaches the caller.
+  - The test prompt uses `max_tokens=256` and no system prompt. `query_from_text` uses `max_tokens=4096` and a long
+    system prompt, so a pass or a failure of the test does not carry over exactly. For example, a thinking model can
+    use up its 256 tokens and fail the test, yet work in `query_from_text`.
+  - `query_from_text` always prints `Interpretation: ...` (Q:1424), even with `verbose=False`.
+- Why: integrate-ui runs `query_test_llm` (a "Use this model" button) and `query_from_text` (the Ask question box)
+  in worker processes. A typed key lives only in memory and must never appear in an error, log or file (its rule 12).
+  Today, cancelling an LLM call means killing the worker, and a hung provider only stops at LiteLLM's timeout.
+- Request:
+  1. A `timeout=None` argument on `query_from_text`, `query_test_llm` and `title_from_json`, passed to
+     `litellm.completion`, and a `max_tokens` argument on `query_test_llm`.
+  2. `query_test_llm` returns a missing LiteLLM as `{'ok': False, 'error': ...}` like any other failure, or its
+     docstring documents the `ImportError`.
+  3. Remove the key from error texts before they are returned or raised (replace any occurrence of `api_key` with
+     `***`).
+  4. Optional: `query_test_llm(..., f_prior_h5=None)` runs the real system prompt, so it tests what `query_from_text`
+     will send.
+  5. Print `Interpretation:` only when `verbose` is set.
+- What integrate-ui does meanwhile: the worker hides the key in every error text (as the `text_query` job does) and
+  cancels by killing the worker process. A failed test is worded as "this model did not answer the test prompt",
+  not "this model cannot be used".
+
+## 22. A published schema and validation for the query dict (the `save_query` / `load_query` format)
+
+- Now:
+  - `save_query` (Q:801) writes `json.dump(query, f, indent=2)` of whatever dict it is given (platform text
+    encoding, ASCII because of `ensure_ascii`, no trailing newline) and prints `Query saved to ...`. `load_query`
+    (Q:817) returns `json.load(f)` with no check.
+  - The schema exists only as prose: the docstrings (Q:286, Q:351) and two Markdown tables in the LLM system prompt
+    (Q:1025 to Q:1038, Q:1066 to Q:1076).
+  - Unknown values fall back silently:
+    - a `value_comparison` other than `'<'` acts as `'>'` (Q:137, Q:178), so `'<='` means `'>'`;
+    - an unknown `thickness_comparison` acts as `'>'` (Q:188);
+    - unknown keys are ignored;
+    - a constraint with neither `classes` nor a value comparison means "value < 0.0" (Q:135 to Q:136);
+    - a file with both `constraints` and `metric` runs as a percentile query (Q:418).
+- Why: the Ask tab shows the query JSON in an editable box and runs it without an LLM. It also saves and loads the
+  JSON in the `save_query` format. integrate-ui validates the dict with its own copy of the schema (pydantic models),
+  which is stricter than the library: it rejects unknown keys, a constraint without `classes` or a value comparison,
+  and more than 7 percentiles. A copy can drift from the library, and the silent fallbacks give a wrong answer with
+  no error.
+- Request:
+  1. `query_schema()` returns a JSON Schema (draft 2020-12) of both query shapes, with the defaults. Ideally the
+     same source also generates the tables in the LLM prompt.
+  2. `validate_query(query_dict, f_prior_h5=None)` raises `ValueError` with the path of the bad field. With a PRIOR,
+     it also checks that `im`, `depth_*_im` and `classes` exist, that `depth_*_im` names a scalar model, and that a
+     scalar model has no thickness fields. `query`, `save_query` and `load_query` call it.
+  3. An unknown comparison operator raises an error instead of falling back.
+  4. Optional: `save_query(query, path, text=None, interpretation=None)` stores the question and the LLM
+     interpretation under keys that `query` ignores, so a saved file can be traced back to its question. The file is
+     written as UTF-8 explicitly.
+- What integrate-ui does meanwhile: it validates on the server (`QuerySpec` / `QueryMetric`, a 422 response with the
+  field path). Its JSON equals the `save_query` output as JSON, but not byte for byte: the browser writes `30` where
+  Python writes `30.0`. A test checks the round trip through `ig.load_query` and `ig.query`.
+
+## 23. `prior_describe`: return what it prints
+
+- Now: `prior_describe` (Q:864) prints one line per model and returns `None`. The kind of each model (CONTINUOUS,
+  DISCRETE, SCALAR, SCALAR-DISCRETE), its depth range and its class list are computed there (Q:897 to Q:913), again
+  in `_build_llm_system_prompt` (Q:937 to Q:968), and again in `title_from_json` (Q:1513 to Q:1529). The first sorts
+  the models by number (Q:885 to Q:888); the LLM prompt sorts them as strings (Q:932), so `M10` comes before `M2`.
+- Why: the Ask tab has a folded "What can I ask about?" list. It should show exactly the models and classes the LLM
+  is told about. Without a return value, integrate-ui has to build the list from `get_prior_model_info` and repeat
+  the kind rule.
+- Request: `prior_describe(f_prior_h5, verbose=True)` returns a list of dicts (`im`, `name`, `kind`, `depth_min`,
+  `depth_max`, `n_layers`, `class_id`, `class_name`, plus `unit` per draft 18) and prints only when `verbose` is
+  set. The LLM prompt and `title_from_json` build from that list, sorted by number.
+- What integrate-ui does meanwhile: it builds the list from `get_prior_model_info` with the same scalar rule. The
+  ledger row of `prior_describe` is `excluded` because the function only prints.
