@@ -1,6 +1,9 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { answerColourCaption, answerKindOf } from "./answerScale";
 import { Colorbar, colourSourceText } from "./Colorbar";
+import cmapFixture from "./fixtures/cmapGolden.json";
+import { lutToRgba } from "./lut";
 import { CLASSES, makeMap, makeSection, stubCanvas, type CanvasStub } from "./testUtils";
 
 const PRIOR = "h5_get_clim_cmap(PRIOR, '/M1')";
@@ -70,6 +73,41 @@ describe("where the colour scale comes from", () => {
   it("parses the flags from the map and section metas, undefined when absent", () => {
     expect(meta({ colourSource: PRIOR, climDefined: true, cmapDefined: false })).toMatchObject({ colourDefinedInPrior: true, climDefined: true, cmapDefined: false });
     expect(meta({ colourSource: PRIOR })).toMatchObject({ colourDefinedInPrior: undefined, climDefined: undefined, cmapDefined: undefined });
+  });
+});
+
+describe("the answer maps of Ask: query_plot (hot_r) and query_percentile_plot (viridis)", () => {
+  const luts: Record<string, string[]> = cmapFixture.luts;
+  const PROBABILITY = "query_plot: cmap='hot_r', clim (0, 1)";
+  const PERCENTILE = "query_percentile_plot: cmap='viridis', clim [min, max] of all percentiles of the job";
+  const job = (cmap: "hot_r" | "viridis", clim: [number, number], source: string, label: string) =>
+    makeMap({ x: [1, 2], y: [1, 2], value: [0, 1], line: [1, 1], clim, cmap, lut: luts[cmap], colourSource: source, label }).meta;
+
+  it("claims no PRIOR scale: the colour caption under the bar says where the colours come from", () => {
+    const p = job("hot_r", [0, 1], PROBABILITY, "P(clay > 10 m)");
+    const q = job("viridis", [0, 23.5], PERCENTILE, "P50 of M2 class 2 [m]");
+    expect(colourSourceText(p)).toBeNull();
+    expect(colourSourceText(q)).toBeNull();
+    expect(answerKindOf(p)).toBe("probability");
+    expect(answerKindOf(q)).toBe("percentile");
+    expect(answerKindOf(meta({ colourSource: PRIOR }))).toBeNull();
+    expect(answerColourCaption(p)).toBe("Colours: hot_r, 0 to 1, as integrate.query_plot.");
+    expect(answerColourCaption(q, { percentiles: [5, 50, 95], unit: "m" })).toBe(
+      "Colours: viridis, 0 to 23.5 m, shared by P5, P50 and P95, as integrate.query_percentile_plot.",
+    );
+    expect(answerColourCaption(meta({ colourSource: PRIOR }))).toBeNull();
+  });
+
+  it.each([
+    ["hot_r", [0, 1], PROBABILITY],
+    ["viridis", [3.25, 41], PERCENTILE],
+  ] as const)("paints the %s table the server sent into the ramp, with ticks over the limits", (cmap, clim, source) => {
+    const m = job(cmap, [clim[0], clim[1]], source, "test");
+    const { container } = render(<Colorbar meta={m} />);
+    const image = stub.ctx2d.images.at(-1);
+    expect(Array.from(image?.data ?? [])).toEqual(Array.from(lutToRgba(luts[cmap] as string[])));
+    expect(container.querySelector("canvas")?.getAttribute("aria-label")).toBe(`Colour scale for test: ${clim[0]} to ${clim[1]}, linear`);
+    expect(container.querySelector(".viz-colourbar__source")).toBeNull();
   });
 });
 

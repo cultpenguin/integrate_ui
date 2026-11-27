@@ -1,9 +1,11 @@
 // Golden check of the value -> colour lookup against pairs computed independently in Python
 // (fixtures/colorGolden.json). The same rule is what the backend documents in `X-Array-Meta`.
 import { describe, expect, it } from "vitest";
+import cmapFixture from "./fixtures/cmapGolden.json";
 import fixture from "./fixtures/colorGolden.json";
-import { colourIndex, hexOf, lutToRgba } from "./lut";
+import { colourIndex, colourPoints, hexOf, lutToRgba, scaleIndex, type ColourScale } from "./lut";
 import { rampLut } from "./testUtils";
+import { readTokens } from "./tokens";
 
 const rgba = lutToRgba(rampLut());
 
@@ -23,6 +25,42 @@ describe("colour lookup golden fixture", () => {
         if (s.hex === null) expect(i, `value ${String(s.value)}`).toBe(-1);
         else expect(hexOf(rgba, i), `value ${String(s.value)}`).toBe(s.hex);
       }
+    });
+  }
+});
+
+// The two colour maps of the Ask answer map (docs/design/ask.md §4.3): `hot_r` 0..1 (`query_plot`) and `viridis` with the
+// shared percentile limits (`query_percentile_plot`). The server sends the LUT (`X-Array-Meta`); the fixture holds the
+// same tables and the colour matplotlib gives a float32 value under those limits (fixtures/cmapGolden.json, `generator`).
+describe("answer map colours: hot_r and viridis as matplotlib draws them", () => {
+  const luts: Record<string, string[]> = cmapFixture.luts;
+
+  it("holds both tables with the ends the library documents", () => {
+    for (const name of ["hot_r", "viridis"]) expect(lutToRgba(luts[name] as string[]).length).toBe(1024);
+    // hot_r is white at P = 0 (why every point of the answer map gets an outline) and near black at P = 1
+    expect(luts.hot_r?.[0]).toBe("#ffffff");
+    expect(luts.hot_r?.[255]).toBe("#0b0000");
+    expect(luts.viridis?.[0]).toBe("#440154");
+    expect(luts.viridis?.[255]).toBe("#fde725");
+  });
+
+  for (const c of cmapFixture.cases) {
+    it(c.name, () => {
+      const table = lutToRgba(luts[c.cmap] as string[]);
+      const scale: ColourScale = { clim: [c.clim[0] as number, c.clim[1] as number], log: false, rgba: table };
+      const values = new Float32Array(c.samples.map((s) => (s.value === null ? Number.NaN : s.value)));
+      const out = new Uint8Array(4 * values.length);
+      colourPoints(values, new Float32Array(values.length), scale, readTokens(), null, out);
+      c.samples.forEach((s, p) => {
+        const i = scaleIndex(values[p] as number, scale);
+        if (s.hex === null) {
+          expect(i, `value ${String(s.value)}`).toBe(-1); // NaN: no colour of the map (a not-inverted sounding is a ring)
+          return;
+        }
+        expect(hexOf(table, i), `value ${String(s.value)}`).toBe(s.hex);
+        // the per-point colours the renderer receives are the same
+        expect(hexOf(out, p), `point ${p}`).toBe(s.hex);
+      });
     });
   }
 });

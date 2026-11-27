@@ -42,7 +42,24 @@ export type { ClassLegendProps } from "./ClassLegend";
 export { Colorbar } from "./Colorbar";
 export { classOf, describeValue } from "./lut";
 export type { ColourbarProps } from "./Colorbar";
-export { DATA_BROWSER_TOOLS, MAP_TOOL_PURPOSE, MAP_TOOLS, MapView, PROFILE_TOO_FEW } from "./MapView";
+export { DATA_BROWSER_TOOLS, MAP_TOOL_PURPOSE, MAP_TOOLS, MapView, POINT_OUTLINE_ALPHA, PROFILE_TOO_FEW } from "./MapView";
+// ---- the answer map of the Ask tab (docs/design/ask.md §4.3, ADR-0018) ----
+export { AnswerMap } from "./AnswerMap";
+export type { AnswerMapProps } from "./AnswerMap";
+export {
+  answerColourCaption,
+  answerKindOf,
+  answerMapAriaLabel,
+  PERCENTILE_CMAP,
+  percentileColourbarTitle,
+  percentileName,
+  PROBABILITY_CMAP,
+  PROBABILITY_COLOURBAR_TITLE,
+  sameSoundings,
+  shareSoundings,
+  withSharedClim,
+} from "./answerScale";
+export type { AnswerKind, CaptionOptions, PercentileQuantity } from "./answerScale";
 export type { MapTool, MapViewProps, RegionDrawnEvent } from "./MapView";
 export type { CombineMode } from "./regionSelect";
 export { RegionPanel } from "./RegionPanel";

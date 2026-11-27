@@ -55,6 +55,8 @@ export interface MapSpec extends CategoricalSpec, ColourSourceSpec {
   clim?: [number, number];
   log?: boolean;
   label?: string;
+  /** The `cmap` name (default "ramp"); a continuous map with `lut` uses that LUT instead of `rampLut()`. */
+  cmap?: string;
 }
 
 export function floatBytes(values: ArrayLike<number>): ArrayBuffer {
@@ -75,8 +77,8 @@ export function mapMetaJson(spec: MapSpec): Record<string, unknown> {
     columns: ["x", "y", "value", "line_id"],
     clim: spec.clim ?? [1, 100],
     log: spec.log ?? false,
-    cmap: "ramp",
-    lut: spec.classes ? (spec.lut ?? CLASS_LUT) : rampLut(),
+    cmap: spec.cmap ?? "ramp",
+    lut: spec.classes ? (spec.lut ?? CLASS_LUT) : (spec.lut ?? rampLut()),
     kind: spec.classes ? "categorical" : "continuous",
     classes: spec.classes ?? null,
     label: spec.label ?? "test value",
