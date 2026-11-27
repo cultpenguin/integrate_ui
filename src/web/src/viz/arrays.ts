@@ -122,8 +122,17 @@ function jobUrl(jobId: string, what: "map" | "region" | "polygon" | "voronoi3d")
   return `${JOBS_URL}/${jobId}/${what}`;
 }
 
-/** Same arrays and `X-Array-Meta` as `explore/map`, for the probability map of a finished job. */
-export const jobMapUrl = (jobId: string): string => jobUrl(jobId, "map");
+/**
+ * Same arrays and `X-Array-Meta` as `explore/map`: the probability map of a finished `query` job, or (with `percentile`)
+ * one percentile of a finished `percentile` job (`?percentile=50`; one of the job's `percentiles`, 0..100).
+ */
+export function jobMapUrl(jobId: string, percentile?: number): string {
+  const url = jobUrl(jobId, "map");
+  if (percentile === undefined) return url;
+  // the server answers 422 for a percentile outside 0..100: refused here before any request
+  if (!Number.isFinite(percentile) || percentile < 0 || percentile > 100) throw new ArrayError("status", 422);
+  return `${url}?${new URLSearchParams({ percentile: String(percentile) }).toString()}`;
+}
 export const jobMaskUrl = (jobId: string): string => jobUrl(jobId, "region");
 export const jobPolygonUrl = (jobId: string): string => jobUrl(jobId, "polygon");
 /** The Voronoi columns of a finished `voronoi3d` job (`voronoi3d/decode.ts`). */
@@ -979,8 +988,12 @@ export async function fetchSounding(path: string, req: SoundingRequest, signal?:
   return decodeSounding(meta, buffer);
 }
 
-export async function fetchJobMap(jobId: string, signal?: AbortSignal): Promise<MapArray> {
-  const { meta, buffer } = await fetchRaw(jobMapUrl(jobId), parseMapMeta, signal);
+/**
+ * The map of a finished job: a `query` job's probability map, or with `percentile` one column of a `percentile` job
+ * (every column carries the job's shared `clim`, so swapping columns never rescales; docs/design/ask.md §4.3).
+ */
+export async function fetchJobMap(jobId: string, signal?: AbortSignal, percentile?: number): Promise<MapArray> {
+  const { meta, buffer } = await fetchRaw(jobMapUrl(jobId, percentile), parseMapMeta, signal);
   return decodeMap(meta, buffer);
 }
 

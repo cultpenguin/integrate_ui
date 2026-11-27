@@ -25,10 +25,10 @@ import { lineSegments, placeLabel, type LineSegments } from "./lineSegments";
 import { useMapToolState, type MapToolControl } from "./mapTool";
 import { combineMasks, polygonMask, rectMask, type CombineMode } from "./regionSelect";
 import { formatCount, formatTick } from "./ticks";
-import { readTokens, useThemeVersion } from "./tokens";
+import { noDataRgb, readTokens, useThemeVersion, type VizTokens } from "./tokens";
 import { maskedPoints, notInvertedPointMask, notInvertedTooltip, NOT_INVERTED_READOUT, type NotInverted } from "./notInverted";
 import { drawNotInvertedRings, hideMasked } from "./notInvertedDraw";
-import { createPointsRenderer, POINT_CSS_PX, type PointsRenderer, type RendererHooks } from "./webglPoints";
+import { createPointsRenderer, POINT_CSS_PX, type PointOutline, type PointsRenderer, type RendererHooks } from "./webglPoints";
 import {
   boundsOf,
   fitView,
@@ -75,8 +75,8 @@ function toolKeysHint(tools: readonly MapTool[]): string {
 export const MAP_TOOL_PURPOSE: Readonly<Record<MapTool, string>> = {
   pan: "Pan: drag to move, wheel to zoom. Click a dot to focus it; the section shows its flight line unless a profile is drawn.",
   lasso:
-    'Lasso: drag a free shape to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on the section and offered in Decision as "My lasso or box".',
-  box: 'Box: drag a rectangle to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on the section and offered in Decision as "My lasso or box".',
+    'Lasso: drag a free shape to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on the section and offered in Ask under Next steps as "My lasso or box".',
+  box: 'Box: drag a rectangle to select soundings. Their posterior with depth is summarised in the Region panel below, ticked on the section and offered in Ask under Next steps as "My lasso or box".',
   profile:
     "Profile: click to add points, double-click or Enter to finish, Backspace removes the last point, Escape cancels. The section shows every sounding within the buffer of the line.",
 };
@@ -165,6 +165,15 @@ export interface MapViewProps {
    * map's. Absent or null: none.
    */
   notInverted?: NotInverted | null;
+  /**
+   * A thin neutral outline under every point (`--color-text-muted` at `POINT_OUTLINE_ALPHA`), so the end of a colour map
+   * that matches the background (white P = 0 of `hot_r`, near-black P = 1) stays visible in the light and the dark theme
+   * (docs/design/ask.md §4.3; `query_plot` draws grey dots under its points for the same reason). Not-inverted soundings
+   * keep their ring and get no outline. Default false.
+   */
+  pointOutline?: boolean;
+  /** The accessible name of the map (default `Map of soundings`); the answer map passes its headline and caption. */
+  ariaLabel?: string;
   /** Test seam: replaces the WebGL2 / Canvas2D choice. */
   createRenderer?: (host: HTMLElement, hooks: RendererHooks) => PointsRenderer | null;
 }
@@ -189,7 +198,17 @@ interface Prepared {
 
 const FAR_AWAY = 1e20;
 
-export function prepareMap(map: MapArray): Prepared {
+/** Alpha (0..255) of the point outline of `pointOutline` at a fully bright point. */
+export const POINT_OUTLINE_ALPHA = 170;
+
+/** The outline colour of `pointOutline` from the tokens: `--color-text-muted` at `POINT_OUTLINE_ALPHA`. */
+export function pointOutlineOf(tokens: VizTokens): PointOutline {
+  const [r, g, b] = noDataRgb(tokens);
+  return [r, g, b, POINT_OUTLINE_ALPHA];
+}
+
+/** Positions only (x, y, n): a map whose values change but whose points stay (a percentile switch) keeps them. */
+export function prepareMap(map: Pick<MapArray, "n" | "x" | "y">): Prepared {
   const b = boundsOf(map.x, map.y);
   const ox = b === null ? 0 : b.minX;
   const oy = b === null ? 0 : b.minY;
@@ -357,6 +376,8 @@ export function MapView({
   tools,
   toolControl = null,
   notInverted = null,
+  pointOutline = false,
+  ariaLabel,
   createRenderer = createPointsRenderer,
 }: MapViewProps) {
   const purposeOf = (t: MapTool): string => toolPurpose?.[t] ?? MAP_TOOL_PURPOSE[t];
@@ -398,12 +419,16 @@ export function MapView({
   const [draftCount, setDraftCount] = useState(0);
   const [tooFew, setTooFew] = useState(false);
 
-  const prepared = useMemo(() => prepareMap(map), [map]);
+  // The positions (and the refit) follow the x and y arrays, not the map object: a map that shares them with the one
+  // before (`AnswerMap` on a percentile switch) only recolours, keeping the view, the upload and the grid index.
+  const { x: mapX, y: mapY } = map;
+  const prepared = useMemo(() => prepareMap({ n: Math.min(mapX.length, mapY.length), x: mapX, y: mapY }), [mapX, mapY]);
   const scale = useMemo(() => {
     const categorical = map.meta.kind === "categorical";
     return { clim: map.meta.clim, log: map.meta.log, rgba: lutToRgba(map.meta.lut, categorical), categorical };
   }, [map]);
-  const rgba = useMemo(() => new Uint8Array(4 * map.n), [map]);
+  const rgba = useMemo(() => new Uint8Array(4 * prepared.wx.length), [prepared]);
+  const outlineColourRef = useRef<PointOutline | null>(null);
   // The not-inverted soundings of this map (point p is file sounding p * stride); null: none, or another file's.
   const skip = useMemo(() => {
     if (notInverted === null || notInverted.nTotal !== map.meta.nTotal) return null;
@@ -820,6 +845,7 @@ export function MapView({
       setNotice("WebGL2 is not available: the map is drawn with a 2D canvas and shows only a subset of the points while zoomed out.");
     }
     renderer?.setData(preparedRef.current.pos, rgbaRef.current);
+    renderer?.setOutline?.(outlineColourRef.current);
 
     const measure = (): void => {
       const r = stage.getBoundingClientRect();
@@ -1089,6 +1115,12 @@ export function MapView({
     rendererRef.current?.setColours(rgba);
     schedule();
   }, [map, scale, rgba, regionMask, theme, skip, schedule]);
+  // The neutral outline under every point (a token colour, so it follows the theme).
+  useEffect(() => {
+    outlineColourRef.current = pointOutline ? pointOutlineOf(readTokens()) : null;
+    rendererRef.current?.setOutline?.(outlineColourRef.current);
+    schedule();
+  }, [pointOutline, theme, schedule]);
   // A hover belongs to one map and mask.
   useEffect(() => setHover(null), [map, skip]);
 
@@ -1285,7 +1317,7 @@ export function MapView({
         className="viz-wrapper"
         role="application"
         tabIndex={0}
-        aria-label="Map of soundings"
+        aria-label={ariaLabel ?? "Map of soundings"}
         aria-describedby={`${summaryId} ${hintId}`}
         onKeyDown={onKeyDown}
       >

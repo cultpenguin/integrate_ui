@@ -36,6 +36,27 @@ describe("job result URLs", () => {
     expect(jobMapUrl("0123456789abcdef")).toBe("/api/jobs/0123456789abcdef/map");
     for (const bad of ["", "..", "a/b", "a b", "x".repeat(101), "a?b", "%2e%2e"]) expect(() => jobMapUrl(bad)).toThrowError(ArrayError);
   });
+
+  it("asks for one percentile of a percentile job, and refuses one outside 0..100", () => {
+    expect(jobMapUrl("abc", 50)).toBe("/api/jobs/abc/map?percentile=50");
+    expect(jobMapUrl("abc", 2.5)).toBe("/api/jobs/abc/map?percentile=2.5");
+    expect(jobMapUrl("abc", 0)).toBe("/api/jobs/abc/map?percentile=0");
+    for (const bad of [-1, 100.5, Number.NaN, Number.POSITIVE_INFINITY]) expect(() => jobMapUrl("abc", bad)).toThrowError(ArrayError);
+    expect(() => jobMapUrl("a/b", 50)).toThrowError(ArrayError);
+  });
+});
+
+describe("fetchJobMap of a percentile job", () => {
+  const Q = { x: [1, 2, 3], y: [4, 5, 6], value: [2, Number.NaN, 23.5], line: [1, 1, 2], clim: [0, 23.5] as [number, number], label: "P95 of M2 class 2 [m]", cmap: "viridis", colourSource: "query_percentile_plot: cmap='viridis', clim [min, max] of all percentiles of the job" };
+
+  it("reads one column with the job's shared clim, NaN where the run did not invert", async () => {
+    const fn = stub(arrayResponse(mapMetaJson(Q), mapBody(Q)));
+    const m = await fetchJobMap("abc123", undefined, 95);
+    expect(fn.mock.calls[0]?.[0]).toBe("/api/jobs/abc123/map?percentile=95");
+    expect(m.meta).toMatchObject({ cmap: "viridis", clim: [0, 23.5], label: "P95 of M2 class 2 [m]" });
+    expect(m.meta.colourSource.startsWith("query_percentile_plot: cmap='viridis'")).toBe(true);
+    expect(Number.isNaN(m.value[1])).toBe(true);
+  });
 });
 
 describe("fetchJobMap", () => {

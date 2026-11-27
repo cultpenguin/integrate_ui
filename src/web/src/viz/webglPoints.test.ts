@@ -132,3 +132,66 @@ describe("Canvas2D fallback", () => {
     expect(Array.from(two.slice(4 * (5 * 10 + 5), 4 * (5 * 10 + 5) + 4))).toEqual([1, 1, 1, 255]);
   });
 });
+
+describe("point outline (docs/design/ask.md §4.3: P = 0 stays visible)", () => {
+  const OUTLINE = [71, 85, 105, 170] as const; // the test's stand-in for --color-text-muted
+  const px = (out: Uint8ClampedArray, w: number, x: number, y: number): number[] => Array.from(out.slice(4 * (y * w + x), 4 * (y * w + x) + 4));
+
+  it("WebGL2 draws a backdrop pass (larger discs in the outline colour) before the points, and none without it", () => {
+    const gl = fakeGl();
+    stub = stubCanvas(gl);
+    const r = createWebglPoints(host, { onRestore: vi.fn() });
+    r?.resize(100, 100, 2);
+    r?.setData(new Float32Array([0, 0, 1, 1]), new Uint8Array(8));
+    r?.draw(view);
+    expect(calls(gl).drawArrays).toHaveBeenCalledTimes(1);
+    expect(calls(gl).uniform4f).toBeUndefined();
+    r?.setOutline?.(OUTLINE);
+    r?.draw(view);
+    expect(calls(gl).drawArrays).toHaveBeenCalledTimes(3);
+    expect(calls(gl).uniform4f).toHaveBeenCalledWith(undefined, 71 / 255, 85 / 255, 105 / 255, 170 / 255);
+    // sizes in device pixels: (4 + 2 * 1) * 2 for the backdrop, then 4 * 2 for the points
+    const sizes = calls(gl).uniform1f?.mock.calls.map((c) => c[1]);
+    expect(sizes).toEqual([0, 8, 1, 12, 0, 8]);
+    r?.setOutline?.(null);
+    r?.draw(view);
+    expect(calls(gl).drawArrays).toHaveBeenCalledTimes(4);
+  });
+
+  it("Canvas2D: a ring of outline pixels around each point, dimmed with a dimmed point, none for a hidden point", () => {
+    const w = 20;
+    // three points 6 m apart: bright, dimmed (alpha 36), hidden (alpha 0, a not-inverted ring)
+    const pos = new Float32Array([-6, 0, 0, 0, 6, 0]);
+    const rgba = new Uint8Array([255, 255, 255, 255, 255, 255, 255, 36, 9, 9, 9, 0]);
+    const out = new Uint8ClampedArray(w * w * 4);
+    rasterPoints(pos, rgba, { cx: 0, cy: 0, scale: 1 }, w, w, 1, out, 1000, OUTLINE);
+    // size 3 at dpr 1, half 1: the bright point covers x 3..5 at y 9..11; its outline is x 2 and x 6
+    expect(px(out, w, 4, 10)).toEqual([255, 255, 255, 255]);
+    expect(px(out, w, 2, 10)).toEqual([71, 85, 105, 170]);
+    expect(px(out, w, 6, 10)).toEqual([71, 85, 105, 170]);
+    expect(px(out, w, 4, 8)).toEqual([71, 85, 105, 170]);
+    // the dimmed point's outline is dimmed with it: 170 * 36 / 255
+    expect(px(out, w, 8, 10)).toEqual([71, 85, 105, Math.round((170 * 36) / 255)]);
+    expect(px(out, w, 10, 10)).toEqual([255, 255, 255, 36]);
+    // nothing at all around the hidden point
+    expect(px(out, w, 16, 10)).toEqual([0, 0, 0, 0]);
+    expect(px(out, w, 14, 10)).toEqual([0, 0, 0, 0]);
+    // without an outline the same points leave those pixels empty
+    const plain = new Uint8ClampedArray(w * w * 4);
+    rasterPoints(pos, rgba, { cx: 0, cy: 0, scale: 1 }, w, w, 1, plain, 1000);
+    expect(px(plain, w, 2, 10)).toEqual([0, 0, 0, 0]);
+    expect(px(plain, w, 4, 10)).toEqual([255, 255, 255, 255]);
+  });
+
+  it("the Canvas2D renderer passes its outline to the raster", () => {
+    stub = stubCanvas(null);
+    const r = createCanvasPoints(host);
+    r?.resize(10, 10, 1);
+    r?.setData(new Float32Array([0, 0]), new Uint8Array([255, 255, 255, 255]));
+    r?.setOutline?.(OUTLINE);
+    r?.draw(view);
+    const image = stub.ctx2d.images.at(-1);
+    // the point covers x 4..6 at y 4..6; x 3 is outline
+    expect(Array.from(image?.data.slice(4 * (5 * 10 + 3), 4 * (5 * 10 + 3) + 4) ?? [])).toEqual([71, 85, 105, 170]);
+  });
+});
