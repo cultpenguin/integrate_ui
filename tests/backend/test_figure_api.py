@@ -62,7 +62,7 @@ PNG = b"\x89PNG\r\n\x1a\n"
 
 FAKE_WORKER = textwrap.dedent(
     """
-    import json, os, subprocess, sys, time
+    import json, os, subprocess, sys, time, uuid
     mode, record, kind, file, out, root = sys.argv[1:7]
     png = b"\\x89PNG\\r\\n\\x1a\\n" + b"fake" * 10
     if mode == "record":
@@ -86,8 +86,9 @@ FAKE_WORKER = textwrap.dedent(
         marker = record + ".running"
         os.makedirs(marker, exist_ok=True)
         open(os.path.join(marker, str(os.getpid())), "w").close()
-        with open(record + ".peak", "a") as handle:
-            handle.write("%d\\n" % len(os.listdir(marker)))
+        # one file per render: appends from concurrent processes are not atomic on Windows
+        with open("%s.peak.%d.%s" % (record, os.getpid(), uuid.uuid4().hex), "w") as handle:
+            handle.write("%d" % len(os.listdir(marker)))
         time.sleep(0.6)
         os.remove(os.path.join(marker, str(os.getpid())))
     with open(out, "wb") as handle:
@@ -350,7 +351,7 @@ def test_at_most_two_renders_run_at_a_time(
         return [r.status_code for r in responses]
 
     assert asyncio.run(run()) == [200] * 5
-    peaks = [int(n) for n in Path(f"{fake.record}.peak").read_text().split()]
+    peaks = [int(p.read_text()) for p in fake.record.parent.glob(f"{fake.record.name}.peak.*")]
     assert len(peaks) == 5 and max(peaks) == 2
 
 
