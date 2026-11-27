@@ -278,7 +278,7 @@ export function formatSeconds(s: number): string {
   return `${Math.round(s / 60)} min`;
 }
 
-// ---- answers of the LLM (`text_query` jobs) as form fields ---------------------------------------------
+// ---- answers (the AI model's, an edited JSON's) as form fields ---------------------------------------
 
 export type TextQueryResult = components["schemas"]["TextQueryResult"];
 
@@ -318,24 +318,20 @@ export function formOfConstraint(c: QueryConstraint | QueryMetric, models: reado
   };
 }
 
-/** Step 1: the probability question of the answer as the form (or why it cannot be used). */
-export function questionFormOf(result: TextQueryResult, models: readonly SummaryModel[]): QuestionForm | string {
-  if (result.query === null || result.query === undefined) {
-    return "The LLM answered with a thickness distribution, not a probability: ask for a probability, for example \"the probability that ... is more than 10 m\".";
-  }
+/** A probability question (the answer's) as the hand-built form (or why the form cannot show it). */
+export function formOfQuery(query: QuerySpec, models: readonly SummaryModel[]): QuestionForm | string {
+  if (query.constraints.length > MAX_CONSTRAINTS) return `The question has more than ${MAX_CONSTRAINTS} conditions: the form holds at most ${MAX_CONSTRAINTS}.`;
   const constraints: ConstraintForm[] = [];
-  for (const c of result.query.constraints.slice(0, MAX_CONSTRAINTS)) {
+  for (const c of query.constraints) {
     const form = formOfConstraint(c, models);
     if (typeof form === "string") return form;
     constraints.push(form);
   }
-  if (result.query.constraints.length > MAX_CONSTRAINTS) return `The answer has more than ${MAX_CONSTRAINTS} conditions: the form holds at most ${MAX_CONSTRAINTS}.`;
-  return { constraints };
+  return constraints.length === 0 ? "The question has no condition." : { constraints };
 }
 
-/** Step 2: the material of the answer (its metric) as the volume form (or why it cannot be used). */
-export function metricFormOf(result: TextQueryResult, models: readonly SummaryModel[]): QuestionForm | string {
-  if (result.metric === null || result.metric === undefined) return "The answer names no material to sum up.";
-  const form = formOfConstraint(result.metric, models);
+/** What a volume sums (a metric) as the volume form (or why the form cannot show it). */
+export function formOfMetric(metric: QueryMetric, models: readonly SummaryModel[]): QuestionForm | string {
+  const form = formOfConstraint(metric, models);
   return typeof form === "string" ? form : { constraints: [{ ...form, thicknessThreshold: "0", thicknessComparison: ">", negate: false }] };
 }

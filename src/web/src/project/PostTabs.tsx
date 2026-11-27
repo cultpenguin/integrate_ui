@@ -1,11 +1,12 @@
 import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 
+// The Ask tab keeps the module id `decision` (ADR-0018): a file whose remembered tab is `decision` opens on Ask.
 type TabId = "explore" | "data" | "decision" | "3d";
 const TABS: { id: TabId; label: string }[] = [
   { id: "explore", label: "Explore" },
   { id: "data", label: "Data" },
   { id: "3d", label: "3D" },
-  { id: "decision", label: "Decision" },
+  { id: "decision", label: "Ask" },
 ];
 
 interface PerFile {
@@ -14,7 +15,7 @@ interface PerFile {
 }
 
 /**
- * Explore | Data | 3D | Decision for a POSTERIOR file (Data only when `data` is given). An accessible tab list (arrow keys, Home, End); the chosen tab
+ * Explore | Data | 3D | Ask for a POSTERIOR file (Data only when `data` is given). An accessible tab list (arrow keys, Home, End); the chosen tab
  * is remembered per file, and a tab's content is mounted the first time it is shown and then only hidden,
  * so a running question is not lost when the user looks at the Explore tab again.
  */
@@ -29,6 +30,7 @@ export default function PostTabs({
   explore: ReactNode;
   /** The observed data with the prior and posterior data (the data browser); no tab when absent. */
   data?: ReactNode;
+  /** The Ask tab (module id `decision`). */
   decision: ReactNode;
   view3d: ReactNode;
 }) {
