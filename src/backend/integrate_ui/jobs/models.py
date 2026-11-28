@@ -495,11 +495,11 @@ class Voronoi3dParams(BaseModel):
         description="Maximum depth [m] (`z_max`); default: the full depth of the PRIOR.",
     )
     r_max: float = Field(
-        default=150.0,
+        default=20.0,
         gt=0.0,
         le=MAX_R_MAX,
         allow_inf_nan=False,
-        description="Maximum half-width [m] of a Voronoi cell (`r_max`).",
+        description="Maximum half-width [m] of a Voronoi cell (`r_max`); default 20 (the library default is 150).",
     )
     uncertainty_stat: UncertaintyRequest | None = Field(
         default=None,

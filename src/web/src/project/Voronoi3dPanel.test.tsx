@@ -69,7 +69,7 @@ const summaryData = {
 } as unknown as ExploreSummary;
 const loaded = (data: ExploreSummary): Loaded<ExploreSummary> => ({ status: "ok", data, error: null });
 
-const CALL = "ig.post_to_voronoi_columns('post.h5', ii=np.arange(5)[::3], im=1, key='Median', r_max=150, iz_step=1, z_max=None)";
+const CALL = "ig.post_to_voronoi_columns('post.h5', ii=np.arange(5)[::3], im=1, key='Median', r_max=20, iz_step=1, z_max=None)";
 const meta: Voronoi3dMeta = {
   blocks: [],
   bounds: [500000, 501000, 6100000, 6100500, -40, 25],
@@ -89,7 +89,7 @@ const meta: Voronoi3dMeta = {
   n_vertices: 8,
   order: "C",
   origin: [500500, 6100250, 25],
-  r_max: 150,
+  r_max: 20,
   stat: "Median",
   stride: 3,
   value_range: [5, 800],
@@ -108,7 +108,7 @@ const voronoiData = (over: Partial<Voronoi3dMeta> = {}): Voronoi3dData => ({
 });
 
 /** A build with a LogStd block (§0): cells 2 and 5 have a value and no LogStd (n_unc_missing 2); cell 3 has no value. */
-const CALL_UNC = "ig.post_to_voronoi_columns('post.h5', ii=columns['sounding'], im=1, key='LogStd', r_max=150, iz_step=1, z_max=None)";
+const CALL_UNC = "ig.post_to_voronoi_columns('post.h5', ii=columns['sounding'], im=1, key='LogStd', r_max=20, iz_step=1, z_max=None)";
 const LOGSTD_META: Partial<Voronoi3dMeta> = {
   uncertainty_stat: "LogStd",
   uncertainty_range: [0.02, 0.6],
@@ -176,7 +176,7 @@ const vtuDone = (id: string): JobStatus =>
     state: "done",
     parent: "v1",
     progress: { done: 1, total: 1, fraction: 1, indeterminate: true },
-    voronoi3d_params: { model: 1, stat: "Median", stride: 3, iz_step: 1, z_max: null, r_max: 150 },
+    voronoi3d_params: { model: 1, stat: "Median", stride: 3, iz_step: 1, z_max: null, r_max: 20 },
     vtu_result: { n_cells: 28_000, n_points: 30_000, file_bytes: 3_400_000 },
   });
 
@@ -293,10 +293,10 @@ describe("Voronoi3dPanel", () => {
     expect((screen.getByRole("combobox", { name: "Model" }) as HTMLSelectElement).value).toBe("1");
     const stat = screen.getByRole("combobox", { name: "Statistic" }) as HTMLSelectElement;
     expect(stat.value).toBe("Median");
-    expect((screen.getByRole("textbox", { name: "Max cell half-width r_max [m]" }) as HTMLInputElement).value).toBe("150");
+    expect((screen.getByRole("textbox", { name: "Max cell half-width r_max [m]" }) as HTMLInputElement).value).toBe("20");
     expect((screen.getByRole("textbox", { name: "Max depth [m]" }) as HTMLInputElement).placeholder).toBe("full depth (20 m)");
     await waitFor(() => expect(strideInput().value).toBe("3"));
-    expect(bodies("/api/jobs/estimate")[0]).toEqual({ kind: "voronoi3d", path: "sub/POST.h5", model: 1, stat: "Median", stride: 1, iz_step: 1, z_max: null, r_max: 150, uncertainty_stat: "auto" });
+    expect(bodies("/api/jobs/estimate")[0]).toEqual({ kind: "voronoi3d", path: "sub/POST.h5", model: 1, stat: "Median", stride: 1, iz_step: 1, z_max: null, r_max: 20, uncertainty_stat: "auto" });
     await waitFor(() => expect(bodies("/api/jobs/estimate").at(-1)?.stride).toBe(3));
     expect(await screen.findByText("2 columns × 4 layers (8 prisms at most), about 2.0 MB, about 2 s.")).toBeTruthy();
     expect(buildButton().disabled).toBe(false);
@@ -315,7 +315,7 @@ describe("Voronoi3dPanel", () => {
   });
 
   describe("probability of a class (§0.1)", () => {
-    const PROB_CALL = "ig.post_to_voronoi_columns('post.h5', ii=np.arange(5)[::3], im=2, key='Mode', r_max=150, iz_step=1, z_max=None)\n# values: /M2/P[:, 1, iz] of POST.h5 (class_id 2, Sand), read by the app: post_to_voronoi_columns has no class option yet";
+    const PROB_CALL = "ig.post_to_voronoi_columns('post.h5', ii=np.arange(5)[::3], im=2, key='Mode', r_max=20, iz_step=1, z_max=None)\n# values: /M2/P[:, 1, iz] of POST.h5 (class_id 2, Sand), read by the app: post_to_voronoi_columns has no class option yet";
     const probData = (over: Partial<Voronoi3dMeta> = {}): Voronoi3dData => ({
       ...voronoiData({
         is_discrete: true,
@@ -536,7 +536,7 @@ describe("Voronoi3dPanel", () => {
   it("builds on click, shows the model with the library call and follows the shared focus", async () => {
     const { bodies } = backend();
     await built();
-    expect(bodies("/api/jobs")[0]).toEqual({ kind: "voronoi3d", path: "sub/POST.h5", model: 1, stat: "Median", stride: 3, iz_step: 1, z_max: null, r_max: 150, uncertainty_stat: "auto" });
+    expect(bodies("/api/jobs")[0]).toEqual({ kind: "voronoi3d", path: "sub/POST.h5", model: 1, stat: "Median", stride: 3, iz_step: 1, z_max: null, r_max: 20, uncertainty_stat: "auto" });
     expect(fetchVoronoi3d).toHaveBeenCalledWith("v1", expect.anything());
     expect(screen.getByRole("group", { name: "3D model of M1 resistivity Median" })).toBeTruthy();
     // ADR-0016 (view-3d §2): the function named; the call folded behind a closed Show Python, no Copy as Python.
@@ -639,7 +639,7 @@ describe("Voronoi3dPanel", () => {
     expect(screen.getByText("The settings changed since this model was built: press Build again to apply them.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Build again" })).toBeTruthy();
     expect(screen.getByText(/view columns 2/)).toBeTruthy();
-    fireEvent.change(screen.getByRole("textbox", { name: "Max cell half-width r_max [m]" }), { target: { value: "150" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Max cell half-width r_max [m]" }), { target: { value: "20" } });
     expect(screen.queryByText(/The settings changed since this model was built/)).toBeNull();
   });
 
@@ -718,7 +718,7 @@ describe("Voronoi3dPanel", () => {
     expect(JSON.parse(text)).toMatchObject({
       version: 1,
       file: "sub/POST.h5",
-      grid: { im: 1, key: "Median", stride: 3, n_total: 5, iz_step: 1, z_max: null, r_max: 150 },
+      grid: { im: 1, key: "Median", stride: 3, n_total: 5, iz_step: 1, z_max: null, r_max: 20 },
       threshold: [5, 800],
       opacity_out: 0.05,
       z_scale: 10,
@@ -1256,7 +1256,7 @@ describe("Voronoi3dPanel", () => {
         stride: 3,
         iz_step: 1,
         z_max: null,
-        r_max: 150,
+        r_max: 20,
         uncertainty_stat: "Std",
       });
       await screen.findByRole("group", { name: "Uncertainty range (Std, unit of M1 resistivity Median)" });

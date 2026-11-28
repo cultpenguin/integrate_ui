@@ -85,7 +85,7 @@ const META: Voronoi3dMeta = {
   is_discrete: false,
   iz: [0, 1, 2, 3],
   iz_step: 1,
-  library_call: "ig.post_to_voronoi_columns('post.h5', ii=np.arange(5)[::1], im=1, key='Median', r_max=150, iz_step=1, z_max=None)",
+  library_call: "ig.post_to_voronoi_columns('post.h5', ii=np.arange(5)[::1], im=1, key='Median', r_max=20, iz_step=1, z_max=None)",
   log: true,
   lut: rampLut(),
   model: 1,
@@ -95,7 +95,7 @@ const META: Voronoi3dMeta = {
   n_vertices: 8,
   order: "C",
   origin: [500500, 6100250, 25],
-  r_max: 150,
+  r_max: 20,
   stat: "Median",
   stride: 1,
   value_range: [5, 800],
@@ -163,8 +163,8 @@ describe("build form", () => {
     );
   });
 
-  it("starts with the library defaults", () => {
-    expect(initialBuildForm([continuous])).toEqual({ model: 1, stat: "Median", classId: null, stride: "1", izStep: "1", zMax: "", rMax: "150", strideEdited: false });
+  it("starts with the defaults", () => {
+    expect(initialBuildForm([continuous])).toEqual({ model: 1, stat: "Median", classId: null, stride: "1", izStep: "1", zMax: "", rMax: "20", strideEdited: false });
     expect(initialBuildForm([])).toBeNull();
   });
 
@@ -182,17 +182,17 @@ describe("build form", () => {
   });
 
   it("makes the strict request body of the job", () => {
-    const f = form({ stride: "5", zMax: "", rMax: "150" });
+    const f = form({ stride: "5", zMax: "", rMax: "20" });
     const params = toParams(f, validateBuild(f, continuous, 100));
     expect(params).not.toBeNull();
-    expect(toRequest(params!, "sub/POST.h5")).toEqual({ kind: "voronoi3d", path: "sub/POST.h5", model: 1, stat: "Median", stride: 5, iz_step: 1, z_max: null, r_max: 150, uncertainty_stat: "auto" });
+    expect(toRequest(params!, "sub/POST.h5")).toEqual({ kind: "voronoi3d", path: "sub/POST.h5", model: 1, stat: "Median", stride: 5, iz_step: 1, z_max: null, r_max: 20, uncertainty_stat: "auto" });
     const g = form({ zMax: "12.5", rMax: "75.5", izStep: "2" });
     expect(toRequest(toParams(g, {})!, "p.h5")).toMatchObject({ z_max: 12.5, r_max: 75.5, iz_step: 2 });
     expect(toParams(form({ stride: "x" }), { stride: "bad" })).toBeNull();
   });
 
   it("is stale when any build field differs from the built one", () => {
-    const built = { model: 1, stat: "Median", stride: 5, iz_step: 1, z_max: null, r_max: 150 };
+    const built = { model: 1, stat: "Median", stride: 5, iz_step: 1, z_max: null, r_max: 20 };
     expect(isStale(null, built)).toBe(false);
     expect(isStale(built, { ...built })).toBe(false);
     expect(isStale(built, { ...built, z_max: undefined })).toBe(false);
@@ -258,7 +258,7 @@ describe("view state", () => {
     kind: "integrate_ui.voronoi3d_view",
     version: 1,
     file: "sub/POST.h5",
-    grid: { im: 1, key: "Median", stride: 5, n_total: 5, iz_step: 1, z_max: null, r_max: 150 },
+    grid: { im: 1, key: "Median", stride: 5, n_total: 5, iz_step: 1, z_max: null, r_max: 20 },
     threshold: [5, 800],
     opacity_out: 0.05,
     z_scale: 10,
@@ -361,7 +361,7 @@ describe("duplicates and the .vtu export texts", () => {
 });
 
 describe("transparency from uncertainty (§3.1)", () => {
-  const params = { model: 1, stat: "Median", stride: 5, iz_step: 1, z_max: null, r_max: 150 };
+  const params = { model: 1, stat: "Median", stride: 5, iz_step: 1, z_max: null, r_max: 20 };
   const LOGSTD = { on: true, stat: "LogStd" as const, range: [0.05, 0.4] as [number, number], strength: 0.8 };
   const STD = { on: true, stat: "Std" as const, range: [2.1, 85] as [number, number], strength: 0.8 };
   const ENTROPY = { on: true, stat: "Entropy" as const, range: null, strength: 0.8 };
@@ -445,7 +445,7 @@ describe("transparency from uncertainty (§3.1)", () => {
         kind: "integrate_ui.voronoi3d_view" as const,
         version: 1 as const,
         file: "p.h5",
-        grid: { im: 1, key: "Median", stride: 1, n_total: 5, iz_step: 1, z_max: null, r_max: 150 },
+        grid: { im: 1, key: "Median", stride: 1, n_total: 5, iz_step: 1, z_max: null, r_max: 20 },
         threshold: [5, 800] as [number, number],
         opacity_out: 0.05,
         z_scale: 10,

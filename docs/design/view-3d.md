@@ -149,7 +149,7 @@ One row of `field field--row` controls, as in `explore-controls` (wraps on narro
 | Every n-th sounding | `<input type=number min=1 step=1>` | `suggested_stride` from the first estimate, until the user edits the field | integer, 1 to `n_total` |
 | Every n-th layer | number, min 1 | 1 | integer, 1 to the number of layers |
 | Max depth [m] | text `inputMode=decimal`, placeholder `full depth ({D} m)` | empty (full depth) | empty, or a number above the depth of the first layer |
-| Max cell half-width r_max [m] | text `inputMode=decimal` | 150 (the library default) | number > 0 |
+| Max cell half-width r_max [m] | text `inputMode=decimal` | 20 (the library default is 150) | number > 0 |
 
 When the model is discrete and its PRIOR was not found, the `hint` `Class names and colours are assumed: the PRIOR file was
 not found.` (Explore's text) follows the row. The `Class` field is part of the stale check (§5): a class different from

@@ -119,7 +119,7 @@ export function voronoiWire(spec: FixtureSpec): { meta: Voronoi3dMeta; body: Arr
     n_soundings: spec.nSoundings ?? Math.max(nc, ...spec.columns.map((c) => (c.sounding ?? 0) + 1)),
     stride: 1,
     iz_step: 1,
-    r_max: 150,
+    r_max: 20,
     z_max: null,
     origin,
     z: spec.z,

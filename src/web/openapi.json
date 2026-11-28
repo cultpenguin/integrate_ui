@@ -6594,8 +6594,8 @@
             "type": "string"
           },
           "r_max": {
-            "default": 150.0,
-            "description": "Maximum half-width [m] of a Voronoi cell (`r_max`).",
+            "default": 20.0,
+            "description": "Maximum half-width [m] of a Voronoi cell (`r_max`); default 20 (the library default is 150).",
             "exclusiveMinimum": 0.0,
             "maximum": 100000.0,
             "title": "R Max",
@@ -6923,8 +6923,8 @@
             "type": "integer"
           },
           "r_max": {
-            "default": 150.0,
-            "description": "Maximum half-width [m] of a Voronoi cell (`r_max`).",
+            "default": 20.0,
+            "description": "Maximum half-width [m] of a Voronoi cell (`r_max`); default 20 (the library default is 150).",
             "exclusiveMinimum": 0.0,
             "maximum": 100000.0,
             "title": "R Max",

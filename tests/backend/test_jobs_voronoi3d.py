@@ -138,7 +138,7 @@ def test_invalid_requests_are_the_constant_422(opened: TestClient, change: dict)
 
 def test_request_defaults_and_status_params_have_no_path():
     request = Voronoi3dJobRequest.model_validate(body())
-    assert (request.stride, request.iz_step, request.z_max, request.r_max) == (1, 1, None, 150.0)
+    assert (request.stride, request.iz_step, request.z_max, request.r_max) == (1, 1, None, 20.0)
     with pytest.raises(ValidationError):
         Voronoi3dJobRequest.model_validate(body(stride=True))
     assert "path" not in Voronoi3dParams.model_fields
@@ -152,7 +152,7 @@ def test_library_call_text_is_the_exact_call():
     )
     plain = Voronoi3dParams(model=1, stat="Median")
     assert voronoi_call(plain, 12).text() == (
-        'ig.post_to_voronoi_columns(<POST>, ii=np.arange(12), im=1, key="Median", r_max=150.0, '
+        'ig.post_to_voronoi_columns(<POST>, ii=np.arange(12), im=1, key="Median", r_max=20.0, '
         "iz_step=1, f_data_h5=<DATA>, f_prior_h5=<PRIOR>)"
     )
 
@@ -325,19 +325,19 @@ def test_columns_match_the_library_and_the_vtu_its_grid(
         "stride": 1,
         "iz_step": 1,
         "z_max": None,
-        "r_max": 150.0,
+        "r_max": 20.0,
         "uncertainty_stat": None,
         "class_id": None,
     }
     assert status["question_text"] == "3D M1 Median, every sounding"
     call = (
-        'ig.post_to_voronoi_columns(<POST>, ii=np.arange(12), im=1, key="Median", r_max=150.0, '
+        'ig.post_to_voronoi_columns(<POST>, ii=np.arange(12), im=1, key="Median", r_max=20.0, '
         "iz_step=1, f_data_h5=<DATA>, f_prior_h5=<PRIOR>)"
     )
     assert status["library_calls"] == [call]
 
     meta, blocks = served(opened, status["id"])
-    lib = library_columns(folder, ii=np.arange(N), im=1, key="Median", r_max=150.0, iz_step=1)
+    lib = library_columns(folder, ii=np.arange(N), im=1, key="Median", r_max=20.0, iz_step=1)
     nc, nv, nz = len(lib["sounding"]), len(lib["poly_xy"]), len(lib["iz"])
     assert (meta["n_columns"], meta["n_vertices"], meta["n_layers"]) == (nc, nv, nz)
     assert nc == N - 1 and estimate["n_columns"] == N  # the all-NaN sounding 7 is dropped
@@ -374,7 +374,7 @@ def test_columns_match_the_library_and_the_vtu_its_grid(
     result = opened.get(f"/api/jobs/{status['id']}").json()["voronoi3d_result"]
     nverts = np.diff(lib["poly_offset"])
     wedges = int((nverts * np.isfinite(lib["values"]).sum(axis=1)).sum())
-    assert result["n_wedges"] == wedges == 320
+    assert result["n_wedges"] == wedges == 256  # r_max=20 clips every cell to a square
     assert result["n_finite_cells"] == nc * nz - 2 and result["layer_cells"] == nc * nz
     assert result["body_bytes"] == sum(b["nbytes"] for b in meta["blocks"])
     assert result["max_vtu_wedges"] == query_job.vtu_max_wedges()

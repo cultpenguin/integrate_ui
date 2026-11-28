@@ -50,11 +50,11 @@ COMMENT = (
     "post_to_voronoi_columns has no class option yet"
 )
 MODE_CALL = (
-    'ig.post_to_voronoi_columns(<POST>, ii=np.arange(12), im=2, key="Mode", r_max=150.0, '
+    'ig.post_to_voronoi_columns(<POST>, ii=np.arange(12), im=2, key="Mode", r_max=20.0, '
     "iz_step=1, f_data_h5=<DATA>, f_prior_h5=<PRIOR>)"
 )
 ENTROPY_CALL = (
-    'ig.post_to_voronoi_columns(<POST>, ii=columns["sounding"], im=2, key="Entropy", r_max=150.0, '
+    'ig.post_to_voronoi_columns(<POST>, ii=columns["sounding"], im=2, key="Entropy", r_max=20.0, '
     "iz_step=1, f_data_h5=<DATA>, f_prior_h5=<PRIOR>)"
 )
 
@@ -114,7 +114,7 @@ def mode_cells(folder: Path, **kw: Any) -> dict:
         "ii": np.arange(N),
         "im": 2,
         "key": "Mode",
-        "r_max": 150.0,
+        "r_max": 20.0,
         "iz_step": 1,
     }
     return library_columns(folder, **{**args, **kw})
@@ -310,7 +310,7 @@ def test_stride_and_layers_select_the_librarys_cells(opened: TestClient, folder:
     expected = probabilities()[:, 2, :][[0, 3, 6, 9]][:, [0, 2]].astype("f4")
     np.testing.assert_allclose(blocks["values"], expected, rtol=1e-6)
     assert status["library_calls"][0] == (
-        'ig.post_to_voronoi_columns(<POST>, ii=np.arange(12)[::3], im=2, key="Mode", r_max=150.0, '
+        'ig.post_to_voronoi_columns(<POST>, ii=np.arange(12)[::3], im=2, key="Mode", r_max=20.0, '
         "iz_step=2, f_data_h5=<DATA>, f_prior_h5=<PRIOR>)"
     )
 

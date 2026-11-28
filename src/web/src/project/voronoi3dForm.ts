@@ -20,8 +20,8 @@ export type Voronoi3dParams = components["schemas"]["Voronoi3dParams"];
 export type Voronoi3dEstimate = components["schemas"]["Voronoi3dEstimate"];
 export type SummaryModel = ExploreSummary["models"][number];
 
-/** The library default of `r_max` [m]. */
-export const R_MAX_DEFAULT = 150;
+/** The default of `r_max` [m] in the 3D view (the library default is 150). */
+export const R_MAX_DEFAULT = 20;
 
 /** The labels of Explore (`STAT_LABEL` of ExplorePanel): the statistic list reads the same in both tabs. */
 export const STAT_LABEL_3D: Record<string, string> = { Mode: "Mode (most probable class)", P: "Probability of class" };

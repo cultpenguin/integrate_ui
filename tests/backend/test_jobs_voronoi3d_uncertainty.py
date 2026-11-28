@@ -102,7 +102,7 @@ PLAIN_META_KEYS = {
     "library_call",
 }
 CALL = (
-    'ig.post_to_voronoi_columns(<POST>, ii=np.arange(12), im=1, key="Median", r_max=150.0, '
+    'ig.post_to_voronoi_columns(<POST>, ii=np.arange(12), im=1, key="Median", r_max=20.0, '
     "iz_step=1, f_data_h5=<DATA>, f_prior_h5=<PRIOR>)"
 )
 
@@ -110,7 +110,7 @@ CALL = (
 def second_call(key: str, model: int = 1) -> str:
     return (
         f'ig.post_to_voronoi_columns(<POST>, ii=columns["sounding"], im={model}, key="{key}", '
-        "r_max=150.0, iz_step=1, f_data_h5=<DATA>, f_prior_h5=<PRIOR>)"
+        "r_max=20.0, iz_step=1, f_data_h5=<DATA>, f_prior_h5=<PRIOR>)"
     )
 
 
@@ -476,7 +476,7 @@ def test_a_job_without_the_option_serves_what_it_served_before(opened: TestClien
     assert [b["name"] for b in meta["blocks"]] == list(VORONOI3D_BLOCKS)
     assert meta["library_call"] == CALL and plain["library_calls"] == [CALL]
     # the body is the six blocks of the library's columns, as packed before the option existed
-    lib = library_columns(folder, ii=np.arange(N), im=1, key="Median", r_max=150.0, iz_step=1)
+    lib = library_columns(folder, ii=np.arange(N), im=1, key="Median", r_max=20.0, iz_step=1)
     origin = np.asarray(meta["origin"])
     expected = [
         (lib["xy"] - origin[:2]).astype("<f4"),
@@ -538,8 +538,8 @@ def test_the_uncertainty_is_the_library_value_aligned_by_sounding(
     spread = as_array(parts[6], meta["blocks"][6])
 
     # the golden: the library's two calls on the same files
-    lib = library_columns(folder, ii=np.arange(N), im=1, key="Median", r_max=150.0, iz_step=1)
-    std = library_columns(folder, ii=lib["sounding"], im=1, key="Std", r_max=150.0, iz_step=1)
+    lib = library_columns(folder, ii=np.arange(N), im=1, key="Median", r_max=20.0, iz_step=1)
+    std = library_columns(folder, ii=lib["sounding"], im=1, key="Std", r_max=20.0, iz_step=1)
     assert 3 in lib["sounding"] and 3 not in std["sounding"]  # dropped by the second call only
     assert sounding.tolist() == lib["sounding"].tolist()
     assert np.isnan(spread[sounding.tolist().index(3)]).all()

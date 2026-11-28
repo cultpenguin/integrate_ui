@@ -4131,8 +4131,8 @@ export interface components {
             path: string;
             /**
              * R Max
-             * @description Maximum half-width [m] of a Voronoi cell (`r_max`).
-             * @default 150
+             * @description Maximum half-width [m] of a Voronoi cell (`r_max`); default 20 (the library default is 150).
+             * @default 20
              */
             r_max: number;
             /**
@@ -4334,8 +4334,8 @@ export interface components {
             model: number;
             /**
              * R Max
-             * @description Maximum half-width [m] of a Voronoi cell (`r_max`).
-             * @default 150
+             * @description Maximum half-width [m] of a Voronoi cell (`r_max`); default 20 (the library default is 150).
+             * @default 20
              */
             r_max: number;
             /**
