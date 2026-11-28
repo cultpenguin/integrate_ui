@@ -1,5 +1,11 @@
 # integrate-ui
 
+[![CI](https://github.com/cultpenguin/integrate_ui/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/cultpenguin/integrate_ui/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/integrate-ui.svg)](https://pypi.org/project/integrate-ui/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Library: integrate_module](https://img.shields.io/badge/library-integrate__module-blue.svg)](https://github.com/AUProbGeo/integrate_module)
+
 A project-centric workbench UI for [`integrate_module`](https://github.com/AUProbGeo/integrate_module),
 the Python library for localized probabilistic data integration (electromagnetic inversion with
 prior information).
@@ -9,10 +15,51 @@ POSTERIOR), explore results through linked views, run the pipeline from schema-d
 turn posterior probabilities into decisions. Everything the UI does is also available through an
 API, a CLI and exported Python.
 
-Status: **pre-alpha**. Nothing here is usable yet.
+Status: **alpha**. The UI works on POSTERIOR results: explore them on a map and in sections, look at the
+observed data, view them in 3D, and ask questions about them in plain words.
+
+## Installation
+
+The package is on [PyPI](https://pypi.org/project/integrate-ui/) as `integrate-ui` and needs Python 3.11 or newer.
+The web UI is included, so you need neither Node.js nor npm.
+
+With [uv](https://docs.astral.sh/uv/) (recommended):
+
+```bash
+uv tool install integrate-ui     # installs the integrate-ui command in its own environment
+integrate-ui serve ./my-survey   # serves the UI on http://127.0.0.1:8000 with that folder open
+
+uvx integrate-ui serve           # or: run it once without installing
+uv tool upgrade integrate-ui     # later: update to the newest release
+```
+
+With pip (in a virtual environment):
+
+```bash
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install integrate-ui
+integrate-ui serve ./my-survey
+```
+
+Open `http://127.0.0.1:8000` in a browser. `integrate-ui` with no command also starts the server
+(`integrate-ui --help` lists the options).
+
+The optional desktop window (Qt) is the extra `desktop`:
+
+```bash
+uv tool install "integrate-ui[desktop]"    # or: pip install "integrate-ui[desktop]"
+integrate-ui-desktop ./my-survey
+```
+
+To ask questions in plain words you need a language model: set a provider key such as `ANTHROPIC_API_KEY` in
+the environment before starting the server, or run a local [Ollama](https://ollama.com/). The key stays on the
+server and is never shown in the UI.
+
+## Development
 
 Local development needs a sibling checkout of `integrate_module` at `../integrate_module`, at the commit
-pinned in [`docs/parity/UPSTREAM.md`](docs/parity/UPSTREAM.md) (`UPSTREAM_SHA`):
+pinned in [`docs/parity/UPSTREAM.md`](https://github.com/cultpenguin/integrate_ui/blob/main/docs/parity/UPSTREAM.md) (`UPSTREAM_SHA`):
 
 ```bash
 git clone https://github.com/AUProbGeo/integrate_module.git ../integrate_module
@@ -142,9 +189,8 @@ another local origin cannot read responses through the proxy or send JSON mutati
 
 ### End users
 
-Released wheels will include the compiled UI, so end users will need neither Node nor npm: install the
-package and run `integrate-ui serve`. No release has been published yet, so this applies once a release
-is published.
+Released wheels include the compiled UI, so end users need neither Node nor npm: install the package from
+PyPI (see [Installation](#installation)) and run `integrate-ui serve`.
 
 ### Building a wheel with the UI
 
@@ -163,7 +209,7 @@ npm is the package and build tool of Node.js. The web UI is written in TypeScrip
 downloads its dependencies and compiles that source into plain HTML, JavaScript and CSS files that any
 browser runs. The compiled UI does not need Node or npm at run time, so npm is a **developer** tool:
 a contributor builds the UI once, and a release ships the compiled files inside the Python package.
-The desktop shell will start `integrate-ui serve --port 0`, see [ADR-0004](docs/decisions/ADR-0004-desktop-shell.md).
+The desktop shell will start `integrate-ui serve --port 0`, see [ADR-0004](https://github.com/cultpenguin/integrate_ui/blob/main/docs/decisions/ADR-0004-desktop-shell.md).
 
 ### Running the tests
 
@@ -238,11 +284,11 @@ unknown) and `504 figure timed out`. A POST file needs its DATA file, named rela
 
 ## More
 
-- Data browser (observed data, all data of a lasso or box region): [docs/user/data-browser.md](docs/user/data-browser.md)
-- Create a prior (generic prior generators, preview, seed, Copy as Python): [docs/user/new-prior.md](docs/user/new-prior.md)
-- 3D tab (transparency from uncertainty): [docs/user/view-3d.md](docs/user/view-3d.md)
-- Working agreement for contributors and AI agents: [AGENT.md](AGENT.md)
-- Plan and architecture: [docs/PLAN.md](docs/PLAN.md)
-- Architecture decisions: [docs/decisions/](docs/decisions/)
+- Data browser (observed data, all data of a lasso or box region): [docs/user/data-browser.md](https://github.com/cultpenguin/integrate_ui/blob/main/docs/user/data-browser.md)
+- Create a prior (generic prior generators, preview, seed, Copy as Python): [docs/user/new-prior.md](https://github.com/cultpenguin/integrate_ui/blob/main/docs/user/new-prior.md)
+- 3D tab (transparency from uncertainty): [docs/user/view-3d.md](https://github.com/cultpenguin/integrate_ui/blob/main/docs/user/view-3d.md)
+- Working agreement for contributors and AI agents: [AGENT.md](https://github.com/cultpenguin/integrate_ui/blob/main/AGENT.md)
+- Plan and architecture: [docs/PLAN.md](https://github.com/cultpenguin/integrate_ui/blob/main/docs/PLAN.md)
+- Architecture decisions: [docs/decisions/](https://github.com/cultpenguin/integrate_ui/tree/main/docs/decisions/)
 
-License: MIT. See [LICENSE](LICENSE).
+License: MIT. See [LICENSE](https://github.com/cultpenguin/integrate_ui/blob/main/LICENSE).
