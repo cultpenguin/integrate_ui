@@ -1,6 +1,9 @@
 ; Inno Setup script of the Windows installer (ADR-0017). Built in CI by `iscc` with
 ;   /DAppVersion=<version> /DAppDir=<folder holding app\> /DOutDir=<output folder>
 ; Per-user install (no admin rights), Start-menu entry, optional desktop icon, uninstaller.
+; Icon: integrate_ui_desktop/resources/integrate-ui.ico (how to regenerate it: README.md beside it). The installed
+; copy lives in the app's Python (build.py installs the wheel into {app}\python, purelib = Lib\site-packages).
+#define AppIcon "{app}\python\Lib\site-packages\integrate_ui_desktop\resources\integrate-ui.ico"
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
@@ -22,6 +25,9 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
 UninstallDisplayName=INTEGRATE UI {#AppVersion}
+; relative to this script's folder (Inno Setup's default SourceDir)
+SetupIconFile=..\..\integrate_ui_desktop\resources\integrate-ui.ico
+UninstallDisplayIcon={#AppIcon}
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop icon"; Flags: unchecked
@@ -30,8 +36,8 @@ Name: "desktopicon"; Description: "Create a desktop icon"; Flags: unchecked
 Source: "{#AppDir}\app\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{autoprograms}\INTEGRATE UI"; Filename: "{app}\python\pythonw.exe"; Parameters: "-m integrate_ui_desktop.app"; WorkingDir: "{userdocs}"
-Name: "{autodesktop}\INTEGRATE UI"; Filename: "{app}\python\pythonw.exe"; Parameters: "-m integrate_ui_desktop.app"; WorkingDir: "{userdocs}"; Tasks: desktopicon
+Name: "{autoprograms}\INTEGRATE UI"; Filename: "{app}\python\pythonw.exe"; Parameters: "-m integrate_ui_desktop.app"; WorkingDir: "{userdocs}"; IconFilename: "{#AppIcon}"
+Name: "{autodesktop}\INTEGRATE UI"; Filename: "{app}\python\pythonw.exe"; Parameters: "-m integrate_ui_desktop.app"; WorkingDir: "{userdocs}"; IconFilename: "{#AppIcon}"; Tasks: desktopicon
 
 [UninstallDelete]
 ; byte code written at run time

@@ -22,6 +22,10 @@ from pathlib import Path
 SERVING = re.compile(r"integrate-ui serving on (http://127\.0\.0\.1:\d+)")
 START_TIMEOUT = 60.0  # seconds for the backend to print its URL and answer /api/health
 TITLE = "INTEGRATE UI"
+RESOURCES = Path(__file__).resolve().parent / "resources"
+ICON = RESOURCES / "integrate-logo.png"  # window and taskbar icon (resources/README.md)
+# Windows groups taskbar buttons by this id; without it the button shows pythonw.exe's icon, not ours
+APP_USER_MODEL_ID = "INTEGRATE.IntegrateUI"
 
 
 # Linux: the backend gets SIGTERM when this process dies, however it dies (PR_SET_PDEATHSIG, kept across exec). Set
@@ -162,6 +166,27 @@ def stop_backend(process: subprocess.Popen[str]) -> None:
         process.stdout.close()
 
 
+def _set_app_user_model_id() -> None:
+    """Windows: our own taskbar identity (call before the QApplication exists). Best effort, never fatal."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)  # type: ignore[attr-defined]
+    except (AttributeError, OSError):
+        pass
+
+
+def _set_icon(app) -> None:
+    """The INTEGRATE logo as the application (and so window) icon; a missing file leaves Qt's default."""
+    if not ICON.is_file():
+        return
+    from PySide6.QtGui import QIcon
+
+    app.setWindowIcon(QIcon(str(ICON)))
+
+
 def _window(url: str):
     from PySide6.QtCore import QUrl
     from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEngineSettings
@@ -222,8 +247,10 @@ def main(argv: list[str] | None = None) -> int:
     # Qt WebEngine must be imported before the application exists
     import PySide6.QtWebEngineWidgets  # noqa: F401 - must be imported before the QApplication exists
 
+    _set_app_user_model_id()
     app = QApplication(sys.argv[:1])
     app.setApplicationName(TITLE)
+    _set_icon(app)
     project = None if args.project_dir is None else os.path.abspath(args.project_dir)
     try:
         process, url = start_backend(project, args.read_only)

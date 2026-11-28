@@ -4,7 +4,8 @@
 
 Builds a small posterior (tests/backend/h5_fixtures.py, h5py and numpy only), starts the backend the way the desktop
 window does, and checks Explore (summary, map), a 3D build (voronoi3d job: pyvista, shapely) and a Decision question
-(query job) end to end. Also checks that the trimmed package set is what was meant: no jax, no GA-AEM.
+(query job) end to end. Also checks that the trimmed package set is what was meant: no jax, no GA-AEM, and that
+the icon the shortcuts and the uninstall entry point at (integrate-ui.iss, AppIcon) is where the script says.
 """
 
 import importlib.util
@@ -34,7 +35,19 @@ def finish(base: str, body: dict) -> dict:
     raise SystemExit(f"{body['kind']} job did not finish")
 
 
+# integrate-ui.iss, AppIcon: {app}\python\Lib\site-packages\integrate_ui_desktop\resources\integrate-ui.ico
+ICON = (
+    Path(sys.executable).parent
+    / "Lib"
+    / "site-packages"
+    / "integrate_ui_desktop"
+    / "resources"
+    / "integrate-ui.ico"
+)
+
+
 def main() -> int:
+    assert ICON.is_file(), f"the shortcut icon is not where integrate-ui.iss expects it: {ICON}"
     for absent in ("jax", "jaxlib", "gaaem", "simpeg"):
         if importlib.util.find_spec(absent) is not None:
             raise SystemExit(f"{absent} is installed but should not be")
