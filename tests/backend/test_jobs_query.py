@@ -40,7 +40,8 @@ MakeClient = Callable[..., TestClient]
 MakeApp = Callable[..., FastAPI]
 CONSTANT_422 = {"detail": "invalid request"}
 NOT_FOUND = {"detail": "not found"}
-NO_UNIT = {"unit": None, "phase": None}  # the progress fields of module jobs
+# the progress fields of module and download jobs
+NO_UNIT = {"unit": None, "phase": None, "label": None}
 NOT_POSTERIOR = {"detail": "not a posterior file with the needed arrays"}
 TOO_LARGE = {"detail": "prior model too large for a query on this machine"}
 N, NP, L = 6, 6, 4
@@ -258,6 +259,7 @@ def test_status_and_map_meta_formats(opened: TestClient, folder: Path):
             "text_query_failure",
             "llm_test_result",
             "percentile_result",
+            "demo_download_result",
             "module",
             "module_result",
             "preview_result",

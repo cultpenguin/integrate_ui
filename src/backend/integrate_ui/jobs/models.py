@@ -8,7 +8,8 @@ only: never a path or a file name. Job requests are one discriminated union on `
 `region_volumes`, `voronoi3d` the posterior statistic on 3D Voronoi columns, `voronoi3d_vtu` the library's `.vtu` grid
 of a finished `voronoi3d` job, `module` a module run that writes a new file into the project (ADR-0014),
 `module_preview` the same call at the preview size into a private temp file, `llm_test` the library's
-`query_test_llm`, `percentile` the per-sounding percentiles of a metric, ADR-0018).
+`query_test_llm`, `percentile` the per-sounding percentiles of a metric, ADR-0018, `demo_download` the DAUGAARD demo
+data through the library's `get_case_data`).
 """
 
 from datetime import datetime
@@ -52,6 +53,7 @@ JobKind = Literal[
     "text_query",
     "llm_test",
     "percentile",
+    "demo_download",
 ]
 JobErrorCode = Literal[
     "library_error", "timed_out", "out_of_memory", "cancelled", "seed_not_usable"
@@ -649,6 +651,28 @@ class ModuleJobRequest(BaseModel):
     )
 
 
+DemoCaseName = Literal["DAUGAARD"]
+DemoRole = Literal["DATA", "PRIOR", "POST"]
+
+
+class DemoDownloadJobRequest(BaseModel):
+    """Download a demo data set (DATA, PRIOR with forward data, POSTERIOR) with the library's `get_case_data`, one
+    call per file. With a project open `folder` is project-relative (the UI's default `DAUGAARD`; `""` is the root;
+    no symlink on the path, no `.integrate-ui*` segment); without one it must be absolute, and that is accepted only
+    on a loopback bind (like `GET /api/fs/dirs`). Files already in the folder with the expected size are skipped."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    kind: Literal["demo_download"]
+    case: DemoCaseName = Field(description="The case (`GET /api/demo`).")
+    folder: Annotated[str, Field(max_length=4096)] = Field(
+        description="Project-relative with a project open; absolute without one (loopback only)."
+    )
+
+    def describe(self) -> str:
+        return f"Download the {self.case} demo data"
+
+
 JobRequest = Annotated[
     QueryJobRequest
     | RegionJobRequest
@@ -659,7 +683,8 @@ JobRequest = Annotated[
     | ModulePreviewJobRequest
     | TextQueryJobRequest
     | LlmTestJobRequest
-    | PercentileJobRequest,
+    | PercentileJobRequest
+    | DemoDownloadJobRequest,
     Field(discriminator="kind"),
 ]
 
@@ -759,6 +784,48 @@ class ModuleEstimate(BaseModel):
     )
 
 
+class DemoFileInfo(BaseModel):
+    role: DemoRole
+    name: str = Field(description="The file name (as on the server and in the folder).")
+    bytes: int
+
+
+class DemoFileEstimate(DemoFileInfo):
+    present: bool = Field(
+        description="Already in the folder with the expected size: it is skipped (not downloaded)."
+    )
+
+
+class DemoDownloadEstimate(BaseModel):
+    """What a `demo_download` needs: bytes still to download, the free disk where they go, and the memory note."""
+
+    case: DemoCaseName
+    files: list[DemoFileEstimate]
+    total_bytes: int = Field(description="All files of the case.")
+    download_bytes: int = Field(description="The files not yet in the folder (0: nothing to do).")
+    needed_disk_bytes: int = Field(description="download_bytes plus 10 %.")
+    free_disk_bytes: int | None = Field(
+        description="Free space at the folder (its nearest existing parent); None: not known."
+    )
+    largest_file_bytes: int = Field(
+        description="The largest file still to download: the library holds a whole file in memory while it "
+        "downloads it."
+    )
+    memory_bytes: int = Field(
+        description="About the peak memory of the worker: twice largest_file_bytes (the body is joined from "
+        "its chunks)."
+    )
+    available_memory_bytes: int | None = Field(
+        description="Memory available on this computer (None: not known here)."
+    )
+    refused: Literal["disk"] | None = Field(
+        description="`disk`: free_disk_bytes < needed_disk_bytes. Starting it answers the constant 409 "
+        "`not enough free disk space` then."
+    )
+    note: str = Field(description="One sentence for the dialog (disk and memory, in GB/MB).")
+    source: str = Field(description="Where the files come from: `ERDA (anon.erda.au.dk)`.")
+
+
 class JobEstimate(BaseModel):
     """What a job costs, from array shapes only (nothing is read): the UI confirms above 10 s (AGENT.md rule 9)."""
 
@@ -790,6 +857,10 @@ class JobEstimate(BaseModel):
         description="`module` and `module_preview` jobs (their posterior fields above are 0): time, file size, "
         "memory, free disk and memory, refusal and the confirm flag.",
     )
+    demo_download: DemoDownloadEstimate | None = Field(
+        default=None,
+        description="`demo_download` jobs (their posterior fields above are 0; the seconds assume 50 to 2 MB/s).",
+    )
     n_not_inverted: int = Field(
         default=0,
         description="Soundings of the POST not inverted in its run (ADR-0015): the job leaves them out; the "
@@ -798,6 +869,8 @@ class JobEstimate(BaseModel):
 
 
 class JobProgress(BaseModel):
+    model_config = ConfigDict(json_schema_extra=optional_in_contract("label"))
+
     done: int
     total: int
     fraction: float
@@ -818,6 +891,11 @@ class JobProgress(BaseModel):
         description="Module jobs: the phase of the library's last progress report (`integrate_rejection`: "
         "`initializing` (loading the prior data), `sampling`, `saving`, `post_processing` (posterior statistics), "
         "`completed`; the ones without steps set `indeterminate`).",
+    )
+    label: str | None = Field(
+        default=None,
+        description="`demo_download` jobs: what happens now, e.g. `Downloading DAUGAARD_AVG.h5 (7.9 MB), file 1 of "
+        "3` (`done`/`total` count files; within a file the progress is not known).",
     )
 
 
@@ -1143,10 +1221,29 @@ class VtuResult(BaseModel):
     file_bytes: int
 
 
+class DemoDownloadFile(DemoFileInfo):
+    skipped: bool = Field(description="It was already in the folder with the expected size.")
+
+
+class DemoDownloadResult(BaseModel):
+    """A done `demo_download`: the files are in `folder`."""
+
+    case: DemoCaseName
+    folder: str = Field(
+        description='With a project open: project-relative (`/`, `""` = the root). Without one: the absolute '
+        "folder the request sent (open it with `POST /api/project/open`); never any other absolute path."
+    )
+    files: list[DemoDownloadFile]
+    post_path: str = Field(
+        description="The POSTERIOR file: project-relative with a project open (select it as it is); without one "
+        "relative to `folder`."
+    )
+
+
 class JobStatus(BaseModel):
     model_config = ConfigDict(
         json_schema_extra=optional_in_contract(
-            "llm_test_result", "percentile_result", "text_query_failure"
+            "llm_test_result", "percentile_result", "text_query_failure", "demo_download_result"
         )
     )
 
@@ -1161,7 +1258,9 @@ class JobStatus(BaseModel):
         default=None,
         description="Only with `error_code` `library_error` raised by the library itself: the exception's type "
         f"and message (`ValueError: ...`), one line, absolute paths replaced by `<path>`, no traceback, at most "
-        f"{MAX_ERROR_DETAIL} characters. Never for timeouts, out of memory, cancel or errors of the app's own code.",
+        f"{MAX_ERROR_DETAIL} characters. Never for timeouts, out of memory, cancel or errors of the app's own code. "
+        "A failed `demo_download` has the reason here (`<file> could not be downloaded (...)`, `the downloaded "
+        "<file> has N bytes, expected M; it was deleted`, `... is not an HDF5 file ...`).",
     )
     progress: JobProgress
     started: datetime | None = Field(default=None, description="UTC.")
@@ -1197,6 +1296,11 @@ class JobStatus(BaseModel):
     )
     percentile_result: PercentileResult | None = Field(
         default=None, description="`percentile` jobs, when done."
+    )
+    demo_download_result: DemoDownloadResult | None = Field(
+        default=None,
+        description="`demo_download` jobs, when done. A failed one has `error_code` `library_error` and the "
+        "reason in `error_detail` (which file, and why: no connection, not on the server, wrong size, not HDF5).",
     )
     module: ModuleJobInfo | None = Field(
         default=None, description="`module` and `module_preview` jobs: what runs."
