@@ -48,6 +48,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from integrate_ui.adapter.demo_data import NETWORK_ENVIRONMENT
 from integrate_ui.adapter.h5 import _check_signature, _clean_text, _has_external_link
 from integrate_ui.adapter.library_calls import voronoi_key
 from integrate_ui.adapter.post_arrays import (
@@ -432,6 +433,11 @@ def plan_llm_test() -> QueryPlan:
     return QueryPlan(0, 0, 0, 0, 0, low, high, max_query_bytes())
 
 
+def plan_demo_download(seconds: tuple[float, float]) -> QueryPlan:
+    """A `demo_download` job reads no posterior: its cost is in `demo_data.DownloadPlan` (the seconds from it)."""
+    return QueryPlan(0, 0, 0, 0, 0, seconds[0], seconds[1], max_query_bytes())
+
+
 # `query_from_text` is one request to an LLM provider (two when the first answer is not JSON): seconds, not
 # soundings. A local model on a slow machine can take a minute.
 TEXT_QUERY_SECONDS = (2.0, 120.0)
@@ -680,16 +686,19 @@ def worker_argv(private: Path) -> list[str]:
 
 
 def worker_environment(
-    config_dir: Path, llm_key: str | None = None, llm: bool = False
+    config_dir: Path, llm_key: str | None = None, llm: bool = False, network: bool = False
 ) -> dict[str, str]:
     """Scrubbed: only `PATH`, `HOME`, `LANG`, `MPLBACKEND=Agg` and a private `MPLCONFIGDIR`. A `text_query` or
     `llm_test` worker (`llm`) also gets the server's LLM provider settings (`LLM_ENVIRONMENT`) and the key of this one request in
-    `LLM_KEY_VARIABLE` (the worker removes it from its environment before calling the library)."""
+    `LLM_KEY_VARIABLE` (the worker removes it from its environment before calling the library). A `demo_download`
+    worker (`network`) gets the proxy and certificate settings a download needs (`NETWORK_ENVIRONMENT`)."""
     env = {key: os.environ[key] for key in ("PATH", "HOME", "LANG") if key in os.environ}
     if sys.platform == "win32" and "SYSTEMROOT" in os.environ:
         env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     env["MPLBACKEND"] = "Agg"
     env["MPLCONFIGDIR"] = str(config_dir)
+    if network:
+        env.update({key: os.environ[key] for key in NETWORK_ENVIRONMENT if key in os.environ})
     if llm:
         env.update({key: os.environ[key] for key in LLM_ENVIRONMENT if key in os.environ})
         # the library passes `OLLAMA_API_BASE` (else `OLLAMA_HOST`) to LiteLLM as it is, and LiteLLM needs a scheme;

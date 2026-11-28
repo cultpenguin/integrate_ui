@@ -17,6 +17,7 @@ from integrate_ui.adapter.render import FigureRenderer
 from integrate_ui.api.data import router as data_router
 from integrate_ui.api.decision import llm_router
 from integrate_ui.api.decision import router as decision_router
+from integrate_ui.api.demo import router as demo_router
 from integrate_ui.api.docs_page import mount_docs
 from integrate_ui.api.explore import router as explore_router
 from integrate_ui.api.explore_region import router as explore_region_router
@@ -97,6 +98,7 @@ router.include_router(inversion_router)
 router.include_router(decision_router)
 router.include_router(llm_router)
 router.include_router(results_router)
+router.include_router(demo_router)
 
 
 def _checked_hosts(allowed_hosts: Sequence[str] | None) -> list[str]:

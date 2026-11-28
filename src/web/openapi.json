@@ -516,6 +516,349 @@
         "title": "DeleteResult",
         "type": "object"
       },
+      "DemoCase": {
+        "properties": {
+          "case": {
+            "const": "DAUGAARD",
+            "title": "Case",
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/DemoFileInfo"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "source": {
+            "description": "Where the files come from: `ERDA (anon.erda.au.dk)`.",
+            "title": "Source",
+            "type": "string"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "case",
+          "files",
+          "total_bytes",
+          "source"
+        ],
+        "title": "DemoCase",
+        "type": "object"
+      },
+      "DemoDownloadEstimate": {
+        "description": "What a `demo_download` needs: bytes still to download, the free disk where they go, and the memory note.",
+        "properties": {
+          "available_memory_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Memory available on this computer (None: not known here).",
+            "title": "Available Memory Bytes"
+          },
+          "case": {
+            "const": "DAUGAARD",
+            "title": "Case",
+            "type": "string"
+          },
+          "download_bytes": {
+            "description": "The files not yet in the folder (0: nothing to do).",
+            "title": "Download Bytes",
+            "type": "integer"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/DemoFileEstimate"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "free_disk_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Free space at the folder (its nearest existing parent); None: not known.",
+            "title": "Free Disk Bytes"
+          },
+          "largest_file_bytes": {
+            "description": "The largest file still to download: the library holds a whole file in memory while it downloads it.",
+            "title": "Largest File Bytes",
+            "type": "integer"
+          },
+          "memory_bytes": {
+            "description": "About the peak memory of the worker: twice largest_file_bytes (the body is joined from its chunks).",
+            "title": "Memory Bytes",
+            "type": "integer"
+          },
+          "needed_disk_bytes": {
+            "description": "download_bytes plus 10 %.",
+            "title": "Needed Disk Bytes",
+            "type": "integer"
+          },
+          "note": {
+            "description": "One sentence for the dialog (disk and memory, in GB/MB).",
+            "title": "Note",
+            "type": "string"
+          },
+          "refused": {
+            "anyOf": [
+              {
+                "const": "disk",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`disk`: free_disk_bytes < needed_disk_bytes. Starting it answers the constant 409 `not enough free disk space` then.",
+            "title": "Refused"
+          },
+          "source": {
+            "description": "Where the files come from: `ERDA (anon.erda.au.dk)`.",
+            "title": "Source",
+            "type": "string"
+          },
+          "total_bytes": {
+            "description": "All files of the case.",
+            "title": "Total Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "case",
+          "files",
+          "total_bytes",
+          "download_bytes",
+          "needed_disk_bytes",
+          "free_disk_bytes",
+          "largest_file_bytes",
+          "memory_bytes",
+          "available_memory_bytes",
+          "refused",
+          "note",
+          "source"
+        ],
+        "title": "DemoDownloadEstimate",
+        "type": "object"
+      },
+      "DemoDownloadFile": {
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "name": {
+            "description": "The file name (as on the server and in the folder).",
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "DATA",
+              "PRIOR",
+              "POST"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "skipped": {
+            "description": "It was already in the folder with the expected size.",
+            "title": "Skipped",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "role",
+          "name",
+          "bytes",
+          "skipped"
+        ],
+        "title": "DemoDownloadFile",
+        "type": "object"
+      },
+      "DemoDownloadJobRequest": {
+        "additionalProperties": false,
+        "description": "Download a demo data set (DATA, PRIOR with forward data, POSTERIOR) with the library's `get_case_data`, one\ncall per file. With a project open `folder` is project-relative (the UI's default `DAUGAARD`; `\"\"` is the root;\nno symlink on the path, no `.integrate-ui*` segment); without one it must be absolute, and that is accepted only\non a loopback bind (like `GET /api/fs/dirs`). Files already in the folder with the expected size are skipped.",
+        "properties": {
+          "case": {
+            "const": "DAUGAARD",
+            "description": "The case (`GET /api/demo`).",
+            "title": "Case",
+            "type": "string"
+          },
+          "folder": {
+            "description": "Project-relative with a project open; absolute without one (loopback only).",
+            "maxLength": 4096,
+            "title": "Folder",
+            "type": "string"
+          },
+          "kind": {
+            "const": "demo_download",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "case",
+          "folder"
+        ],
+        "title": "DemoDownloadJobRequest",
+        "type": "object"
+      },
+      "DemoDownloadResult": {
+        "description": "A done `demo_download`: the files are in `folder`.",
+        "properties": {
+          "case": {
+            "const": "DAUGAARD",
+            "title": "Case",
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/DemoDownloadFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "folder": {
+            "description": "With a project open: project-relative (`/`, `\"\"` = the root). Without one: the absolute folder the request sent (open it with `POST /api/project/open`); never any other absolute path.",
+            "title": "Folder",
+            "type": "string"
+          },
+          "post_path": {
+            "description": "The POSTERIOR file: project-relative with a project open (select it as it is); without one relative to `folder`.",
+            "title": "Post Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "case",
+          "folder",
+          "files",
+          "post_path"
+        ],
+        "title": "DemoDownloadResult",
+        "type": "object"
+      },
+      "DemoFileEstimate": {
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "name": {
+            "description": "The file name (as on the server and in the folder).",
+            "title": "Name",
+            "type": "string"
+          },
+          "present": {
+            "description": "Already in the folder with the expected size: it is skipped (not downloaded).",
+            "title": "Present",
+            "type": "boolean"
+          },
+          "role": {
+            "enum": [
+              "DATA",
+              "PRIOR",
+              "POST"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "name",
+          "bytes",
+          "present"
+        ],
+        "title": "DemoFileEstimate",
+        "type": "object"
+      },
+      "DemoFileInfo": {
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "name": {
+            "description": "The file name (as on the server and in the folder).",
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "DATA",
+              "PRIOR",
+              "POST"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "name",
+          "bytes"
+        ],
+        "title": "DemoFileInfo",
+        "type": "object"
+      },
+      "DemoInfo": {
+        "properties": {
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/DemoCase"
+            },
+            "title": "Cases",
+            "type": "array"
+          },
+          "default_folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Without a project: the proposed absolute folder (`~/integrate_demo/DAUGAARD`, expanded). Null when the server is not bound to loopback (an absolute folder is refused there).",
+            "title": "Default Folder"
+          },
+          "download_enabled": {
+            "description": "Jobs are on and writes are allowed (not `--read-only`): a `demo_download` can start.",
+            "title": "Download Enabled",
+            "type": "boolean"
+          },
+          "project_default_folder": {
+            "description": "With a project open: the proposed project-relative folder (`DAUGAARD`).",
+            "title": "Project Default Folder",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cases",
+          "default_folder",
+          "project_default_folder",
+          "download_enabled"
+        ],
+        "title": "DemoInfo",
+        "type": "object"
+      },
       "DepthAxis": {
         "properties": {
           "source": {
@@ -1752,6 +2095,17 @@
       "JobEstimate": {
         "description": "What a job costs, from array shapes only (nothing is read): the UI confirms above 10 s (AGENT.md rule 9).",
         "properties": {
+          "demo_download": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DemoDownloadEstimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`demo_download` jobs (their posterior fields above are 0; the seconds assume 50 to 2 MB/s)."
+          },
           "max_bytes": {
             "description": "The server's limit for `prior_bytes + post_bytes` (409 above it).",
             "title": "Max Bytes",
@@ -1858,6 +2212,18 @@
             "title": "Indeterminate",
             "type": "boolean"
           },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`demo_download` jobs: what happens now, e.g. `Downloading DAUGAARD_AVG.h5 (7.9 MB), file 1 of 3` (`done`/`total` count files; within a file the progress is not known).",
+            "title": "Label"
+          },
           "phase": {
             "anyOf": [
               {
@@ -1910,6 +2276,17 @@
       },
       "JobStatus": {
         "properties": {
+          "demo_download_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DemoDownloadResult"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`demo_download` jobs, when done. A failed one has `error_code` `library_error` and the reason in `error_detail` (which file, and why: no connection, not on the server, wrong size, not HDF5)."
+          },
           "error": {
             "anyOf": [
               {
@@ -1949,7 +2326,7 @@
                 "type": "null"
               }
             ],
-            "description": "Only with `error_code` `library_error` raised by the library itself: the exception's type and message (`ValueError: ...`), one line, absolute paths replaced by `<path>`, no traceback, at most 500 characters. Never for timeouts, out of memory, cancel or errors of the app's own code.",
+            "description": "Only with `error_code` `library_error` raised by the library itself: the exception's type and message (`ValueError: ...`), one line, absolute paths replaced by `<path>`, no traceback, at most 500 characters. Never for timeouts, out of memory, cancel or errors of the app's own code. A failed `demo_download` has the reason here (`<file> could not be downloaded (...)`, `the downloaded <file> has N bytes, expected M; it was deleted`, `... is not an HDF5 file ...`).",
             "title": "Error Detail"
           },
           "finished": {
@@ -1980,7 +2357,8 @@
               "module_preview",
               "text_query",
               "llm_test",
-              "percentile"
+              "percentile",
+              "demo_download"
             ],
             "title": "Kind",
             "type": "string"
@@ -7398,6 +7776,28 @@
         ]
       }
     },
+    "/api/demo": {
+      "get": {
+        "description": "The demo data sets: per case the three files (DATA, PRIOR with forward data, POSTERIOR) and their sizes.",
+        "operationId": "demo_info_api_demo_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Demo Info",
+        "tags": [
+          "demo"
+        ]
+      }
+    },
     "/api/fs/dirs": {
       "get": {
         "description": "Sub-directories of `path` by name, sorted case-insensitively, at most 2000 (`truncated` beyond).\n\nSymlinks to directories are listed. Unreadable entries and names that are not valid UTF-8 are skipped.\n`path` is resolved (`..`, symlinks) and the real directory is returned. Only on a loopback bind.",
@@ -7650,7 +8050,7 @@
     },
     "/api/jobs": {
       "post": {
-        "description": "Start a job in a worker process.\n\n- `kind: query`: the probability query `query` on the POST file `path` (project-relative).\n- `kind: region`: `find_coherent_area` on the probability of the finished query job `parent`, from `seed_index`\n  (default: the sounding of maximum P) while the best neighbour has P >= `p_min`; the seed is always in the\n  region, so it has at least one sounding. A seed the library's edge filter dropped fails the job with `seed is\n  not usable`. Needs no PRIOR.\n- `kind: volume`: the percentiles of the `metric` per sounding (the library's percentile `query`) summed over\n  the region (`from_region_job` of a finished region job, or `indices`, file sounding indices of a lasso; the\n  cell areas come from the library's Voronoi scaffold, or `whole`: every inverted sounding of the POST) with\n  `region_volumes`. `parent` is a finished query or region job on the same POST file; without one, `path`\n  names the POST file (project-relative), with `indices` or `whole` as the region.\n- `kind: voronoi3d`: `post_to_voronoi_columns` of the statistic `stat` of `/M{model}` of the POST file `path`\n  on every `stride`-th sounding (`iz_step`, `z_max`, `r_max` as the library's), with the DATA and PRIOR files\n  the POST file names, found inside the project. Result: `GET /api/jobs/{id}/voronoi3d`. Refused (`409`)\n  above the cap of layer cells (see the estimate). `uncertainty_stat` (`Entropy`, `LogStd` or `Std`, read as\n  given; or `auto`, chosen after the first call; never refused): a second `post_to_voronoi_columns` with that\n  key on the soundings of the first call's columns, sent as the block `uncertainty`. No second call and no\n  block when the file does not hold the statistic under `/M{model}`. The second call never fails the job: when\n  the library refuses it (a `ValueError` or `KeyError`, e.g. the statistic is NaN for every selected sounding)\n  the job is done with the first call's result alone, `library_calls` lists that call only, and\n  `voronoi3d_result.uncertainty_note` has the library's message.\n- `kind: text_query`: the library's `query_from_text` (an LLM, through LiteLLM) on the PRIOR of the POST file\n  `path`: `text` (the question in words) and the PRIOR's model description go to the provider of `model`.\n  `api_key` is used for this call only (never stored, logged or returned; without it the server's environment\n  is used). The answer is checked against the query schema: `text_query_result` holds the probability `query`\n  (None for a percentile answer), the volume `metric` and the LLM's `interpretation`. An answer that is no\n  valid query fails as `library_error` with the reason in `error_detail`.\n- `kind: llm_test`: the library's `query_test_llm(model=..., api_key=<key>, verbose=0)`: one tiny request to the\n  provider of `model` (no project file; no project needs to be open). `api_key` travels as `text_query`'s\n  (never stored, logged or returned). Done: `llm_test_result` `{ok, model, error?}`; `error` is the library's\n  text with the key replaced by `<key>`; LiteLLM not installed is a done test with `ok` false.\n- `kind: percentile`: the library's percentile `query(<POST>, {\"metric\": ..., \"percentiles\": [...]})` on the\n  POST file `path`: values `[N, n_percentiles]` per sounding (NaN for soundings not inverted in the run).\n  `percentile_result` has, per percentile, min, max, mean and median over the inverted soundings, the unit and\n  label of the metric and the maps' shared `clim`; the maps: `GET /api/jobs/{id}/map?percentile=<value>`.\n- `kind: voronoi3d_vtu`: `voronoi_columns_to_grid` of the columns of the finished voronoi3d job `parent`,\n  saved as `.vtu` by a worker (the file stays with the job). Download: `GET /api/jobs/{id}/vtu`. Refused\n  (`409`) above the wedge cap (see the estimate, `Voronoi3dResult.max_vtu_wedges`).\n\n- `kind: module_preview`: the module's library call (`module`, `params` as in its spec, the seed `params.seed`\n  or a random one) with `N` = 1000 into a private temp file; `preview_result` lists the models, the figure is\n  `GET /api/jobs/{id}/preview-figure`. A kept done preview of the same values and seed is answered again.\n- `kind: module`: the run (ADR-0014): the library writes into `.integrate-ui-staging/<job id>/`, then the file\n  gets its name in the project root (`output`, default `PRIOR_<generator>_N<N>.h5`; `_2`, `_3`, ... when taken,\n  never an overwrite) with the root attribute `integrate_ui_provenance`. `module.python` in the status is the\n  Copy-as-Python text, identical to the provenance's `call`. Cancel, failure or a closed project leave nothing.\n  `403` with `--read-only` or an unwritable folder; `409` when the estimate refuses (disk, memory).\n- `module: integrate_rejection` (ADR-0015): the same write path for a POST file. The worker runs in\n  `.integrate-ui-staging/<job id>/work/`, where the project-relative names of `f_data_h5` and `f_prior_h5` are\n  symlinks to the project files, with an explicit `backend` (jax when importable, else numpy; never\n  `REJECTION_BACKEND`), `np.random.seed(seed)` (jax imported before it) and the posterior statistics inside the\n  call; the provenance adds `run` (backend, parallel, Ncpu, Nchunks, the subset, the notes). `module_preview`\n  runs it on up to 5 of the chosen soundings (`focus` replaces the nearest) in a private folder; its figures:\n  `GET /api/jobs/{id}/preview-figure?figure=data_fit|post_stats&sounding=<i>`. Cancel stops the worker\n  politely, kills its process group 5 s later and unlinks the shared memory it left.\n\nAt most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted); module jobs\nhave their own 2 and 8. Only a `module` job writes into the project. Poll `GET /api/jobs/{id}`.",
+        "description": "Start a job in a worker process.\n\n- `kind: query`: the probability query `query` on the POST file `path` (project-relative).\n- `kind: region`: `find_coherent_area` on the probability of the finished query job `parent`, from `seed_index`\n  (default: the sounding of maximum P) while the best neighbour has P >= `p_min`; the seed is always in the\n  region, so it has at least one sounding. A seed the library's edge filter dropped fails the job with `seed is\n  not usable`. Needs no PRIOR.\n- `kind: volume`: the percentiles of the `metric` per sounding (the library's percentile `query`) summed over\n  the region (`from_region_job` of a finished region job, or `indices`, file sounding indices of a lasso; the\n  cell areas come from the library's Voronoi scaffold, or `whole`: every inverted sounding of the POST) with\n  `region_volumes`. `parent` is a finished query or region job on the same POST file; without one, `path`\n  names the POST file (project-relative), with `indices` or `whole` as the region.\n- `kind: voronoi3d`: `post_to_voronoi_columns` of the statistic `stat` of `/M{model}` of the POST file `path`\n  on every `stride`-th sounding (`iz_step`, `z_max`, `r_max` as the library's), with the DATA and PRIOR files\n  the POST file names, found inside the project. Result: `GET /api/jobs/{id}/voronoi3d`. Refused (`409`)\n  above the cap of layer cells (see the estimate). `uncertainty_stat` (`Entropy`, `LogStd` or `Std`, read as\n  given; or `auto`, chosen after the first call; never refused): a second `post_to_voronoi_columns` with that\n  key on the soundings of the first call's columns, sent as the block `uncertainty`. No second call and no\n  block when the file does not hold the statistic under `/M{model}`. The second call never fails the job: when\n  the library refuses it (a `ValueError` or `KeyError`, e.g. the statistic is NaN for every selected sounding)\n  the job is done with the first call's result alone, `library_calls` lists that call only, and\n  `voronoi3d_result.uncertainty_note` has the library's message.\n- `kind: text_query`: the library's `query_from_text` (an LLM, through LiteLLM) on the PRIOR of the POST file\n  `path`: `text` (the question in words) and the PRIOR's model description go to the provider of `model`.\n  `api_key` is used for this call only (never stored, logged or returned; without it the server's environment\n  is used). The answer is checked against the query schema: `text_query_result` holds the probability `query`\n  (None for a percentile answer), the volume `metric` and the LLM's `interpretation`. An answer that is no\n  valid query fails as `library_error` with the reason in `error_detail`.\n- `kind: llm_test`: the library's `query_test_llm(model=..., api_key=<key>, verbose=0)`: one tiny request to the\n  provider of `model` (no project file; no project needs to be open). `api_key` travels as `text_query`'s\n  (never stored, logged or returned). Done: `llm_test_result` `{ok, model, error?}`; `error` is the library's\n  text with the key replaced by `<key>`; LiteLLM not installed is a done test with `ok` false.\n- `kind: percentile`: the library's percentile `query(<POST>, {\"metric\": ..., \"percentiles\": [...]})` on the\n  POST file `path`: values `[N, n_percentiles]` per sounding (NaN for soundings not inverted in the run).\n  `percentile_result` has, per percentile, min, max, mean and median over the inverted soundings, the unit and\n  label of the metric and the maps' shared `clim`; the maps: `GET /api/jobs/{id}/map?percentile=<value>`.\n- `kind: voronoi3d_vtu`: `voronoi_columns_to_grid` of the columns of the finished voronoi3d job `parent`,\n  saved as `.vtu` by a worker (the file stays with the job). Download: `GET /api/jobs/{id}/vtu`. Refused\n  (`409`) above the wedge cap (see the estimate, `Voronoi3dResult.max_vtu_wedges`).\n\n- `kind: module_preview`: the module's library call (`module`, `params` as in its spec, the seed `params.seed`\n  or a random one) with `N` = 1000 into a private temp file; `preview_result` lists the models, the figure is\n  `GET /api/jobs/{id}/preview-figure`. A kept done preview of the same values and seed is answered again.\n- `kind: module`: the run (ADR-0014): the library writes into `.integrate-ui-staging/<job id>/`, then the file\n  gets its name in the project root (`output`, default `PRIOR_<generator>_N<N>.h5`; `_2`, `_3`, ... when taken,\n  never an overwrite) with the root attribute `integrate_ui_provenance`. `module.python` in the status is the\n  Copy-as-Python text, identical to the provenance's `call`. Cancel, failure or a closed project leave nothing.\n  `403` with `--read-only` or an unwritable folder; `409` when the estimate refuses (disk, memory).\n- `module: integrate_rejection` (ADR-0015): the same write path for a POST file. The worker runs in\n  `.integrate-ui-staging/<job id>/work/`, where the project-relative names of `f_data_h5` and `f_prior_h5` are\n  symlinks to the project files, with an explicit `backend` (jax when importable, else numpy; never\n  `REJECTION_BACKEND`), `np.random.seed(seed)` (jax imported before it) and the posterior statistics inside the\n  call; the provenance adds `run` (backend, parallel, Ncpu, Nchunks, the subset, the notes). `module_preview`\n  runs it on up to 5 of the chosen soundings (`focus` replaces the nearest) in a private folder; its figures:\n  `GET /api/jobs/{id}/preview-figure?figure=data_fit|post_stats&sounding=<i>`. Cancel stops the worker\n  politely, kills its process group 5 s later and unlinks the shared memory it left.\n\n- `kind: demo_download`: the files of `case` (`GET /api/demo`) with the library's `get_case_data(case=...,\n  filelist=[<name>], showInfo=-1)`, one call per file, into `folder` (project-relative with a project open; else\n  absolute, loopback only). Each file is downloaded into `<folder>/.integrate-ui-download/`, checked (HDF5\n  signature, expected size) and moved into the folder; a file already there with the expected size is skipped.\n  Progress counts files (`progress.label` names the file and its size). Done: `demo_download_result` (`folder`,\n  the files with `skipped`, `post_path`: project-relative with a project open, so the UI can select it; without\n  one relative to `folder`, which the UI opens with `POST /api/project/open`). Failed: `library_error` with the\n  reason in `error_detail`. Cancel, failure or a closed project leave no partial file in the folder. Opening or\n  closing a project cancels a running download (like every job).\n\nAt most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted); module jobs\nhave their own 2 and 8. Only a `module` job writes into the project. Poll `GET /api/jobs/{id}`.",
         "operationId": "start_job_api_jobs_post",
         "requestBody": {
           "content": {
@@ -7658,6 +8058,7 @@
               "schema": {
                 "discriminator": {
                   "mapping": {
+                    "demo_download": "#/components/schemas/DemoDownloadJobRequest",
                     "llm_test": "#/components/schemas/LlmTestJobRequest",
                     "module": "#/components/schemas/ModuleJobRequest",
                     "module_preview": "#/components/schemas/ModulePreviewJobRequest",
@@ -7701,6 +8102,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/PercentileJobRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/DemoDownloadJobRequest"
                   }
                 ],
                 "title": "Body"
@@ -7738,7 +8142,7 @@
                 }
               }
             },
-            "description": "`module` start: `saving is disabled on this server` (--read-only), or the project folder is not writable (`permission denied`)."
+            "description": "`module` start: `saving is disabled on this server` (--read-only), or the project folder is not writable (`permission denied`). `demo_download`: an absolute folder on a server not bound to loopback (`a folder outside a project needs a local server`, estimate and start); start: --read-only or the folder is not writable."
           },
           "404": {
             "content": {
@@ -7758,7 +8162,7 @@
                 }
               }
             },
-            "description": "The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic `stat` is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). Subset runs (ADR-0015): no sounding of the POST (`voronoi3d`: of the stride's selection) was inverted (`no sounding was inverted in this run`), or a region seed was not inverted (`the seed was not inverted in this run`). `module` (start only): `not enough free disk space`, `not enough memory for this run`, `no free file name`, or `.integrate-ui-staging` is not a real directory (`the staging folder cannot be used`)."
+            "description": "The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic `stat` is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). Subset runs (ADR-0015): no sounding of the POST (`voronoi3d`: of the stride's selection) was inverted (`no sounding was inverted in this run`), or a region seed was not inverted (`the seed was not inverted in this run`). `module` (start only): `not enough free disk space`, `not enough memory for this run`, `no free file name`, or `.integrate-ui-staging` is not a real directory (`the staging folder cannot be used`). `demo_download` (start only): `not enough free disk space`, or `a download into this folder is running`."
           },
           "415": {
             "content": {
@@ -7819,7 +8223,7 @@
     },
     "/api/jobs/estimate": {
       "post": {
-        "description": "The cost of a job: soundings, realizations, bytes the library loads, a seconds range.\n\nFrom array shapes only (nothing is computed). The seconds come from a calibration on the library's examples\n(see `adapter/query_job.py`): a range, not a promise. The same checks as starting the job. A `region` job\nneeds no PRIOR (its bytes are 0): its cost is the Voronoi scaffold of the library's `find_coherent_area`.\nA `voronoi3d` job reads the whole statistic array (`post_bytes`; with `uncertainty_stat` that array as well\nwhen the model has it, for `auto` the largest of the candidates the model has; a named statistic the model\ndoes not have is not refused and counts nothing, as the start then makes no second call)\nand no PRIOR array; its `voronoi3d` field has the columns, layers, layer cells, transfer bytes (with the block\n`uncertainty` when requested) and `suggested_stride` (the smallest stride within the\nweb default of layer cells). Unlike the start, the estimate of a job above the cap of layer cells is answered\n(`over_cap` true), so that the client can show the suggested stride. A `voronoi3d_vtu` job reads nothing; its\n`vtu` field has the wedges, the approximate file size and peak memory, and the cap (`over_cap` true above it;\nthe start then refuses).\n\nA `percentile` job is costed as a `volume` job's percentile `query` (no Voronoi scaffold). An `llm_test` job\nreads no file: a fixed range (2-60 s), all sizes 0, and no project needs to be open.\n\nA `module` or `module_preview` job has its cost in `module` (the posterior fields are 0): seconds, file size\nand memory from the per-realization costs of the parity inventory (the file size from a done preview of the\nsame values when `preview` names one), the free disk and memory, `refused` and `confirm` (above 10 s or 1 GB).\nA `module` estimate needs an open project (its disk). Values that fail the spec are the constant `422`; the\nfield errors come from `POST /api/modules/{id}/validate`.",
+        "description": "The cost of a job: soundings, realizations, bytes the library loads, a seconds range.\n\nFrom array shapes only (nothing is computed). The seconds come from a calibration on the library's examples\n(see `adapter/query_job.py`): a range, not a promise. The same checks as starting the job. A `region` job\nneeds no PRIOR (its bytes are 0): its cost is the Voronoi scaffold of the library's `find_coherent_area`.\nA `voronoi3d` job reads the whole statistic array (`post_bytes`; with `uncertainty_stat` that array as well\nwhen the model has it, for `auto` the largest of the candidates the model has; a named statistic the model\ndoes not have is not refused and counts nothing, as the start then makes no second call)\nand no PRIOR array; its `voronoi3d` field has the columns, layers, layer cells, transfer bytes (with the block\n`uncertainty` when requested) and `suggested_stride` (the smallest stride within the\nweb default of layer cells). Unlike the start, the estimate of a job above the cap of layer cells is answered\n(`over_cap` true), so that the client can show the suggested stride. A `voronoi3d_vtu` job reads nothing; its\n`vtu` field has the wedges, the approximate file size and peak memory, and the cap (`over_cap` true above it;\nthe start then refuses).\n\nA `percentile` job is costed as a `volume` job's percentile `query` (no Voronoi scaffold). An `llm_test` job\nreads no file: a fixed range (2-60 s), all sizes 0, and no project needs to be open.\n\nA `module` or `module_preview` job has its cost in `module` (the posterior fields are 0): seconds, file size\nand memory from the per-realization costs of the parity inventory (the file size from a done preview of the\nsame values when `preview` names one), the free disk and memory, `refused` and `confirm` (above 10 s or 1 GB).\nA `module` estimate needs an open project (its disk). Values that fail the spec are the constant `422`; the\nfield errors come from `POST /api/modules/{id}/validate`.\n\nA `demo_download` job has its cost in `demo_download` (the posterior fields are 0): every file of the case with\n`present` (already in the folder with the expected size: skipped), the bytes still to download, the free disk at\nthe folder (its nearest existing parent), `needed_disk_bytes` (+10 %), `refused` `disk` when the free disk is\nsmaller (the start then answers `409`), the largest file and the memory (the library holds a whole file in memory\nwhile downloading it), and a `note` for the dialog. The seconds assume 50 MB/s down to 2 MB/s.",
         "operationId": "estimate_job_api_jobs_estimate_post",
         "requestBody": {
           "content": {
@@ -7827,6 +8231,7 @@
               "schema": {
                 "discriminator": {
                   "mapping": {
+                    "demo_download": "#/components/schemas/DemoDownloadJobRequest",
                     "llm_test": "#/components/schemas/LlmTestJobRequest",
                     "module": "#/components/schemas/ModuleJobRequest",
                     "module_preview": "#/components/schemas/ModulePreviewJobRequest",
@@ -7870,6 +8275,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/PercentileJobRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/DemoDownloadJobRequest"
                   }
                 ],
                 "title": "Body"
@@ -7907,7 +8315,7 @@
                 }
               }
             },
-            "description": "`module` start: `saving is disabled on this server` (--read-only), or the project folder is not writable (`permission denied`)."
+            "description": "`module` start: `saving is disabled on this server` (--read-only), or the project folder is not writable (`permission denied`). `demo_download`: an absolute folder on a server not bound to loopback (`a folder outside a project needs a local server`, estimate and start); start: --read-only or the folder is not writable."
           },
           "404": {
             "content": {
@@ -7927,7 +8335,7 @@
                 }
               }
             },
-            "description": "The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic `stat` is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). Subset runs (ADR-0015): no sounding of the POST (`voronoi3d`: of the stride's selection) was inverted (`no sounding was inverted in this run`), or a region seed was not inverted (`the seed was not inverted in this run`). `module` (start only): `not enough free disk space`, `not enough memory for this run`, `no free file name`, or `.integrate-ui-staging` is not a real directory (`the staging folder cannot be used`)."
+            "description": "The file is not a posterior with the needed arrays and a PRIOR found inside the project (or it could not be read), the model is not in the PRIOR, the PRIOR arrays are larger than the limit (`prior model too large for a query on this machine`, env `INTEGRATE_UI_MAX_QUERY_BYTES`), the parent job is not a finished job of the right kind, or the posterior changed since the parent ran. `voronoi3d`: the statistic `stat` is not in the file, the DATA (`f5_data`, with UTMX, UTMY, ELEVATION) or the PRIOR (`f5_prior`, with the depth grid `x` of the model) is not found inside the project, or (start only) the layer cells are above the cap (`too many cells for the 3D view`). `voronoi3d_vtu`: the parent is not a finished voronoi3d job, or (start only) its wedges are above the cap (`too many cells for a .vtu export`). Subset runs (ADR-0015): no sounding of the POST (`voronoi3d`: of the stride's selection) was inverted (`no sounding was inverted in this run`), or a region seed was not inverted (`the seed was not inverted in this run`). `module` (start only): `not enough free disk space`, `not enough memory for this run`, `no free file name`, or `.integrate-ui-staging` is not a real directory (`the staging folder cannot be used`). `demo_download` (start only): `not enough free disk space`, or `a download into this folder is running`."
           },
           "415": {
             "content": {

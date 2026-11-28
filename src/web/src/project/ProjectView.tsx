@@ -14,6 +14,8 @@ import { restoreSelection } from "../modules/inversion/soundings";
 import { ENTRY as RUN_INVERSION } from "../modules/inversion/texts";
 import { getSelection, type Selection } from "../viz";
 import { CLOSE_WITH_RUN } from "../modules/texts";
+import DemoOffer from "./demo/DemoOffer";
+import type { DemoDownloadResult } from "./demo/useDemoDownload";
 import OpenProjectForm from "./OpenProjectForm";
 import PostTabs from "./PostTabs";
 import Voronoi3dPanel from "./Voronoi3dPanel";
@@ -87,6 +89,23 @@ export default function ProjectView({ libraryAvailable = true, postOnly = false 
       selectFile(path);
     },
     [selectFile],
+  );
+  // The demo download finished (owner request 2026-11-28): with a project the files are in it (rescan, select the
+  // POSTERIOR); without one the downloaded folder becomes the project first.
+  const openProject = p.openProject;
+  const hasProjectRef = useRef(p.project !== null);
+  hasProjectRef.current = p.project !== null;
+  const onDemoDone = useCallback(
+    (result: DemoDownloadResult) => {
+      if (hasProjectRef.current) {
+        rescan();
+        selectFile(result.post_path);
+      } else {
+        const post = result.post_path;
+        void openProject(result.folder).then(() => selectFile(post));
+      }
+    },
+    [openProject, rescan, selectFile],
   );
   const filesUi = useFileBrowserUi();
   const fileType = p.scan?.files.find((f) => f.path === p.selectedFile)?.file_type;
@@ -212,6 +231,7 @@ export default function ProjectView({ libraryAvailable = true, postOnly = false 
           onOpen={(path) => void p.openProject(path)}
         />
       )}
+      {p.project === null && p.projectStatus !== "loading" && <DemoOffer hasProject={false} onDone={onDemoDone} />}
       {p.project !== null && (
         <>
           <header className="project-header">
@@ -264,6 +284,9 @@ export default function ProjectView({ libraryAvailable = true, postOnly = false 
               </div>
             )}
           </header>
+          {p.scanStatus === "ok" && p.scan !== null && !p.scan.files.some((f) => f.file_type === "POST") && (
+            <DemoOffer hasProject onDone={onDemoDone} />
+          )}
           <div className={`project-body${isPost || isData || pageOpen ? " project-body--wide" : ""}${filesUi.open ? "" : " project-body--folded"}`}>
             <H5Browser
               scan={p.scan}

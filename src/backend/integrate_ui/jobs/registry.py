@@ -13,7 +13,11 @@
   monitor never carry one.
 - A private directory per job (`integrate-ui-job-*` in the temp dir) holds the spec, progress and the result; it is
   removed on eviction, removal, `clear` (project closed or replaced) and shutdown (also at interpreter exit).
-- Nothing is written into the project: results live in memory and the temp dir only (R77).
+- Nothing is written into the project: results live in memory and the temp dir only (R77). The one exception is a
+  `demo_download` job (`adapter/demo_data.py`): its worker writes the demo files into the folder of the request (in
+  the project, or an absolute folder on a loopback bind without one); its progress counts files, its timeout is
+  `demo_data.download_timeout()`, and after a cancelled or failed run the monitor removes the folder's
+  `.integrate-ui-download/`. Two downloads into one folder never overlap (`DownloadRunning`).
 """
 
 import json
@@ -32,7 +36,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from integrate_ui.adapter import query_job
+from integrate_ui.adapter import demo_data, query_job
+from integrate_ui.adapter.demo_data import DownloadRunning, DownloadTarget
 from integrate_ui.adapter.library import (
     library_error_detail,
     redact_paths_lines,
@@ -76,6 +81,9 @@ from integrate_ui.jobs.errors import InvalidJobRequest, NoJobResult, NoSuchJob, 
 from integrate_ui.jobs.models import (
     ERROR_TEXT,
     MAX_ANSWER_JSON,
+    DemoDownloadFile,
+    DemoDownloadJobRequest,
+    DemoDownloadResult,
     JobErrorCode,
     JobKind,
     JobProgress,
@@ -121,6 +129,7 @@ Request = (
     | TextQueryJobRequest
     | LlmTestJobRequest
     | PercentileJobRequest
+    | DemoDownloadJobRequest
 )
 INDETERMINATE = (
     RegionJobRequest,
@@ -129,6 +138,7 @@ INDETERMINATE = (
     TextQueryJobRequest,
     LlmTestJobRequest,
 )
+MAX_PROGRESS_LABEL = 200
 LLM_KINDS: tuple[JobKind, ...] = (
     "text_query",
     "llm_test",
@@ -166,6 +176,13 @@ class Job:
     text_query_failure: TextQueryFailure | None = None
     llm_test_result: LlmTestResult | None = None
     percentile_result: PercentileResult | None = None
+    demo_download_result: DemoDownloadResult | None = None
+    # a demo_download job: the folder it writes into (absolute) and how the result names it
+    target: DownloadTarget | None = None
+    label: str | None = None  # the worker's last progress label (demo_download)
+    settled: bool = (
+        False  # its monitor has ended (and cleaned up): no process can touch its folder any more
+    )
     # a text_query or llm_test job: the LLM key of the request, in memory only until its worker starts (never on disk)
     llm_key: str | None = field(default=None, repr=False)
     # a voronoi3d_vtu job: the request of its parent (kept when the parent is evicted)
@@ -179,6 +196,13 @@ class Job:
     @property
     def kind(self) -> JobKind:
         return self.request.kind
+
+    @property
+    def total(self) -> int:
+        """The steps of the progress: soundings, or files for a `demo_download`."""
+        if isinstance(self.request, DemoDownloadJobRequest):
+            return len(demo_data.demo_files(self.request.case))
+        return self.plan.n_soundings
 
     @property
     def subset(self) -> bool:
@@ -204,6 +228,11 @@ class Job:
             return [llm_test_call(request.model).text()]
         if isinstance(request, PercentileJobRequest):
             return [metric_call(request.metric, request.percentiles).text()]
+        if isinstance(request, DemoDownloadJobRequest):
+            return [
+                demo_data.download_call(request.case, f.name).text()
+                for f in demo_data.demo_files(request.case)
+            ]
         if isinstance(request, Voronoi3dJobRequest):
             meta = self.voronoi3d_meta
             if meta is not None:  # done: the statistic of the block (None: none was sent)
@@ -236,7 +265,7 @@ class Job:
     def status(self) -> JobStatus:
         request = self.request
         indeterminate = isinstance(request, INDETERMINATE)
-        total = 1 if indeterminate else self.plan.n_soundings
+        total = 1 if indeterminate else self.total
         done = total if self.state == "done" else min(self.done, total)
         fields: dict[str, object] = {}
         if isinstance(request, QueryJobRequest):
@@ -245,7 +274,7 @@ class Job:
             fields = {"region_params": request, "question_text": "coherent area"}
         elif isinstance(request, Voronoi3dJobRequest):
             fields = {"voronoi3d_params": request, "question_text": request.describe()}
-        elif isinstance(request, TextQueryJobRequest | LlmTestJobRequest):
+        elif isinstance(request, TextQueryJobRequest | LlmTestJobRequest | DemoDownloadJobRequest):
             fields = {"question_text": request.describe()}
         elif isinstance(request, PercentileJobRequest):
             fields = {
@@ -281,6 +310,7 @@ class Job:
                 total=total,
                 fraction=done / total if total else 1.0,
                 indeterminate=indeterminate,
+                label=self.label if self.state == "running" else None,
             ),
             started=self.started,
             finished=self.finished,
@@ -298,6 +328,7 @@ class Job:
             else None,
             llm_test_result=self.llm_test_result,
             percentile_result=self.percentile_result,
+            demo_download_result=self.demo_download_result,
             **fields,
         )
 
@@ -414,6 +445,22 @@ class JobRegistry:
             status = self._submit(request, post, relative, plan, None, {}, extra=extra)
             # set before the lock is released: a monitor thread takes the key under the same lock
             self._jobs[status.id].llm_key = key
+            return status
+
+    def submit_demo_download(
+        self, request: DemoDownloadJobRequest, target: DownloadTarget, plan: QueryPlan
+    ) -> JobStatus:
+        """Queue a demo download into `target` (`DownloadRunning` while another one into that folder is not
+        settled: queued, running, or its worker not yet gone)."""
+        with self._lock:
+            for job in self._jobs.values():
+                same = job.target is not None and job.target.path == target.path
+                alive = job.state in ("queued", "running") or job.started is not None
+                if same and alive and not job.settled:
+                    raise DownloadRunning("a download into this folder is running")
+            extra = {"target": str(target.path)}
+            status = self._submit(request, None, target.shown, plan, None, {}, extra=extra)
+            self._jobs[status.id].target = target
             return status
 
     def plan_vtu(self, request: Voronoi3dVtuJobRequest) -> tuple[Job, QueryPlan]:
@@ -711,20 +758,25 @@ class JobRegistry:
             done = int(value["done"])
         except (OSError, ValueError, KeyError, TypeError):
             return
-        job.done = max(job.done, min(done, job.plan.n_soundings))  # monotonic, within the total
+        label = value.get("label") if isinstance(value, dict) else None
+        if isinstance(label, str) and job.kind == "demo_download":
+            job.label = sanitize_error_text(label)[:MAX_PROGRESS_LABEL]
+        job.done = max(job.done, min(done, job.total))  # monotonic, within the total
 
     def _monitor(self, job: Job) -> None:
         """Run the worker of `job` to its end (a thread per running job)."""
         log = job.private / "worker.log"
         code: JobErrorCode | None = "library_error"
         try:
-            deadline = time.monotonic() + query_job.query_timeout()
+            download = job.kind == "demo_download"
+            timeout = demo_data.download_timeout() if download else query_job.query_timeout()
+            deadline = time.monotonic() + timeout
             if job.cancel_requested:
                 return
             with self._lock:  # the key leaves the registry with the worker's environment
                 llm_key, job.llm_key = job.llm_key, None
             environment = query_job.worker_environment(
-                job.private / "mpl", llm_key, llm=job.kind in LLM_KINDS
+                job.private / "mpl", llm_key, llm=job.kind in LLM_KINDS, network=download
             )
             with log.open("wb") as sink:
                 process = subprocess.Popen(
@@ -764,6 +816,13 @@ class JobRegistry:
             with self._lock:
                 if job.state == "running":
                     self._finish(job, "failed", code or "library_error")
+                cleanup = job.target if job.state != "done" else None
+            if (
+                cleanup is not None
+            ):  # the worker is gone: a partial file in the temp folder goes with it
+                demo_data.remove_temp(cleanup.path)
+            with self._lock:
+                job.settled = True
                 self._pump()
 
     def _outcome(self, job: Job, returncode: int, timed_out: bool) -> JobErrorCode | None:
@@ -781,6 +840,7 @@ class JobRegistry:
                 job.result = job.region_result = job.volume_result = job.polygon = None
                 job.voronoi3d_result = job.voronoi3d_meta = job.vtu_result = None
                 job.text_query_result = job.llm_test_result = job.percentile_result = None
+                job.demo_download_result = None
                 self._finish(job, "failed", "library_error")
                 return "library_error"
             self._finish(job, "done")
@@ -862,6 +922,21 @@ class JobRegistry:
                 or not (job.private / VALUES).is_file()
             ):
                 raise ValueError("result does not match the posterior")
+        elif job.kind == "demo_download":
+            assert isinstance(job.request, DemoDownloadJobRequest) and job.target is not None
+            files = [DemoDownloadFile(**row) for row in meta["files"]]
+            expected = [(f.role, f.name, f.bytes) for f in demo_data.demo_files(job.request.case)]
+            if [(f.role, f.name, f.bytes) for f in files] != expected:
+                raise ValueError("the worker's files are not those of the case")
+            post = next(f.name for f in files if f.role == "POST")
+            shown = job.target.shown
+            in_project = job.target.in_project and bool(shown)
+            job.demo_download_result = DemoDownloadResult(
+                case=job.request.case,
+                folder=shown,
+                files=files,
+                post_path=f"{shown}/{post}" if in_project else post,
+            )
         elif job.kind == "voronoi3d_vtu":
             job.vtu_result = VtuResult(**{k: meta[k] for k in VtuResult.model_fields})
             if (job.private / VORONOI_VTU).stat().st_size != job.vtu_result.file_bytes:

@@ -38,10 +38,18 @@
   into the project); `module` writes ONE new file into the project root (staged under `.integrate-ui-staging/`,
   never overwriting, with the provenance attribute). A `module` start answers the constant `403` with `--read-only`
   or when the project folder is not writable. Their estimate is `JobEstimate.module`.
+- `demo_download` (the DAUGAARD demo data, `adapter/demo_data.py`): the worker writes three files with the library's
+  `get_case_data` into `folder`: project-relative with a project open; without one an absolute folder, accepted only
+  on a loopback bind (the switch of `GET /api/fs/dirs`; `403` otherwise). That absolute folder, as the client sent it,
+  is the only absolute path a job response ever carries (`demo_download_result.folder`). Its estimate is
+  `JobEstimate.demo_download` (bytes still to download, free disk, the memory note, `refused`); a start answers
+  `403` with `--read-only` or an unwritable folder and `409` when the disk is too small or another download into
+  the folder runs.
 
 This module never imports `integrate`.
 """
 
+import os
 import re
 from pathlib import PurePosixPath
 from typing import Annotated, Literal
@@ -49,7 +57,8 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.responses import FileResponse
 
-from integrate_ui.adapter import native_view, query_job
+from integrate_ui.adapter import demo_data, native_view, query_job
+from integrate_ui.adapter.demo_data import DownloadPlan, DownloadTarget
 from integrate_ui.adapter.post_arrays import meta_json
 from integrate_ui.adapter.query_job import (
     QueryPlan,
@@ -87,6 +96,9 @@ from integrate_ui.jobs.errors import (
     NotEnoughMemory,
 )
 from integrate_ui.jobs.models import (
+    DemoDownloadEstimate,
+    DemoDownloadJobRequest,
+    DemoFileEstimate,
     JobEstimate,
     JobId,
     JobRequest,
@@ -158,12 +170,16 @@ _START_ERRORS = {
         "(`no sounding was inverted in this run`), or a region seed was not inverted (`the seed was not "
         "inverted in this run`). "
         "`module` (start only): `not enough free disk space`, `not enough memory for this run`, `no free file "
-        "name`, or `.integrate-ui-staging` is not a real directory (`the staging folder cannot be used`).",
+        "name`, or `.integrate-ui-staging` is not a real directory (`the staging folder cannot be used`). "
+        "`demo_download` (start only): `not enough free disk space`, or `a download into this folder is "
+        "running`.",
     ),
     **_error(
         403,
         "`module` start: `saving is disabled on this server` (--read-only), or the project folder is not "
-        "writable (`permission denied`).",
+        "writable (`permission denied`). `demo_download`: an absolute folder on a server not bound to loopback "
+        "(`a folder outside a project needs a local server`, estimate and start); start: --read-only or the "
+        "folder is not writable.",
     ),
     **_error(415, "The file is not an HDF5 file."),
     **_error(429, "Too many jobs: every kept job is queued or running."),
@@ -179,6 +195,50 @@ router = APIRouter(
         **_error(404, "No such job, no project is open, or jobs are off (non-loopback bind)."),
     },
 )
+
+
+def _demo_plan(
+    body: DemoDownloadJobRequest, service: ProjectService, request: Request
+) -> tuple[DownloadTarget, DownloadPlan]:
+    """The checked folder of a demo download (project-relative with a project open, else absolute on loopback only)
+    and what it needs."""
+    current = service.current()
+    root = current[0].path if current is not None else None
+    target = demo_data.resolve_target(body.folder, root, request.app.state.browse_filesystem)
+    return target, demo_data.plan_download(body.case, target.path)
+
+
+def _demo_estimate(plan: DownloadPlan) -> JobEstimate:
+    low, high = plan.seconds
+    return JobEstimate(
+        n_soundings=0,
+        n_post=0,
+        n_layers=0,
+        prior_bytes=0,
+        post_bytes=0,
+        seconds_min=low,
+        seconds_max=high,
+        max_bytes=0,
+        demo_download=DemoDownloadEstimate(
+            case=plan.case,  # type: ignore[arg-type]
+            files=[
+                DemoFileEstimate(
+                    role=f.file.role, name=f.file.name, bytes=f.file.bytes, present=f.present
+                )
+                for f in plan.files
+            ],
+            total_bytes=plan.total_bytes,
+            download_bytes=plan.download_bytes,
+            needed_disk_bytes=plan.needed_disk_bytes,
+            free_disk_bytes=plan.free_disk_bytes,
+            largest_file_bytes=plan.largest_file_bytes,
+            memory_bytes=plan.largest_file_bytes * demo_data.MEMORY_FACTOR,
+            available_memory_bytes=cost.available_memory(),
+            refused=plan.refused,
+            note=demo_data.download_note(plan),
+            source=demo_data.DEMO_SOURCE,
+        ),
+    )
 
 
 def _plan(body: JobRequest, service: Service, registry: JobRegistry) -> QueryPlan:
@@ -305,7 +365,7 @@ def _module_estimate(
 
 @router.post("/estimate", response_model=JobEstimate, responses=_START_ERRORS)
 def estimate_job(
-    body: JobRequest, service: Service, registry: Registry, modules: Modules
+    body: JobRequest, service: Service, registry: Registry, modules: Modules, request: Request
 ) -> JobEstimate:
     """The cost of a job: soundings, realizations, bytes the library loads, a seconds range.
 
@@ -330,7 +390,17 @@ def estimate_job(
     same values when `preview` names one), the free disk and memory, `refused` and `confirm` (above 10 s or 1 GB).
     A `module` estimate needs an open project (its disk). Values that fail the spec are the constant `422`; the
     field errors come from `POST /api/modules/{id}/validate`.
+
+    A `demo_download` job has its cost in `demo_download` (the posterior fields are 0): every file of the case with
+    `present` (already in the folder with the expected size: skipped), the bytes still to download, the free disk at
+    the folder (its nearest existing parent), `needed_disk_bytes` (+10 %), `refused` `disk` when the free disk is
+    smaller (the start then answers `409`), the largest file and the memory (the library holds a whole file in memory
+    while downloading it), and a `note` for the dialog. The seconds assume 50 MB/s down to 2 MB/s.
     """
+    if isinstance(body, DemoDownloadJobRequest):
+        with _mapped():
+            _, plan = _demo_plan(body, service, request)
+        return _demo_estimate(plan)
     if isinstance(body, ModuleJobRequest | ModulePreviewJobRequest):
         with _mapped():
             if body.module == INVERSION:
@@ -446,9 +516,34 @@ def start_job(
       `GET /api/jobs/{id}/preview-figure?figure=data_fit|post_stats&sounding=<i>`. Cancel stops the worker
       politely, kills its process group 5 s later and unlinks the shared memory it left.
 
+    - `kind: demo_download`: the files of `case` (`GET /api/demo`) with the library's `get_case_data(case=...,
+      filelist=[<name>], showInfo=-1)`, one call per file, into `folder` (project-relative with a project open; else
+      absolute, loopback only). Each file is downloaded into `<folder>/.integrate-ui-download/`, checked (HDF5
+      signature, expected size) and moved into the folder; a file already there with the expected size is skipped.
+      Progress counts files (`progress.label` names the file and its size). Done: `demo_download_result` (`folder`,
+      the files with `skipped`, `post_path`: project-relative with a project open, so the UI can select it; without
+      one relative to `folder`, which the UI opens with `POST /api/project/open`). Failed: `library_error` with the
+      reason in `error_detail`. Cancel, failure or a closed project leave no partial file in the folder. Opening or
+      closing a project cancels a running download (like every job).
+
     At most 2 jobs run at once, others queue; at most 8 jobs are kept (the oldest finished is evicted); module jobs
     have their own 2 and 8. Only a `module` job writes into the project. Poll `GET /api/jobs/{id}`.
     """
+    if isinstance(body, DemoDownloadJobRequest):
+        with _mapped():
+            target, plan = _demo_plan(body, service, request)
+        if not request.app.state.writes_enabled:
+            raise HTTPException(status_code=403, detail=WRITES_DISABLED)
+        with _mapped():
+            nearest = demo_data.nearest_existing(target.path)
+            if nearest is None or not os.access(nearest, os.W_OK | os.X_OK):
+                raise PermissionError("permission denied")
+            if plan.refused == "disk":
+                raise NotEnoughDisk("not enough free disk space")
+            low, high = plan.seconds
+            return registry.submit_demo_download(
+                body, target, query_job.plan_demo_download((low, high))
+            )
     if isinstance(body, ModulePreviewJobRequest):
         with _mapped():
             if body.module == INVERSION:

@@ -41,6 +41,11 @@ as the working directory and a scrubbed environment. Kinds (`<private dir>/spec.
   into this directory by the parent) saved as `voronoi3d.vtu`, with the provenance as field data
   `integrate_ui_provenance` (one JSON string: app and library versions, the library calls, UTC time; never a
   path); `meta.json` = `n_cells, n_points, file_bytes`. No progress steps.
+- `demo_download`: `ig.get_case_data(case=..., filelist=[<name>], showInfo=-1)` once per missing file of the case,
+  run in `<target>/.integrate-ui-download/` (`spec.json` `target`: the absolute folder the server checked), each file
+  checked and moved into the folder (`demo_data.run_download`) -> `meta.json` = `files` (role, name, bytes,
+  skipped). `progress.json` counts files and carries a `label`. A file the library could not get, or one that is
+  not the expected HDF5 file, fails the job with the reason (which file, why) as `error_detail`.
 
 Soundings not inverted in the run of the POST (ADR-0015): when the parent wrote `inverted.npy` (bool [N], from
 `post_arrays.inverted_soundings` at plan time) the jobs leave the others out: `query` sets their P to NaN and its
@@ -93,6 +98,7 @@ from integrate_ui.jobs.models import (
     MAX_ANSWER_JSON,
     MAX_SYSTEM_PROMPT,
     MAX_UNCERTAINTY_NOTE,
+    DemoDownloadJobRequest,
     JobRequest,
     LlmTestJobRequest,
     PercentileJobRequest,
@@ -570,6 +576,38 @@ def _llm_test(directory: Path, request: LlmTestJobRequest, module: Any, key: str
     _write_json(directory / META, {"ok": ok, "model": request.model, "error": detail})
 
 
+def _demo_download(
+    directory: Path, request: DemoDownloadJobRequest, raw: dict[str, Any], module: Any
+) -> None:
+    """The demo files into the folder `raw["target"]` (absolute, checked by the server); see `demo_data`."""
+    from integrate_ui.adapter import demo_data
+
+    target = str(raw["target"])
+    if not os.path.isabs(target) or "\x00" in target:
+        raise ValueError("bad folder")
+
+    def progress(done: int, total: int, label: str) -> None:
+        try:
+            _write_json(directory / PROGRESS, {"done": done, "total": total, "label": label})
+        except OSError:
+            pass
+
+    def call(library_call: LibraryCall, library: Any, data: dict[str, Any]) -> Any:
+        name = dict(library_call.kwargs)["filelist"][0]
+        try:
+            return _call(library_call, library, data)
+        except LibraryFailed as exc:
+            raise LibraryFailed(f"{name} could not be downloaded: {exc.detail}") from exc.__cause__
+
+    try:
+        rows = demo_data.run_download(
+            Path.cwd(), Path(target), request.case, module, progress, call
+        )
+    except demo_data.DownloadFailed as exc:
+        raise LibraryFailed(str(exc)) from None
+    _write_json(directory / META, {"files": rows})
+
+
 def _absolute_file(value: object) -> str:
     text = str(value)
     if not os.path.isabs(text) or "\x00" in text or not os.path.isfile(text):
@@ -720,6 +758,11 @@ def main(argv: list[str]) -> int:
             from integrate import integrate_query
 
             _llm_test(directory, request, integrate_query, key)
+            return EXIT_OK
+        if isinstance(request, DemoDownloadJobRequest):  # no file to read: files to write
+            import integrate
+
+            _demo_download(directory, request, raw, integrate)
             return EXIT_OK
         post = str(raw["post"])
         if not os.path.isabs(post) or "\x00" in post:

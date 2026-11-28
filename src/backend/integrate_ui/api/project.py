@@ -30,6 +30,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
 from integrate_ui.adapter.data_arrays import NotDataFile
+from integrate_ui.adapter.demo_data import DownloadFolderRefused, DownloadRunning
 from integrate_ui.adapter.h5 import (
     H5Inspection,
     LibraryUnavailable,
@@ -84,6 +85,8 @@ _ERRORS: tuple[tuple[type[BaseException], int, str], ...] = (
     (NoFreeName, 409, "no free file name"),
     (NotEnoughDisk, 409, "not enough free disk space"),
     (NotEnoughMemory, 409, "not enough memory for this run"),
+    (DownloadFolderRefused, 403, "a folder outside a project needs a local server"),
+    (DownloadRunning, 409, "a download into this folder is running"),
     (UnknownModule, 404, "not found"),
     (ResultTooLarge, 413, "the result is too large"),
     (TooManyRecords, 409, "too many saved decisions"),
