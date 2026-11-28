@@ -22,7 +22,7 @@ def test_version_and_library_importable():
     # one source: pyproject's static `version`, read back through the installed metadata
     assert integrate_ui.__version__ == version("integrate-ui")
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject["project"]["version"] == "0.2.1"
+    assert pyproject["project"]["version"] == "0.2.2"
 
     import integrate  # noqa: F401
 
