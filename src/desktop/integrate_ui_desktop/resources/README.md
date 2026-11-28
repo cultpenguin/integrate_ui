@@ -1,6 +1,6 @@
 # Desktop app resources
 
-- `integrate-logo.png` - the INTEGRATE logo (54x46 px). Window and taskbar icon of the desktop app (`app.py`).
+- `integrate-logo.png` - the INTEGRATE logo (107x100 px). Window and taskbar icon of the desktop app (`app.py`).
 - `integrate-ui.ico` - the same logo as a Windows icon (16 to 256 px): the installer, its shortcuts and the
   uninstall entry (`src/desktop/packaging/windows/integrate-ui.iss`).
 
