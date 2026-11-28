@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/cultpenguin/integrate_ui/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/cultpenguin/integrate_ui/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/integrate-ui.svg)](https://pypi.org/project/integrate-ui/)
+[![Windows installer](https://img.shields.io/github/v/release/cultpenguin/integrate_ui?label=Windows%20installer&logo=windows&color=0078D6)](https://github.com/cultpenguin/integrate_ui/releases/latest/download/integrate-ui-windows-setup.exe)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Library: integrate_module](https://img.shields.io/badge/library-integrate__module-blue.svg)](https://github.com/AUProbGeo/integrate_module)
@@ -20,8 +21,13 @@ observed data, view them in 3D, and ask questions about them in plain words.
 
 ## Installation
 
-The package is on [PyPI](https://pypi.org/project/integrate-ui/) as `integrate-ui` and needs Python 3.11 or newer.
-The web UI is included, so you need neither Node.js nor npm.
+**Windows, no Python needed:** download and run the
+[standalone installer](https://github.com/cultpenguin/integrate_ui/releases/latest/download/integrate-ui-windows-setup.exe) (64-bit, latest release; all
+releases are on the [Releases page](https://github.com/cultpenguin/integrate_ui/releases)). It installs for your user
+only (no administrator rights) and adds **INTEGRATE UI** to the Start menu, which opens the desktop window.
+
+**With Python (any system):** the package is on [PyPI](https://pypi.org/project/integrate-ui/) as `integrate-ui` and
+needs Python 3.11 or newer. The web UI is included, so you need neither Node.js nor npm.
 
 With [uv](https://docs.astral.sh/uv/) (recommended):
 
