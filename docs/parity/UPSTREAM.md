@@ -3,21 +3,41 @@
 The authoritative pin of the upstream library `integrate_module` (import name `integrate`). CI reads the three
 `KEY=value` lines below, so they must stay on their own lines, unquoted, outside any code fence.
 
-UPSTREAM_SHA=db571a7e7b8d140bb8446d7ea78485e694ae4f81
+UPSTREAM_SHA=9df82168ada5fc0df0a89aa4a3f213f7598811ef
 
 UPSTREAM_REMOTE=https://github.com/AUProbGeo/integrate_module.git
 
 UPSTREAM_BRANCH=ui
 
-- Library version at the pin: 1.0.2 (unreleased; PyPI's latest is 1.0.0, see ADR-0002). The commit is on the
+- Library version at the pin: 1.0.3 (unreleased; PyPI's latest is 1.0.0, see ADR-0002). The commit is on the
   remote branch `ui`.
-- Pinned on: 2026-11-11 (owner decision; previous pins `df8eda6`, library 1.0.2, pinned 2026-11-10, and `4d9c00b`,
-  library 1.0.1, pinned 2026-11-02).
+- Pinned on: 2026-11-28 (owner decision; previous pins `db571a7`, library 1.0.2, pinned 2026-11-11, `df8eda6`,
+  library 1.0.2, pinned 2026-11-10, and `4d9c00b`, library 1.0.1, pinned 2026-11-02).
 - Baseline: `docs/parity/api_snapshot.json` was scanned at this SHA and records it as `library.git_sha`;
   `tests/tools/test_parity_scan.py` fails if the two disagree.
 - Ledger: `docs/parity/PARITY.md`, one row per canonical public symbol.
 
 ## Bump notes
+
+### 2026-11-28: `db571a7` (1.0.2) to `9df8216` (1.0.3)
+
+25 upstream commits (`git log db571a7..9df8216`), among them `c07dd42` "feat(query): add optional context to
+query_from_text" and `0d28d0b` (version 1.0.3). `parity_scan.py diff` reports only additions; nothing the app calls
+changed incompatibly, and the backend suite passes at 1.0.3. 151 symbols (was 148), 153 exports (was 150), the same
+28 gallery scripts and 4 console scripts.
+
+- New: `integrate_io.get_prior_timing(f_prior_h5, showInfo=1)`, `integrate_io.save_compute_time(f_h5, keys,
+  t_elapsed, call, t_start=None)` (stored prior computation times), `integrate_query.touching_neighbors(neighbors,
+  cells, min_shared=1e-06)` (coherent-area growth across survey gaps).
+- New optional parameters (defaults keep the old behaviour):
+  - `query_from_text(..., context=None)`: extra context for the LLM. The Ask tab does not pass it yet.
+  - `integrate_posterior_stats(..., i_use_key='i_use')` and `plot_feature_2d(..., i_use_key='i_use',
+    i_realization=None)`: choose the realization index dataset.
+  - `extract_feature_at_elevation(..., feature_data=None)`.
+  - `cells_to_polygon(cells, mask, seed=None)`.
+- Changed without a signature change (kwargs or docstrings): `plot_profile_continuous`, `plot_profile_discrete`
+  (upstream adds a 'prob' profile panel).
+- Ledger: the three new symbols have rows (rows added as `unreviewed` by `parity_scan.py ledger`; parity-scout classifies them).
 
 ### 2026-11-11: `df8eda6` (1.0.2) to `db571a7` (1.0.2)
 

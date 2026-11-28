@@ -41,6 +41,7 @@
     "get_number_of_data": "integrate.integrate_io.get_number_of_data",
     "get_number_of_datasets": "integrate.integrate_io.get_number_of_datasets",
     "get_prior_model_info": "integrate.integrate_query.get_prior_model_info",
+    "get_prior_timing": "integrate.integrate_io.get_prior_timing",
     "get_weight_from_position": "integrate.integrate_borehole.get_weight_from_position",
     "gex_apply_sr2": "integrate.sr2_gex.gex_apply_sr2",
     "gex_to_anemone_system": "integrate.anemone_forward.gex_to_anemone_system",
@@ -133,6 +134,7 @@
     "rescale_P_obs_temperature": "integrate.integrate_borehole.rescale_P_obs_temperature",
     "sample_posterior_multiple_hypotheses": "integrate.integrate.sample_posterior_multiple_hypotheses",
     "save_borehole_data": "integrate.integrate_borehole.save_borehole_data",
+    "save_compute_time": "integrate.integrate_io.save_compute_time",
     "save_data_gaussian": "integrate.integrate_io.save_data_gaussian",
     "save_data_multinomial": "integrate.integrate_io.save_data_multinomial",
     "save_prior_data": "integrate.integrate_io.save_prior_data",
@@ -146,6 +148,7 @@
     "timing_compute": "integrate.integrate.timing_compute",
     "timing_plot": "integrate.integrate.timing_plot",
     "title_from_json": "integrate.integrate_query.title_from_json",
+    "touching_neighbors": "integrate.integrate_query.touching_neighbors",
     "use_parallel": "integrate.integrate.use_parallel",
     "voronoi_cells_ordered": "integrate.integrate_query.voronoi_cells_ordered",
     "voronoi_columns_to_grid": "integrate.integrate_plot.voronoi_columns_to_grid",
@@ -188,9 +191,9 @@
     "90_other/integrate_timing_example.py"
   ],
   "library": {
-    "git_sha": "db571a7e7b8d140bb8446d7ea78485e694ae4f81",
+    "git_sha": "9df82168ada5fc0df0a89aa4a3f213f7598811ef",
     "status": "ok",
-    "version": "1.0.2"
+    "version": "1.0.3"
   },
   "symbols": {
     "integrate.anemone_forward.forward_anemone": {
@@ -337,7 +340,7 @@
         "updateGeometryFromData",
         "usePrior"
       ],
-      "signature": "(f_post_h5='POST.h5', ip_range=None, **kwargs)",
+      "signature": "(f_post_h5='POST.h5', ip_range=None, i_use_key='i_use', **kwargs)",
       "source_available": true
     },
     "integrate.integrate.integrate_update_prior_attributes": {
@@ -693,7 +696,7 @@
       "doc_first_line": "Extract model parameter feature values at a specific elevation for all data points.",
       "kind": "function",
       "kwargs_keys": [],
-      "signature": "(f_post_h5, elevation, im=1, key='', iz=None, ic=None, iclass=None)",
+      "signature": "(f_post_h5, elevation, im=1, key='', iz=None, ic=None, iclass=None, feature_data=None)",
       "source_available": true
     },
     "integrate.integrate_io.filter_prior": {
@@ -754,6 +757,14 @@
       "kind": "function",
       "kwargs_keys": [],
       "signature": "(f_data_h5, return_ids=False)",
+      "source_available": true
+    },
+    "integrate.integrate_io.get_prior_timing": {
+      "aliases": [],
+      "doc_first_line": "Read the computation times stored on the prior model/data arrays.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_prior_h5, showInfo=1)",
       "source_available": true
     },
     "integrate.integrate_io.gex_to_stm": {
@@ -896,6 +907,14 @@
       "kind": "function",
       "kwargs_keys": [],
       "signature": "(directory: str = '.', ext: str = '.usf') -> List[Dict[str, Any]]",
+      "source_available": true
+    },
+    "integrate.integrate_io.save_compute_time": {
+      "aliases": [],
+      "doc_first_line": "Store the computation time of prior model/data arrays as dataset attributes.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(f_h5, keys, t_elapsed, call, t_start=None)",
       "source_available": true
     },
     "integrate.integrate_io.save_data_gaussian": {
@@ -1155,9 +1174,11 @@
         "plotPoints",
         "plotPoints_color",
         "s",
-        "showInfo"
+        "seed",
+        "showInfo",
+        "txt"
       ],
-      "signature": "(f_post_h5, key='', i1=1, i2=1000000000.0, im=1, iz=0, elevation=None, ic=None, uselog=1, title=None, hardcopy=False, cmap=None, clim=None, **kwargs)",
+      "signature": "(f_post_h5, key='', i1=1, i2=1000000000.0, im=1, iz=0, elevation=None, ic=None, uselog=1, title=None, hardcopy=False, cmap=None, clim=None, i_use_key='i_use', i_realization=None, **kwargs)",
       "source_available": true
     },
     "integrate.integrate_plot.plot_geometry": {
@@ -1233,6 +1254,8 @@
         "fontsize",
         "hardcopy",
         "i_plot_realization",
+        "i_realization",
+        "i_use_key",
         "key",
         "logstd_max",
         "logstd_min",
@@ -1268,8 +1291,11 @@
         "fontsize",
         "hardcopy",
         "i_plot_realization",
+        "i_realization",
+        "i_use_key",
         "plot_kl",
         "plot_prior",
+        "prob_class",
         "seed",
         "showInfo",
         "show_n_unique",
@@ -1345,10 +1371,10 @@
     },
     "integrate.integrate_query.cells_to_polygon": {
       "aliases": [],
-      "doc_first_line": "Union of the masked Voronoi cells -> a single shapely Polygon (largest part).",
+      "doc_first_line": "Union of the masked Voronoi cells -> a single shapely Polygon.",
       "kind": "function",
       "kwargs_keys": [],
-      "signature": "(cells, mask)",
+      "signature": "(cells, mask, seed=None)",
       "source_available": true
     },
     "integrate.integrate_query.find_coherent_area": {
@@ -1412,7 +1438,7 @@
       "doc_first_line": "Translate a natural-language query into a query dict using an LLM.",
       "kind": "function",
       "kwargs_keys": [],
-      "signature": "(text, f_prior_h5, model='anthropic/claude-sonnet-4-6', api_key=None, max_tokens=4096, verbose=False, system_prompt=None)",
+      "signature": "(text, f_prior_h5, model='anthropic/claude-sonnet-4-6', api_key=None, max_tokens=4096, verbose=False, system_prompt=None, context=None)",
       "source_available": true
     },
     "integrate.integrate_query.query_percentile": {
@@ -1487,6 +1513,14 @@
       "kind": "function",
       "kwargs_keys": [],
       "signature": "(file_json, f_prior_h5=None, model='anthropic/claude-sonnet-4-6', api_key=None, showInfo=1)",
+      "source_available": true
+    },
+    "integrate.integrate_query.touching_neighbors": {
+      "aliases": [],
+      "doc_first_line": "Keep only neighbour pairs whose clipped Voronoi cells share an edge.",
+      "kind": "function",
+      "kwargs_keys": [],
+      "signature": "(neighbors, cells, min_shared=1e-06)",
       "source_available": true
     },
     "integrate.integrate_query.voronoi_cells_ordered": {

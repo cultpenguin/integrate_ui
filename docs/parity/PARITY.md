@@ -74,6 +74,7 @@ Statuses:
 | `integrate.integrate_io.get_gex_file_from_data` |  | unreviewed |  |  |
 | `integrate.integrate_io.get_number_of_data` |  | unreviewed |  |  |
 | `integrate.integrate_io.get_number_of_datasets` |  | unreviewed |  |  |
+| `integrate.integrate_io.get_prior_timing` |  | unreviewed |  |  |
 | `integrate.integrate_io.gex_to_stm` |  | unreviewed |  |  |
 | `integrate.integrate_io.hdf5_info` |  | unreviewed |  |  |
 | `integrate.integrate_io.hdf5_scan` |  | unreviewed |  |  |
@@ -90,6 +91,7 @@ Statuses:
 | `integrate.integrate_io.read_gex_workbench` |  | unreviewed |  |  |
 | `integrate.integrate_io.read_usf` |  | unreviewed |  |  |
 | `integrate.integrate_io.read_usf_mul` |  | unreviewed |  |  |
+| `integrate.integrate_io.save_compute_time` |  | unreviewed |  |  |
 | `integrate.integrate_io.save_data_gaussian` |  | unreviewed |  |  |
 | `integrate.integrate_io.save_data_multinomial` |  | unreviewed |  |  |
 | `integrate.integrate_io.save_prior_data` |  | unreviewed |  |  |
@@ -144,6 +146,7 @@ Statuses:
 | `integrate.integrate_query.region_volumes` |  | unreviewed |  |  |
 | `integrate.integrate_query.save_query` |  | planned | Ask "Query JSON" Save ([ADR-0018](../decisions/ADR-0018-decision-tab-becomes-ask.md), [plan](../superpowers/plans/2026-11-27-ask-tab.md) "The JSON can be edited": same format as `ig.save_query`) | A format, not a call. The exact format, read from the code: `json.dump(query, f, indent=2)` of the dict as given, i.e. `{"constraints": [ {...}, ... ]}` or `{"metric": {...}, "percentiles": [...]}`. That is the shape `query_from_text` returns and the gallery saves. There is no version, question text, interpretation or PRIOR reference, and no validation. The output is ASCII (`ensure_ascii`), with no trailing newline; the file is opened in text mode with the platform encoding, and the function prints `Query saved to ...`. The browser's `JSON.stringify(q, null, 2)` has the same layout but writes `30` where Python writes `30.0` and does not escape non-ASCII: equal as JSON, not byte for byte. Test (qa/core-dev): a UI-saved file goes through `ig.load_query` and `ig.query` to the same P as the original dict. Open: whether Save downloads in the browser or writes into the project folder with provenance (rule 8). Draft [upstream request 22](upstream-requests.md#22-a-published-schema-and-validation-for-the-query-dict-the-save_query--load_query-format) (schema, `validate_query`, optional `text` / `interpretation` keys, explicit UTF-8). |
 | `integrate.integrate_query.title_from_json` |  | unreviewed |  |  |
+| `integrate.integrate_query.touching_neighbors` |  | unreviewed |  |  |
 | `integrate.integrate_query.voronoi_cells_ordered` |  | unreviewed |  |  |
 | `integrate.integrate_query.voronoi_graph` |  | unreviewed |  |  |
 | `integrate.integrate_rejection.cleanup_shared_memory` |  | excluded | [inventory](modules/inversion-rejection.md) §2.2 | excluded(reason: internal to the numpy parallel path; runs in a `finally` that a SIGKILL skips, R-B7). |
