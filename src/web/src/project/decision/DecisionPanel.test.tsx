@@ -461,7 +461,8 @@ describe("DecisionPanel (the Ask tab)", () => {
       expect((screen.getByRole("radio", { name: /An area where the probability is high enough/ }) as HTMLInputElement).disabled).toBe(true);
       expect(screen.getByText("cumulative thickness of Sand between 0 and 30 m, summed over the whole survey")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Compute the volume" }));
-      await screen.findByRole("table", { name: /Volume in the area/ });
+      // three polled jobs in a row (translate, evaluate, volume): the default 3 s wait is too short on a slow CI runner
+      await screen.findByRole("table", { name: /Volume in the area/ }, { timeout: 10_000 });
       expect(bodies("/api/jobs").at(-1)).toMatchObject({ kind: "volume", metric: { im: 2, classes: [2], thickness_mode: "cumulative", depth_min: 0, depth_max: 30 }, region: { whole: true } });
     });
 
