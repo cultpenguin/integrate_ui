@@ -22,7 +22,8 @@ export type JobBody =
   | components["schemas"]["ModulePreviewJobRequest"]
   | components["schemas"]["TextQueryJobRequest"]
   | components["schemas"]["LlmTestJobRequest"]
-  | components["schemas"]["PercentileJobRequest"];
+  | components["schemas"]["PercentileJobRequest"]
+  | components["schemas"]["DemoDownloadJobRequest"];
 /** One refused field of a `query` or `percentile` request (a 422's `errors`). */
 export type RequestFieldError = components["schemas"]["RequestFieldError"];
 
