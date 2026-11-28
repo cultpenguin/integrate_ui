@@ -41,7 +41,7 @@ def test_library_info_ok():
     info = library_info()
 
     assert info.status == "ok"
-    assert info.version == "1.0.2"
+    assert info.version == "1.0.3"
     assert info.public_names is not None and info.public_names > 100
     assert info.error is None
     assert info.path is not None
