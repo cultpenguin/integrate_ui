@@ -15,11 +15,11 @@ const info = (over: Partial<DemoInfo> = {}): DemoInfo => ({
     {
       case: "DAUGAARD",
       files: [
-        { role: "DATA", name: "DAUGAARD_AVG.h5", bytes: 7_900_000 },
-        { role: "PRIOR", name: "prior_x.h5", bytes: 3_520_000_000 },
-        { role: "POST", name: "post_x.h5", bytes: 80_000_000 },
+        { role: "DATA", name: "DAUGAARD_AVG.h5", bytes: 7_880_648 },
+        { role: "PRIOR", name: "prior_x.h5", bytes: 809_674_515 },
+        { role: "POST", name: "post_x.h5", bytes: 31_586_579 },
       ],
-      total_bytes: 3_600_000_000,
+      total_bytes: 849_141_742,
       source: "ERDA (anon.erda.au.dk)",
     },
   ],
@@ -32,20 +32,20 @@ const info = (over: Partial<DemoInfo> = {}): DemoInfo => ({
 const demoEstimate = (over: Partial<Estimate> = {}): Estimate => ({
   case: "DAUGAARD",
   files: [],
-  total_bytes: 3_600_000_000,
-  download_bytes: 3_600_000_000,
-  needed_disk_bytes: 3_960_000_000,
+  total_bytes: 849_141_742,
+  download_bytes: 849_141_742,
+  needed_disk_bytes: 934_055_916,
   free_disk_bytes: 50_000_000_000,
-  largest_file_bytes: 3_520_000_000,
-  memory_bytes: 7_040_000_000,
+  largest_file_bytes: 809_674_515,
+  memory_bytes: 1_619_349_030,
   available_memory_bytes: 16_000_000_000,
   refused: null,
-  note: "It needs 4.0 GB of disk and about 7.0 GB of memory.",
+  note: "Needs about 0.93 GB of disk and about 1.6 GB of memory.",
   source: "ERDA (anon.erda.au.dk)",
   ...over,
 });
 
-const jobEstimate = (over: Partial<Estimate> = {}, min = 180, max = 480) => ({
+const jobEstimate = (over: Partial<Estimate> = {}, min = 30, max = 300) => ({
   n_soundings: 0,
   n_post: 0,
   n_layers: 0,
@@ -65,7 +65,7 @@ function setup(opts: { project: boolean; files?: ReturnType<typeof h5file>[]; in
   let postDone = false;
   const status = (state: string, extra: object = {}) => jobStatus({ id: "j1", kind: "demo_download", library_calls: ["ig.get_case_data(case='DAUGAARD')"], ...extra, state } as never);
   const polls = [
-    status("running", { progress: { done: 1, total: 3, fraction: 0.33, indeterminate: false, label: "Downloading prior_x.h5 (3.52 GB), file 2 of 3" } }),
+    status("running", { progress: { done: 1, total: 3, fraction: 0.33, indeterminate: false, label: "Downloading prior_x.h5 (0.81 GB), file 2 of 3" } }),
     status("done", { demo_download_result: opts.project ? RESULT : { ...RESULT, folder: "/home/me/integrate_demo/DAUGAARD", post_path: "post_x.h5" } }),
   ];
   let n = 0;
@@ -109,8 +109,8 @@ describe("demo download offer", () => {
     render(<ProjectView />);
     const field = await screen.findByLabelText("Save to");
     expect((field as HTMLInputElement).value).toBe("/home/me/integrate_demo/DAUGAARD");
-    expect(screen.getByText(/No posterior results here yet/).textContent).toContain("3.6 GB from ERDA (anon.erda.au.dk)");
-    expect(screen.getByRole("button", { name: "Download demo" })).toBeTruthy();
+    expect(screen.getByText(/No posterior results here yet/).textContent).toContain("0.8 GB from ERDA (anon.erda.au.dk)");
+    expect(screen.getByRole("button", { name: "Download demo (0.8 GB)" })).toBeTruthy();
   });
 
   it("is offered in a project without a POST file, with the file list still shown", async () => {
@@ -155,33 +155,54 @@ describe("demo download offer", () => {
     expect(screen.queryByLabelText("Save to")).toBeNull();
   });
 
-  it("estimates first, shows the note and time, and needs a second click to start", async () => {
-    const { calls } = setup({ project: true });
+  it("starts with one click: the estimate, then the job, and the time while it runs", async () => {
+    const running = jobStatus({ id: "j1", kind: "demo_download", state: "running", progress: { done: 0, total: 3, fraction: 0, indeterminate: false, label: "Downloading DAUGAARD_AVG.h5 (7.9 MB), file 1 of 3" } });
+    const { calls } = setup({ project: true, extra: { "GET /api/jobs/:id": () => json(running) } });
     render(<ProjectView />);
-    fireEvent.click(await screen.findByRole("button", { name: "Download demo" }));
-    expect(await screen.findByText(/It needs 4.0 GB of disk/)).toBeTruthy();
-    expect(screen.getByText(/about 3–8 min/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Download demo (0.8 GB)" }));
+    expect(await screen.findByText("Checking disk space and time...")).toBeTruthy();
+    expect((await screen.findByText("Downloading DAUGAARD_AVG.h5 (7.9 MB), file 1 of 3")).getAttribute("role")).toBe("status");
+    expect(screen.getByText(/The download takes about 1–5 min/)).toBeTruthy();
     const est = calls.find((c) => c.path === "/api/jobs/estimate");
     expect(JSON.parse(est?.body ?? "{}")).toEqual({ kind: "demo_download", case: "DAUGAARD", folder: "DAUGAARD" });
-    expect(calls.some((c) => c.method === "POST" && c.path === "/api/jobs")).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Start download" }));
-    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === "/api/jobs")).toBe(true));
+    const start = calls.find((c) => c.method === "POST" && c.path === "/api/jobs");
+    expect(JSON.parse(start?.body ?? "{}")).toEqual({ kind: "demo_download", case: "DAUGAARD", folder: "DAUGAARD" });
+    expect(screen.queryByRole("button", { name: "Start download" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
   });
 
-  it("keeps Start disabled when the disk is too small and shows free and needed", async () => {
-    setup({ project: true, estimate: jobEstimate({ refused: "disk", free_disk_bytes: 1_000_000_000 }) });
+  it("does not start when the disk is too small: free and needed, and Back to the offer", async () => {
+    const { calls } = setup({ project: true, estimate: jobEstimate({ refused: "disk", free_disk_bytes: 500_000_000 }) });
     render(<ProjectView />);
-    fireEvent.click(await screen.findByRole("button", { name: "Download demo" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("1.0 GB free, 4.0 GB needed");
-    expect((screen.getByRole("button", { name: "Start download" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(await screen.findByRole("button", { name: "Download demo (0.8 GB)" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("0.5 GB free, 0.9 GB needed");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(calls.some((c) => c.method === "POST" && c.path === "/api/jobs")).toBe(false);
+    expect(screen.queryByRole("button", { name: "Start download" })).toBeNull();
+    const back = screen.getByRole("button", { name: "Back" });
+    expect(document.activeElement).toBe(back);
+    fireEvent.click(back);
+    expect(await screen.findByRole("button", { name: "Download demo (0.8 GB)" })).toBeTruthy();
+    expect(screen.getByLabelText("Save to")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("does not start when the server refuses the estimate, and offers the download again", async () => {
+    const { calls } = setup({ project: true, extra: { "POST /api/jobs/estimate": () => json({ detail: "saving is disabled on this server" }, 403) } });
+    render(<ProjectView />);
+    fireEvent.click(await screen.findByRole("button", { name: "Download demo (0.8 GB)" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Saving is disabled on this server (read-only).");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(calls.some((c) => c.method === "POST" && c.path === "/api/jobs")).toBe(false);
+    expect(screen.getByRole("button", { name: "Download demo (0.8 GB)" })).toBeTruthy();
+    expect(screen.getByLabelText("Save to")).toBeTruthy();
   });
 
   it("with a project: shows progress, then rescans and selects the posterior file", async () => {
     const { calls } = setup({ project: true });
     render(<ProjectView />);
-    fireEvent.click(await screen.findByRole("button", { name: "Download demo" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Start download" }));
-    expect(await screen.findByText("Downloading prior_x.h5 (3.52 GB), file 2 of 3")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Download demo (0.8 GB)" }));
+    expect(await screen.findByText("Downloading prior_x.h5 (0.81 GB), file 2 of 3")).toBeTruthy();
     expect(screen.getByText("Opening another folder cancels the download.")).toBeTruthy();
     const bar = screen.getByRole("progressbar", { name: "Files downloaded" });
     expect(bar.getAttribute("max")).toBe("3");
@@ -193,10 +214,9 @@ describe("demo download offer", () => {
   it("without a project: opens the folder, then selects the posterior file", async () => {
     const { calls } = setup({ project: false });
     render(<ProjectView />);
-    fireEvent.click(await screen.findByRole("button", { name: "Download demo" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Start download" }));
-    expect(JSON.parse(calls.find((c) => c.path === "/api/jobs/estimate")?.body ?? "{}").folder).toBe("/home/me/integrate_demo/DAUGAARD");
+    fireEvent.click(await screen.findByRole("button", { name: "Download demo (0.8 GB)" }));
     await waitFor(() => expect(calls.some((c) => c.path === "/api/project/open")).toBe(true));
+    expect(JSON.parse(calls.find((c) => c.path === "/api/jobs/estimate")?.body ?? "{}").folder).toBe("/home/me/integrate_demo/DAUGAARD");
     const open = calls.find((c) => c.path === "/api/project/open");
     expect(JSON.parse(open?.body ?? "{}")).toEqual({ path: "/home/me/integrate_demo/DAUGAARD" });
     await waitFor(() => expect(calls.some((c) => c.path === "/api/project/h5" && c.query.get("path") === "post_x.h5")).toBe(true));
@@ -215,8 +235,7 @@ describe("demo download offer", () => {
       "DELETE /api/jobs/:id": () => json({ deleted: "j1" }),
     });
     render(<ProjectView />);
-    fireEvent.click(await screen.findByRole("button", { name: "Download demo" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Start download" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Download demo (0.8 GB)" }));
     expect(await screen.findByText("The download failed.")).toBeTruthy();
     expect(screen.getByText("prior_x.h5 could not be downloaded (no connection)")).toBeTruthy();
   });
@@ -225,8 +244,7 @@ describe("demo download offer", () => {
     const running = jobStatus({ id: "j1", kind: "demo_download", state: "running", progress: { done: 0, total: 3, fraction: 0, indeterminate: false, label: "Downloading a.h5, file 1 of 3" } });
     const { calls } = setup({ project: true, extra: { "GET /api/jobs/:id": () => json(running) } });
     render(<ProjectView />);
-    fireEvent.click(await screen.findByRole("button", { name: "Download demo" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Start download" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Download demo (0.8 GB)" }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.path === "/api/jobs/j1")).toBe(true));
     expect(await screen.findByText("The download was cancelled.")).toBeTruthy();

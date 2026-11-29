@@ -1,9 +1,11 @@
 // The demo download: `GET /api/demo` (is it on, where does it go) and one `demo_download` job through the shared
-// job slot (estimate -> confirm -> run -> poll -> cancel). It always asks before it starts (3.6 GB).
+// job slot (estimate -> run -> poll -> cancel). One click: the offer shows the size (about 0.85 GB) before the click,
+// so a successful estimate starts the job by itself; only an estimate that refuses (not enough disk) stops in the
+// slot's `confirm` phase, where the offer shows the reason and only a way back (no start).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { components } from "../../api/generated/schema";
-import { useJobSlot, type JobSlot } from "../decision/useJobSlot";
+import { useJobSlot, type JobEstimate, type JobSlot } from "../decision/useJobSlot";
 import { CANCELLED, DISMISSED_KEY, FAILED, demoRefusal } from "./texts";
 
 export type DemoInfo = components["schemas"]["DemoInfo"];
@@ -33,6 +35,11 @@ const FAILURES: Record<string, string> = {
   cancelled: CANCELLED,
 };
 
+/** The estimate refuses the download (not enough disk): it must not start, the offer shows why. */
+export function refusedEstimate(estimate: JobEstimate): boolean {
+  return (estimate.demo_download?.refused ?? null) !== null;
+}
+
 export interface DemoDownload {
   /** Null until `GET /api/demo` answered (or when it failed): no offer. */
   info: DemoInfo | null;
@@ -44,7 +51,7 @@ export interface DemoDownload {
   slot: JobSlot;
   /** The case's estimate when the slot has one. */
   estimate: DemoDownloadEstimate | null;
-  /** Estimate (then confirm). */
+  /** Estimate, then start at once unless the estimate refuses. */
   begin: () => void;
   /** The folder is usable (an absolute one must not be empty). */
   canBegin: boolean;
@@ -54,7 +61,7 @@ export function useDemoDownload(hasProject: boolean, onDone: (result: DemoDownlo
   const [info, setInfo] = useState<DemoInfo | null>(null);
   const [typed, setTyped] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState<boolean>(loadDismissed);
-  const slot = useJobSlot({ kind: "job", needsConfirm: () => true, refusal: demoRefusal, failures: FAILURES });
+  const slot = useJobSlot({ kind: "job", needsConfirm: refusedEstimate, refusal: demoRefusal, failures: FAILURES });
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
 
