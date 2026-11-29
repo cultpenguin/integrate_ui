@@ -122,7 +122,10 @@ def test_absolute_folder_only_without_project_and_on_loopback(tmp_path: Path):
 
 
 class FakeLibrary:
-    """`get_case_data` that writes into the working directory what `make(name)` returns (None: nothing, `''`)."""
+    """`get_case_data` that writes into the working directory what `make(name)` returns (None: nothing, `''`).
+
+    Like the library: the `filelist` entry is `<remote folder>/<name>`, the file is saved and answered under its
+    basename `name`."""
 
     def __init__(self, make: Callable[[str], bytes | None] | None = None) -> None:
         self.make = make or (lambda name: hdf5_bytes(SIZES[name]))
@@ -130,7 +133,7 @@ class FakeLibrary:
 
     def get_case_data(self, case: str, filelist: list[str], showInfo: int) -> list[str]:
         self.calls.append((case, list(filelist), showInfo, os.getcwd()))
-        name = filelist[0]
+        name = filelist[0].split("/")[-1]
         content = self.make(name)
         if content is None:
             return [""]
@@ -166,7 +169,7 @@ def test_download_moves_every_file_and_removes_the_temp_folder(tmp_path: Path, s
         {"role": f.role, "name": f.name, "bytes": f.bytes, "skipped": False} for f in SMALL
     ]
     assert sorted(p.name for p in target.iterdir()) == sorted(NAMES)  # no temp folder left
-    assert [c[:3] for c in library.calls] == [("DAUGAARD", [n], -1) for n in NAMES]
+    assert [c[:3] for c in library.calls] == [("DAUGAARD", [f"UI/{n}"], -1) for n in NAMES]
     assert {Path(c[3]) for c in library.calls} == {(target / TEMP_FOLDER).resolve()}
     for f in SMALL:
         assert (target / f.name).stat().st_size == f.bytes
@@ -180,7 +183,7 @@ def test_present_files_are_skipped_and_a_wrong_size_one_is_replaced(tmp_path: Pa
     library = FakeLibrary()
     rows = download(tmp_path, library)
     assert [r["skipped"] for r in rows] == [True, False, False]
-    assert [c[1] for c in library.calls] == [[NAMES[1]], [NAMES[2]]]
+    assert [c[1] for c in library.calls] == [[f"UI/{NAMES[1]}"], [f"UI/{NAMES[2]}"]]
     assert (target / NAMES[1]).stat().st_size == SIZES[NAMES[1]]
 
 
@@ -231,21 +234,37 @@ def test_a_library_exception_leaves_no_file(tmp_path: Path, small, in_tmp):
 
 
 def test_the_library_call_text():
+    """The files come from the remote sub-folder `UI` of the case: `<share>/DAUGAARD/UI/<name>`."""
     call = demo_data.download_call("DAUGAARD", demo_data.DAUGAARD_DATA)
     assert (
         call.text()
-        == 'ig.get_case_data(case="DAUGAARD", filelist=["DAUGAARD_AVG.h5"], showInfo=-1)'
+        == 'ig.get_case_data(case="DAUGAARD", filelist=["UI/DAUGAARD_AVG.h5"], showInfo=-1)'
     )
     assert call.arguments({}) == (
         [],
-        {"case": "DAUGAARD", "filelist": ["DAUGAARD_AVG.h5"], "showInfo": -1},
+        {"case": "DAUGAARD", "filelist": ["UI/DAUGAARD_AVG.h5"], "showInfo": -1},
     )
+    for f in demo_data.DEMO_CASES["DAUGAARD"]:
+        (entry,) = dict(demo_data.download_call("DAUGAARD", f.name).kwargs)["filelist"]
+        assert entry == f"UI/{f.name}" and demo_data.local_name(entry) == f.name
+
+
+def test_a_case_without_a_remote_folder_asks_for_the_plain_name(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delitem(demo_data.DEMO_REMOTE_FOLDERS, "DAUGAARD")
+    call = demo_data.download_call("DAUGAARD", demo_data.DAUGAARD_DATA)
+    assert dict(call.kwargs)["filelist"] == ["DAUGAARD_AVG.h5"]
 
 
 def test_the_real_sizes_and_names():
     files = demo_data.DEMO_CASES["DAUGAARD"]
     assert [f.role for f in files] == ["DATA", "PRIOR", "POST"]
-    assert sum(f.bytes for f in files) == 7_874_504 + 3_520_026_040 + 96_548_032
+    assert [f.name for f in files] == [
+        demo_data.DAUGAARD_DATA,
+        demo_data.DAUGAARD_PRIOR,
+        demo_data.DAUGAARD_POST,
+    ]
+    # Content-Length on ERDA (`DAUGAARD/UI/`), 2026-11-29
+    assert [f.bytes for f in files] == [7_880_648, 3_520_026_040, 96_548_032]
 
 
 # -- the routes ------------------------------------------------------------------------------------------------
@@ -276,7 +295,7 @@ def test_demo_info(make_app: MakeApp, make_client: MakeClient, no_leak):
     (case,) = info["cases"]
     assert case["case"] == "DAUGAARD" and case["source"] == "ERDA (anon.erda.au.dk)"
     assert [f["role"] for f in case["files"]] == ["DATA", "PRIOR", "POST"]
-    assert case["total_bytes"] == 3_624_448_576
+    assert case["total_bytes"] == 7_880_648 + 3_520_026_040 + 96_548_032
     assert info["default_folder"] == str(Path.home() / "integrate_demo" / "DAUGAARD")
     assert info["project_default_folder"] == "DAUGAARD"
     assert info["download_enabled"] is True
@@ -313,7 +332,7 @@ def test_estimate_and_start_refuse_too_little_disk(
     client = opened_client(make_app, make_client, project)
     demo = client.post("/api/jobs/estimate", json=body("DAUGAARD")).json()["demo_download"]
     assert (
-        demo["download_bytes"] == 3_624_448_576 and demo["refused"] == "disk"
+        demo["download_bytes"] == 3_624_454_720 and demo["refused"] == "disk"
     )  # 3.9 GB < 3.62 GB + 10 %
     assert demo["largest_file_bytes"] == 3_520_026_040
     started = client.post("/api/jobs", json=body("DAUGAARD"))
@@ -383,7 +402,9 @@ SIZES = {sizes!r}
 demo_data.DEMO_CASES["DAUGAARD"] = tuple(DemoFile(r, n, b) for r, n, b in {files!r})
 MODE = {mode!r}
 def get_case_data(case, filelist, showInfo):
-    name = filelist[0]
+    entry = filelist[0]
+    assert case == "DAUGAARD" and entry.startswith("UI/"), (case, entry)
+    name = entry.split("/")[-1]  # the library saves under the URL's basename
     if MODE == "missing" and name.startswith("prior"):
         return [""]
     if MODE == "hang" and name.startswith("prior"):

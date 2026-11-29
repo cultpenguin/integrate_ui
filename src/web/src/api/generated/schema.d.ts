@@ -197,7 +197,7 @@ export interface paths {
          *       politely, kills its process group 5 s later and unlinks the shared memory it left.
          *
          *     - `kind: demo_download`: the files of `case` (`GET /api/demo`) with the library's `get_case_data(case=...,
-         *       filelist=[<name>], showInfo=-1)`, one call per file, into `folder` (project-relative with a project open; else
+         *       filelist=['UI/<name>'], showInfo=-1)`, one call per file, into `folder` (project-relative with a project open; else
          *       absolute, loopback only). Each file is downloaded into `<folder>/.integrate-ui-download/`, checked (HDF5
          *       signature, expected size) and moved into the folder; a file already there with the expected size is skipped.
          *       Progress counts files (`progress.label` names the file and its size). Done: `demo_download_result` (`folder`,

@@ -2,10 +2,12 @@
 
 When the app starts without a folder, or with one that has no POSTERIOR, the UI offers to download a ready DATA,
 PRIOR (with forward data) and POSTERIOR so that every view works at once. The files come from the library's own
-case-data download (`ig.get_case_data(case='DAUGAARD', filelist=[<name>], showInfo=-1)`, one call per file, AGENT.md
-rule 1): never a private HTTP client.
+case-data download (`ig.get_case_data(case='DAUGAARD', filelist=['UI/<name>'], showInfo=-1)`, one call per file,
+AGENT.md rule 1): never a private HTTP client. The files sit in the remote sub-folder `UI` of the case
+(`<share>/DAUGAARD/UI/<name>`); locally they keep their plain name.
 
-- `DEMO_CASES`: the files of each case (role, name, size in bytes, measured from ERDA's `Content-Length`).
+- `DEMO_CASES`: the files of each case (role, name, size in bytes, measured from ERDA's `Content-Length`);
+  `DEMO_REMOTE_FOLDERS`: the remote sub-folder of a case's files (the `filelist` entry is `<folder>/<name>`).
 - `resolve_target`: the folder a `demo_download` job writes into. With a project open it is project-relative (the
   project path rules, plus: no symlink anywhere on the path below the root, no `.integrate-ui*` segment); without
   one it is absolute and allowed only on a loopback bind (the same switch as `GET /api/fs/dirs`).
@@ -17,8 +19,10 @@ rule 1): never a private HTTP client.
   moved. A leftover temporary folder is deleted at the start of every run; the folder is removed at the end (the
   registry also removes it after a cancelled or failed run).
 
-Library facts this relies on (`integrate_io.get_case_data`, `download_file`): it writes into the current working
-directory, skips a file that exists there (so a partial file would be skipped later: hence the temporary folder),
+Library facts this relies on (`integrate_io.get_case_data`, `download_file`): it fetches `<share>/<case>/<entry>`
+for each `filelist` entry (so `case` stays the known case name and the sub-folder goes into the entry: an unknown
+case clears the list), saves the file under the URL's basename in the current working directory (the plain name,
+without the sub-folder), skips a file that exists there (so a partial file would be skipped later: hence the temporary folder),
 returns `''` for a file it could not get, and holds the whole file in memory before writing it (`requests.get`
 without streaming; joining the body can briefly need about twice the file).
 
@@ -56,14 +60,16 @@ DAUGAARD_POST = (
     "POST_DAUGAARD_AVG_prior_detailed_general_N2000000_dmax90_TX07_20231016_2x4_RC20-33_Nh280_Nf12"
     "_Nu2000000_aT1.h5"
 )
-# sizes measured from ERDA's Content-Length on 2026-11-28; a downloaded file of another size is refused
+# sizes measured from ERDA's Content-Length on 2026-11-29; a downloaded file of another size is refused
 DEMO_CASES: dict[str, tuple[DemoFile, ...]] = {
     "DAUGAARD": (
-        DemoFile("DATA", DAUGAARD_DATA, 7_874_504),
+        DemoFile("DATA", DAUGAARD_DATA, 7_880_648),
         DemoFile("PRIOR", DAUGAARD_PRIOR, 3_520_026_040),
         DemoFile("POST", DAUGAARD_POST, 96_548_032),
     ),
 }
+# the remote sub-folder of a case's files: `<share>/<case>/<folder>/<name>` (none: `<share>/<case>/<name>`)
+DEMO_REMOTE_FOLDERS: dict[str, str] = {"DAUGAARD": "UI"}
 DemoCase = Literal["DAUGAARD"]
 DEMO_SOURCE = "ERDA (anon.erda.au.dk)"
 DEFAULT_FOLDER = "DAUGAARD"  # the project-relative default the UI sends with a project open
@@ -109,10 +115,23 @@ def demo_files(case: str) -> tuple[DemoFile, ...]:
     return DEMO_CASES[case]
 
 
+def remote_entry(case: str, name: str) -> str:
+    """The library's `filelist` entry of one file: `<remote folder>/<name>` (the library saves it as `name`)."""
+    folder = DEMO_REMOTE_FOLDERS.get(case)
+    return f"{folder}/{name}" if folder else name
+
+
+def local_name(entry: str) -> str:
+    """The name the library saves a `filelist` entry under (its basename, as `get_case_data` answers it)."""
+    return entry.replace("\\", "/").split("/")[-1]
+
+
 def download_call(case: str, name: str) -> LibraryCall:
     """THE library call of one file (shown by "Show Python" and run by the worker)."""
     return LibraryCall(
-        "get_case_data", (), (("case", case), ("filelist", [name]), ("showInfo", -1))
+        "get_case_data",
+        (),
+        (("case", case), ("filelist", [remote_entry(case, name)]), ("showInfo", -1)),
     )
 
 
@@ -364,7 +383,8 @@ def run_download(
                 answer = run(download_call(case, f.name), module, {})
             finally:
                 os.chdir(work)
-            # the library answers `''` for a file it could not get (and writes nothing)
+            # the library answers `''` for a file it could not get (and writes nothing); it saves the file under its
+            # plain name (the basename of `<remote folder>/<name>`), so the check and the move use `f.name`
             refused = isinstance(answer, list) and len(answer) == 1 and answer[0] == ""
             downloaded = temp / f.name
             if refused or not os.path.lexists(downloaded):

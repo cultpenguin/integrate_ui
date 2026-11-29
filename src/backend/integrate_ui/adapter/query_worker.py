@@ -42,7 +42,7 @@ as the working directory and a scrubbed environment. Kinds (`<private dir>/spec.
   into this directory by the parent) saved as `voronoi3d.vtu`, with the provenance as field data
   `integrate_ui_provenance` (one JSON string: app and library versions, the library calls, UTC time; never a
   path); `meta.json` = `n_cells, n_points, file_bytes`. No progress steps.
-- `demo_download`: `ig.get_case_data(case=..., filelist=[<name>], showInfo=-1)` once per missing file of the case,
+- `demo_download`: `ig.get_case_data(case=..., filelist=['UI/<name>'], showInfo=-1)` once per missing file of the case,
   run in `<target>/.integrate-ui-download/` (`spec.json` `target`: the absolute folder the server checked), each file
   checked and moved into the folder (`demo_data.run_download`) -> `meta.json` = `files` (role, name, bytes,
   skipped). `progress.json` counts files and carries a `label`. A file the library could not get, or one that is
@@ -611,7 +611,7 @@ def _demo_download(
             pass
 
     def call(library_call: LibraryCall, library: Any, data: dict[str, Any]) -> Any:
-        name = dict(library_call.kwargs)["filelist"][0]
+        name = demo_data.local_name(dict(library_call.kwargs)["filelist"][0])
         try:
             return _call(library_call, library, data)
         except LibraryFailed as exc:
