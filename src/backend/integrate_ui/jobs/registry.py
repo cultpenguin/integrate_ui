@@ -668,11 +668,13 @@ class JobRegistry:
                 and request.kind not in ("region", "voronoi3d", "text_query")
                 else []
             )
-            spec = {
+            spec: dict[str, object] = {
                 "request": request.model_dump(mode="json"),
                 "post": None if post is None else str(post),
                 "links": links,
             }
+            if plan.geometry_target is not None and request.kind in ("region", "volume"):
+                spec["geometry"] = str(plan.geometry_target)  # UTMX/UTMY of a POST without them
             (private / SPEC).write_text(json.dumps({**spec, **(extra or {})}))
             if request.kind in ("query", "region", "volume", "voronoi3d", "percentile"):
                 query_job.save_inverted(plan, private / INVERTED)

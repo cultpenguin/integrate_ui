@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Res
 
 from integrate_ui.adapter import results_io
 from integrate_ui.adapter.query_job import probability_map_of
-from integrate_ui.api.explore import _array, _binary
+from integrate_ui.api.explore import _array, _binary, _prior_finder
 from integrate_ui.api.jobs import Registry
 from integrate_ui.api.project import (
     _INVALID_REQUEST,
@@ -150,7 +150,10 @@ def decision_map(record_id: RecordPath, service: Service) -> Response:
         post = service.resolve_file(record.inputs.post.path)
         arrays = store.arrays_path(record_id)
         result = probability_map_of(
-            post, lambda _np, n: results_io.read_p(arrays, n), record.question.text
+            post,
+            lambda _np, n: results_io.read_p(arrays, n),
+            record.question.text,
+            _prior_finder(service, record.inputs.post.path),
         )
     return _array(result)
 

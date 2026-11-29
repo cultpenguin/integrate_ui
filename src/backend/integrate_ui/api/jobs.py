@@ -665,7 +665,9 @@ NO_SUCH_PERCENTILE = "not found"
         ),
     },
 )
-def job_map(job_id: JobPath, registry: Registry, percentile: PercentileQuery = None) -> Response:
+def job_map(
+    job_id: JobPath, registry: Registry, service: Service, percentile: PercentileQuery = None
+) -> Response:
     """The result of a finished query or percentile job per sounding, for the map view.
 
     Raw little-endian float32, shape `[4, M]` (rows `x, y, value, line_id`), `X-Array-Meta` as in `explore/map`,
@@ -697,14 +699,26 @@ def job_map(job_id: JobPath, registry: Registry, percentile: PercentileQuery = N
             unit = f" [{outcome.unit}]" if outcome.unit else ""
             label = f"P{job.request.percentiles[column]:g} of {outcome.label}{unit}"
             assert job.post is not None
-            result = percentile_map(job.post, values, column, outcome.clim, label)
+            result = percentile_map(
+                job.post,
+                values,
+                column,
+                outcome.clim,
+                label,
+                _prior_finder(service, job.relative),
+            )
         else:
             if percentile is not None:
                 raise InvalidJobRequest("a query job has no percentiles")
             job, p_file = registry.result(job_id)
             registry.ensure_unchanged(job)
             assert job.post is not None and isinstance(job.request, QueryJobRequest)
-            result = probability_map(job.post, p_file, job.request.query.describe())
+            result = probability_map(
+                job.post,
+                p_file,
+                job.request.query.describe(),
+                _prior_finder(service, job.relative),
+            )
     return _array(result)
 
 

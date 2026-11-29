@@ -61,6 +61,7 @@ from integrate_ui.adapter.post_arrays import (
     _Colours,
     _colours,
     _dataset,
+    _geometry,
     _info,
     _is_vector,
     _kind_of,
@@ -205,6 +206,9 @@ class QueryPlan:
         None  # the DATA file named by `f5_data`, when it is inside the project
     )
     data_stat: tuple[int, int] | None = None
+    # the file a region or volume worker reads `UTMX`/`UTMY` from when the POST file does not hold them: the DATA
+    # file named by `f5_data` (`post_arrays._geometry`); None = the POST file itself
+    geometry_target: Path | None = None
     voronoi: VoronoiPlan | None = None  # voronoi3d jobs only
     vtu: VtuPlan | None = None  # voronoi3d_vtu jobs only
     voronoi_stats: tuple[
@@ -295,7 +299,8 @@ def _plan(
 
     def work(h5py: Any, np: Any) -> QueryPlan:
         info = _info(h5py, post)
-        if not info.geometry or info.f5_prior is None:
+        geometry = _geometry(h5py, post, info, find_prior).xy
+        if geometry is None or info.f5_prior is None:
             raise NotPosterior("no geometry or no PRIOR")
         prior = find_prior(info.f5_prior)
         link = PurePosixPath(info.f5_prior)
@@ -344,6 +349,7 @@ def _plan(
             prior_stat=(prior_info.st_size, prior_info.st_mtime_ns),
             data_target=data,
             data_stat=None if data_info is None else (data_info.st_size, data_info.st_mtime_ns),
+            geometry_target=None if geometry == post else geometry,
             inverted=inverted,
         )
 
@@ -526,7 +532,7 @@ def plan_voronoi3d(post: Path, find_prior: FindPrior, params: Voronoi3dParams) -
 
     def work(h5py: Any, np: Any) -> QueryPlan:
         info = _info(h5py, post)
-        if not info.geometry:
+        if not _geometry(h5py, post, info, find_prior).geometry:
             raise NotPosterior("no geometry")
         stats, layers, n_classes, is_discrete = _kind_of(info, params.model)
         requested = params.uncertainty_stat
@@ -731,12 +737,17 @@ LLM_ENVIRONMENT = (
 )
 
 
-def probability_map(post: Path, p_file: Path, label: str) -> ArrayResult:
-    """`[4, M]` float32 rows `x, y, P, line_id` (strided above the cap) with the colours of `explore/map?stat=P`."""
-    return probability_map_of(post, lambda np, n: np.load(p_file, allow_pickle=False), label)
+def probability_map(
+    post: Path, p_file: Path, label: str, find: FindPrior | None = None
+) -> ArrayResult:
+    """`[4, M]` float32 rows `x, y, P, line_id` (strided above the cap) with the colours of `explore/map?stat=P`;
+    coordinates as `explore/map` reads them (`find` locates the DATA file named by `f5_data`, `_value_map`)."""
+    return probability_map_of(post, lambda np, n: np.load(p_file, allow_pickle=False), label, find)
 
 
-def probability_map_of(post: Path, load_p: Callable[[Any, int], Any], label: str) -> ArrayResult:
+def probability_map_of(
+    post: Path, load_p: Callable[[Any, int], Any], label: str, find: FindPrior | None = None
+) -> ArrayResult:
     """`probability_map` for any source of P: `load_p(numpy, n_soundings)` returns the array (a saved decision's)."""
 
     def colours(np: Any, values: Any) -> _Colours:
@@ -744,7 +755,7 @@ def probability_map_of(post: Path, load_p: Callable[[Any, int], Any], label: str
         found = _colours(np, scalar=None, stat="P", model=0, values=values, prior=None)
         return replace(found, source=f"query_plot: cmap='{found.name}', clim (0, 1)")
 
-    return _value_map(post, load_p, label, colours)
+    return _value_map(post, load_p, label, colours, find)
 
 
 # `query_percentile_plot`'s defaults: `cmap='viridis'`, one `clim` for all percentiles
@@ -763,7 +774,12 @@ def percentile_clim(low: float | None, high: float | None) -> list[float]:
 
 
 def percentile_map(
-    post: Path, values_file: Path, column: int, clim: list[float], label: str
+    post: Path,
+    values_file: Path,
+    column: int,
+    clim: list[float],
+    label: str,
+    find: FindPrior | None = None,
 ) -> ArrayResult:
     """`[4, M]` float32 rows `x, y, value, line_id` of one percentile (column `column` of a percentile job's
     `values.npy`), coloured as `query_percentile_plot` colours it (viridis, the job's shared `clim`)."""
@@ -779,7 +795,7 @@ def percentile_map(
         cmap = matplotlib.colormaps[PERCENTILE_CMAP]
         return _Colours(cmap, PERCENTILE_CMAP, clim, False, PERCENTILE_COLOUR_SOURCE)
 
-    return _value_map(post, load, label, colours)
+    return _value_map(post, load, label, colours, find)
 
 
 def _value_map(
@@ -787,23 +803,28 @@ def _value_map(
     load: Callable[[Any, int], Any],
     label: str,
     colours_of: Callable[[Any, Any], _Colours],
+    find: FindPrior | None = None,
 ) -> ArrayResult:
     """The map of one value per sounding (`load(numpy, n_soundings)`), strided above the cap, with the colours of
-    `colours_of(numpy, values)`."""
+    `colours_of(numpy, values)`. The coordinates come from the POST file, else from the DATA file named by
+    `f5_data` when `find` locates it (`post_arrays._geometry`, as `explore/map`)."""
 
     def work(h5py: Any, np: Any) -> ArrayResult:
         info = _info(h5py, post)
-        if not info.geometry:
+        geo = _geometry(h5py, post, info, find)
+        if geo.xy is None:
             raise NotPosterior("no geometry")
         stride = max(1, -(-info.n // MAX_MAP_POINTS))
         p = load(np, info.n)
         if p.shape != (info.n,):
             raise NotPosterior("the posterior changed")
         values = np.asarray(p[::stride], dtype=np.float64)
-        x = _vector(h5py, np, post, "UTMX", stride)
-        y = _vector(h5py, np, post, "UTMY", stride)
+        x = _vector(h5py, np, geo.xy, "UTMX", stride)
+        y = _vector(h5py, np, geo.xy, "UTMY", stride)
         line = (
-            _vector(h5py, np, post, "LINE", stride) if info.has_line else np.full(x.shape, np.nan)
+            _vector(h5py, np, geo.line, "LINE", stride)
+            if geo.line is not None
+            else np.full(x.shape, np.nan)
         )
         colours = colours_of(np, values)
         body = np.stack([x, y, values, line]).astype("<f4")

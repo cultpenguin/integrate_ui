@@ -8,7 +8,8 @@ as the working directory and a scrubbed environment. Kinds (`<private dir>/spec.
   histogram`. The library loops over the soundings with its own `tqdm` (`integrate_query.tqdm`): that name is replaced
   by a pass-through iterator that writes `progress.json` (`{"done", "total"}`, atomically, at most 5 times a second).
 - `region`: `ig.find_coherent_area(X, Y, P, p_min, ...)` on `parent_P.npy` (the finished query job's P) and the
-  POST's `UTMX`/`UTMY` -> `mask.npy` (uint8, file indices), `cell_area.npy` (float64) and the polygon in `meta.json`
+  POST's `UTMX`/`UTMY` (of a POST file without them: those of the DATA file the parent resolved, `spec.json`
+  `geometry`, absolute; the same for `volume`) -> `mask.npy` (uint8, file indices), `cell_area.npy` (float64) and the polygon in `meta.json`
   (Douglas-Peucker simplified until it has at most `MAX_VERTICES` vertices).
 - `volume`: `ig.query(post, {"metric", "percentiles"})`, the mask and `cell_area` of a region job (`mask.npy`,
   `cell_area.npy`; the cell areas of a lasso come from a region job when there is one, else from
@@ -236,10 +237,13 @@ def _lay_links(links: list[list[str]]) -> None:
         os.symlink(target, link)
 
 
-def _coordinates(post: str) -> tuple[Any, Any]:
+def _coordinates(post: str, geometry: str | None) -> tuple[Any, Any]:
+    """`UTMX`, `UTMY` of the POST file, or of `geometry`, the file the parent resolved for a POST without them
+    (`spec.json` `geometry`: the DATA file named by `f5_data`, absolute)."""
     import h5py
 
-    with h5py.File(post, "r") as f:
+    source = post if geometry is None else _absolute_file(geometry)
+    with h5py.File(source, "r") as f:
         return f["UTMX"][:].ravel().astype(float), f["UTMY"][:].ravel().astype(float)
 
 
@@ -348,8 +352,15 @@ def _simplified(polygon: Any, cell_area: Any, np: Any) -> tuple[list[list[list[f
     raise ValueError("polygon too complex")
 
 
-def _region(directory: Path, request: RegionJobRequest, post: str, np: Any, module: Any) -> None:
-    X, Y = _coordinates(post)
+def _region(
+    directory: Path,
+    request: RegionJobRequest,
+    post: str,
+    np: Any,
+    module: Any,
+    geometry: str | None = None,
+) -> None:
+    X, Y = _coordinates(post, geometry)
     P = np.load(directory / PARENT_P, allow_pickle=False)
     if not (X.size == Y.size == P.size):
         raise ValueError("the posterior does not match the probability")
@@ -392,7 +403,14 @@ def _region(directory: Path, request: RegionJobRequest, post: str, np: Any, modu
     )
 
 
-def _volume(directory: Path, request: VolumeJobRequest, post: str, np: Any, module: Any) -> None:
+def _volume(
+    directory: Path,
+    request: VolumeJobRequest,
+    post: str,
+    np: Any,
+    module: Any,
+    geometry: str | None = None,
+) -> None:
     pct, _ = _call(metric_call(request.metric, request.percentiles), module, {"post": post})
     if pct is None:
         raise ValueError("the library returned no result")
@@ -401,7 +419,7 @@ def _volume(directory: Path, request: VolumeJobRequest, post: str, np: Any, modu
     if (directory / CELL_AREA).is_file():  # of a region job (the region itself or its scaffold)
         cell_area = np.load(directory / CELL_AREA, allow_pickle=False)
     else:
-        X, Y = _coordinates(post)
+        X, Y = _coordinates(post, geometry)
         flat = np.ones(X.size)
         scaffold = _call(scaffold_call(), module, {"X": X, "Y": Y, "ones": flat})
         cell_area = np.asarray(scaffold["cell_area"], dtype=float)
@@ -768,6 +786,7 @@ def main(argv: list[str]) -> int:
         if not os.path.isabs(post) or "\x00" in post:
             raise ValueError("bad file name")
         _lay_links(raw.get("links", []))
+        geometry = None if raw.get("geometry") is None else str(raw["geometry"])
         import numpy as np
         from integrate import integrate_query
 
@@ -777,7 +796,7 @@ def main(argv: list[str]) -> int:
         elif isinstance(request, PercentileJobRequest):
             _percentile(directory, request, post, raw, np, integrate_query)
         elif isinstance(request, RegionJobRequest):
-            _region(directory, request, post, np, integrate_query)
+            _region(directory, request, post, np, integrate_query, geometry)
         elif isinstance(request, Voronoi3dJobRequest):
             _voronoi3d(directory, request, post, raw, np)
         elif isinstance(request, Voronoi3dVtuJobRequest):
@@ -785,7 +804,7 @@ def main(argv: list[str]) -> int:
         elif isinstance(request, TextQueryJobRequest):
             _text_query(directory, request, raw, integrate_query, key)
         else:
-            _volume(directory, request, post, np, integrate_query)
+            _volume(directory, request, post, np, integrate_query, geometry)
     except MemoryError:
         print("MemoryError", file=sys.stderr)
         return EXIT_MEMORY

@@ -19,6 +19,9 @@ What comes from where:
   PRIOR (the library cannot draw a profile then) the range of the shown values is used.
 - layer depths and model names: `integrate.integrate_query.get_prior_model_info` on the PRIOR the POST file names
   in `f5_prior`, when the caller finds it (`find_prior`: a regular file inside the project, no symlink).
+- coordinates (`UTMX`, `UTMY`, `LINE`, `ELEVATION`): the POST file's own, else (older POST files do not copy them)
+  those of the DATA file named by `f5_data`, found by the same resolver, when they have the POST's length; the
+  library's `get_geometry(f_post)` and `integrate_query` read that file too (`_geometry`).
 
 Rules kept here (the same guards as `adapter/h5.py`): HDF5 signature checked on a regular file before h5py sees
 it; a dataset reached through a soft or external link is "missing" (links are never followed); library calls run
@@ -614,6 +617,62 @@ def _usable_prior(h5py: Any, info: _Info, find_prior: FindPrior) -> Path | None:
     return _usable_file(h5py, info.f5_prior, find_prior)
 
 
+@dataclass(frozen=True)
+class _Geometry:
+    """Where the coordinates of a posterior's soundings are read: `xy` holds `UTMX` and `UTMY`, `line` holds
+    `LINE`, `elevation` holds `ELEVATION` (each the POST file itself, the DATA file named by `f5_data`, or `None`:
+    not available). See `_geometry`."""
+
+    xy: Path | None
+    line: Path | None
+    elevation: Path | None
+
+    @property
+    def geometry(self) -> bool:
+        return self.xy is not None
+
+    @property
+    def has_line(self) -> bool:
+        return self.line is not None
+
+    @property
+    def has_elevation(self) -> bool:
+        return self.elevation is not None
+
+
+def _geometry(h5py: Any, path: Path, info: _Info, find: FindPrior | None) -> _Geometry:
+    """The files the coordinates of the posterior at `path` come from.
+
+    A POST file holding `UTMX` and `UTMY` (`LINE`, `ELEVATION`) for each of its `info.n` soundings is read itself.
+    What it lacks is read from the DATA file named by `f5_data` (older POST files do not copy the geometry; the
+    library's `integrate_io.get_geometry(f_post)` and `integrate_query` read it from that file too) when `find`
+    locates it as a safe HDF5 file (`_usable_file`) and its dataset is a vector of exactly `info.n` values; a DATA
+    file of another length, an unreadable one or none at all adds nothing (the POST's own fields are kept)."""
+    xy = path if info.geometry else None
+    line = path if info.has_line else None
+    elevation = path if info.has_elevation else None
+    if (xy is not None and line is not None and elevation is not None) or find is None:
+        return _Geometry(xy, line, elevation)
+    data = _usable_file(h5py, info.f5_data, find)
+    if data is None:
+        return _Geometry(xy, line, elevation)
+    try:
+        with h5py.File(str(data), "r") as f:
+            has = {
+                name: _is_vector(_dataset(h5py, f, name), info.n)
+                for name in ("UTMX", "UTMY", "LINE", "ELEVATION")
+            }
+    except Exception:  # noqa: BLE001 - an unreadable DATA file adds nothing
+        return _Geometry(xy, line, elevation)
+    if xy is None and has["UTMX"] and has["UTMY"]:
+        xy = data
+    if line is None and has["LINE"]:
+        line = data
+    if elevation is None and has["ELEVATION"]:
+        elevation = data
+    return _Geometry(xy, line, elevation)
+
+
 def _prior_fields(info: _Info, find_prior: FindPrior, prior: Path | None) -> dict[str, Any]:
     """`prior_file` and `prior_found_by` of the meta for the PRIOR in use (`None` both when there is none, or when
     `find_prior` cannot say where it found it: only the project's resolver has `locate`)."""
@@ -1033,9 +1092,10 @@ def summarize(path: Path, find_prior: FindPrior) -> ExploreSummary:
     def work(h5py: Any, np: Any) -> ExploreSummary:
         info = _info(h5py, path)
         prior = _usable_prior(h5py, info, find_prior)
+        geo = _geometry(h5py, path, info, find_prior)
         extent = None
-        if info.geometry:
-            x, y = _vector(h5py, np, path, "UTMX"), _vector(h5py, np, path, "UTMY")
+        if geo.xy is not None:
+            x, y = _vector(h5py, np, geo.xy, "UTMX"), _vector(h5py, np, geo.xy, "UTMY")
             both = np.isfinite(x) & np.isfinite(y)
             if both.any():
                 extent = Extent(
@@ -1046,8 +1106,8 @@ def summarize(path: Path, find_prior: FindPrior) -> ExploreSummary:
                 )
         lines: list[LineCount] = []
         truncated = False
-        if info.has_line:
-            line = _vector(h5py, np, path, "LINE")
+        if geo.line is not None:
+            line = _vector(h5py, np, geo.line, "LINE")
             whole = line[np.isfinite(line) & (line == np.floor(line)) & (np.abs(line) < 2**53)]
             ids, counts = np.unique(whole, return_counts=True)
             truncated = ids.size > MAX_LINES
@@ -1078,7 +1138,7 @@ def summarize(path: Path, find_prior: FindPrior) -> ExploreSummary:
             inverted = inverted_soundings(h5py, np, path, f, info.n)
         return ExploreSummary(
             n_soundings=info.n,
-            has_geometry=info.geometry,
+            has_geometry=geo.geometry,
             extent=extent,
             lines=lines,
             lines_truncated=truncated,
@@ -1579,7 +1639,8 @@ def explore_map(
 
     def work(h5py: Any, np: Any) -> ArrayResult:
         info = _info(h5py, path)
-        if not info.geometry:
+        geo = _geometry(h5py, path, info, find_prior)
+        if geo.xy is None:
             raise NotPosterior("no geometry")
         stride = max(1, math.ceil(info.n / MAX_MAP_POINTS))
         z: list[float] | None = None
@@ -1616,10 +1677,12 @@ def explore_map(
                 model, stat if index is None else f"P({table.names[index]})", layer, z
             )
         values = np.where(np.isfinite(values), values, np.nan)
-        x = _vector(h5py, np, path, "UTMX", stride)
-        y = _vector(h5py, np, path, "UTMY", stride)
+        x = _vector(h5py, np, geo.xy, "UTMX", stride)
+        y = _vector(h5py, np, geo.xy, "UTMY", stride)
         line = (
-            _vector(h5py, np, path, "LINE", stride) if info.has_line else np.full(x.shape, np.nan)
+            _vector(h5py, np, geo.line, "LINE", stride)
+            if geo.line is not None
+            else np.full(x.shape, np.nan)
         )
         if stat == "Mode":
             colours = _categorical(_class_table(np, prior, model or 0, n_classes, values))
@@ -1656,7 +1719,8 @@ def explore_section(
 
     def work(h5py: Any, np: Any) -> ArrayResult:
         info = _info(h5py, path)
-        if not (info.geometry and info.has_line):
+        geo = _geometry(h5py, path, info, find_prior)
+        if geo.xy is None or geo.line is None:
             raise NotPosterior("no geometry or lines")
         stats, layers, n_classes, _ = _kind_of(info, model)
         if (
@@ -1668,17 +1732,17 @@ def explore_section(
         prior = _usable_prior(h5py, info, find_prior)
         table = _class_table(np, prior, model, n_classes) if stat == "P" else None
         cls = None if table is None else _class_index(table, class_id)
-        line_ids = _vector(h5py, np, path, "LINE")
+        line_ids = _vector(h5py, np, geo.line, "LINE")
         index = np.flatnonzero(line_ids == float(line))
         if index.size == 0 or index.size > MAX_SECTION_SOUNDINGS:
             raise NotPosterior("no such line, or too long")
-        x = _vector(h5py, np, path, "UTMX")[index]
-        y = _vector(h5py, np, path, "UTMY")[index]
+        x = _vector(h5py, np, geo.xy, "UTMX")[index]
+        y = _vector(h5py, np, geo.xy, "UTMY")[index]
         step = np.nan_to_num(np.hypot(np.diff(x), np.diff(y)), nan=0.0)
         distance = np.concatenate([[0.0], np.cumsum(step)])
         elevation = (
-            _vector(h5py, np, path, "ELEVATION")[index]
-            if info.has_elevation
+            _vector(h5py, np, geo.elevation, "ELEVATION")[index]
+            if geo.elevation is not None
             else np.full(index.size, np.nan)
         )
         runs = np.split(index, np.flatnonzero(np.diff(index) != 1) + 1)
@@ -1830,7 +1894,8 @@ def explore_profile(
 
     def work(h5py: Any, np: Any) -> ArrayResult:
         info = _info(h5py, path)
-        if not info.geometry:
+        geo = _geometry(h5py, path, info, find_prior)
+        if geo.xy is None:
             raise NotPosterior("no geometry")
         stats, layers, n_classes, _ = _kind_of(info, model)
         if (
@@ -1849,16 +1914,16 @@ def explore_profile(
         prior = _usable_prior(h5py, info, find_prior)
         table = _class_table(np, prior, model, n_classes) if stat == "P" else None
         cls = None if table is None else _class_index(table, class_id)
-        x = _vector(h5py, np, path, "UTMX")
-        y = _vector(h5py, np, path, "UTMY")
+        x = _vector(h5py, np, geo.xy, "UTMX")
+        y = _vector(h5py, np, geo.xy, "UTMY")
         index, offset, distance = _along_polyline(np, x, y, line, buffer)
         if index.size > MAX_SECTION_SOUNDINGS:
             raise NotPosterior("too many soundings")
         order = np.argsort(index, kind="stable")  # the library returns file order; be sure of it
         index, offset, distance = index[order], offset[order], distance[order]
         elevation = (
-            _vector(h5py, np, path, "ELEVATION")[index]
-            if info.has_elevation
+            _vector(h5py, np, geo.elevation, "ELEVATION")[index]
+            if geo.elevation is not None
             else np.full(index.size, np.nan)
         )
         values = _read_rows(h5py, np, path, f"M{model}/{stat}", index, cls)
@@ -1879,7 +1944,9 @@ def explore_profile(
             )
         name = stat if table is None or cls is None else f"P({table.names[cls]})"
         line_ids = (
-            _vector(h5py, np, path, "LINE")[index] if info.has_line else np.full(index.size, np.nan)
+            _vector(h5py, np, geo.line, "LINE")[index]
+            if geo.line is not None
+            else np.full(index.size, np.nan)
         )
         origin = [float(round(line[0, 0])), float(round(line[0, 1]))]
         sort = np.lexsort((index, distance))  # by distance, ties by sounding index
@@ -1938,6 +2005,14 @@ def _scalar_at(h5py: Any, np: Any, f: Any, name: str, index: int) -> float | Non
     if row.size == 0:
         return None
     return _finite_or_none(np, np.nansum(row) if row.size > 1 else row[0])
+
+
+def _scalar_in(h5py: Any, np: Any, path: Path | None, name: str, index: int) -> float | None:
+    """`_scalar_at` in the file at `path` (a `_Geometry` file); `None` without a file."""
+    if path is None:
+        return None
+    with h5py.File(str(path), "r") as f:
+        return _scalar_at(h5py, np, f, name, index)
 
 
 def _row(h5py: Any, np: Any, f: Any, key: tuple[str, ...], index: int, width: int | None) -> Any:
@@ -2094,16 +2169,17 @@ def explore_sounding(
                 h5py, np, data_path, index
             )
         stats, layers, n_classes, is_discrete = _kind_of(info, model)
+        geo = _geometry(h5py, path, info, find_file)
+        x = _scalar_in(h5py, np, geo.xy, "UTMX", index)
+        y = _scalar_in(h5py, np, geo.xy, "UTMY", index)
+        line = _scalar_in(h5py, np, geo.line, "LINE", index)
+        elevation = _scalar_in(h5py, np, geo.elevation, "ELEVATION", index)
         with h5py.File(str(path), "r") as f:
             inverted = False if inverted_at(h5py, np, path, f, info.n, index) is False else None
             scalars = {
                 name: _scalar_at(h5py, np, f, name, index) if name in info.scalars else None
                 for name in ("EV", "CHI2", "T", "N_UNIQUE")
             }
-            x = _scalar_at(h5py, np, f, "UTMX", index) if info.geometry else None
-            y = _scalar_at(h5py, np, f, "UTMY", index) if info.geometry else None
-            line = _scalar_at(h5py, np, f, "LINE", index) if info.has_line else None
-            elevation = _scalar_at(h5py, np, f, "ELEVATION", index) if info.has_elevation else None
             median = (
                 _row(h5py, np, f, (f"M{model}", "Median"), index, layers)
                 if "Median" in stats
