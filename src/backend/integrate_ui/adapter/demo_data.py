@@ -60,12 +60,13 @@ DAUGAARD_POST = (
     "POST_DAUGAARD_AVG_prior_detailed_general_N2000000_dmax90_TX07_20231016_2x4_RC20-33_Nh280_Nf12"
     "_Nu2000000_aT1.h5"
 )
-# sizes measured from ERDA's Content-Length on 2026-11-29; a downloaded file of another size is refused
+# sizes measured from ERDA's Content-Length on 2026-11-29 (the gzip-compressed files of `DAUGAARD/UI/`); a
+# downloaded file of another size is refused
 DEMO_CASES: dict[str, tuple[DemoFile, ...]] = {
     "DAUGAARD": (
         DemoFile("DATA", DAUGAARD_DATA, 7_880_648),
-        DemoFile("PRIOR", DAUGAARD_PRIOR, 3_520_026_040),
-        DemoFile("POST", DAUGAARD_POST, 96_548_032),
+        DemoFile("PRIOR", DAUGAARD_PRIOR, 809_674_515),
+        DemoFile("POST", DAUGAARD_POST, 31_586_579),
     ),
 }
 # the remote sub-folder of a case's files: `<share>/<case>/<folder>/<name>` (none: `<share>/<case>/<name>`)
@@ -81,7 +82,8 @@ DISK_MARGIN = 0.10  # refuse when the free disk is less than the bytes needed pl
 # a range for the estimate, not a promise: from a fast connection down to a slow one
 FAST_BYTES_PER_SECOND = 50e6
 SLOW_BYTES_PER_SECOND = 2e6
-DEFAULT_TIMEOUT_SECONDS = 12 * 3600.0
+# about 0.85 GB in all: ~7 min at the slow rate; 4 h still allows ~60 kB/s, yet ends a stalled connection the same day
+DEFAULT_TIMEOUT_SECONDS = 4 * 3600.0
 MEMORY_FACTOR = 2  # `requests` joins the body's chunks: about twice the file at the peak
 NETWORK_ENVIRONMENT = (
     "HTTPS_PROXY",
@@ -136,7 +138,7 @@ def download_call(case: str, name: str) -> LibraryCall:
 
 
 def download_timeout() -> float:
-    """`INTEGRATE_UI_DOWNLOAD_TIMEOUT` seconds (default 12 h): a slow line takes hours for the 3.5 GB PRIOR."""
+    """`INTEGRATE_UI_DOWNLOAD_TIMEOUT` seconds (default 4 h): generous for the 809.7 MB PRIOR on a slow line."""
     try:
         value = float(os.environ["INTEGRATE_UI_DOWNLOAD_TIMEOUT"])
         return value if value > 0 else DEFAULT_TIMEOUT_SECONDS
@@ -150,7 +152,7 @@ def default_home_folder() -> str:
 
 
 def size_text(n: int) -> str:
-    """Decimal units, as a download dialog shows them: `7.9 MB`, `3.52 GB`."""
+    """Decimal units, as a download dialog shows them: `7.9 MB`, `809.7 MB`, `1.62 GB`."""
     if n >= 1e9:
         return f"{n / 1e9:.2f} GB"
     if n >= 1e6:

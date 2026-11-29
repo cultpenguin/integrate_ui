@@ -263,8 +263,8 @@ def test_the_real_sizes_and_names():
         demo_data.DAUGAARD_PRIOR,
         demo_data.DAUGAARD_POST,
     ]
-    # Content-Length on ERDA (`DAUGAARD/UI/`), 2026-11-29
-    assert [f.bytes for f in files] == [7_880_648, 3_520_026_040, 96_548_032]
+    # Content-Length on ERDA (`DAUGAARD/UI/`, the gzip-compressed files), 2026-11-29
+    assert [f.bytes for f in files] == [7_880_648, 809_674_515, 31_586_579]
 
 
 # -- the routes ------------------------------------------------------------------------------------------------
@@ -295,7 +295,7 @@ def test_demo_info(make_app: MakeApp, make_client: MakeClient, no_leak):
     (case,) = info["cases"]
     assert case["case"] == "DAUGAARD" and case["source"] == "ERDA (anon.erda.au.dk)"
     assert [f["role"] for f in case["files"]] == ["DATA", "PRIOR", "POST"]
-    assert case["total_bytes"] == 7_880_648 + 3_520_026_040 + 96_548_032
+    assert case["total_bytes"] == 7_880_648 + 809_674_515 + 31_586_579
     assert info["default_folder"] == str(Path.home() / "integrate_demo" / "DAUGAARD")
     assert info["project_default_folder"] == "DAUGAARD"
     assert info["download_enabled"] is True
@@ -327,14 +327,14 @@ def test_estimate_and_start_refuse_too_little_disk(
 ):
     real = demo_data.shutil.disk_usage
     monkeypatch.setattr(
-        demo_data.shutil, "disk_usage", lambda p: real(p)._replace(free=3_900_000_000)
+        demo_data.shutil, "disk_usage", lambda p: real(p)._replace(free=900_000_000)
     )
     client = opened_client(make_app, make_client, project)
     demo = client.post("/api/jobs/estimate", json=body("DAUGAARD")).json()["demo_download"]
     assert (
-        demo["download_bytes"] == 3_624_454_720 and demo["refused"] == "disk"
-    )  # 3.9 GB < 3.62 GB + 10 %
-    assert demo["largest_file_bytes"] == 3_520_026_040
+        demo["download_bytes"] == 849_141_742 and demo["refused"] == "disk"
+    )  # 0.90 GB < 0.85 GB + 10 % (0.93 GB)
+    assert demo["largest_file_bytes"] == 809_674_515
     started = client.post("/api/jobs", json=body("DAUGAARD"))
     assert (started.status_code, started.json()) == (409, {"detail": "not enough free disk space"})
     assert not (project / "DAUGAARD").exists()
