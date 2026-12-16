@@ -141,8 +141,12 @@ the depth layer or the statistic, and is dropped when you open another file. Not
 
 **Decision.** A POSTERIOR file has two tabs, Explore and Decision. In Decision you ask a geological question: for example "the
 probability that Till is more than 5 m thick between 0 and 40 m" (one to three conditions combined with AND; for a discrete model you
-tick classes by name, for a continuous model you give a value comparison and a threshold; thickness is cumulative or the first
-continuous occurrence, with a depth window and an optional "not"). The question is written out in words above the Run button. The
+tick classes by name, for a continuous model you give a value comparison and a threshold; thickness is cumulative, that of
+the top layer (the body that starts at the surface, for example overburden) or the first continuous occurrence at any depth,
+with a depth window and an optional "not"). The top-layer thickness and the comparisons "at most" and "at least" for values
+need an `integrate_module` newer than 1.0.3; with an older one the run stops with a message to upgrade. The question is
+written out in words above the Run button.
+The
 UI first asks the server for a cost estimate and starts by itself when the upper bound is within 10 s, else you confirm with "Run
 anyway". The run is a job with a progress bar ("N of M soundings") and a Cancel button; the result is a probability map. Click a
 sounding on it, choose a cut-off (and an optional maximum area) and "Find the coherent area" grows a connected region of high
