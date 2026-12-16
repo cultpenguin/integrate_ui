@@ -3373,10 +3373,11 @@ export interface components {
             thickness_comparison: ">" | "<" | ">=" | "<=";
             /**
              * Thickness Mode
+             * @description The matching layers that count: all of them (`cumulative`), the first continuous body at any depth (`first_occurrence`), or the body that starts at the top of the depth window (`from_surface`; 0 m when the top layer does not match), for example the overburden.
              * @default cumulative
              * @enum {string}
              */
-            thickness_mode: "cumulative" | "first_occurrence";
+            thickness_mode: "cumulative" | "first_occurrence" | "from_surface";
             /**
              * Thickness Threshold
              * @description [m]
@@ -3387,7 +3388,7 @@ export interface components {
              * Value Comparison
              * @description Continuous model: compare the model value with `value_threshold`.
              */
-            value_comparison?: ("<" | ">") | null;
+            value_comparison?: (">" | "<" | ">=" | "<=") | null;
             /** Value Threshold */
             value_threshold?: number | null;
         };
@@ -3442,15 +3443,16 @@ export interface components {
             im: number;
             /**
              * Thickness Mode
+             * @description The matching layers that count: all of them (`cumulative`), the first continuous body at any depth (`first_occurrence`), or the body that starts at the top of the depth window (`from_surface`; 0 m when the top layer does not match), for example the overburden.
              * @default cumulative
              * @enum {string}
              */
-            thickness_mode: "cumulative" | "first_occurrence";
+            thickness_mode: "cumulative" | "first_occurrence" | "from_surface";
             /**
              * Value Comparison
              * @description Continuous model: compare the model value with `value_threshold`.
              */
-            value_comparison?: ("<" | ">") | null;
+            value_comparison?: (">" | "<" | ">=" | "<=") | null;
             /** Value Threshold */
             value_threshold?: number | null;
         };

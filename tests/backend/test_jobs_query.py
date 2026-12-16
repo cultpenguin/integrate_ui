@@ -13,14 +13,16 @@ import os
 import time
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import h5py
 import numpy as np
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from integrate_ui.adapter import query_job
+from integrate_ui.adapter import query_job, query_worker
 from integrate_ui.cli import jobs_enabled
+from integrate_ui.jobs.models import PercentileJobRequest, QueryJobRequest
 from test_explore_api import (  # noqa: F401 - the autouse recorder fixture must be visible here
     EXAMPLE_POST,
     EXAMPLE_PRIOR,
@@ -127,6 +129,30 @@ EXPECTED = {
 }
 
 
+# queries that only libraries with `THICKNESS_MODES` and `COMPARISONS` understand
+EXPECTED_NEW_LIBRARY = {
+    # the class 2 body at the surface > 5 m: realizations 1, 2, 5 (3 and 4 have class 2 only deeper)
+    "from_surface": (
+        q(cons(thickness_mode="from_surface", thickness_threshold=5.0)),
+        [0.5, 0.5, 0.5, 0.25, 0.5, 0.75],
+    ),
+    # resistivity <= 10 for more than 5 m in 0-30 m: realizations 0, 1, 3, 5
+    "at_most": (
+        q(
+            cons(
+                1,
+                value_comparison="<=",
+                value_threshold=10.0,
+                thickness_threshold=5.0,
+                depth_min=0.0,
+                depth_max=30.0,
+            )
+        ),
+        [0.75, 0.5, 0.5, 0.75, 0.75, 0.75],
+    ),
+}
+
+
 def make_trio(root: Path, i_use: np.ndarray = I_USE, prior: str = "prior.h5") -> None:
     i = np.arange(N, dtype=float)
     with h5py.File(root / "post.h5", "w") as f:
@@ -222,6 +248,40 @@ def test_probability_is_what_the_hand_computation_says(opened: TestClient, name:
     np.testing.assert_array_equal(data[0], 1000 + 10 * np.arange(N))  # the coordinates of the POST
     np.testing.assert_array_equal(data[1], 2000 + 5 * np.arange(N))
     np.testing.assert_array_equal(data[3], [1, 1, 1, 2, 2, 2])
+
+
+@pytest.mark.parametrize("name", list(EXPECTED_NEW_LIBRARY))
+def test_new_library_modes_and_operators(opened: TestClient, name: str):
+    library = importlib.import_module("integrate.integrate_query")
+    if not hasattr(library, "THICKNESS_MODES"):
+        pytest.skip("the installed integrate_module does not support this query")
+    query, expected = EXPECTED_NEW_LIBRARY[name]
+    _, _, data = run(opened, query)
+    np.testing.assert_allclose(data[2], expected, atol=1e-6)
+
+
+@pytest.mark.parametrize("name", list(EXPECTED_NEW_LIBRARY))
+@pytest.mark.parametrize("kind", ["query", "percentile"])
+def test_a_query_an_old_library_would_misread_is_refused(name: str, kind: str):
+    """Old versions have no `THICKNESS_MODES` and answer another question without an error."""
+    query = EXPECTED_NEW_LIBRARY[name][0]
+    request = QueryJobRequest(kind="query", path="post.h5", query=query)
+    if kind == "percentile":
+        metric = query_worker._metric_of(query["constraints"][0])
+        request = PercentileJobRequest(kind="percentile", path="post.h5", metric=metric)
+    with pytest.raises(query_worker.LibraryFailed, match="upgrade integrate_module"):
+        query_worker._require_supported(request, SimpleNamespace())
+    new = SimpleNamespace(
+        THICKNESS_MODES=("cumulative", "first_occurrence", "from_surface"),
+        COMPARISONS=("<", "<=", ">", ">="),
+    )
+    query_worker._require_supported(request, new)
+
+
+def test_an_old_library_still_runs_the_queries_it_knows():
+    for query, _ in EXPECTED.values():
+        request = QueryJobRequest(kind="query", path="post.h5", query=query)
+        query_worker._require_supported(request, SimpleNamespace())
 
 
 def test_status_and_map_meta_formats(opened: TestClient, folder: Path):

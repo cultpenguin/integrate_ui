@@ -4798,9 +4798,11 @@
           },
           "thickness_mode": {
             "default": "cumulative",
+            "description": "The matching layers that count: all of them (`cumulative`), the first continuous body at any depth (`first_occurrence`), or the body that starts at the top of the depth window (`from_surface`; 0 m when the top layer does not match), for example the overburden.",
             "enum": [
               "cumulative",
-              "first_occurrence"
+              "first_occurrence",
+              "from_surface"
             ],
             "title": "Thickness Mode",
             "type": "string"
@@ -4817,8 +4819,10 @@
             "anyOf": [
               {
                 "enum": [
+                  ">",
                   "<",
-                  ">"
+                  ">=",
+                  "<="
                 ],
                 "type": "string"
               },
@@ -4962,9 +4966,11 @@
           },
           "thickness_mode": {
             "default": "cumulative",
+            "description": "The matching layers that count: all of them (`cumulative`), the first continuous body at any depth (`first_occurrence`), or the body that starts at the top of the depth window (`from_surface`; 0 m when the top layer does not match), for example the overburden.",
             "enum": [
               "cumulative",
-              "first_occurrence"
+              "first_occurrence",
+              "from_surface"
             ],
             "title": "Thickness Mode",
             "type": "string"
@@ -4973,8 +4979,10 @@
             "anyOf": [
               {
                 "enum": [
+                  ">",
                   "<",
-                  ">"
+                  ">=",
+                  "<="
                 ],
                 "type": "string"
               },

@@ -257,6 +257,32 @@ def _inverted(directory: Path, np: Any, n: int) -> Any:
     return inverted
 
 
+# what `integrate_query` understands when it does not say so (no `THICKNESS_MODES` / `COMPARISONS`, up to 1.0.3)
+OLD_THICKNESS_MODES = ("cumulative", "first_occurrence")
+OLD_COMPARISONS = ("<", ">")
+
+
+def _require_supported(request: Any, module: Any) -> None:
+    """Refuse a query that the installed library would misread. Versions without `THICKNESS_MODES` raise nothing:
+    they run `from_surface` as `first_occurrence`, and a value comparison `<=` as `>`."""
+    query, metric = getattr(request, "query", None), getattr(request, "metric", None)
+    selections = [*(query.constraints if query is not None else []), metric]
+    modes = getattr(module, "THICKNESS_MODES", OLD_THICKNESS_MODES)
+    comparisons = getattr(module, "COMPARISONS", OLD_COMPARISONS)
+    for s in selections:
+        if s is None:
+            continue
+        for name, value, known in (
+            ("thickness_mode", s.thickness_mode, modes),
+            ("value_comparison", s.value_comparison, comparisons),
+        ):
+            if value is not None and value not in known:
+                raise LibraryFailed(
+                    f"the installed integrate_module does not support {name} '{value}': "
+                    "upgrade integrate_module"
+                )
+
+
 def _query_probability(
     directory: Path, request: QueryJobRequest, post: str, np: Any, module: Any
 ) -> None:
@@ -790,6 +816,7 @@ def main(argv: list[str]) -> int:
         import numpy as np
         from integrate import integrate_query
 
+        _require_supported(request, integrate_query)
         integrate_query.tqdm = _progress_hook(directory)
         if isinstance(request, QueryJobRequest):
             _query_probability(directory, request, post, np, integrate_query)

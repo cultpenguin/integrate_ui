@@ -81,6 +81,12 @@ def _bound(depth: float | None, model: int | None) -> str | None:
     return f"{depth:g}" if depth is not None else (f"M{model}" if model is not None else None)
 
 
+# The library's `integrate_query.THICKNESS_MODES` and `COMPARISONS`. `adapter/query_worker.py` refuses a value that the
+# installed library does not know: older versions do not raise, they answer another question.
+ThicknessMode = Literal["cumulative", "first_occurrence", "from_surface"]
+Comparison = Literal[">", "<", ">=", "<="]
+
+
 class _Selection(BaseModel):
     """What is measured in the prior model `im`: classes or a value comparison, in a depth window (shared fields)."""
 
@@ -91,14 +97,19 @@ class _Selection(BaseModel):
         default=None,
         description="Class ids of a discrete model (`classes`); instead of a value comparison.",
     )
-    value_comparison: Literal["<", ">"] | None = Field(
+    value_comparison: Comparison | None = Field(
         default=None,
         description="Continuous model: compare the model value with `value_threshold`.",
     )
     value_threshold: float | None = Field(
         default=None, ge=-MAX_VALUE, le=MAX_VALUE, allow_inf_nan=False
     )
-    thickness_mode: Literal["cumulative", "first_occurrence"] = "cumulative"
+    thickness_mode: ThicknessMode = Field(
+        default="cumulative",
+        description="The matching layers that count: all of them (`cumulative`), the first continuous body at any "
+        "depth (`first_occurrence`), or the body that starts at the top of the depth window (`from_surface`; 0 m "
+        "when the top layer does not match), for example the overburden.",
+    )
     depth_min: Depth | None = Field(default=None, description="Top of the depth window [m].")
     depth_max: Depth | None = Field(default=None, description="Bottom of the depth window [m].")
     depth_min_im: ModelIndex | None = Field(
@@ -144,7 +155,7 @@ class _Selection(BaseModel):
 class QueryConstraint(_Selection):
     """One constraint of `integrate_query.query_probability`: the thickness (or value) of the prior model `im`."""
 
-    thickness_comparison: Literal[">", "<", ">=", "<="] = ">"
+    thickness_comparison: Comparison = ">"
     thickness_threshold: float = Field(
         default=0.0, ge=0.0, le=MAX_THICKNESS, allow_inf_nan=False, description="[m]"
     )
