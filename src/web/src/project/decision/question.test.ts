@@ -8,6 +8,8 @@ import {
   formatArea,
   formatSeconds,
   formatVolume,
+  formOfMetric,
+  formOfQuery,
   initialForm,
   isValid,
   metricSentence,
@@ -144,6 +146,25 @@ describe("question form", () => {
       depth_max: 30,
     });
     expect(toMetric({ constraints: [] }, models)).toBeNull();
+  });
+
+  it("keeps the thickness mode and the comparison of an answer, so the form asks the same question", () => {
+    const query = {
+      constraints: [
+        { im: 2, classes: [1, 3], thickness_mode: "from_surface" as const, thickness_comparison: "<=" as const, thickness_threshold: 3, depth_min: 0, negate: false },
+        { im: 1, value_comparison: "<=" as const, value_threshold: 30, thickness_mode: "first_occurrence" as const, thickness_comparison: ">=" as const, thickness_threshold: 5, negate: false },
+      ],
+    };
+    const form = formOfQuery(query, models);
+    if (typeof form === "string") throw new Error(form);
+    expect(toQuery(form, models)).toEqual(query);
+    expect(questionSentence(form, models)).toBe(
+      "P(Clay or Till top-layer thickness <= 3 m from 0 m AND M1 resistivity <= 30 first-occurrence thickness >= 5 m)",
+    );
+    const metric = { im: 2, classes: [1, 3], thickness_mode: "from_surface" as const, depth_min: 0 };
+    const metricForm = formOfMetric(metric, models);
+    if (typeof metricForm === "string") throw new Error(metricForm);
+    expect(toMetric(metricForm, models)).toEqual(metric);
   });
 
   it("names classes, with a fallback", () => {

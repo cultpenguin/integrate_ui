@@ -135,6 +135,11 @@ describe("DecisionPanel (the Ask tab)", () => {
       expect(screen.getByText("P(M1 resistivity > 30 cumulative thickness > 5 m from 0 m)")).toBeTruthy();
       fireEvent.change(hand().getByRole("combobox", { name: "Thickness is measured as" }), { target: { value: "first_occurrence" } });
       expect(screen.getByText(/First occurrence is slower: it can take a minute/)).toBeTruthy();
+      fireEvent.change(hand().getByRole("combobox", { name: "Thickness is measured as" }), { target: { value: "from_surface" } });
+      expect(screen.getByText(/Use this for overburden/)).toBeTruthy();
+      expect(screen.queryByText(/First occurrence is slower/)).toBeNull();
+      fireEvent.change(hand().getByRole("combobox", { name: "Model value is" }), { target: { value: "<=" } });
+      expect(screen.getByText("P(M1 resistivity <= 30 top-layer thickness > 5 m from 0 m)")).toBeTruthy();
     });
 
     it("marks invalid fields with messages and does not run", () => {

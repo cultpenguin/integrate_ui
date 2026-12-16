@@ -12,17 +12,24 @@ export type SummaryModel = ExploreSummary["models"][number];
 export const MAX_CONSTRAINTS = 3;
 export const MAX_CLASSES = 64;
 
-export type ThicknessMode = "cumulative" | "first_occurrence";
-export type ThicknessComparison = ">" | ">=" | "<" | "<=";
+export type ThicknessMode = QueryConstraint["thickness_mode"];
+export type Comparison = QueryConstraint["thickness_comparison"];
+
+const COMPARISONS: readonly Comparison[] = [">", ">=", "<", "<="];
+export const THICKNESS_MODES: readonly ThicknessMode[] = ["cumulative", "from_surface", "first_occurrence"];
+
+/** The value of a select as a typed choice. */
+export const asComparison = (text: string): Comparison => COMPARISONS.find((c) => c === text) ?? ">";
+export const asThicknessMode = (text: string): ThicknessMode => THICKNESS_MODES.find((m) => m === text) ?? "cumulative";
 
 /** One constraint as the user edits it: numbers are kept as text until they are validated. */
 export interface ConstraintForm {
   model: number;
   classIds: number[];
-  valueComparison: "<" | ">";
+  valueComparison: Comparison;
   valueThreshold: string;
   thicknessMode: ThicknessMode;
-  thicknessComparison: ThicknessComparison;
+  thicknessComparison: Comparison;
   thicknessThreshold: string;
   depthMin: string;
   depthMax: string;
@@ -213,7 +220,12 @@ function depthText(c: ConstraintForm): string {
   return "";
 }
 
-const modeText = (m: ThicknessMode): string => (m === "cumulative" ? "cumulative thickness" : "first-occurrence thickness");
+const MODE_TEXT: Record<ThicknessMode, string> = {
+  cumulative: "cumulative thickness",
+  from_surface: "top-layer thickness",
+  first_occurrence: "first-occurrence thickness",
+};
+const modeText = (m: ThicknessMode): string => MODE_TEXT[m];
 
 /** `Till cumulative thickness > 5 m between 0 and 40 m`, one per constraint, joined by AND. */
 export function constraintSentence(c: ConstraintForm, model: SummaryModel | undefined): string {
@@ -307,9 +319,9 @@ export function formOfConstraint(c: QueryConstraint | QueryMetric, models: reado
   return {
     model: model.index,
     classIds,
-    valueComparison: c.value_comparison === ">" ? ">" : "<",
+    valueComparison: c.value_comparison ?? "<",
     valueThreshold: c.value_threshold === null || c.value_threshold === undefined ? "" : String(c.value_threshold),
-    thicknessMode: c.thickness_mode === "first_occurrence" ? "first_occurrence" : "cumulative",
+    thicknessMode: c.thickness_mode ?? "cumulative",
     thicknessComparison: comparison ?? ">",
     thicknessThreshold: String(threshold ?? 0),
     depthMin: c.depth_min === null || c.depth_min === undefined ? "" : String(c.depth_min),

@@ -2,6 +2,8 @@ import { useId } from "react";
 import { safeText } from "../format";
 import {
   MAX_CONSTRAINTS,
+  asComparison,
+  asThicknessMode,
   className,
   modelLabel,
   modelOf,
@@ -112,9 +114,11 @@ function ConstraintFields({
       ) : (
         <div className="field field--row">
           <label htmlFor={ids.cmp}>Model value is</label>
-          <select id={ids.cmp} value={c.valueComparison} onChange={(e) => onChange({ valueComparison: e.target.value === ">" ? ">" : "<" })}>
+          <select id={ids.cmp} value={c.valueComparison} onChange={(e) => onChange({ valueComparison: asComparison(e.target.value) })}>
             <option value="<">below (&lt;)</option>
+            <option value="<=">at most (&lt;=)</option>
             <option value=">">above (&gt;)</option>
+            <option value=">=">at least (&gt;=)</option>
           </select>
           <label htmlFor={ids.value}>Value (model units)</label>
           <input
@@ -135,12 +139,16 @@ function ConstraintFields({
         <select
           id={ids.mode}
           value={c.thicknessMode}
-          onChange={(e) => onChange({ thicknessMode: e.target.value === "first_occurrence" ? "first_occurrence" : "cumulative" })}
+          onChange={(e) => onChange({ thicknessMode: asThicknessMode(e.target.value) })}
         >
           <option value="cumulative">cumulative (all layers added up)</option>
-          <option value="first_occurrence">first occurrence (the first continuous body)</option>
+          <option value="from_surface">top layer (the body that starts at the surface)</option>
+          <option value="first_occurrence">first occurrence (the first continuous body, at any depth)</option>
         </select>
       </div>
+      {c.thicknessMode === "from_surface" && (
+        <p className="hint">Use this for overburden. It is 0 m where something else is on top; with a top depth, the body must start there.</p>
+      )}
       {c.thicknessMode === "first_occurrence" && (
         <p className="hint">First occurrence is slower: it can take a minute or more on a large file.</p>
       )}
@@ -151,10 +159,7 @@ function ConstraintFields({
           <select
             id={ids.tcmp}
             value={c.thicknessComparison}
-            onChange={(e) => {
-              const v = e.target.value;
-              onChange({ thicknessComparison: v === ">=" || v === "<" || v === "<=" ? v : ">" });
-            }}
+            onChange={(e) => onChange({ thicknessComparison: asComparison(e.target.value) })}
           >
             <option value=">">more than (&gt;)</option>
             <option value=">=">at least (&gt;=)</option>
